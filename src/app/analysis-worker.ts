@@ -1,0 +1,62 @@
+import { predictContacts } from "../core/contacts.ts";
+import { analyzeCoverage, type AnalysisProgress } from "../core/coverage.ts";
+import type { CoverageVisibilityKernel } from "../core/coverage-kernel.ts";
+import { findSensorContacts } from "../core/sensor-contacts.ts";
+import { instantiateCoverageVisibilityKernel } from "../wasm/coverage-visibility-kernel.ts";
+import coverageKernelUrl from "../../wasm/build/coverage-visibility.wasm?url";
+import type { AnalysisRequest, AnalysisResponse } from "./analysis-protocol.ts";
+
+function send(response: AnalysisResponse): void {
+  globalThis.postMessage(response);
+}
+
+function drain<T>(analysis: Generator<AnalysisProgress, T, void>, request: AnalysisRequest): T {
+  let lastPosted = 0;
+  for (;;) {
+    const next = analysis.next();
+    if (next.done) return next.value;
+    const { completed, total } = next.value;
+    if (lastPosted === 0 || completed === total || completed - lastPosted >= Math.max(1, Math.ceil(total / 100))) {
+      send({ type: "progress", jobId: request.jobId, kind: request.kind, progress: next.value });
+      lastPosted = completed;
+    }
+  }
+}
+
+let coverageKernel: Promise<CoverageVisibilityKernel | undefined> | undefined;
+
+function loadCoverageKernel(): Promise<CoverageVisibilityKernel | undefined> {
+  coverageKernel ??= fetch(coverageKernelUrl)
+    .then(response => {
+      if (!response.ok) throw new Error(`coverage kernel request failed with HTTP ${response.status}`);
+      return response.arrayBuffer();
+    })
+    .then(instantiateCoverageVisibilityKernel)
+    .catch(() => undefined);
+  return coverageKernel;
+}
+
+async function run(request: AnalysisRequest): Promise<void> {
+  const { jobId, kind } = request;
+  try {
+    send({ type: "progress", jobId, kind, progress: { completed: 0, total: 1 } });
+    if (request.kind === "coverage") {
+      const kernel = await loadCoverageKernel();
+      send({ type: "result", jobId, kind: "coverage", result: drain(analyzeCoverage(request.mission, request.options, kernel), request), engine: kernel ? "wasm" : "typescript" });
+      return;
+    }
+    if (request.kind === "sensorContacts") {
+      send({ type: "result", jobId, kind: "sensorContacts", result: drain(findSensorContacts(request.mission, request.observerIds, request.targets, request.options), request) });
+      return;
+    }
+    const windows = predictContacts(request.mission, request.satelliteId, request.stationId, request.options);
+    send({ type: "progress", jobId, kind, progress: { completed: 1, total: 1 } });
+    send({ type: "result", jobId, kind: "contacts", result: {
+      options: request.options, satelliteId: request.satelliteId, stationId: request.stationId, windows,
+    } });
+  } catch (error) {
+    send({ type: "error", jobId, kind, message: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+globalThis.addEventListener("message", (event: MessageEvent<AnalysisRequest>) => { void run(event.data); });

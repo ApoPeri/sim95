@@ -1,0 +1,268 @@
+import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "./constants.ts";
+import { ecefToEci, eciToEcef, earthRotationAngle } from "./frames.ts";
+import { ecefToGeodetic, geodeticToEcef } from "./geodesy.ts";
+import { moverPosition, validateMover } from "./movers.ts";
+import { propagateSatellite, validateOrbitalElements } from "./orbit.ts";
+import { validateSensor, type SensorTargetResolver } from "./sensors.ts";
+import type { ConstellationNetwork, Mission, MissionSnapshot, OrbitalElements, SatelliteAsset, Sensor, SensorAdvanced } from "./types.ts";
+import { finite, inRange, positive } from "./validation.ts";
+
+export const MAX_SATELLITES = 1000;
+export const MAX_STATIONS = 200;
+export const MAX_MISSION_JSON_LENGTH = 2000000;
+
+function object(value: unknown, name: string): void {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new RangeError(`${name} must be an object`);
+}
+
+export function validateLabel(value: string, name: string, maximum = 120): void {
+  if (typeof value !== "string" || value.trim().length === 0 || value.length > maximum) {
+    throw new RangeError(`${name} must contain 1–${maximum} characters`);
+  }
+}
+
+export function validateColor(color: string): void {
+  if (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)) throw new RangeError("Color must be a six-digit hexadecimal color");
+}
+
+function validateConstellationNetwork(network: ConstellationNetwork): void {
+  object(network, "Constellation network");
+  if (typeof network.linksEnabled !== "boolean") throw new RangeError("Constellation network linksEnabled must be a boolean");
+  validateColor(network.linkColor);
+  validateColor(network.downlinkColor);
+  inRange(network.minimumRangeM, 0, Number.MAX_VALUE, "Constellation network minimumRangeM");
+  inRange(network.maximumRangeM, 0, Number.MAX_VALUE, "Constellation network maximumRangeM");
+  if (network.maximumRangeM < network.minimumRangeM) throw new RangeError("Constellation network maximumRangeM must be at least minimumRangeM");
+  if (typeof network.topology !== "string" || !network.topology) throw new RangeError("Constellation network topology must be a non-empty string");
+  inRange(network.maxIslPerSatellite, 0, 64, "Constellation network maxIslPerSatellite");
+  inRange(network.linkCapacityGbps, 0, Number.MAX_VALUE, "Constellation network linkCapacityGbps");
+  if (typeof network.linkType !== "string" || !network.linkType) throw new RangeError("Constellation network linkType must be a non-empty string");
+  inRange(network.updateRateS, 0, Number.MAX_VALUE, "Constellation network updateRateS");
+  if (typeof network.role !== "string" || !network.role) throw new RangeError("Constellation network role must be a non-empty string");
+  inRange(network.maxCrossLinks, 0, 64, "Constellation network maxCrossLinks");
+  inRange(network.maxDownlinks, 0, 64, "Constellation network maxDownlinks");
+  inRange(network.downlinkMinimumElevationRad, 0, Math.PI / 2, "Constellation network downlinkMinimumElevationRad");
+  object(network.storeForward, "Constellation network storeForward");
+  if (typeof network.storeForward.enabled !== "boolean") throw new RangeError("Constellation network storeForward.enabled must be a boolean");
+  inRange(network.storeForward.windowS, 1, Number.MAX_VALUE, "Constellation network storeForward.windowS");
+  inRange(network.storeForward.stepS, 1, Number.MAX_VALUE, "Constellation network storeForward.stepS");
+  if (network.storeForward.stepS > network.storeForward.windowS) throw new RangeError("Constellation network storeForward.stepS must not exceed windowS");
+  if (network.storeForward.objective !== "latency" && network.storeForward.objective !== "hop") throw new RangeError("Constellation network storeForward.objective must be latency or hop");
+  if (!Array.isArray(network.interConstellationLinks)) throw new RangeError("Constellation network interConstellationLinks must be an array");
+  for (const link of network.interConstellationLinks) {
+    object(link, "Constellation network interConstellationLinks entry");
+    if (typeof link.targetGroupId !== "string" || !link.targetGroupId) throw new RangeError("interConstellationLinks.targetGroupId must be a non-empty string");
+    inRange(link.maxLinks, 1, 64, "interConstellationLinks.maxLinks");
+    inRange(link.capacityGbps, 0, Number.MAX_VALUE, "interConstellationLinks.capacityGbps");
+    positive(link.maximumRangeM, "interConstellationLinks.maximumRangeM");
+  }
+}
+
+export function createDefaultSensor(id: string): Sensor {
+  return { id, name: "Nadir imager", geometry: { shape: "cone", halfAngleRad: 25 * DEG_TO_RAD }, pointing: { mode: "nadir" } };
+}
+
+export function createDefaultSensorAdvanced(): SensorAdvanced {
+  return {
+    maskByPointing: true,
+    renderMode: "mesh",
+    gsd: {
+      enabled: false, usePixelParams: false, wavelengthNm: 550, focalLengthMm: 1000, mirrorDiameterMm: 300,
+      sensorWidthMm: 36, pixelCountX: 4096, resolutionDeg: 1.0, colorScale: "rdylgn", minGsd: 0.5, maxGsd: 100, steps: 0,
+    },
+    rf: {
+      enabled: false, frequencyMHz: 2200, targetSnrDb: 10, rxGainDbi: 30, noiseFigureDb: 2, bandwidthMHz: 10,
+      dataRateMbps: 50, totalLossesDb: 2.5, atmospheric: true, rain: false, ionospheric: false,
+      resolutionDeg: 1.0, colorScale: "rdylgn", minEirpDbm: 0, maxEirpDbm: 60, steps: 0,
+    },
+    custom: {
+      enabled: false, expression: "offNadirDeg", example: "", resolutionDeg: 0.4,
+      colorScale: "rdylgn", minValue: 0, maxValue: 1000, steps: 0,
+    },
+  };
+}
+
+export function createDefaultConstellationNetwork(): ConstellationNetwork {
+  return {
+    linksEnabled: true, linkColor: "#00ff00", downlinkColor: "#ffff00",
+    minimumRangeM: 0, maximumRangeM: 2000 * 1000, topology: "greedy", maxIslPerSatellite: 4,
+    linkCapacityGbps: 10, linkType: "optical", updateRateS: 30, role: "access",
+    maxCrossLinks: 2, maxDownlinks: 4, downlinkMinimumElevationRad: 10 * DEG_TO_RAD,
+    storeForward: { enabled: false, windowS: 3600, stepS: 60, objective: "latency" },
+    interConstellationLinks: [],
+  };
+}
+
+export function createDefaultMission(epochUnixS = Date.now() / 1000): Mission {
+  const deg = DEG_TO_RAD;
+  const orbit = (smaKm: number, ecc: number, incDeg: number, raanDeg: number, argpDeg: number, maDeg: number): OrbitalElements => ({
+    semiMajorAxisM: smaKm * 1000, eccentricity: ecc, inclinationRad: incDeg * deg,
+    raanRad: raanDeg * deg, argumentOfPeriapsisRad: argpDeg * deg, meanAnomalyRad: maDeg * deg, epochUnixS,
+  });
+  const sensor = (id: string, geometry: Sensor["geometry"]): Sensor => ({
+    id, name: "Sensor", geometry, pointing: { mode: "nadir" },
+    constraints: { minimumRangeM: 0, maximumRangeM: 0, minimumElevationRad: 5 * deg, innerCutoutHalfAngleRad: 0 },
+  });
+  const cone = (id: string, halfDeg: number): Sensor => sensor(id, { shape: "cone", halfAngleRad: halfDeg * deg });
+  const satellite = (index: number, elements: OrbitalElements, payload: Sensor): SatelliteAsset => ({
+    id: `satellite-${index}`, name: `Sat-${index}`, color: "#00ffff", groupId: "group-1", orbit: elements, sensors: [payload],
+  });
+  return {
+    version: 1, name: "Demo", epochUnixS,
+    groups: [{ id: "group-1", name: "Demo-LEO", color: "#00ffff", network: createDefaultConstellationNetwork() }],
+    satellites: [
+      satellite(1, orbit(42164, 0.001, 0, 0, 0, 0), sensor("sensor-1", { shape: "rectangular", alongTrackHalfAngleRad: 1.5 * deg, crossTrackHalfAngleRad: 1.5 * deg })),
+      satellite(2, orbit(26600, 0.74, 62.5, 0, 270, 90), cone("sensor-2", 5)),
+      satellite(3, orbit(7000, 0.001, 51.6, 0, 0, 180), sensor("sensor-3", { shape: "axeBlade", halfAngleRad: 45 * deg, bladeAngleRad: 90 * deg, cutoutHalfAngleRad: 20 * deg })),
+      satellite(4, orbit(7000, 0.001, 51.6, 0, 0, 270), cone("sensor-4", 60)),
+      satellite(5, orbit(7000, 0.001, 51.6, 120, 0, 45), cone("sensor-5", 60)),
+      satellite(6, orbit(7000, 0.001, 51.6, 120, 0, 135), cone("sensor-6", 60)),
+      satellite(7, orbit(7000, 0.001, 51.6, 240, 0, 22), cone("sensor-7", 60)),
+      satellite(8, orbit(7000, 0.001, 51.6, 240, 0, 202), cone("sensor-8", 60)),
+    ],
+    stations: [
+      { id: "station-1", name: "Atlanta", position: { latitudeRad: 33.749 * deg, longitudeRad: -84.388 * deg, heightM: 0, minimumElevationRad: 10 * deg } },
+      { id: "station-2", name: "Tokyo", position: { latitudeRad: 35.682 * deg, longitudeRad: 139.759 * deg, heightM: 0, minimumElevationRad: 10 * deg } },
+      { id: "station-3", name: "Sydney", position: { latitudeRad: -33.868 * deg, longitudeRad: 151.209 * deg, heightM: 0, minimumElevationRad: 10 * deg } },
+    ],
+    movers: [
+      { id: "mover-1", name: "Aircraft-1", type: "aircraft", color: "#00ffff", loop: true, startUnixS: epochUnixS, waypoints: [
+        { timeS: 0, latitudeRad: 40.6413 * deg, longitudeRad: -73.7781 * deg, heightM: 30000 },
+        { timeS: 1800, latitudeRad: 51.47 * deg, longitudeRad: -0.4543 * deg, heightM: 31000 },
+        { timeS: 3600, latitudeRad: 40.6413 * deg, longitudeRad: -73.7781 * deg, heightM: 30000 },
+      ] },
+      { id: "mover-2", name: "Ship-1", type: "ship", color: "#ffff00", loop: true, startUnixS: epochUnixS, waypoints: [
+        { timeS: 0, latitudeRad: 25.7617 * deg, longitudeRad: -80.1918 * deg, heightM: 0 },
+        { timeS: 1800, latitudeRad: 18.2208 * deg, longitudeRad: -66.5901 * deg, heightM: 0 },
+        { timeS: 3600, latitudeRad: 25.7617 * deg, longitudeRad: -80.1918 * deg, heightM: 0 },
+      ] },
+    ],
+  };
+}
+
+export function validateMission(mission: Mission): void {
+  object(mission, "Mission");
+  if (mission.version !== 1) throw new RangeError("Unsupported mission version; expected version 1, not a legacy scenario");
+  validateLabel(mission.name, "Mission name");
+  finite(mission.epochUnixS, "Mission epochUnixS");
+  for (const [items, maximum, name] of [[mission.satellites, MAX_SATELLITES, "satellites"], [mission.stations, MAX_STATIONS, "stations"], [mission.groups, MAX_SATELLITES, "groups"], [mission.movers ?? [], MAX_STATIONS, "movers"]] as const) {
+    if (!Array.isArray(items) || items.length > maximum) throw new RangeError(`Mission ${name} must be an array with at most ${maximum} entries`);
+  }
+  const ids = new Set<string>();
+  const identity = (item: { id: string; name: string }): void => {
+    object(item, "Asset");
+    validateLabel(item.id, "Asset id", 128);
+    validateLabel(item.name, "Asset name");
+    if (ids.has(item.id)) throw new RangeError(`Duplicate asset id: ${item.id}`);
+    ids.add(item.id);
+  };
+  for (const group of mission.groups) { identity(group); validateColor(group.color); if (group.network !== undefined) validateConstellationNetwork(group.network); }
+  const groups = new Set(mission.groups.map(group => group.id));
+  for (const satellite of mission.satellites) {
+    identity(satellite);
+    validateColor(satellite.color);
+    if (satellite.groupId !== null && !groups.has(satellite.groupId)) throw new RangeError("Satellite groupId does not reference a constellation");
+    object(satellite.orbit, "Orbit");
+    validateOrbitalElements(satellite.orbit);
+    if (satellite.tle === undefined && satellite.orbit.semiMajorAxisM * (1 - satellite.orbit.eccentricity) <= WGS84_SEMI_MAJOR_AXIS_M) {
+      throw new RangeError("Orbit periapsis must be above Earth's WGS84 equatorial radius");
+    }
+    if (!Array.isArray(satellite.sensors) || satellite.sensors.length > 16) throw new RangeError("Satellite sensors must be an array with at most 16 payloads");
+    for (const sensor of satellite.sensors) { validateSensor(sensor); identity(sensor); }
+  }
+  for (const station of mission.stations) {
+    identity(station);
+    object(station.position, "Station position");
+    geodeticToEcef(station.position);
+    inRange(station.position.heightM, 0, Number.MAX_VALUE, "Station heightM");
+    inRange(station.position.minimumElevationRad, 0, Math.PI / 2, "Station minimumElevationRad");
+  }
+  for (const mover of mission.movers ?? []) {
+    identity(mover);
+    validateColor(mover.color);
+    validateMover(mover);
+  }
+}
+
+export function cloneMission(mission: Mission): Mission {
+  return {
+    version: mission.version, name: mission.name, epochUnixS: mission.epochUnixS,
+    groups: mission.groups.map(group => ({ id: group.id, name: group.name, color: group.color, ...(group.sensorColor ? { sensorColor: group.sensorColor } : {}), ...(group.trailColor ? { trailColor: group.trailColor } : {}), ...(group.network ? { network: { ...group.network, storeForward: { ...group.network.storeForward }, interConstellationLinks: group.network.interConstellationLinks.map(link => ({ ...link })) } } : {}) })),
+    satellites: mission.satellites.map(satellite => ({
+      id: satellite.id, name: satellite.name, color: satellite.color, groupId: satellite.groupId,
+      orbit: { ...satellite.orbit },
+      ...(satellite.propagator ? { propagator: satellite.propagator } : {}),
+      ...(satellite.tle ? { tle: { ...satellite.tle } } : {}),
+      sensors: satellite.sensors.map(sensor => ({ id: sensor.id, name: sensor.name, geometry: { ...sensor.geometry }, pointing: { ...sensor.pointing }, ...(sensor.slew ? { slew: sensor.slew.map(step => ({ ...step, pointing: { ...step.pointing } })) } : {}), ...(sensor.constraints ? { constraints: { ...sensor.constraints } } : {}), ...(sensor.advanced ? { advanced: { ...sensor.advanced, gsd: { ...sensor.advanced.gsd }, rf: { ...sensor.advanced.rf }, custom: { ...sensor.advanced.custom } } } : {}) })),
+    })),
+    stations: mission.stations.map(station => ({ id: station.id, name: station.name, position: { ...station.position } })),
+    movers: (mission.movers ?? []).map(mover => ({ ...mover, waypoints: mover.waypoints.map(waypoint => ({ ...waypoint })) })),
+  };
+}
+
+export function parseMission(text: string): Mission {
+  if (typeof text !== "string" || text.length > MAX_MISSION_JSON_LENGTH) throw new RangeError("Mission JSON exceeds the size limit");
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { throw new RangeError("Mission file is not valid JSON"); }
+  validateMission(value as Mission);
+  return cloneMission(value as Mission);
+}
+
+export function serializeMission(mission: Mission): string {
+  validateMission(mission);
+  return JSON.stringify(cloneMission(mission), null, 2);
+}
+
+export function simulateMission(mission: Mission, timeUnixS: number): MissionSnapshot {
+  validateMission(mission);
+  finite(timeUnixS, "timeUnixS");
+  return {
+    timeUnixS, earthAngleRad: earthRotationAngle(timeUnixS),
+    satellites: mission.satellites.map(satellite => {
+      const eci = propagateSatellite(satellite, timeUnixS);
+      const ecef = eciToEcef(eci);
+      return { id: satellite.id, eci, ecef, subSatellite: ecefToGeodetic(ecef.positionM) };
+    }),
+    stations: mission.stations.map(station => {
+      const ecefPositionM = geodeticToEcef(station.position);
+      const eciPositionM = ecefToEci({ frame: "ECEF", timeUnixS, positionM: ecefPositionM, velocityMps: [0, 0, 0] }).positionM;
+      return { id: station.id, ecefPositionM, eciPositionM };
+    }),
+    movers: (mission.movers ?? []).map(mover => {
+      const { position, headingRad } = moverPosition(mover, timeUnixS);
+      const ecefPositionM = geodeticToEcef(position);
+      const eciPositionM = ecefToEci({ frame: "ECEF", timeUnixS, positionM: ecefPositionM, velocityMps: [0, 0, 0] }).positionM;
+      return { id: mover.id, position, headingRad, ecefPositionM, eciPositionM };
+    }),
+  };
+}
+
+// Resolves a "track" pointing targetId to its ECI position by propagating the
+// mission at the requested time. Returns null for unknown targets.
+export function missionTargetResolver(mission: Mission): SensorTargetResolver {
+  return (targetId, timeUnixS) => {
+    const satellite = mission.satellites.find(asset => asset.id === targetId);
+    if (satellite) return propagateSatellite(satellite, timeUnixS).positionM;
+    const station = mission.stations.find(asset => asset.id === targetId);
+    if (station) return ecefToEci({ frame: "ECEF", timeUnixS, positionM: geodeticToEcef(station.position), velocityMps: [0, 0, 0] }).positionM;
+    const mover = (mission.movers ?? []).find(asset => asset.id === targetId);
+    if (mover) {
+      const { position } = moverPosition(mover, timeUnixS);
+      return ecefToEci({ frame: "ECEF", timeUnixS, positionM: geodeticToEcef(position), velocityMps: [0, 0, 0] }).positionM;
+    }
+    return null;
+  };
+}
+
+// Resolves a "track" pointing targetId from a precomputed snapshot's positions.
+export function snapshotTargetResolver(snapshot: MissionSnapshot): SensorTargetResolver {
+  return (targetId) => {
+    const satellite = snapshot.satellites.find(asset => asset.id === targetId);
+    if (satellite) return satellite.eci.positionM;
+    const station = snapshot.stations.find(asset => asset.id === targetId);
+    if (station) return station.eciPositionM;
+    const mover = snapshot.movers.find(asset => asset.id === targetId);
+    if (mover) return mover.eciPositionM;
+    return null;
+  };
+}

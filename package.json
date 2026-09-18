@@ -1,0 +1,33 @@
+{
+  "name": "sim95",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "npm run build:wasm && vite --host 127.0.0.1",
+    "build:wasm": "asc --config wasm/asconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build:wasm && node --test tests/*.test.ts",
+    "test:coverage": "npm run build:wasm && node --test --experimental-test-coverage --test-coverage-include=\"src/core/**\" tests/*.test.ts",
+    "test:browser": "npm run build && playwright test",
+    "build:core": "tsc -p tsconfig.core.json",
+    "build": "npm run build:wasm && npm run typecheck && npm run build:core && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "check": "npm run test && npm run build"
+  },
+  "dependencies": {
+    "satellite.js": "^6.0.2",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2",
+    "@types/node": "22.18.0",
+    "@types/three": "0.180.0",
+    "assemblyscript": "0.28.20",
+    "typescript": "5.9.3",
+    "vite": "7.3.6"
+  }
+}

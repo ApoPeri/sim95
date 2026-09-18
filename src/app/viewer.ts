@@ -1,0 +1,1759 @@
+import {
+  AdditiveBlending,
+  BackSide,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  ConeGeometry,
+  DataTexture,
+  DoubleSide,
+  DynamicDrawUsage,
+  Group,
+  IcosahedronGeometry,
+  InstancedMesh,
+  Line,
+  LineBasicMaterial,
+  LineSegments,
+  Material,
+  NoColorSpace,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  CanvasTexture,
+  PerspectiveCamera,
+  Points,
+  PointsMaterial,
+  Ray,
+  Raycaster,
+  Scene,
+  ShaderMaterial,
+  Sphere,
+  Texture,
+  SphereGeometry,
+  Vector2,
+  Vector3 as ThreeVector3,
+  WebGLRenderer,
+} from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import {
+  DEG_TO_RAD,
+  TAU,
+  WGS84_SEMI_MAJOR_AXIS_M,
+  WGS84_SEMI_MINOR_AXIS_M,
+} from "../core/constants.ts";
+import type { CoverageResult } from "../core/coverage.ts";
+import { geodeticToEcef } from "../core/geodesy.ts";
+import type { NetworkEdge } from "../core/network.ts";
+import { propagateTwoBody } from "../core/orbit.ts";
+import { snapshotTargetResolver } from "../core/mission.ts";
+import { boundaryDirection, cutoutDirection, intersectEarthRay, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, type SensorTargetResolver } from "../core/sensors.ts";
+import { buildCoverageSurface, type CoverageSurface } from "../core/coverage-surface.ts";
+import { computeCustomFootprint, computeGsdFootprint, scalarToColor, type FootprintField } from "../core/footprint-fields.ts";
+import { computeRequiredEirpFootprint, type RequiredEirpFootprint } from "../core/rf.ts";
+import { buildFoldGrid, computeFoldCounts, FOLD_COLORS, type FoldGrid, type FoldSatellite } from "../core/fold.ts";
+import { add, magnitude, scale } from "../core/vector.ts";
+import type { Frame, Mission, MissionSnapshot, SatelliteAsset, SatelliteSnapshot, Vector3 } from "../core/types.ts";
+import { liftRenderPointAboveEarth, toRenderCoordinates } from "./render-frame.ts";
+import type { SatelliteTrail } from "../core/view-trails.ts";
+import { atmosphereShader, cloudShader, dayNightShader } from "./earth-shaders.ts";
+import { loadEarthTextures } from "./earth-textures.ts";
+import { subsolarPoint } from "../core/sun.ts";
+
+export type PassTrailKind = "groundTrack" | "ecef" | "eci";
+
+export interface PassOverlayPass {
+  readonly satelliteId: string;
+  readonly startUnixS: number;
+  readonly endUnixS: number;
+  readonly label: string;
+  // One entry per drawn trail kind, plus the annotation anchor for each.
+  readonly tracks: { readonly [K in PassTrailKind]?: readonly Vector3[] };
+  readonly apex: { readonly [K in PassTrailKind]?: Vector3 };
+}
+
+export interface PassOverlay {
+  readonly kinds: readonly PassTrailKind[];
+  readonly footprintEcefM: readonly Vector3[];
+  readonly passes: readonly PassOverlayPass[];
+  // Seconds either side of the displayed instant whose passes are drawn, or null for all
+  // of them. Passes spanning the instant are always drawn bright and annotated.
+  readonly windowS: number | null;
+}
+
+export interface CameraView {
+  readonly position: Vector3;
+  readonly target: Vector3;
+  readonly up: Vector3;
+}
+
+export interface ViewerOptions {
+  readonly selectedSatelliteId: string | null;
+  readonly selectedStationId: string | null;
+  readonly selectedMoverId: string | null;
+  readonly showOrbits: boolean;
+  readonly showGroundTrack: boolean;
+  readonly showFootprints: boolean;
+  readonly showLinks: boolean;
+  readonly networkEdges: readonly NetworkEdge[];
+  readonly showSatellites?: boolean;
+  readonly showNames?: boolean;
+  readonly showSensors?: boolean;
+  readonly showClouds?: boolean;
+  // The latitude/longitude graticule on the surface; off unless asked for.
+  readonly showGrid?: boolean;
+  readonly showEciAxes?: boolean;
+  readonly showEcefAxes?: boolean;
+  readonly showEciTrail?: boolean;
+  readonly showEcefTrail?: boolean;
+  readonly showTrailGroundTrack?: boolean;
+  readonly trails?: readonly SatelliteTrail[];
+  readonly rpoTrail?: readonly Vector3[];
+}
+
+type CoverageMetric = "coverageFraction" | "maxGapS" | "meanTimeToAccessS" | "ageOfDataS" | "accessCount";
+type CoverageScaleStop = { readonly thresholdS: number; readonly color: string };
+type MarkerMesh = InstancedMesh<BufferGeometry, MeshBasicMaterial>;
+type SegmentLine = LineSegments<BufferGeometry, LineBasicMaterial>;
+
+interface AxisLabel {
+  readonly element: HTMLSpanElement;
+  readonly position: ThreeVector3;
+  readonly parent: Group;
+}
+
+const orbitSamples = 256;
+const footprintSamples = 128;
+const sensorSamples = 64;
+const sensorCapRings = 12;
+const sensorSurfaceOffset = 1.004;
+const surfaceOverlayScale = 1.0012;
+const atmosphereShellRadius = 1.025;
+const cloudShellRadius = 1.012;
+const activeViewers = new Set<OrbitViewer>();
+
+function renderPoint(positionM: Vector3): ThreeVector3 {
+  return new ThreeVector3(...toRenderCoordinates(positionM));
+}
+
+const nearAxis = new ThreeVector3(0, 1, 0);
+const nearApex = new ThreeVector3();
+const nearBase = new ThreeVector3();
+const nearSeg = new ThreeVector3();
+const nearToCam = new ThreeVector3();
+const nearClosest = new ThreeVector3();
+
+function sensorHalfAngle(geometry: SatelliteAsset["sensors"][number]["geometry"]): number {
+  if (geometry.shape === "rectangular") return Math.max(geometry.alongTrackHalfAngleRad, geometry.crossTrackHalfAngleRad);
+  return geometry.halfAngleRad;
+}
+
+function writeRenderPoint(attribute: BufferAttribute, index: number, positionM: Vector3): void {
+  attribute.setXYZ(index, ...toRenderCoordinates(positionM));
+}
+
+function createGeometry(capacity: number, colored: boolean, dynamic: boolean): BufferGeometry {
+  const geometry = new BufferGeometry();
+  const positions = new BufferAttribute(new Float32Array(Math.max(2, capacity) * 3), 3);
+  if (dynamic) positions.setUsage(DynamicDrawUsage);
+  geometry.setAttribute("position", positions);
+  if (colored) {
+    const colors = new BufferAttribute(new Float32Array(Math.max(2, capacity) * 3), 3);
+    if (dynamic) colors.setUsage(DynamicDrawUsage);
+    geometry.setAttribute("color", colors);
+  }
+  geometry.setDrawRange(0, 0);
+  return geometry;
+}
+
+function ensureGeometryCapacity(object: SegmentLine, vertices: number, colored = false): void {
+  if (object.geometry.getAttribute("position").count >= vertices) return;
+  const previous = object.geometry;
+  object.geometry = createGeometry(2 ** Math.ceil(Math.log2(Math.max(2, vertices))), colored, true);
+  previous.dispose();
+}
+
+function createSensorVolumeGeometry(capacity: number, samples: number): BufferGeometry {
+  const rings = sensorCapRings;
+  const verticesPerSensor = 2 + (rings + 1) * samples;
+  const geometry = new BufferGeometry();
+  const positions = new BufferAttribute(new Float32Array(Math.max(1, capacity) * verticesPerSensor * 3), 3);
+  positions.setUsage(DynamicDrawUsage);
+  geometry.setAttribute("position", positions);
+  const colors = new BufferAttribute(new Float32Array(Math.max(1, capacity) * verticesPerSensor * 3), 3);
+  colors.setUsage(DynamicDrawUsage);
+  geometry.setAttribute("color", colors);
+  const indices = new Uint32Array(Math.max(1, capacity) * samples * (6 * rings + 3));
+  for (let sensor = 0; sensor < Math.max(1, capacity); sensor += 1) {
+    const base = sensor * verticesPerSensor;
+    const apex = base;
+    const center = base + 1;
+    const ring = (r: number): number => base + 2 + (r - 1) * samples;
+    const inner = (index: number): number => base + 2 + rings * samples + index;
+    const boundary = ring(rings);
+    let segment = sensor * samples * (6 * rings + 3);
+    for (let index = 0; index < samples; index += 1) {
+      const next = (index + 1) % samples;
+      indices[segment] = apex;
+      indices[segment + 1] = boundary + index;
+      indices[segment + 2] = boundary + next;
+      indices[segment + 3] = center;
+      indices[segment + 4] = ring(1) + next;
+      indices[segment + 5] = ring(1) + index;
+      segment += 6;
+      for (let r = 1; r < rings; r += 1) {
+        const a = ring(r) + index;
+        const b = ring(r) + next;
+        const c = ring(r + 1) + index;
+        const d = ring(r + 1) + next;
+        indices[segment] = a;
+        indices[segment + 1] = c;
+        indices[segment + 2] = d;
+        indices[segment + 3] = a;
+        indices[segment + 4] = d;
+        indices[segment + 5] = b;
+        segment += 6;
+      }
+      indices[segment] = apex;
+      indices[segment + 1] = inner(next);
+      indices[segment + 2] = inner(index);
+      segment += 3;
+    }
+  }
+  geometry.setIndex(new BufferAttribute(indices, 1));
+  geometry.setDrawRange(0, 0);
+  return geometry;
+}
+
+function ensureSensorGeometryCapacity(mesh: Mesh<BufferGeometry, MeshBasicMaterial>, capacity: number, samples: number): void {
+  if (mesh.geometry.getAttribute("position").count >= capacity * (2 + (sensorCapRings + 1) * samples)) return;
+  const previous = mesh.geometry;
+  mesh.geometry = createSensorVolumeGeometry(capacity, samples);
+  previous.dispose();
+}
+
+// Each cap has a centre fan from its centre vertex to the first ring. A solid cap needs it;
+// a cap with a central hole must not have it: its centre vertex is the apex, so the fan would
+// be an inner wall that, seen down the boresight, lays a second translucent layer over the
+// hole and makes it read as filled. Collapsing the fan's triangles removes it.
+function setCapCentreFan(geometry: BufferGeometry, sensor: number, samples: number, filled: boolean): void {
+  const index = geometry.getIndex()!;
+  const verticesPerSensor = 2 + (sensorCapRings + 1) * samples;
+  const base = sensor * verticesPerSensor;
+  const center = base + 1;
+  const firstRing = base + 2;
+  let changed = false;
+  for (let sample = 0; sample < samples; sample += 1) {
+    const offset = sensor * samples * (6 * sensorCapRings + 3) + sample * (6 * sensorCapRings + 3) + 3;
+    const wanted = filled ? [center, firstRing + (sample + 1) % samples, firstRing + sample] : [center, center, center];
+    for (let corner = 0; corner < 3; corner += 1) {
+      if (index.getX(offset + corner) === wanted[corner]) continue;
+      index.setX(offset + corner, wanted[corner]!);
+      changed = true;
+    }
+  }
+  if (changed) index.needsUpdate = true;
+}
+
+function uploadSensorGeometry(geometry: BufferGeometry, vertices: number, indices: number): void {
+  geometry.setDrawRange(0, indices);
+  for (const name of ["position", "color"]) {
+    const attribute = geometry.getAttribute(name) as BufferAttribute | undefined;
+    if (!attribute || vertices === 0) continue;
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, vertices * 3);
+    attribute.needsUpdate = true;
+  }
+}
+
+function uploadGeometry(geometry: BufferGeometry, vertices: number): void {
+  geometry.setDrawRange(0, vertices);
+  for (const name of ["position", "color"]) {
+    const attribute = geometry.getAttribute(name) as BufferAttribute | undefined;
+    if (!attribute || vertices === 0) continue;
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, vertices * 3);
+    attribute.needsUpdate = true;
+  }
+}
+
+function passTrailLine(opacity: number): SegmentLine {
+  const line = new LineSegments(createGeometry(2, true, true), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity, depthWrite: false }));
+  line.frustumCulled = false;
+  line.visible = false;
+  return line;
+}
+
+function createMarkers(geometry: BufferGeometry, material: MeshBasicMaterial, capacity: number): MarkerMesh {
+  const mesh = new InstancedMesh(geometry, material, Math.max(1, capacity));
+  mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+  mesh.setColorAt(0, new Color("#ffffff"));
+  mesh.instanceColor?.setUsage(DynamicDrawUsage);
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+function growMarkers(mesh: MarkerMesh, capacity: number): MarkerMesh {
+  if (mesh.instanceMatrix.count >= capacity) return mesh;
+  const replacement = createMarkers(mesh.geometry, mesh.material, 2 ** Math.ceil(Math.log2(capacity)));
+  mesh.parent?.add(replacement);
+  mesh.removeFromParent();
+  mesh.dispose();
+  return replacement;
+}
+
+function createEmojiTexture(character: string): CanvasTexture | null {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.font = '200px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", system-ui, sans-serif';
+  context.fillText(character, size / 2, size / 2);
+  const texture = new CanvasTexture(canvas);
+  texture.generateMipmaps = false;
+  return texture;
+}
+
+const TLE_SATELLITE_COLOR = "#ffaa00";
+const TARGET_MARKER_PIXELS = 24;
+const MOVER_MARKER_MAX_PIXELS = 12;
+const TARGET_MARKER_RADIUS = 1.01;
+
+function stationColor(id: string): Color {
+  const palette = ["#c3b2de", "#e2d6bc", "#a6c6bb", "#d5abc1"];
+  let hash = 0;
+  for (let index = 0; index < id.length; index += 1) hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
+  return new Color(palette[hash % palette.length] ?? "#c3b2de");
+}
+
+export class OrbitViewer {
+  private readonly container: HTMLElement;
+  private readonly renderer: WebGLRenderer;
+  private readonly scene = new Scene();
+  private readonly camera = new PerspectiveCamera(42, 1, 0.01, 1000);
+  private readonly controls: OrbitControls;
+  private readonly earth = new Group();
+  private readonly inertial = new Group();
+  private readonly globe: Mesh<SphereGeometry, Material>;
+  private readonly atmosphereMesh: Mesh<SphereGeometry, ShaderMaterial>;
+  private earthUniforms: { dayTexture: { value: Texture | null }; nightTexture: { value: Texture | null }; normalMap: { value: Texture }; normalStrength: { value: number }; sunPosition: { value: Vector2 }; earthRotation: { value: number } } | null = null;
+  private atmosphereUniforms: { sunPosition: { value: Vector2 }; earthRotation: { value: number }; atmosphereColor: { value: Color }; atmospherePower: { value: number }; atmosphereCoefficient: { value: number } } | null = null;
+  private cloudsUniforms: { cloudTexture: { value: Texture }; sunPosition: { value: Vector2 }; earthRotation: { value: number } } | null = null;
+  private satellites: MarkerMesh;
+  private readonly stationMarkers: Points<BufferGeometry, PointsMaterial>;
+  private movers: MarkerMesh;
+  private readonly orbit = new LineSegments(createGeometry(2, true, false), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.48, depthWrite: false }));
+  private readonly groundTrack = new LineSegments(createGeometry(2, false, true), new LineBasicMaterial({ color: "#f2b19d", transparent: true, opacity: 0.9, depthWrite: false }));
+  private readonly footprints = new LineSegments(createGeometry(2, false, true), new LineBasicMaterial({ color: "#e0c5eb", depthWrite: false }));
+  private readonly links = new LineSegments(createGeometry(2, true, true), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.7, depthWrite: false }));
+  private readonly coverage = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.7, side: DoubleSide, depthWrite: false }));
+  private coverageSurface: CoverageSurface | null = null;
+  private readonly rfFootprint = new Points(createGeometry(2, true, false), new PointsMaterial({ vertexColors: true, size: 4, sizeAttenuation: false, transparent: true, opacity: 0.9, depthWrite: false }));
+  private readonly gsdFootprint = new Points(createGeometry(2, true, false), new PointsMaterial({ vertexColors: true, size: 4, sizeAttenuation: false, transparent: true, opacity: 0.9, depthWrite: false }));
+  private readonly customFootprint = new Points(createGeometry(2, true, false), new PointsMaterial({ vertexColors: true, size: 4, sizeAttenuation: false, transparent: true, opacity: 0.9, depthWrite: false }));
+  private coverageResult: CoverageResult | null = null;
+  private coverageMetric: CoverageMetric = "coverageFraction";
+  private coverageStops: readonly { thresholdS: number; color: Color }[] | null = null;
+  private foldMesh: Mesh | null = null;
+  private foldGrid: FoldGrid | null = null;
+  private foldCounts: Uint16Array | null = null;
+  private foldEnabled = false;
+  private readonly resizeObserver: ResizeObserver;
+  private readonly axisLabels: AxisLabel[] = [];
+  private readonly eciAxes = new Group();
+  private readonly ecefAxes = new Group();
+  private readonly nameLabels = new Map<string, HTMLSpanElement>();
+  private readonly eciTrail = new LineSegments(createGeometry(2, true, true), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.65 }));
+  private readonly ecefTrail = new LineSegments(createGeometry(2, false, true), new LineBasicMaterial({ color: "#ffff00", transparent: true, opacity: 0.65 }));
+  private readonly trailGroundTrack = new LineSegments(createGeometry(2, false, true), new LineBasicMaterial({ color: "#ff8800", transparent: true, opacity: 0.85 }));
+  private readonly passTrails: Readonly<Record<PassTrailKind, { readonly dim: SegmentLine; readonly active: SegmentLine }>> = {
+    groundTrack: { dim: passTrailLine(0.45), active: passTrailLine(1) },
+    ecef: { dim: passTrailLine(0.45), active: passTrailLine(1) },
+    eci: { dim: passTrailLine(0.45), active: passTrailLine(1) },
+  };
+  private readonly passFootprint = new LineSegments(createGeometry(2, false, true), new LineBasicMaterial({ color: "#ffcc33", transparent: true, opacity: 0.9, depthWrite: false }));
+  private readonly passLabels = new Map<string, HTMLSpanElement>();
+  private passOverlay: PassOverlay | null = null;
+  private activePassKey = "";
+  private shownPassKey = "";
+  private readonly rpoTrail = new LineSegments(createGeometry(2, false, true), new LineBasicMaterial({ color: "#00e5ff", transparent: true, opacity: 0.95, depthWrite: false }));
+  private readonly footprintRings = new LineSegments(createGeometry(2, true, true), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false }));
+  private sensorVolumes = new Mesh(createSensorVolumeGeometry(1, 16), new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.1, side: DoubleSide, depthWrite: false, blending: AdditiveBlending }));
+  private cloudsMesh: Mesh<SphereGeometry, ShaderMaterial> | null = null;
+  private readonly graticule: LineSegments<BufferGeometry, LineBasicMaterial>[] = [];
+  private lastTrails: readonly SatelliteTrail[] | undefined;
+  private lastSensorTimeUnixS = Number.NaN;
+  private cameraPlayback = false;
+  private readonly projected = new ThreeVector3();
+  private readonly markerPosition = new ThreeVector3();
+  private readonly cameraForward = new ThreeVector3();
+  private readonly markerMatrix = new Matrix4();
+  private readonly ringColor = new Color();
+  private readonly ringHighlight = new Color("#ffffff");
+  private readonly passColor = new Color();
+  private readonly moverUp = new ThreeVector3();
+  private readonly moverNorth = new ThreeVector3();
+  private readonly moverEast = new ThreeVector3();
+  private readonly moverHeading = new ThreeVector3();
+  private readonly moverSide = new ThreeVector3();
+  private readonly moverScale = new ThreeVector3();
+  private readonly raycaster = new Raycaster();
+  private readonly globePickingRay = new Ray();
+  private readonly globePickingSphere = new Sphere(new ThreeVector3(), 1);
+  private readonly globeIntersection = new ThreeVector3();
+  private readonly pointer = new Vector2();
+  private readonly satelliteAssets = new Map<string, SatelliteAsset>();
+  private readonly satelliteColors = new Map<string, Color>();
+  private readonly sensorColors = new Map<string, Color>();
+  private readonly trailColors = new Map<string, Color>();
+  private readonly stationColors = new Map<string, Color>();
+  private readonly moverColors = new Map<string, Color>();
+  private readonly markerSatelliteIds: string[] = [];
+  private readonly endpoints = new Map<string, Vector3>();
+  private readonly spaceLinkColor = new Color("#b4a1d2");
+  private readonly groundLinkColor = new Color("#dfb49c");
+  private readonly linkColor = new Color();
+  private readonly onFailure: (message: string) => void;
+  private readonly onSelect: ((satelliteId: string) => void) | undefined;
+  private pointerDown: { id: number; x: number; y: number } | null = null;
+  private follow: { kind: "satellite" | "mover"; id: string } | null = null;
+  private readonly followPrevious = new ThreeVector3();
+  private focusAnimation: { kind: "satellite" | "station" | "mover" | "earth"; id: string | null; startMs: number; fromPosition: ThreeVector3; fromTarget: ThreeVector3; distance: number } | null = null;
+  private orbitSignature = "";
+  private missionExtent = 0;
+  private frameNextMission = false;
+  private lastFootprintSatelliteId: string | null = null;
+  private lastFootprintTimeUnixS = Number.NaN;
+  private width = 1;
+  private height = 1;
+  private disposed = false;
+  private contextLost = false;
+
+  constructor(container: HTMLElement, onFailure: (message: string) => void, onSelect?: (satelliteId: string) => void) {
+    this.container = container;
+    this.onFailure = onFailure;
+    this.onSelect = onSelect;
+    try {
+      this.renderer = new WebGLRenderer({ antialias: true, alpha: false });
+    } catch (error) {
+      onFailure("WebGL is unavailable. Mission calculations and telemetry remain available without the 3D view.");
+      throw error;
+    }
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.domElement.className = "orbit-canvas";
+    this.renderer.domElement.setAttribute("aria-label", "Mission visualization. Drag to rotate, scroll to zoom, and click a satellite to select it. Markers are enlarged for visibility; exact coordinates are in telemetry.");
+    this.renderer.domElement.setAttribute("role", "img");
+    this.renderer.domElement.addEventListener("webglcontextlost", this.handleContextLost);
+    this.renderer.domElement.addEventListener("pointerdown", this.handlePointerDown);
+    this.renderer.domElement.addEventListener("pointerup", this.handlePointerUp);
+    this.renderer.domElement.addEventListener("pointercancel", this.handlePointerCancel);
+    this.container.prepend(this.renderer.domElement);
+    this.scene.background = new Color("#111218");
+    this.camera.position.set(3.2, 2.1, 3.4);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.enablePan = false;
+    this.controls.minDistance = 1.01;
+    this.controls.maxDistance = 100;
+    this.controls.target.set(0, 0, 0);
+
+    const globeGeometry = new SphereGeometry(1, 128, 96, 0, Math.PI * 2, 0, Math.PI);
+    globeGeometry.scale(1, WGS84_SEMI_MINOR_AXIS_M / WGS84_SEMI_MAJOR_AXIS_M, 1);
+    this.globe = new Mesh(globeGeometry, new MeshBasicMaterial({ color: "#24252f" }));
+    this.earth.add(this.globe);
+    // The textured material and the cloud shell are attached once, at the end of the
+    // constructor: adding them here as well left a second, uncontrolled cloud shell in the
+    // scene, so clouds stayed visible with the toolbar toggle off.
+    const atmosphereGeometry = new SphereGeometry(atmosphereShellRadius, 128, 96, 0, Math.PI * 2, 0, Math.PI);
+    atmosphereGeometry.scale(1, WGS84_SEMI_MINOR_AXIS_M / WGS84_SEMI_MAJOR_AXIS_M, 1);
+    this.atmosphereUniforms = {
+      sunPosition: { value: new Vector2() },
+      earthRotation: { value: 0.0 },
+      atmosphereColor: { value: new Color(0x3a9bdc) },
+      atmospherePower: { value: 3.0 },
+      atmosphereCoefficient: { value: 1.0 },
+    };
+    this.atmosphereMesh = new Mesh(atmosphereGeometry, new ShaderMaterial({
+      uniforms: this.atmosphereUniforms,
+      vertexShader: atmosphereShader.vertexShader,
+      fragmentShader: atmosphereShader.fragmentShader,
+      transparent: true,
+      side: BackSide,
+      depthWrite: false,
+      blending: AdditiveBlending,
+    }));
+    this.earth.add(this.atmosphereMesh);
+    this.addGraticule();
+    this.satellites = createMarkers(new IcosahedronGeometry(1, 0), new MeshBasicMaterial({ color: "#ffffff" }), 1);
+    const pinTexture = createEmojiTexture("\u{1F4CD}");
+    this.stationMarkers = new Points(createGeometry(2, false, true), new PointsMaterial({ size: TARGET_MARKER_PIXELS, sizeAttenuation: false, transparent: true, alphaTest: 0.2, depthWrite: false, ...(pinTexture ? { map: pinTexture } : { color: "#ff69b4" }) }));
+    this.stationMarkers.frustumCulled = false;
+    const moverGeometry = new ConeGeometry(0.012, 0.03, 4);
+    moverGeometry.rotateX(Math.PI / 2);
+    this.movers = createMarkers(moverGeometry, new MeshBasicMaterial({ color: "#ffffff" }), 1);
+    this.groundTrack.scale.setScalar(surfaceOverlayScale);
+    this.footprints.scale.setScalar(surfaceOverlayScale);
+    this.coverage.scale.setScalar(surfaceOverlayScale);
+    this.rfFootprint.visible = this.gsdFootprint.visible = this.customFootprint.visible = false;
+    this.rfFootprint.scale.setScalar(surfaceOverlayScale);
+    this.gsdFootprint.scale.setScalar(surfaceOverlayScale);
+    this.customFootprint.scale.setScalar(surfaceOverlayScale);
+    for (const object of [this.orbit, this.groundTrack, this.footprints, this.links, this.coverage, this.rfFootprint, this.gsdFootprint, this.customFootprint]) object.frustumCulled = false;
+    this.earth.add(this.groundTrack, this.coverage, this.rfFootprint, this.gsdFootprint, this.customFootprint, this.passFootprint);
+    this.passFootprint.scale.setScalar(surfaceOverlayScale);
+    this.inertial.add(this.orbit, this.footprints);
+    this.scene.add(this.earth, this.inertial, this.satellites, this.stationMarkers, this.movers, this.links);
+    const radius = WGS84_SEMI_MAJOR_AXIS_M * 1.18;
+    const axes: ReadonlyArray<readonly [string, Vector3]> = [
+      ["+X", [radius, 0, 0]],
+      ["+Y", [0, radius, 0]],
+      ["+Z · N", [0, 0, radius]],
+    ];
+    this.earth.add(this.ecefAxes, this.ecefTrail, this.trailGroundTrack);
+    this.inertial.add(this.eciAxes, this.eciTrail, this.sensorVolumes, this.footprintRings, this.rpoTrail);
+    this.trailGroundTrack.scale.setScalar(surfaceOverlayScale);
+    for (const line of [this.eciTrail, this.ecefTrail, this.trailGroundTrack, this.sensorVolumes, this.footprintRings, this.rpoTrail, this.passFootprint]) line.frustumCulled = false;
+    for (const [frameName, parent] of [["ECI", this.eciAxes], ["ECEF", this.ecefAxes]] as const) {
+      const geometry = createGeometry(6, true, false);
+      const positions = geometry.getAttribute("position") as BufferAttribute;
+      const colors = geometry.getAttribute("color") as BufferAttribute;
+      axes.forEach(([name, position], index) => {
+        writeRenderPoint(positions, index * 2, [0, 0, 0]);
+        writeRenderPoint(positions, index * 2 + 1, position);
+        const color = new Color(["#ff7777", "#88ff88", "#88aaff"][index]!);
+        for (const vertex of [index * 2, index * 2 + 1]) colors.setXYZ(vertex, color.r, color.g, color.b);
+        const element = document.createElement("span");
+        element.className = "axis-label";
+        element.textContent = `${frameName} ${name}`;
+        element.style.cssText = "position:absolute;pointer-events:none;color:white;font:10px monospace;transform:translate(4px,-50%);";
+        element.setAttribute("aria-hidden", "true");
+        element.hidden = true;
+        this.container.append(element);
+        this.axisLabels.push({ element, position: renderPoint(position), parent });
+      });
+      geometry.setDrawRange(0, 6);
+      parent.add(new LineSegments(geometry, new LineBasicMaterial({ vertexColors: true })));
+    }
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(this.container);
+    this.resize();
+    activeViewers.add(this);
+    this.initializeEarthMaterial();
+  }
+
+  private async initializeEarthMaterial(): Promise<void> {
+    const { day, night, clouds, normal } = await loadEarthTextures();
+    if (this.disposed) return;
+    // Stand-in when the normal map is missing: a flat tangent-space normal.
+    const flatNormal = new DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+    flatNormal.colorSpace = NoColorSpace;
+    flatNormal.needsUpdate = true;
+    this.earthUniforms = {
+      dayTexture: { value: day },
+      nightTexture: { value: night },
+      normalMap: { value: normal ?? flatNormal },
+      normalStrength: { value: normal ? 0.6 : 0 },
+      sunPosition: { value: new Vector2() },
+      earthRotation: { value: 0.0 },
+    };
+    const material = new ShaderMaterial({
+      uniforms: this.earthUniforms,
+      vertexShader: dayNightShader.vertexShader,
+      fragmentShader: dayNightShader.fragmentShader,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+    const previous = this.globe.material;
+    this.globe.material = material;
+    previous.dispose();
+    if (clouds) {
+      const cloudGeometry = new SphereGeometry(cloudShellRadius, 128, 96, 0, Math.PI * 2, 0, Math.PI);
+      cloudGeometry.scale(1, WGS84_SEMI_MINOR_AXIS_M / WGS84_SEMI_MAJOR_AXIS_M, 1);
+      this.cloudsUniforms = {
+        cloudTexture: { value: clouds },
+        sunPosition: { value: new Vector2() },
+        earthRotation: { value: 0.0 },
+      };
+      this.cloudsMesh = new Mesh(cloudGeometry, new ShaderMaterial({
+        uniforms: this.cloudsUniforms,
+        vertexShader: cloudShader.vertexShader,
+        fragmentShader: cloudShader.fragmentShader,
+        transparent: true,
+        side: DoubleSide,
+        depthWrite: false,
+      }));
+      this.earth.add(this.cloudsMesh);
+    }
+  }
+
+  private addGraticule(): void {
+    const grids: number[][] = [[], [], []];
+    const append = (target: number[], latitudeA: number, longitudeA: number, latitudeB: number, longitudeB: number): void => {
+      target.push(...toRenderCoordinates(geodeticToEcef({ latitudeRad: latitudeA, longitudeRad: longitudeA, heightM: 0 })));
+      target.push(...toRenderCoordinates(geodeticToEcef({ latitudeRad: latitudeB, longitudeRad: longitudeB, heightM: 0 })));
+    };
+    const grid = grids[0]!;
+    const equator = grids[1]!;
+    const meridian = grids[2]!;
+    for (let latitudeDegrees = -75; latitudeDegrees <= 75; latitudeDegrees += 15) {
+      for (let index = 0; index < 180; index += 1) {
+        append(latitudeDegrees === 0 ? equator : grid, latitudeDegrees * Math.PI / 180, index * TAU / 180, latitudeDegrees * Math.PI / 180, (index + 1) * TAU / 180);
+      }
+    }
+    for (let longitudeDegrees = -180; longitudeDegrees < 180; longitudeDegrees += 15) {
+      for (let index = 0; index < 90; index += 1) {
+        append(longitudeDegrees === 0 ? meridian : grid, -Math.PI / 2 + index * Math.PI / 90, longitudeDegrees * Math.PI / 180, -Math.PI / 2 + (index + 1) * Math.PI / 90, longitudeDegrees * Math.PI / 180);
+      }
+    }
+    const colors = ["#777084", "#d4c3a4", "#b9a4d5"];
+    for (let index = 0; index < grids.length; index += 1) {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute("position", new BufferAttribute(new Float32Array(grids[index]!), 3));
+      const line = new LineSegments(geometry, new LineBasicMaterial({ color: colors[index]!, transparent: true, opacity: index === 0 ? 0.36 : 0.66, depthWrite: false }));
+      line.scale.setScalar(surfaceOverlayScale);
+      line.visible = false;
+      this.graticule.push(line);
+      this.earth.add(line);
+    }
+  }
+
+  private readonly handleContextLost = (event: Event): void => {
+    event.preventDefault();
+    if (this.disposed || this.contextLost) return;
+    this.contextLost = true;
+    this.onFailure("The graphics context was lost. Mission calculations and telemetry remain available. Reload to restore the 3D view.");
+  };
+
+  private readonly handlePointerDown = (event: PointerEvent): void => {
+    this.pointerDown = event.isPrimary && event.button === 0 ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+  };
+
+  private readonly handlePointerCancel = (): void => {
+    this.pointerDown = null;
+  };
+
+  private readonly handlePointerUp = (event: PointerEvent): void => {
+    const down = this.pointerDown;
+    this.pointerDown = null;
+    if (!this.onSelect || !down || down.id !== event.pointerId || this.disposed || this.contextLost || !this.satellites.visible || this.cameraPlayback) return;
+    if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 5) return;
+    const bounds = this.renderer.domElement.getBoundingClientRect();
+    if (bounds.width === 0 || bounds.height === 0) return;
+    this.pointer.set((event.clientX - bounds.left) / bounds.width * 2 - 1, 1 - (event.clientY - bounds.top) / bounds.height * 2);
+    this.scene.updateMatrixWorld(true);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hit = this.raycaster.intersectObject(this.satellites, false)[0];
+    if (!hit || hit.instanceId === undefined) return;
+    const polarRatio = WGS84_SEMI_MINOR_AXIS_M / WGS84_SEMI_MAJOR_AXIS_M;
+    this.globePickingRay.copy(this.raycaster.ray);
+    this.globePickingRay.origin.y /= polarRatio;
+    this.globePickingRay.direction.y /= polarRatio;
+    this.globePickingRay.direction.normalize();
+    const globeHit = this.globePickingRay.intersectSphere(this.globePickingSphere, this.globeIntersection);
+    if (globeHit) {
+      globeHit.y *= polarRatio;
+      if (this.raycaster.ray.origin.distanceTo(globeHit) < hit.distance) return;
+    }
+    const id = this.markerSatelliteIds[hit.instanceId];
+    if (id !== undefined) this.onSelect(id);
+  };
+
+  private resize(): void {
+    if (this.disposed) return;
+    this.width = Math.max(1, this.container.clientWidth);
+    this.height = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = this.width / this.height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(this.width, this.height, false);
+  }
+
+  setMission(mission: Mission): void {
+    if (this.disposed) return;
+    this.satelliteAssets.clear();
+    this.satelliteColors.clear();
+    this.sensorColors.clear();
+    this.trailColors.clear();
+    this.stationColors.clear();
+    for (const label of this.nameLabels.values()) label.remove();
+    this.nameLabels.clear();
+    this.setTargetPasses(null);
+    this.lastTrails = undefined;
+    this.lastSensorTimeUnixS = Number.NaN;
+    for (const satellite of mission.satellites) {
+      this.satelliteAssets.set(satellite.id, satellite);
+      this.satelliteColors.set(satellite.id, new Color(satellite.tle ? TLE_SATELLITE_COLOR : satellite.color));
+      const group = satellite.groupId === null ? undefined : mission.groups.find(item => item.id === satellite.groupId);
+      this.sensorColors.set(satellite.id, new Color(group?.sensorColor ?? satellite.color));
+      this.trailColors.set(satellite.id, new Color(group?.trailColor ?? satellite.color));
+    }
+    for (const station of mission.stations) this.stationColors.set(station.id, stationColor(station.id));
+    this.moverColors.clear();
+    for (const mover of mission.movers ?? []) this.moverColors.set(mover.id, new Color(mover.color));
+    this.satellites = growMarkers(this.satellites, mission.satellites.length);
+    if ((this.stationMarkers.geometry.getAttribute("position") as BufferAttribute).count < mission.stations.length) { this.stationMarkers.geometry.dispose(); this.stationMarkers.geometry = createGeometry(mission.stations.length, false, true); }
+    this.movers = growMarkers(this.movers, (mission.movers ?? []).length);
+    this.satellites.count = 0;
+    this.stationMarkers.geometry.setDrawRange(0, 0);
+    this.movers.count = 0;
+    this.markerSatelliteIds.length = 0;
+    this.lastFootprintSatelliteId = null;
+    this.lastFootprintTimeUnixS = Number.NaN;
+    this.footprints.geometry.setDrawRange(0, 0);
+    this.links.geometry.setDrawRange(0, 0);
+    const signature = JSON.stringify(mission.satellites.map(({ id, color, orbit }) => [id, color, orbit.semiMajorAxisM, orbit.eccentricity, orbit.inclinationRad, orbit.raanRad, orbit.argumentOfPeriapsisRad]));
+    if (signature !== this.orbitSignature) {
+      this.rebuildOrbits(mission);
+      this.orbitSignature = signature;
+    }
+    let extent = 1.2;
+    for (const satellite of mission.satellites) extent = Math.max(extent, satellite.orbit.semiMajorAxisM * (1 + satellite.orbit.eccentricity) / WGS84_SEMI_MAJOR_AXIS_M);
+    for (const station of mission.stations) extent = Math.max(extent, renderPoint(geodeticToEcef(station.position)).length());
+    const halfAngle = Math.atan(Math.tan(this.camera.fov * Math.PI / 360) * Math.min(1, this.camera.aspect));
+    const fitDistance = Math.max(4.4, extent * 1.12 / Math.sin(halfAngle));
+    if (this.frameNextMission || this.missionExtent === 0 || (extent > this.missionExtent * 1.2 && this.camera.position.length() < extent * 1.6)) {
+      this.camera.position.normalize().multiplyScalar(fitDistance);
+    }
+    this.frameNextMission = false;
+    this.missionExtent = extent;
+    this.controls.maxDistance = Math.max(30, fitDistance * 5, this.camera.position.length() * 1.2);
+    this.camera.far = Math.max(100, this.controls.maxDistance * 2);
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+  }
+
+  private rebuildOrbits(mission: Mission): void {
+    const vertices = mission.satellites.length * orbitSamples * 2;
+    const geometry = createGeometry(vertices, true, false);
+    const positions = geometry.getAttribute("position") as BufferAttribute;
+    const colors = geometry.getAttribute("color") as BufferAttribute;
+    let vertex = 0;
+    for (const satellite of mission.satellites) {
+      const color = this.satelliteColors.get(satellite.id)!;
+      const elements = satellite.orbit;
+      const first = propagateTwoBody({ ...elements, meanAnomalyRad: 0 }, elements.epochUnixS).positionM;
+      let previous = first;
+      for (let index = 1; index <= orbitSamples; index += 1) {
+        const eccentricAnomaly = index * TAU / orbitSamples;
+        const meanAnomalyRad = eccentricAnomaly - elements.eccentricity * Math.sin(eccentricAnomaly);
+        const next = index === orbitSamples ? first : propagateTwoBody({ ...elements, meanAnomalyRad }, elements.epochUnixS).positionM;
+        writeRenderPoint(positions, vertex, previous);
+        writeRenderPoint(positions, vertex + 1, next);
+        colors.setXYZ(vertex, color.r, color.g, color.b);
+        colors.setXYZ(vertex + 1, color.r, color.g, color.b);
+        vertex += 2;
+        previous = next;
+      }
+    }
+    geometry.setDrawRange(0, vertex);
+    this.orbit.geometry.dispose();
+    this.orbit.geometry = geometry;
+    this.orbit.material.opacity = mission.satellites.length > 200 ? 0.2 : mission.satellites.length > 50 ? 0.3 : 0.48;
+  }
+
+  setGroundTrack(pointsEcefM: readonly Vector3[]): void {
+    if (this.disposed) return;
+    const vertices = Math.max(0, pointsEcefM.length - 1) * 2;
+    ensureGeometryCapacity(this.groundTrack, vertices);
+    const positions = this.groundTrack.geometry.getAttribute("position") as BufferAttribute;
+    let vertex = 0;
+    for (let index = 1; index < pointsEcefM.length; index += 1) {
+      writeRenderPoint(positions, vertex++, pointsEcefM[index - 1]!);
+      writeRenderPoint(positions, vertex++, pointsEcefM[index]!);
+    }
+    uploadGeometry(this.groundTrack.geometry, vertex);
+  }
+
+  setCoverage(result: CoverageResult | null, metric: CoverageMetric, scale?: readonly CoverageScaleStop[]): void {
+    if (this.disposed) return;
+    this.coverageResult = result;
+    this.coverageMetric = metric;
+    this.coverageStops = scale && scale.length > 0 ? scale.map(stop => ({ thresholdS: stop.thresholdS, color: new Color(stop.color) })) : null;
+    this.coverage.geometry.dispose();
+    this.coverage.geometry = new BufferGeometry();
+    this.coverageSurface = null;
+    if (result === null || result.cells.length === 0) {
+      this.coverage.visible = false;
+      return;
+    }
+    const surface = buildCoverageSurface(result);
+    const geometry = new BufferGeometry();
+    const positions = new BufferAttribute(new Float32Array(surface.vertexCount * 3), 3);
+    const colors = new BufferAttribute(new Float32Array(surface.vertexCount * 3), 3);
+    colors.setUsage(DynamicDrawUsage);
+    for (let index = 0; index < surface.vertexCount; index += 1) {
+      writeRenderPoint(positions, index, [surface.positionsEcefM[index * 3]!, surface.positionsEcefM[index * 3 + 1]!, surface.positionsEcefM[index * 3 + 2]!]);
+    }
+    geometry.setAttribute("position", positions);
+    geometry.setAttribute("color", colors);
+    geometry.setIndex(new BufferAttribute(surface.indices, 1));
+    geometry.computeBoundingSphere();
+    this.coverage.geometry = geometry;
+    this.coverageSurface = surface;
+    this.coverage.visible = true;
+    this.recolorCoverage(result.options.startUnixS + result.options.durationS);
+  }
+
+  // Legacy "Age of Data (Live)" recolors coverage as simulation time advances.
+  updateCoverageAge(timeUnixS: number): void {
+    if (this.disposed || this.coverageMetric !== "ageOfDataS" || this.coverageResult === null || !this.coverage.visible) return;
+    this.recolorCoverage(timeUnixS);
+  }
+
+  private recolorCoverage(timeUnixS: number): void {
+    const result = this.coverageResult;
+    if (result === null) return;
+    const metric = this.coverageMetric;
+    const colors = this.coverage.geometry.getAttribute("color") as BufferAttribute;
+    const low = new Color("#514965");
+    const middle = new Color("#bd93b4");
+    const high = new Color("#f2b79a");
+    const unknown = new Color("#85838c");
+    const color = new Color();
+    const stops = this.coverageStops;
+    const gapColor = (gapS: number): void => {
+      if (!stops) return;
+      color.copy(stops[0]!.color);
+      for (let index = 1; index < stops.length; index += 1) {
+        const previous = stops[index - 1]!;
+        const next = stops[index]!;
+        if (gapS <= next.thresholdS) {
+          const span = next.thresholdS - previous.thresholdS;
+          const fraction = span > 0 ? Math.max(0, Math.min(1, (gapS - previous.thresholdS) / span)) : 1;
+          color.copy(previous.color).lerp(next.color, fraction);
+          return;
+        }
+        color.copy(next.color);
+      }
+    };
+    const valueOf = (cell: CoverageResult["cells"][number]): number | null => {
+      if (metric === "ageOfDataS") return cell.lastAccessUnixS === null ? null : Math.max(0, timeUnixS - cell.lastAccessUnixS);
+      const value = cell[metric as "coverageFraction" | "maxGapS" | "meanTimeToAccessS" | "accessCount"];
+      return typeof value === "number" ? value : null;
+    };
+    let maximum = metric === "coverageFraction" ? 1 : 0;
+    if (metric !== "coverageFraction") {
+      for (const cell of result.cells) {
+        const value = valueOf(cell);
+        if (value !== null && Number.isFinite(value)) maximum = Math.max(maximum, value);
+      }
+    }
+    const surface = this.coverageSurface;
+    if (!surface) return;
+    const cellColors = new Float32Array(result.cells.length * 3);
+    for (let index = 0; index < result.cells.length; index += 1) {
+      const value = valueOf(result.cells[index]!);
+      if (value === null || !Number.isFinite(value)) color.copy(unknown);
+      else if (stops && (metric === "maxGapS" || metric === "meanTimeToAccessS" || metric === "ageOfDataS")) gapColor(value);
+      else {
+        const fraction = maximum > 0 ? Math.max(0, Math.min(1, value / maximum)) : 0;
+        if (fraction <= 0.5) color.copy(low).lerp(middle, fraction * 2);
+        else color.copy(middle).lerp(high, fraction * 2 - 1);
+      }
+      cellColors[index * 3] = color.r; cellColors[index * 3 + 1] = color.g; cellColors[index * 3 + 2] = color.b;
+    }
+    for (let vertex = 0; vertex < surface.vertexCount; vertex += 1) {
+      const cell = surface.vertexCell[vertex]!;
+      if (cell < 0) colors.setXYZ(vertex, unknown.r, unknown.g, unknown.b);
+      else colors.setXYZ(vertex, cellColors[cell * 3]!, cellColors[cell * 3 + 1]!, cellColors[cell * 3 + 2]!);
+    }
+    colors.needsUpdate = true;
+    this.coverage.userData = { metric, minimum: 0, maximum, samples: result.sampleCount };
+  }
+
+  // Live fold-of-coverage overlay: a triangulated lat/lon shell draped over the
+  // globe, vertex-colored by how many satellites' sensors cover each point.
+  setFoldEnabled(enabled: boolean): number {
+    if (this.disposed) return 0;
+    this.foldEnabled = enabled;
+    if (enabled && this.foldMesh === null) {
+      this.foldGrid = buildFoldGrid();
+      this.foldCounts = new Uint16Array(this.foldGrid.count);
+      const grid = this.foldGrid;
+      const geometry = new BufferGeometry();
+      const positions = new BufferAttribute(new Float32Array(grid.count * 3), 3);
+      const colors = new BufferAttribute(new Float32Array(grid.count * 3), 3);
+      colors.setUsage(DynamicDrawUsage);
+      for (let index = 0; index < grid.count; index += 1) {
+        writeRenderPoint(positions, index, [grid.positionsEcefM[index * 3]!, grid.positionsEcefM[index * 3 + 1]!, grid.positionsEcefM[index * 3 + 2]!]);
+      }
+      const rowLength = grid.lonSegments + 1;
+      const indices = new Uint32Array(grid.latSegments * grid.lonSegments * 6);
+      let cursor = 0;
+      for (let latIndex = 0; latIndex < grid.latSegments; latIndex += 1) {
+        for (let lonIndex = 0; lonIndex < grid.lonSegments; lonIndex += 1) {
+          const v00 = latIndex * rowLength + lonIndex;
+          const v01 = v00 + 1;
+          const v10 = v00 + rowLength;
+          const v11 = v10 + 1;
+          indices[cursor++] = v00; indices[cursor++] = v10; indices[cursor++] = v11;
+          indices[cursor++] = v00; indices[cursor++] = v11; indices[cursor++] = v01;
+        }
+      }
+      geometry.setAttribute("position", positions);
+      geometry.setAttribute("color", colors);
+      geometry.setIndex(new BufferAttribute(indices, 1));
+      geometry.computeBoundingSphere();
+      this.foldMesh = new Mesh(geometry, new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.65, side: DoubleSide, depthWrite: false }));
+      this.foldMesh.scale.setScalar(surfaceOverlayScale);
+      this.foldMesh.frustumCulled = false;
+      this.earth.add(this.foldMesh);
+    }
+    if (this.foldMesh) this.foldMesh.visible = enabled;
+    return this.foldGrid?.count ?? 0;
+  }
+
+  updateFold(snapshot: MissionSnapshot, minimumElevationRad: number, useSensors: boolean): void {
+    if (this.disposed || !this.foldEnabled || this.foldMesh === null || this.foldGrid === null || this.foldCounts === null) return;
+    const satellites: FoldSatellite[] = [];
+    for (const satellite of snapshot.satellites) {
+      const asset = this.satelliteAssets.get(satellite.id);
+      satellites.push({ eci: satellite.eci, ecef: satellite.ecef, sensors: asset?.sensors ?? [] });
+    }
+    const resolveTarget = snapshotTargetResolver(snapshot);
+    computeFoldCounts(this.foldGrid, satellites, minimumElevationRad, useSensors, resolveTarget, snapshot.timeUnixS, this.foldCounts);
+    const colors = this.foldMesh.geometry.getAttribute("color") as BufferAttribute;
+    const lastColor = FOLD_COLORS.length - 1;
+    for (let index = 0; index < this.foldGrid.count; index += 1) {
+      const color = FOLD_COLORS[Math.min(this.foldCounts[index]!, lastColor)]!;
+      colors.setXYZ(index, color[0], color[1], color[2]);
+    }
+    colors.needsUpdate = true;
+  }
+
+  setRfFootprint(result: RequiredEirpFootprint | null, colorScale: string, minDbm: number, maxDbm: number, steps = 0): void {
+    if (this.disposed) return;
+    if (result === null || result.points.length === 0) {
+      this.rfFootprint.geometry.dispose();
+      this.rfFootprint.geometry = createGeometry(2, true, false);
+      this.rfFootprint.visible = false;
+      return;
+    }
+    const geometry = createGeometry(result.points.length, true, false);
+    const positions = geometry.getAttribute("position") as BufferAttribute;
+    const colors = geometry.getAttribute("color") as BufferAttribute;
+    for (let index = 0; index < result.points.length; index += 1) {
+      const point = result.points[index]!;
+      writeRenderPoint(positions, index, geodeticToEcef({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, heightM: 0 }));
+      const c = scalarToColor(point.requiredEirpDbm, minDbm, maxDbm, colorScale, steps);
+      colors.setXYZ(index, c.r, c.g, c.b);
+    }
+    geometry.setDrawRange(0, result.points.length);
+    this.rfFootprint.geometry.dispose();
+    this.rfFootprint.geometry = geometry;
+    this.rfFootprint.visible = true;
+    this.rfFootprint.userData = { minEirpDbm: result.minEirpDbm, maxEirpDbm: result.maxEirpDbm, samples: result.points.length };
+  }
+
+  private setFieldFootprint(layer: Points, result: FootprintField | null, colorAt: (value: number) => { r: number; g: number; b: number }): void {
+    if (this.disposed) return;
+    layer.geometry.dispose();
+    if (result === null || result.points.length === 0) {
+      layer.geometry = createGeometry(2, true, false);
+      layer.visible = false;
+      layer.userData = {};
+      return;
+    }
+    const geometry = createGeometry(result.points.length, true, false);
+    const positions = geometry.getAttribute("position") as BufferAttribute;
+    const colors = geometry.getAttribute("color") as BufferAttribute;
+    for (let index = 0; index < result.points.length; index += 1) {
+      const point = result.points[index]!;
+      writeRenderPoint(positions, index, geodeticToEcef({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, heightM: 0 }));
+      const c = colorAt(point.value);
+      colors.setXYZ(index, c.r, c.g, c.b);
+    }
+    geometry.setDrawRange(0, result.points.length);
+    layer.geometry = geometry;
+    layer.visible = true;
+    layer.userData = { minValue: result.minValue, maxValue: result.maxValue, samples: result.points.length };
+  }
+
+  fieldFootprintStats(kind: "gsd" | "custom"): { minValue: number; maxValue: number; samples: number } | null {
+    const layer = kind === "gsd" ? this.gsdFootprint : this.customFootprint;
+    return layer.visible ? (layer.userData as { minValue: number; maxValue: number; samples: number }) : null;
+  }
+
+  rfFootprintStats(): { minEirpDbm: number; maxEirpDbm: number; samples: number } | null {
+    return this.rfFootprint.visible ? (this.rfFootprint.userData as { minEirpDbm: number; maxEirpDbm: number; samples: number }) : null;
+  }
+
+  setRpoTrail(points: readonly Vector3[] | null): void {
+    if (this.disposed) return;
+    if (points === null || points.length < 2) {
+      this.rpoTrail.geometry.setDrawRange(0, 0);
+      this.rpoTrail.visible = false;
+      return;
+    }
+    ensureGeometryCapacity(this.rpoTrail, (points.length - 1) * 2, false);
+    const positions = this.rpoTrail.geometry.getAttribute("position") as BufferAttribute;
+    let vertex = 0;
+    for (let index = 1; index < points.length; index += 1) {
+      writeRenderPoint(positions, vertex, points[index - 1]!);
+      writeRenderPoint(positions, vertex + 1, points[index]!);
+      vertex += 2;
+    }
+    uploadGeometry(this.rpoTrail.geometry, vertex);
+    this.rpoTrail.visible = true;
+  }
+
+  private writeMarker(mesh: MarkerMesh, index: number, positionM: Vector3, color: Color, radiusPixels: number, worldRadius?: number): boolean {
+    this.markerPosition.set(...toRenderCoordinates(positionM));
+    const depth = this.markerPosition.dot(this.cameraForward) - this.camera.position.dot(this.cameraForward);
+    if (depth <= this.camera.near) return false;
+    const pixelRadius = radiusPixels * 2 * depth * Math.tan(this.camera.fov * Math.PI / 360) / this.height;
+    const radius = worldRadius === undefined ? pixelRadius : Math.min(worldRadius, pixelRadius);
+    this.markerMatrix.makeScale(radius, radius, radius).setPosition(this.markerPosition);
+    mesh.setMatrixAt(index, this.markerMatrix);
+    mesh.setColorAt(index, color);
+    return true;
+  }
+
+  private updateMarkers(snapshot: MissionSnapshot, frame: Frame, options: ViewerOptions): SatelliteSnapshot | null {
+    this.endpoints.clear();
+    this.markerSatelliteIds.length = 0;
+    let selected: SatelliteSnapshot | null = null;
+    let satellites = 0;
+    let stations = 0;
+    for (const satellite of snapshot.satellites) {
+      const color = this.satelliteColors.get(satellite.id);
+      if (!color) continue;
+      const position = frame === "ECI" ? satellite.eci.positionM : satellite.ecef.positionM;
+      if (options.showLinks) this.endpoints.set(satellite.id, position);
+      const isSelected = satellite.id === options.selectedSatelliteId;
+      if (isSelected) selected = satellite;
+      if (this.writeMarker(this.satellites, satellites, position, color, isSelected ? 4 : 2.5, isSelected ? 0.014 : 0.01)) {
+        this.markerSatelliteIds.push(satellite.id);
+        satellites += 1;
+      }
+    }
+    const stationPositions = this.stationMarkers.geometry.getAttribute("position") as BufferAttribute;
+    for (const station of snapshot.stations) {
+      if (!this.stationColors.has(station.id)) continue;
+      const position = frame === "ECI" ? station.eciPositionM : station.ecefPositionM;
+      if (options.showLinks) this.endpoints.set(station.id, position);
+      const [x, y, z] = toRenderCoordinates(position);
+      const lift = TARGET_MARKER_RADIUS / Math.hypot(x, y, z);
+      stationPositions.setXYZ(stations, x * lift, y * lift, z * lift);
+      stations += 1;
+    }
+    let movers = 0;
+    for (const mover of snapshot.movers) {
+      const color = this.moverColors.get(mover.id);
+      if (!color) continue;
+      const position = frame === "ECI" ? mover.eciPositionM : mover.ecefPositionM;
+      if (options.showLinks) this.endpoints.set(mover.id, position);
+      this.markerPosition.set(...toRenderCoordinates(position));
+      const up = this.moverUp.copy(this.markerPosition).normalize();
+      const north = this.moverNorth.set(0, 1, 0).addScaledVector(up, -up.y).normalize();
+      const east = this.moverEast.crossVectors(north, up).normalize();
+      const heading = this.moverHeading.copy(north).multiplyScalar(Math.cos(mover.headingRad)).addScaledVector(east, Math.sin(mover.headingRad));
+      const depth = this.markerPosition.dot(this.cameraForward) - this.camera.position.dot(this.cameraForward);
+      if (depth <= this.camera.near) continue;
+      const pixelScale = MOVER_MARKER_MAX_PIXELS * 2 * depth * Math.tan(this.camera.fov * Math.PI / 360) / this.height / 0.03;
+      const scaleFactor = Math.min(mover.id === options.selectedMoverId ? 1.5 : 1, pixelScale);
+      this.markerMatrix.makeBasis(this.moverSide.crossVectors(up, heading), up, heading).scale(this.moverScale.setScalar(scaleFactor)).setPosition(this.markerPosition);
+      this.movers.setMatrixAt(movers, this.markerMatrix);
+      this.movers.setColorAt(movers, color);
+      movers += 1;
+    }
+    this.satellites.count = satellites;
+    this.stationMarkers.geometry.setDrawRange(0, stations);
+    stationPositions.needsUpdate = true;
+    this.movers.count = movers;
+    for (const mesh of [this.satellites, this.movers]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.boundingSphere = null;
+    }
+    return selected;
+  }
+  private updateFootprints(selected: SatelliteSnapshot | null, snapshot: MissionSnapshot): void {
+    if (!selected) {
+      this.footprints.geometry.setDrawRange(0, 0);
+      this.lastFootprintSatelliteId = null;
+      if (this.lastRfKey) this.setRfFootprint(null, "rdylgn", 0, 1);
+      if (this.lastGsdKey) this.setFieldFootprint(this.gsdFootprint, null, () => ({ r: 0, g: 0, b: 0 }));
+      if (this.lastCustomKey) this.setFieldFootprint(this.customFootprint, null, () => ({ r: 0, g: 0, b: 0 }));
+      this.lastRfKey = this.lastGsdKey = this.lastCustomKey = "";
+      return;
+    }
+    if (selected.id === this.lastFootprintSatelliteId && selected.eci.timeUnixS === this.lastFootprintTimeUnixS) return;
+    const asset = this.satelliteAssets.get(selected.id)!;
+    ensureGeometryCapacity(this.footprints, asset.sensors.length * footprintSamples * 2);
+    const positions = this.footprints.geometry.getAttribute("position") as BufferAttribute;
+    const resolveTarget = snapshotTargetResolver(snapshot);
+    let vertex = 0;
+    for (const sensor of asset.sensors) {
+      const boundary = sensorFootprint(sensor, selected.eci, footprintSamples, resolveTarget);
+      // The outline arrives as runs of points separated by nulls: one run per closed loop
+      // (an axe blade has one per lobe), or the visible part of a loop clipped by the limb.
+      // A run that wraps the end of the array belongs to the run that starts it.
+      const wraps = boundary[0] != null && boundary[boundary.length - 1] != null;
+      let runStart = -1;
+      for (let index = 0; index <= boundary.length; index += 1) {
+        const point = index < boundary.length ? boundary[index] ?? null : null;
+        if (point != null) {
+          if (runStart < 0) runStart = index;
+          const previous = boundary[index - 1];
+          if (index > runStart && previous != null) {
+            writeRenderPoint(positions, vertex++, previous);
+            writeRenderPoint(positions, vertex++, point);
+          }
+          continue;
+        }
+        if (runStart < 0) continue;
+        const first = boundary[runStart];
+        const last = boundary[index - 1];
+        // Close the run unless it is the tail of a wrapped loop, which the leading run closes.
+        if (first != null && last != null && !(wraps && index === boundary.length)) {
+          writeRenderPoint(positions, vertex++, last);
+          writeRenderPoint(positions, vertex++, first);
+        }
+        runStart = -1;
+      }
+      if (wraps) {
+        const first = boundary[0];
+        const last = boundary[boundary.length - 1];
+        if (first != null && last != null) {
+          writeRenderPoint(positions, vertex++, last);
+          writeRenderPoint(positions, vertex++, first);
+        }
+      }
+    }
+    this.footprints.material.color.copy(this.sensorColors.get(selected.id) ?? this.satelliteColors.get(selected.id)!);
+    uploadGeometry(this.footprints.geometry, vertex);
+    this.lastFootprintSatelliteId = selected.id;
+    this.lastFootprintTimeUnixS = selected.eci.timeUnixS;
+    this.updateRfFootprint(selected, asset, resolveTarget);
+    this.updateFieldFootprints(selected, asset, resolveTarget);
+  }
+
+  private lastGsdKey = "";
+  private lastCustomKey = "";
+  private updateFieldFootprints(selected: SatelliteSnapshot, asset: SatelliteAsset, resolveTarget: SensorTargetResolver): void {
+    const timeBucket = Math.round(selected.eci.timeUnixS / 5) * 5;
+    const gsdSensor = asset.sensors.find(item => item.advanced?.gsd.enabled);
+    if (!gsdSensor?.advanced) { if (this.lastGsdKey) this.setFieldFootprint(this.gsdFootprint, null, () => ({ r: 0, g: 0, b: 0 })); this.lastGsdKey = ""; }
+    else {
+      const gsd = gsdSensor.advanced.gsd;
+      const key = `${selected.id}:${timeBucket}:${JSON.stringify(gsdSensor)}`;
+      if (key !== this.lastGsdKey) {
+        this.lastGsdKey = key;
+        const field = computeGsdFootprint(gsdSensor, selected.eci, gsd, resolveTarget);
+        this.setFieldFootprint(this.gsdFootprint, field, value => scalarToColor(value, gsd.minGsd, gsd.maxGsd, gsd.colorScale, gsd.steps, true));
+      }
+    }
+    const customSensor = asset.sensors.find(item => item.advanced?.custom.enabled && item.advanced.custom.expression.trim());
+    if (!customSensor?.advanced) { if (this.lastCustomKey) this.setFieldFootprint(this.customFootprint, null, () => ({ r: 0, g: 0, b: 0 })); this.lastCustomKey = ""; return; }
+    const custom = customSensor.advanced.custom;
+    const key = `${selected.id}:${timeBucket}:${JSON.stringify(customSensor)}`;
+    if (key === this.lastCustomKey) return;
+    this.lastCustomKey = key;
+    let field: FootprintField | null = null;
+    try { field = computeCustomFootprint(customSensor, selected.eci, custom, resolveTarget); } catch { field = null; }
+    this.setFieldFootprint(this.customFootprint, field, value => scalarToColor(value, custom.minValue, custom.maxValue, custom.colorScale, custom.steps));
+  }
+
+  private lastRfKey = "";
+  private updateRfFootprint(selected: SatelliteSnapshot, asset: SatelliteAsset, resolveTarget: SensorTargetResolver): void {
+    const sensor = asset.sensors.find(item => item.advanced?.rf.enabled);
+    if (!sensor?.advanced) { this.setRfFootprint(null, "rdylgn", 0, 1); this.lastRfKey = ""; return; }
+    const rf = sensor.advanced.rf;
+    // Throttle: recompute only when the satellite moves ~one grid cell (or sensor/params change).
+    const timeBucket = Math.round(selected.eci.timeUnixS / 5) * 5;
+    const key = `${selected.id}:${timeBucket}:${JSON.stringify(sensor)}`;
+    if (key === this.lastRfKey) return;
+    this.lastRfKey = key;
+    const footprint = computeRequiredEirpFootprint(sensor, selected.eci, selected.ecef.positionM, rf, resolveTarget);
+    const minDbm = rf.minEirpDbm < rf.maxEirpDbm ? rf.minEirpDbm : footprint.minEirpDbm;
+    const maxDbm = rf.minEirpDbm < rf.maxEirpDbm ? rf.maxEirpDbm : footprint.maxEirpDbm;
+    this.setRfFootprint(footprint, rf.colorScale, minDbm, maxDbm, rf.steps);
+  }
+
+  private updateLinks(edges: readonly NetworkEdge[]): void {
+    ensureGeometryCapacity(this.links, edges.length * 2, true);
+    const positions = this.links.geometry.getAttribute("position") as BufferAttribute;
+    const colors = this.links.geometry.getAttribute("color") as BufferAttribute;
+    let vertex = 0;
+    for (const edge of edges) {
+      const from = this.endpoints.get(edge.fromId);
+      const to = this.endpoints.get(edge.toId);
+      if (!from || !to) continue;
+      const color = edge.color ? this.linkColor.set(edge.color) : edge.kind === "space" ? this.spaceLinkColor : this.groundLinkColor;
+      writeRenderPoint(positions, vertex, from);
+      writeRenderPoint(positions, vertex + 1, to);
+      colors.setXYZ(vertex, color.r, color.g, color.b);
+      colors.setXYZ(vertex + 1, color.r, color.g, color.b);
+      vertex += 2;
+    }
+    uploadGeometry(this.links.geometry, vertex);
+  }
+
+  // The camera must never sit inside the Earth, however it got there: a scripted shot,
+  // a blend between shots, follow mode tracking a low satellite, or a user drag.
+  private keepCameraAboveEarth(): void {
+    const position = this.camera.position;
+    const lifted = liftRenderPointAboveEarth([position.x, position.y, position.z]);
+    if (lifted[0] === position.x && lifted[1] === position.y && lifted[2] === position.z) return;
+    position.set(...lifted);
+    this.camera.lookAt(this.controls.target);
+    this.camera.updateMatrixWorld();
+  }
+
+  // Opening a scenario re-frames the view: a mission that fits closer than the last one
+  // should not be left at the old distance.
+  frameNextScenario(): void {
+    this.frameNextMission = true;
+  }
+
+  captureCamera(): CameraView | undefined {
+    if (this.disposed || this.contextLost) return undefined;
+    return {
+      position: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      target: [this.controls.target.x, this.controls.target.y, this.controls.target.z],
+      up: [this.camera.up.x, this.camera.up.y, this.camera.up.z],
+    };
+  }
+
+  setCameraPlayback(active: boolean): void {
+    if (this.disposed) return;
+    this.cameraPlayback = active;
+    if (active) { this.follow = null; this.focusAnimation = null; }
+    this.controls.enabled = !active;
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = damping;
+  }
+
+  applyCamera(view: CameraView): void {
+    if (this.disposed || this.contextLost) return;
+    if (![...view.position, ...view.target, ...view.up].every(Number.isFinite)) return;
+    this.camera.position.set(...liftRenderPointAboveEarth(view.position));
+    this.controls.target.set(...view.target);
+    this.camera.up.set(...view.up).normalize();
+    this.camera.lookAt(this.controls.target);
+    this.camera.updateMatrixWorld();
+  }
+
+  resetView(): void {
+    this.follow = null;
+    this.focusAnimation = null;
+    this.setCameraPlayback(false);
+    this.applyCamera({ position: [3, 2, 3], target: [0, 0, 0], up: [0, 1, 0] });
+  }
+
+  focusEarth(): void {
+    this.follow = null;
+    this.focusAnimation = null;
+    this.setCameraPlayback(false);
+    const position = this.camera.position.clone().sub(this.controls.target);
+    if (position.lengthSq() === 0) position.set(3, 2, 3);
+    position.normalize().multiplyScalar(4.4);
+    this.applyCamera({ position: [position.x, position.y, position.z], target: [0, 0, 0], up: [0, 1, 0] });
+  }
+
+  focusOn(kind: "satellite" | "station" | "mover" | "earth", id: string | null): void {
+    if (this.disposed || this.contextLost || this.cameraPlayback) return;
+    this.follow = (kind === "satellite" || kind === "mover") && id !== null ? { kind, id } : null;
+    this.followPrevious.set(0, 0, 0);
+    this.focusAnimation = {
+      kind, id, startMs: performance.now(),
+      fromPosition: this.camera.position.clone(),
+      fromTarget: this.controls.target.clone(),
+      distance: kind === "satellite" ? 1.5 : kind === "earth" ? 4 : 2,
+    };
+  }
+
+  private focusTarget(snapshot: MissionSnapshot, frame: Frame, kind: "satellite" | "station" | "mover" | "earth", id: string | null): ThreeVector3 | null {
+    if (kind === "earth") return new ThreeVector3();
+    if (kind === "satellite") {
+      const satellite = snapshot.satellites.find(asset => asset.id === id);
+      return satellite ? renderPoint(frame === "ECI" ? satellite.eci.positionM : satellite.ecef.positionM) : null;
+    }
+    if (kind === "station") {
+      const station = snapshot.stations.find(asset => asset.id === id);
+      return station ? renderPoint(frame === "ECI" ? station.eciPositionM : station.ecefPositionM) : null;
+    }
+    const mover = snapshot.movers.find(asset => asset.id === id);
+    return mover ? renderPoint(frame === "ECI" ? mover.eciPositionM : mover.ecefPositionM) : null;
+  }
+
+  private updateTrails(trails: readonly SatelliteTrail[] | undefined): void {
+    if (trails === this.lastTrails) return;
+    this.lastTrails = trails;
+    for (const [line, field, colored] of [
+      [this.eciTrail, "eciM", true],
+      [this.ecefTrail, "ecefM", false],
+      [this.trailGroundTrack, "groundEcefM", false],
+    ] as const) {
+      const vertices = (trails ?? []).reduce((count, trail) => count + Math.max(0, trail[field].length - 1) * 2, 0);
+      ensureGeometryCapacity(line, vertices, colored);
+      const positions = line.geometry.getAttribute("position") as BufferAttribute;
+      const colors = line.geometry.getAttribute("color") as BufferAttribute | undefined;
+      let vertex = 0;
+      for (const trail of trails ?? []) {
+        const points = trail[field];
+        const color = this.satelliteColors.get(trail.satelliteId) ?? new Color(trail.color);
+        for (let index = 1; index < points.length; index += 1) {
+          writeRenderPoint(positions, vertex, points[index - 1]!);
+          writeRenderPoint(positions, vertex + 1, points[index]!);
+          colors?.setXYZ(vertex, color.r, color.g, color.b);
+          colors?.setXYZ(vertex + 1, color.r, color.g, color.b);
+          vertex += 2;
+        }
+      }
+      uploadGeometry(line.geometry, vertex);
+    }
+  }
+
+  private updateSensors(snapshot: MissionSnapshot): void {
+    if (snapshot.timeUnixS === this.lastSensorTimeUnixS) return;
+    const samples = sensorSamples;
+    const sensorCount = snapshot.satellites.reduce((count, satellite) => count + (this.satelliteAssets.get(satellite.id)?.sensors.length ?? 0), 0);
+    ensureSensorGeometryCapacity(this.sensorVolumes, sensorCount, samples);
+    const positions = this.sensorVolumes.geometry.getAttribute("position") as BufferAttribute;
+    const colors = this.sensorVolumes.geometry.getAttribute("color") as BufferAttribute;
+    const resolveTarget = snapshotTargetResolver(snapshot);
+    // Up to two edges per sensor: the boundary and a central hole.
+    ensureGeometryCapacity(this.footprintRings, sensorCount * samples * 4, true);
+    const ringPositions = this.footprintRings.geometry.getAttribute("position") as BufferAttribute;
+    const ringColors = this.footprintRings.geometry.getAttribute("color") as BufferAttribute;
+    let ringVertex = 0;
+    let sensorIndex = 0;
+    let vertex = 0;
+    for (const satellite of snapshot.satellites) {
+      const asset = this.satelliteAssets.get(satellite.id);
+      const color = this.sensorColors.get(satellite.id);
+      if (!asset || !color) continue;
+      for (const sensor of asset.sensors) {
+        const basis = sensorBasis(sensor, satellite.eci, resolveTarget);
+        const apex = satellite.eci.positionM;
+        const boresight = basis.z;
+        const apexRadius = magnitude(apex);
+        const horizonRange = Math.sqrt(Math.max(0, apexRadius * apexRadius - WGS84_SEMI_MAJOR_AXIS_M * WGS84_SEMI_MAJOR_AXIS_M));
+        const surfaceHit = (direction: Vector3): { point: Vector3; hit: boolean } => {
+          const hit = intersectEarthRay(apex, direction);
+          if (hit) return { point: hit, hit: true };
+          const limb = add(apex, scale(direction, horizonRange / magnitude(direction)));
+          return { point: scale(limb, WGS84_SEMI_MAJOR_AXIS_M / magnitude(limb)), hit: false };
+        };
+        const angleBetween = (first: Vector3, second: Vector3): number => Math.acos(Math.max(-1, Math.min(1, (first[0] * second[0] + first[1] * second[1] + first[2] * second[2]) / (magnitude(first) * magnitude(second)))));
+        const ringColor = this.ringColor.copy(color).lerp(this.ringHighlight, 0.5);
+        // A central hole (an axe blade's cutout, or a SAR's near-range exclusion) makes the
+        // cap an annulus: the rings run from the hole's edge out to the boundary instead of
+        // from the boresight, and the centre fan is removed (setCapCentreFan) so nothing is
+        // drawn over the hole. Each inner point shares its boundary
+        // point's azimuth, and where the boundary is already inside the hole (between blade
+        // lobes) the cell collapses to nothing.
+        const holeRad = sensorCutoutHalfAngleRad(sensor);
+        const center = holeRad > 0 ? apex : surfaceHit(boresight).point;
+        const localDirection = (local: Vector3): Vector3 => add(add(scale(basis.x, local[0]), scale(basis.y, local[1])), scale(basis.z, local[2]));
+        const boundaryDirs: Vector3[] = [];
+        const innerDirs: Vector3[] = [];
+        for (let index = 0; index < samples; index += 1) {
+          const local = boundaryDirection(sensor.geometry, index / samples);
+          boundaryDirs.push(localDirection(local));
+          innerDirs.push(holeRad > 0 ? localDirection(cutoutDirection(local, holeRad)) : boresight);
+        }
+        const rings: { point: Vector3; hit: boolean }[][] = [];
+        let widestCell = 0;
+        for (let ring = 1; ring <= sensorCapRings; ring += 1) {
+          const fraction = ring / sensorCapRings;
+          const points = boundaryDirs.map((direction, index) => surfaceHit(add(scale(innerDirs[index]!, 1 - fraction), scale(direction, fraction))));
+          for (let index = 0; index < samples; index += 1) {
+            // Measured against the previous ring, or the cap's inner edge for the first one.
+            // The apex is not a surface point, so the hole's inner edge stands in for it.
+            const previous = ring === 1 ? (holeRad > 0 ? surfaceHit(innerDirs[index]!).point : center) : rings[ring - 2]![index]!.point;
+            widestCell = Math.max(widestCell, angleBetween(points[index]!.point, points[(index + 1) % samples]!.point), angleBetween(points[index]!.point, previous));
+          }
+          rings.push(points);
+        }
+        const lift = sensorSurfaceOffset / Math.cos(Math.min(widestCell, 1.5) / 2);
+        const base = sensorIndex * (2 + (sensorCapRings + 1) * samples);
+        setCapCentreFan(this.sensorVolumes.geometry, sensorIndex, samples, holeRad <= 0);
+        writeRenderPoint(positions, base, apex);
+        colors.setXYZ(base, color.r, color.g, color.b);
+        writeRenderPoint(positions, base + 1, holeRad > 0 ? center : scale(center, lift));
+        colors.setXYZ(base + 1, color.r, color.g, color.b);
+        for (let ring = 1; ring <= sensorCapRings; ring += 1) {
+          for (let index = 0; index < samples; index += 1) {
+            const vertexIndex = base + 2 + (ring - 1) * samples + index;
+            writeRenderPoint(positions, vertexIndex, scale(rings[ring - 1]![index]!.point, lift));
+            colors.setXYZ(vertexIndex, color.r, color.g, color.b);
+          }
+        }
+        // The light ring traces the outer edge and, when there is one, the hole's edge.
+        const edges = [rings[sensorCapRings - 1]!];
+        if (holeRad > 0) edges.push(innerDirs.map(direction => surfaceHit(direction)));
+        for (const edge of edges) {
+          for (let index = 0; index < samples; index += 1) {
+            const from = edge[index]!;
+            const to = edge[(index + 1) % samples]!;
+            if (!from.hit || !to.hit || angleBetween(from.point, to.point) === 0) continue;
+            writeRenderPoint(ringPositions, ringVertex, scale(from.point, lift));
+            ringColors.setXYZ(ringVertex++, ringColor.r, ringColor.g, ringColor.b);
+            writeRenderPoint(ringPositions, ringVertex, scale(to.point, lift));
+            ringColors.setXYZ(ringVertex++, ringColor.r, ringColor.g, ringColor.b);
+          }
+        }
+        // The inner fan is unused: a hole is left open rather than walled, so it stays
+        // collapsed onto the apex.
+        const innerBase = base + 2 + sensorCapRings * samples;
+        for (let index = 0; index < samples; index += 1) {
+          writeRenderPoint(positions, innerBase + index, apex);
+          colors.setXYZ(innerBase + index, color.r, color.g, color.b);
+        }
+        vertex = innerBase + samples;
+        sensorIndex += 1;
+      }
+    }
+    uploadSensorGeometry(this.sensorVolumes.geometry, vertex, sensorIndex * samples * (6 * sensorCapRings + 3));
+    uploadGeometry(this.footprintRings.geometry, ringVertex);
+    this.lastSensorTimeUnixS = snapshot.timeUnixS;
+  }
+
+  // Pass overlay: every pass over one ground target drawn dim, the passes happening at the
+  // displayed instant drawn bright and annotated. Ground tracks and Earth-fixed trails ride
+  // the rotating Earth; inertial trails stay in the inertial group.
+  setTargetPasses(overlay: PassOverlay | null): void {
+    if (this.disposed) return;
+    this.passOverlay = overlay;
+    this.activePassKey = "";
+    this.shownPassKey = "";
+    for (const label of this.passLabels.values()) label.remove();
+    this.passLabels.clear();
+    for (const [kind, lines] of Object.entries(this.passTrails) as [PassTrailKind, { dim: SegmentLine; active: SegmentLine }][]) {
+      const drawn = overlay?.kinds.includes(kind) === true;
+      for (const line of [lines.dim, lines.active]) {
+        line.removeFromParent();
+        if (!drawn) {
+          line.visible = false;
+          line.geometry.setDrawRange(0, 0);
+          continue;
+        }
+        // Every pass trail belongs to a ground target, so all of them ride the rotating Earth.
+        this.earth.add(line);
+        line.scale.setScalar(kind === "groundTrack" ? surfaceOverlayScale : 1);
+        line.visible = true;
+        line.geometry.setDrawRange(0, 0);
+      }
+    }
+    this.passFootprint.geometry.setDrawRange(0, 0);
+    if (!overlay) return;
+    const ring = overlay.footprintEcefM;
+    if (ring.length > 1) {
+      ensureGeometryCapacity(this.passFootprint, ring.length * 2);
+      const positions = this.passFootprint.geometry.getAttribute("position") as BufferAttribute;
+      ring.forEach((point, index) => {
+        writeRenderPoint(positions, index * 2, point);
+        writeRenderPoint(positions, index * 2 + 1, ring[(index + 1) % ring.length]!);
+      });
+      uploadGeometry(this.passFootprint.geometry, ring.length * 2);
+    }
+  }
+
+  private writePassTracks(line: SegmentLine, kind: PassTrailKind, passes: readonly PassOverlayPass[], highlight = false): void {
+    const vertices = passes.reduce((total, pass) => total + Math.max(0, (pass.tracks[kind]?.length ?? 0) - 1) * 2, 0);
+    if (vertices === 0) {
+      line.geometry.setDrawRange(0, 0);
+      return;
+    }
+    ensureGeometryCapacity(line, vertices, true);
+    const positions = line.geometry.getAttribute("position") as BufferAttribute;
+    const colors = line.geometry.getAttribute("color") as BufferAttribute;
+    let vertex = 0;
+    for (const pass of passes) {
+      const track = pass.tracks[kind] ?? [];
+      const color = this.passColor.copy(this.satelliteColors.get(pass.satelliteId) ?? this.ringHighlight);
+      if (highlight) color.lerp(this.ringHighlight, 0.45);
+      for (let index = 1; index < track.length; index += 1) {
+        writeRenderPoint(positions, vertex, track[index - 1]!);
+        colors.setXYZ(vertex++, color.r, color.g, color.b);
+        writeRenderPoint(positions, vertex, track[index]!);
+        colors.setXYZ(vertex++, color.r, color.g, color.b);
+      }
+    }
+    uploadGeometry(line.geometry, vertex);
+  }
+
+  private updatePassOverlay(snapshot: MissionSnapshot): void {
+    const overlay = this.passOverlay;
+    if (!overlay) return;
+    const active = overlay.passes.filter(pass => snapshot.timeUnixS >= pass.startUnixS && snapshot.timeUnixS <= pass.endUnixS);
+    const window = overlay.windowS;
+    const shown = window === null ? overlay.passes
+      : overlay.passes.filter(pass => pass.endUnixS >= snapshot.timeUnixS - window && pass.startUnixS <= snapshot.timeUnixS + window);
+    const shownKey = window === null ? "all" : shown.map(pass => `${pass.satelliteId}@${pass.startUnixS}`).join("|");
+    if (shownKey !== this.shownPassKey) {
+      this.shownPassKey = shownKey;
+      for (const kind of overlay.kinds) this.writePassTracks(this.passTrails[kind].dim, kind, shown);
+    }
+    const key = active.map(pass => `${pass.satelliteId}@${pass.startUnixS}`).join("|");
+    if (key !== this.activePassKey) {
+      this.activePassKey = key;
+      for (const kind of overlay.kinds) this.writePassTracks(this.passTrails[kind].active, kind, active, true);
+      for (const [id, label] of this.passLabels) {
+        if (!active.some(pass => `${pass.satelliteId}@${pass.startUnixS}` === id)) {
+          label.remove();
+          this.passLabels.delete(id);
+        }
+      }
+    }
+    const anchorKind = overlay.kinds.includes("groundTrack") ? "groundTrack" : overlay.kinds[0]!;
+    const parent = this.earth;
+    for (const pass of active) {
+      const anchor = pass.apex[anchorKind];
+      if (!anchor) continue;
+      const id = `${pass.satelliteId}@${pass.startUnixS}`;
+      let label = this.passLabels.get(id);
+      if (!label) {
+        label = document.createElement("span");
+        label.className = "pass-annotation";
+        label.style.cssText = "position:absolute;pointer-events:none;font:bold 11px monospace;white-space:pre;transform:translate(8px,-50%);padding:1px 4px;background:rgba(0,0,0,.55);border-left:2px solid currentColor;";
+        label.setAttribute("aria-hidden", "true");
+        this.container.append(label);
+        this.passLabels.set(id, label);
+      }
+      label.style.color = `#${(this.satelliteColors.get(pass.satelliteId) ?? new Color("#ffffff")).getHexString()}`;
+      label.textContent = pass.label;
+      this.projected.copy(renderPoint(anchor)).applyMatrix4(parent.matrixWorld).project(this.camera);
+      label.hidden = !(this.projected.z >= -1 && this.projected.z <= 1 && Math.abs(this.projected.x) < 0.98 && Math.abs(this.projected.y) < 0.98);
+      label.style.left = `${(this.projected.x + 1) * this.width / 2}px`;
+      label.style.top = `${(1 - this.projected.y) * this.height / 2}px`;
+    }
+  }
+
+  private updateNames(snapshot: MissionSnapshot, frame: Frame, show: boolean): void {
+    for (const label of this.nameLabels.values()) label.hidden = true;
+    if (!show) return;
+    for (const satellite of snapshot.satellites) {
+      const asset = this.satelliteAssets.get(satellite.id);
+      if (!asset) continue;
+      let label = this.nameLabels.get(satellite.id);
+      if (!label) {
+        label = document.createElement("span");
+        label.className = "satellite-name-label";
+        label.style.cssText = "position:absolute;pointer-events:none;font:10px monospace;transform:translate(6px,-50%);text-shadow:0 1px 2px black;";
+        label.style.color = asset.color;
+        label.textContent = asset.name;
+        label.setAttribute("aria-hidden", "true");
+        this.container.append(label);
+        this.nameLabels.set(satellite.id, label);
+      }
+      const position = renderPoint(frame === "ECI" ? satellite.eci.positionM : satellite.ecef.positionM);
+      this.projected.copy(position).project(this.camera);
+      this.globePickingRay.origin.copy(this.camera.position);
+      this.globePickingRay.direction.copy(position).sub(this.camera.position).normalize();
+      const polarRatio = WGS84_SEMI_MINOR_AXIS_M / WGS84_SEMI_MAJOR_AXIS_M;
+      this.globePickingRay.origin.y /= polarRatio;
+      this.globePickingRay.direction.y /= polarRatio;
+      this.globePickingRay.direction.normalize();
+      const hit = this.globePickingRay.intersectSphere(this.globePickingSphere, this.globeIntersection);
+      if (hit) hit.y *= polarRatio;
+      const occluded = hit !== null && this.camera.position.distanceTo(hit) < this.camera.position.distanceTo(position) - 0.001;
+      label.hidden = occluded || !(this.projected.z >= -1 && this.projected.z <= 1 && Math.abs(this.projected.x) < 0.96 && Math.abs(this.projected.y) < 0.96);
+      label.style.left = `${(this.projected.x + 1) * this.width / 2}px`;
+      label.style.top = `${(1 - this.projected.y) * this.height / 2}px`;
+    }
+  }
+
+  render(snapshot: MissionSnapshot, frame: Frame, options: ViewerOptions): void {
+    if (this.disposed || this.contextLost) return;
+    this.earth.rotation.y = frame === "ECI" ? snapshot.earthAngleRad : 0;
+    this.inertial.rotation.y = frame === "ECEF" ? -snapshot.earthAngleRad : 0;
+    const cameraRadius = this.camera.position.length();
+    this.atmosphereMesh.visible = cameraRadius > atmosphereShellRadius;
+    if (this.cloudsMesh) this.cloudsMesh.visible = options.showClouds !== false && cameraRadius > cloudShellRadius;
+    for (const line of this.graticule) line.visible = options.showGrid === true;
+    const subsolar = subsolarPoint(snapshot.timeUnixS);
+    const sunLng = subsolar.longitudeRad / DEG_TO_RAD;
+    const sunLat = subsolar.latitudeRad / DEG_TO_RAD;
+    if (this.earthUniforms) {
+      this.earthUniforms.sunPosition.value.set(sunLng, sunLat);
+      this.earthUniforms.earthRotation.value = 0.0;
+    }
+    if (this.atmosphereUniforms) {
+      this.atmosphereUniforms.sunPosition.value.set(sunLng, sunLat);
+      this.atmosphereUniforms.earthRotation.value = 0.0;
+    }
+    if (this.cloudsUniforms) {
+      this.cloudsUniforms.sunPosition.value.set(sunLng, sunLat);
+      this.cloudsUniforms.earthRotation.value = 0.0;
+    }
+    this.orbit.visible = options.showOrbits;
+    this.groundTrack.visible = options.showGroundTrack;
+    this.footprints.visible = options.showFootprints;
+    this.links.visible = options.showLinks;
+    this.satellites.visible = options.showSatellites !== false;
+    this.eciAxes.visible = options.showEciAxes === true;
+    this.ecefAxes.visible = options.showEcefAxes === true;
+    this.eciTrail.visible = options.showEciTrail === true;
+    this.ecefTrail.visible = options.showEcefTrail === true;
+    this.trailGroundTrack.visible = options.showTrailGroundTrack === true;
+    this.sensorVolumes.visible = options.showSensors === true;
+    this.footprintRings.visible = options.showSensors === true;
+    this.setRpoTrail(options.rpoTrail ?? null);
+    this.updateTrails(options.trails);
+    if (!this.cameraPlayback) {
+      const animation = this.focusAnimation;
+      if (animation) {
+        const target = this.focusTarget(snapshot, frame, animation.kind, animation.id);
+        if (!target) this.focusAnimation = null;
+        else {
+          const t = Math.min(1, (performance.now() - animation.startMs) / 500);
+          const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+          let destination: ThreeVector3;
+          if (animation.kind === "earth") {
+            destination = new ThreeVector3(this.camera.position.x, 0, this.camera.position.z);
+            if (destination.lengthSq() < 1e-12) destination.set(1, 0, 0);
+            destination.normalize().multiplyScalar(animation.distance);
+          } else {
+            destination = target.clone().addScaledVector(target.clone().normalize(), animation.distance);
+          }
+          this.camera.position.lerpVectors(animation.fromPosition, destination, ease);
+          this.controls.target.lerpVectors(animation.fromTarget, target, ease);
+          if (t >= 1) { this.focusAnimation = null; this.followPrevious.copy(target); }
+        }
+      } else if (this.follow) {
+        const target = this.focusTarget(snapshot, frame, this.follow.kind, this.follow.id);
+        if (!target) this.follow = null;
+        else {
+          if (this.followPrevious.lengthSq() > 0) {
+            const delta = target.clone().sub(this.followPrevious);
+            this.camera.position.add(delta);
+            this.controls.target.add(delta);
+          }
+          this.followPrevious.copy(target);
+        }
+      }
+      this.controls.update();
+    }
+    this.keepCameraAboveEarth();
+    this.cameraForward.copy(this.controls.target).sub(this.camera.position).normalize();
+    const sceneRadius = Math.max(2.5, this.missionExtent * 2);
+    const originDistance = Math.max(1e-4, this.camera.position.length());
+    // The near plane must sit just inside the nearest geometry, not the far edge of the
+    // bounding sphere — otherwise it collapses to a tiny value and depth precision at the
+    // surface is too coarse to separate a sensor cap from the ground (z-fighting/shimmer).
+    let nearest = originDistance - 1;
+    const frameRotation = this.inertial.rotation.y;
+    const cosR = Math.cos(frameRotation);
+    const sinR = Math.sin(frameRotation);
+    const orbitPositions = this.orbit.geometry.getAttribute("position") as BufferAttribute;
+    const orbitCount = Math.min(orbitPositions.count, this.orbit.geometry.drawRange.count);
+    for (let index = 0; index < orbitCount; index += 1) {
+      const x = orbitPositions.getX(index);
+      const y = orbitPositions.getY(index);
+      const z = orbitPositions.getZ(index);
+      const dx = x * cosR + z * sinR - this.camera.position.x;
+      const dy = y - this.camera.position.y;
+      const dz = -x * sinR + z * cosR - this.camera.position.z;
+      const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (distance < nearest) nearest = distance;
+    }
+    const nearResolveTarget = snapshotTargetResolver(snapshot);
+    for (const satellite of snapshot.satellites) {
+      const apex = nearApex.set(...toRenderCoordinates(satellite.eci.positionM)).applyAxisAngle(nearAxis, frameRotation);
+      nearest = Math.min(nearest, this.camera.position.distanceTo(apex));
+      const asset = this.satelliteAssets.get(satellite.id);
+      for (const sensor of asset?.sensors ?? []) {
+        const basis = sensorBasis(sensor, satellite.eci, nearResolveTarget);
+        const hit = intersectEarthRay(satellite.eci.positionM, basis.z);
+        const centerM = hit ?? add(satellite.eci.positionM, scale(basis.z, WGS84_SEMI_MAJOR_AXIS_M * 0.4));
+        const center = nearBase.set(...toRenderCoordinates(centerM)).applyAxisAngle(nearAxis, frameRotation);
+        const axis = nearSeg.subVectors(center, apex);
+        const lengthSq = axis.lengthSq();
+        const t = lengthSq > 1e-12 ? Math.max(0, Math.min(1, nearToCam.subVectors(this.camera.position, apex).dot(axis) / lengthSq)) : 0;
+        const baseRadius = Math.sqrt(lengthSq) * Math.tan(sensorHalfAngle(sensor.geometry));
+        nearest = Math.min(nearest, this.camera.position.distanceTo(nearClosest.copy(apex).addScaledVector(axis, t)) - baseRadius);
+      }
+    }
+    const near = Math.max(1e-4, Math.max(0, nearest) * 0.9);
+    const far = originDistance + sceneRadius;
+    if (near !== this.camera.near || far !== this.camera.far) {
+      this.camera.near = near;
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+    }
+    const selected = this.updateMarkers(snapshot, frame, options);
+    if (options.showFootprints) this.updateFootprints(selected, snapshot);
+    if (options.showSensors) this.updateSensors(snapshot);
+    if (options.showLinks) this.updateLinks(options.networkEdges);
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } catch {
+      this.contextLost = true;
+      this.onFailure("The 3D view could not render. Mission calculations and telemetry remain available. Reload to restore the view.");
+      return;
+    }
+    this.updateNames(snapshot, frame, options.showNames === true);
+    this.updatePassOverlay(snapshot);
+    for (const label of this.axisLabels) {
+      this.projected.copy(label.position).applyMatrix4(label.parent.matrixWorld).project(this.camera);
+      label.element.hidden = !label.parent.visible || !(this.projected.z >= -1 && this.projected.z <= 1 && Math.abs(this.projected.x) < 0.94 && Math.abs(this.projected.y) < 0.9);
+      label.element.style.left = `${(this.projected.x + 1) * this.width / 2}px`;
+      label.element.style.top = `${(1 - this.projected.y) * this.height / 2}px`;
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    activeViewers.delete(this);
+    this.resizeObserver.disconnect();
+    this.controls.dispose();
+    this.pointerDown = null;
+    const geometries = new Set<BufferGeometry>();
+    const materials = new Set<Material>();
+    this.scene.traverse((object) => {
+      if (object instanceof InstancedMesh) object.dispose();
+      if (object instanceof Mesh || object instanceof Line || object instanceof Points) {
+        geometries.add(object.geometry);
+        const objectMaterials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of objectMaterials) materials.add(material);
+      }
+    });
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) material.dispose();
+    const textures = new Set<Texture>();
+    if (this.earthUniforms) for (const uniform of Object.values(this.earthUniforms)) if (uniform.value instanceof Texture) textures.add(uniform.value);
+    if (this.cloudsUniforms) for (const uniform of Object.values(this.cloudsUniforms)) if (uniform.value instanceof Texture) textures.add(uniform.value);
+    for (const texture of textures) texture.dispose();
+    this.scene.clear();
+    this.satelliteAssets.clear();
+    this.satelliteColors.clear();
+    this.sensorColors.clear();
+    this.trailColors.clear();
+    this.stationColors.clear();
+    this.moverColors.clear();
+    this.endpoints.clear();
+    this.markerSatelliteIds.length = 0;
+    for (const label of this.axisLabels) label.element.remove();
+    this.axisLabels.length = 0;
+    for (const label of this.nameLabels.values()) label.remove();
+    this.nameLabels.clear();
+    for (const label of this.passLabels.values()) label.remove();
+    this.passLabels.clear();
+    this.passOverlay = null;
+    this.lastTrails = undefined;
+    this.renderer.domElement.removeEventListener("webglcontextlost", this.handleContextLost);
+    this.renderer.domElement.removeEventListener("pointerdown", this.handlePointerDown);
+    this.renderer.domElement.removeEventListener("pointerup", this.handlePointerUp);
+    this.renderer.domElement.removeEventListener("pointercancel", this.handlePointerCancel);
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+  }
+}
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    for (const viewer of activeViewers) viewer.dispose();
+  });
+}

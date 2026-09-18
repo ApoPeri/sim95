@@ -1,0 +1,9 @@
+node_modules/
+dist/
+lib/
+.DS_Store
+test-results/
+playwright-report/
+wasm/build/
+.claude/
+.windsurf/
