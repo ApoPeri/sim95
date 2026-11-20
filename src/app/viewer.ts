@@ -46,7 +46,7 @@ import { geodeticToEcef } from "../core/geodesy.ts";
 import type { NetworkEdge } from "../core/network.ts";
 import { propagateTwoBody } from "../core/orbit.ts";
 import { snapshotTargetResolver } from "../core/mission.ts";
-import { boundaryDirection, cutoutDirection, intersectEarthRay, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, type SensorTargetResolver } from "../core/sensors.ts";
+import { boundaryDirection, cutoutDirection, intersectEarthRay, sensorAzimuthCovered, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, type SensorTargetResolver } from "../core/sensors.ts";
 import { buildCoverageSurface, type CoverageSurface } from "../core/coverage-surface.ts";
 import { computeCustomFootprint, computeGsdFootprint, scalarToColor, type FootprintField } from "../core/footprint-fields.ts";
 import { computeRequiredEirpFootprint, type RequiredEirpFootprint } from "../core/rf.ts";
@@ -1348,18 +1348,24 @@ export class OrbitViewer {
         // A central hole (an axe blade's cutout, or a SAR's near-range exclusion) makes the
         // cap an annulus: the rings run from the hole's edge out to the boundary instead of
         // from the boresight, and the centre fan is removed (setCapCentreFan) so nothing is
-        // drawn over the hole. Each inner point shares its boundary
-        // point's azimuth, and where the boundary is already inside the hole (between blade
-        // lobes) the cell collapses to nothing.
+        // drawn over the hole. Each inner point shares its boundary point's azimuth.
+        //
+        // An azimuth whose boundary has collapsed onto the hole covers nothing at all — the
+        // gaps between an axe blade's two lobes. Legacy built its blade geometry only across
+        // each lobe's own angular width, so nothing existed there; here the whole sector
+        // collapses onto the apex instead, which keeps the shared index buffer intact while
+        // drawing neither a cap cell nor the wall that would otherwise cross the hole.
         const holeRad = sensorCutoutHalfAngleRad(sensor);
         const center = holeRad > 0 ? apex : surfaceHit(boresight).point;
         const localDirection = (local: Vector3): Vector3 => add(add(scale(basis.x, local[0]), scale(basis.y, local[1])), scale(basis.z, local[2]));
         const boundaryDirs: Vector3[] = [];
         const innerDirs: Vector3[] = [];
+        const emptySector: boolean[] = [];
         for (let index = 0; index < samples; index += 1) {
           const local = boundaryDirection(sensor.geometry, index / samples);
           boundaryDirs.push(localDirection(local));
           innerDirs.push(holeRad > 0 ? localDirection(cutoutDirection(local, holeRad)) : boresight);
+          emptySector.push(!sensorAzimuthCovered(sensor.geometry, index / samples));
         }
         const rings: { point: Vector3; hit: boolean }[][] = [];
         let widestCell = 0;
@@ -1367,6 +1373,8 @@ export class OrbitViewer {
           const fraction = ring / sensorCapRings;
           const points = boundaryDirs.map((direction, index) => surfaceHit(add(scale(innerDirs[index]!, 1 - fraction), scale(direction, fraction))));
           for (let index = 0; index < samples; index += 1) {
+            // Empty sectors are not drawn, so their cells must not widen the surface lift.
+            if (emptySector[index] === true) continue;
             // Measured against the previous ring, or the cap's inner edge for the first one.
             // The apex is not a surface point, so the hole's inner edge stands in for it.
             const previous = ring === 1 ? (holeRad > 0 ? surfaceHit(innerDirs[index]!).point : center) : rings[ring - 2]![index]!.point;
@@ -1384,7 +1392,7 @@ export class OrbitViewer {
         for (let ring = 1; ring <= sensorCapRings; ring += 1) {
           for (let index = 0; index < samples; index += 1) {
             const vertexIndex = base + 2 + (ring - 1) * samples + index;
-            writeRenderPoint(positions, vertexIndex, scale(rings[ring - 1]![index]!.point, lift));
+            writeRenderPoint(positions, vertexIndex, emptySector[index] === true ? apex : scale(rings[ring - 1]![index]!.point, lift));
             colors.setXYZ(vertexIndex, color.r, color.g, color.b);
           }
         }
@@ -1393,8 +1401,10 @@ export class OrbitViewer {
         if (holeRad > 0) edges.push(innerDirs.map(direction => surfaceHit(direction)));
         for (const edge of edges) {
           for (let index = 0; index < samples; index += 1) {
+            const next = (index + 1) % samples;
+            if (emptySector[index] === true || emptySector[next] === true) continue;
             const from = edge[index]!;
-            const to = edge[(index + 1) % samples]!;
+            const to = edge[next]!;
             if (!from.hit || !to.hit || angleBetween(from.point, to.point) === 0) continue;
             writeRenderPoint(ringPositions, ringVertex, scale(from.point, lift));
             ringColors.setXYZ(ringVertex++, ringColor.r, ringColor.g, ringColor.b);

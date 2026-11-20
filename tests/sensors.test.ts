@@ -4,7 +4,7 @@ import { EARTH_ROTATION_RAD_S, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M 
 import { ecefToEci, eciToEcef, earthRotationAngle } from "../src/core/frames.ts";
 import { ecefToGeodetic, geodeticToEcef } from "../src/core/geodesy.ts";
 import { observeGroundStation } from "../src/core/observation.ts";
-import { intersectEarthRay, sensorBasis, sensorCoversTarget, sensorFootprint, validateSensor } from "../src/core/sensors.ts";
+import { intersectEarthRay, sensorAzimuthCovered, sensorBasis, sensorCoversTarget, sensorFootprint, validateSensor } from "../src/core/sensors.ts";
 import type { CartesianState, Sensor, SensorPointing, Vector3 } from "../src/core/types.ts";
 import { add, cross, dot, magnitude, scale, subtract } from "../src/core/vector.ts";
 
@@ -290,6 +290,22 @@ test("a cutout wider than an axe blade's own widens the drawn hole in both lobes
   };
   near(offNadir(16), 15 * degrees, 2e-13);
   near(offNadir(48), 15 * degrees, 2e-13);
+});
+
+test("only an axe blade leaves azimuths uncovered, and only between its lobes", () => {
+  // 120-degree lobes centred cross-track: covered within 60 degrees of +/-90 azimuth.
+  const sensor = blade();
+  const covered = (azimuthDeg: number): boolean => sensorAzimuthCovered(sensor.geometry, azimuthDeg / 360);
+  for (const azimuthDeg of [90, 45, 135, 270, 225, 315]) assert.equal(covered(azimuthDeg), true, `${azimuthDeg} deg`);
+  for (const azimuthDeg of [0, 15, 180, 195, 345]) assert.equal(covered(azimuthDeg), false, `${azimuthDeg} deg`);
+  // The gap begins half a blade width from the lobe centre; the edge itself is a knife edge
+  // left to floating point, so this checks either side of it.
+  assert.equal(covered(90 - 59), true);
+  assert.equal(covered(90 - 61), false);
+  // A cone or rectangle covers every azimuth, cutout or not.
+  for (const other of [cone(), rectangle()]) {
+    for (let index = 0; index < 16; index += 1) assert.equal(sensorAzimuthCovered(other.geometry, index / 16), true);
+  }
 });
 
 test("axe-blade validation bounds blade width and keeps the cutout inside the lobe reach", () => {

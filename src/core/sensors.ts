@@ -373,6 +373,17 @@ export function cutoutDirection(boundary: Vector3, cutoutHalfAngleRad: number): 
   return coneDirection(Math.atan2(boundary[1], boundary[0]), cutoutHalfAngleRad);
 }
 
+// Whether the sensor covers anything at all at one azimuth (the same fraction
+// boundaryDirection takes). An axe blade's two lobes leave the azimuths between them
+// uncovered, so nothing should be drawn there — legacy built each blade's geometry only
+// across its own angular width. Every other shape covers every azimuth.
+export function sensorAzimuthCovered(geometry: SensorGeometry, fraction: number): boolean {
+  if (geometry.shape !== "axeBlade") return true;
+  const azimuth = TAU * fraction;
+  const lobeDistance = Math.abs((azimuth % Math.PI) - Math.PI / 2);
+  return lobeDistance <= geometry.bladeAngleRad / 2;
+}
+
 // How many closed loops the covered region's outline needs. A cone or rectangle is one
 // loop, plus one around its central hole if it has one; an axe blade is two, one per lobe,
 // because the lobes are separate regions each already drawn around the hole.
