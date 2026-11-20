@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { classicTemplate } from "./src/app/classic-template.ts";
 
-const originalLayout = fileURLToPath(new URL("./index.html", import.meta.url));
+const originalLayout = fileURLToPath(new URL("./app/layout.html", import.meta.url));
 const tutorialIcon = fileURLToPath(new URL("./app/public/textures/earthy.png", import.meta.url));
 
 export default defineConfig({
