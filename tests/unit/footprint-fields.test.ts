@@ -79,10 +79,10 @@ test("range rate is zero at the sub-satellite point and angular rate matches v/h
   close(nearest.angularRateDegSec, (relativeSpeed / (nearest.rangeKm * 1000)) / DEG_TO_RAD, 0.01);
 });
 
-test("compiled expressions coerce booleans and turn errors into NaN", () => {
+test("compiled expressions coerce booleans and reject unknown names at compile time", () => {
   const vars = { elevationDeg: 45 } as unknown as Parameters<ReturnType<typeof compileFootprintExpression>>[0];
   assert.equal(compileFootprintExpression("elevationDeg > 30")(vars), 1);
-  assert.ok(Number.isNaN(compileFootprintExpression("undefinedName * 2")(vars)));
+  assert.throws(() => compileFootprintExpression("undefinedName * 2"), /Unknown variable/);
   assert.throws(() => compileFootprintExpression("   "));
 });
 

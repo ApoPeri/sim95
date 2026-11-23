@@ -10,8 +10,9 @@ export function createClassicShell(signal: AbortSignal) {
   status.className = "statusbar-item";
   status.setAttribute("role", "status");
   const model = document.createElement("div");
+  model.id = "frames-status";
   model.className = "statusbar-item";
-  model.textContent = "Two-body/J2/SGP4 · WGS84 · simplified ECI/ECEF";
+  model.textContent = "Two-body/J2/SGP4/Numerical · WGS84 · simplified ECI/ECEF";
   model.title = "Uniform fixed-pole Earth rotation; not GCRF/ITRF. No drag, precession, nutation or terrain; J2 is secular only.";
   footer.append(status, model);
   element("main-window").append(footer);

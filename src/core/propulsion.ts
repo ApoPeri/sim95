@@ -1,0 +1,452 @@
+// Propulsion and maneuver plans: resolves a satellite's maneuver goals, in time order,
+// into a piecewise trajectory, a propellant/mass history and the electric-thruster
+// power drawn from the bus.
+//
+// - Impulsive goals (deltaV, coplanarTransfer, planeChange, lambert) use the chemical
+//   thruster. Propellant follows the rocket equation per burn.
+// - lowThrust goals use the closed-form J2 low-thrust solver with the acceleration the
+//   electric thruster can give the departure mass (thrust / mass). Constant acceleration
+//   with falling mass means the thruster is throttled, m(t) f / F. The schedule is
+//   flown numerically (Gauss equations + secular J2) and sampled every 60 s.
+// - Each goal is solved against the orbit left by the previous one. A goal that overlaps
+//   the previous maneuver, has no feasible solution, or needs more propellant than is
+//   left is skipped and reported; the plan continues without it.
+// - Transfer arcs of impulsive maneuvers are two-body; coasts use the satellite's
+//   propagator (j2 or twoBody, mean elements).
+import { EARTH_MU_M3_S2, TAU } from "./constants.ts";
+import { coplanarApsisTransfer, eciToRtn, lambertTransfer, planeChangeManeuver, rtnBasis, rtnToEci } from "./maneuvers-impulsive.ts";
+import { j2SecularRates, propagateLowThrustTransfer, propagateMeanElementsJ2, solveLowThrustTransfer, type LowThrustLaw, type LowThrustTransfer } from "./maneuvers-lowthrust.ts";
+import { elementsFromState, propagateJ2, propagateTwoBody, validateOrbitalElements } from "./orbit.ts";
+import type { CartesianState, Maneuver, OrbitalElements, PropulsionSystem, Vector3 } from "./types.ts";
+import { finite, finiteVector, inRange, positive } from "./validation.ts";
+import { add, cross, dot, magnitude, scale, subtract } from "./vector.ts";
+
+export const STANDARD_GRAVITY_MPS2 = 9.80665;
+const GRID_STEP_S = 60;
+const INTEGRATION_STEP_S = 30;
+const MAX_GRID_POINTS = 400000;
+const MAX_MANEUVERS = 64;
+
+type Propagator = "j2" | "twoBody";
+
+export function createDefaultPropulsion(): PropulsionSystem {
+  // Small-satellite scale: hydrazine monoprop for impulsive burns and a 20 mN Hall
+  // thruster for low-thrust transfers, sharing one tank (a simplification).
+  return { dryMassKg: 150, propellantMassKg: 30, chemicalIspS: 220, electricThrustN: 0.02, electricIspS: 1500, electricPowerW: 400 };
+}
+
+export function validatePropulsion(propulsion: PropulsionSystem): void {
+  if (!propulsion || typeof propulsion !== "object") throw new RangeError("propulsion must be an object");
+  positive(propulsion.dryMassKg, "propulsion.dryMassKg");
+  inRange(propulsion.propellantMassKg, 0, 1e9, "propulsion.propellantMassKg");
+  inRange(propulsion.chemicalIspS, 1, 1e5, "propulsion.chemicalIspS");
+  inRange(propulsion.electricThrustN, 0, 1e6, "propulsion.electricThrustN");
+  inRange(propulsion.electricIspS, 1, 1e6, "propulsion.electricIspS");
+  inRange(propulsion.electricPowerW, 0, 1e9, "propulsion.electricPowerW");
+}
+
+export function maneuverStartUnixS(maneuver: Maneuver): number {
+  switch (maneuver.kind) {
+    case "deltaV": return maneuver.timeUnixS;
+    case "coplanarTransfer": case "planeChange": return maneuver.earliestUnixS;
+    case "lambert": case "lowThrust": return maneuver.departureUnixS;
+  }
+}
+
+export function validateManeuvers(satellite: { maneuvers?: readonly Maneuver[]; propulsion?: PropulsionSystem; tle?: unknown; propagator?: string }): void {
+  const list = satellite.maneuvers;
+  if (list === undefined) return;
+  if (!Array.isArray(list) || list.length > MAX_MANEUVERS) throw new RangeError(`maneuvers must be an array with at most ${MAX_MANEUVERS} entries`);
+  if (list.length && satellite.propulsion === undefined) throw new RangeError("Maneuvers need a propulsion system");
+  if (list.length && (satellite.tle !== undefined || satellite.propagator === "numerical")) throw new RangeError("Maneuvers are supported only with the two-body or J2 propagator");
+  const ids = new Set<string>();
+  for (const m of list) {
+    if (!m || typeof m !== "object") throw new RangeError("maneuver must be an object");
+    if (typeof m.id !== "string" || !m.id || m.id.length > 128) throw new RangeError("maneuver id must contain 1–128 characters");
+    if (ids.has(m.id)) throw new RangeError(`Duplicate maneuver id: ${m.id}`);
+    ids.add(m.id);
+    if (typeof m.name !== "string" || !m.name.trim() || m.name.length > 120) throw new RangeError("maneuver name must contain 1–120 characters");
+    switch (m.kind) {
+      case "deltaV":
+        finite(m.timeUnixS, "maneuver.timeUnixS");
+        finiteVector(m.deltaVRtnMps, "maneuver.deltaVRtnMps");
+        break;
+      case "coplanarTransfer":
+        finite(m.earliestUnixS, "maneuver.earliestUnixS");
+        positive(m.semiMajorAxisM, "maneuver.semiMajorAxisM");
+        inRange(m.eccentricity, 0, 0.99, "maneuver.eccentricity");
+        finite(m.argumentOfPeriapsisRad, "maneuver.argumentOfPeriapsisRad");
+        break;
+      case "planeChange":
+        finite(m.earliestUnixS, "maneuver.earliestUnixS");
+        inRange(m.inclinationRad, 0, Math.PI, "maneuver.inclinationRad");
+        finite(m.raanRad, "maneuver.raanRad");
+        break;
+      case "lambert":
+      case "lowThrust":
+        finite(m.departureUnixS, "maneuver.departureUnixS");
+        finite(m.arrivalUnixS, "maneuver.arrivalUnixS");
+        if (!(m.arrivalUnixS > m.departureUnixS)) throw new RangeError("maneuver arrival must be after departure");
+        if (!m.target || typeof m.target !== "object") throw new RangeError("maneuver target must be orbital elements");
+        validateOrbitalElements(m.target);
+        break;
+      default:
+        throw new RangeError("maneuver kind must be deltaV, coplanarTransfer, planeChange, lambert or lowThrust");
+    }
+  }
+}
+
+export function cloneManeuver(m: Maneuver): Maneuver {
+  switch (m.kind) {
+    case "deltaV": return { ...m, deltaVRtnMps: [...m.deltaVRtnMps] as unknown as Vector3 };
+    case "lambert": case "lowThrust": return { ...m, target: { ...m.target } };
+    default: return { ...m };
+  }
+}
+
+// ---------------------------------------------------------------- timeline types
+export interface ResolvedBurn {
+  readonly timeUnixS: number;
+  readonly deltaVRtnMps: Vector3;
+  readonly magnitudeMps: number;
+}
+
+export interface ResolvedManeuver {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: Maneuver["kind"];
+  readonly status: "planned" | "skipped";
+  /** Why a maneuver was skipped, or a note about how it was flown. */
+  readonly message: string;
+  readonly startUnixS: number;
+  readonly endUnixS: number;
+  readonly deltaVMps: number;
+  readonly propellantKg: number;
+  readonly massAfterKg: number;
+  readonly burns: readonly ResolvedBurn[];
+  readonly lowThrust?: LowThrustTransfer;
+}
+
+export interface ThrustState {
+  readonly maneuverId: string;
+  readonly law: LowThrustLaw;
+  readonly accelerationMps2: number;
+  /** Fraction of the electric thruster's rated thrust in use. */
+  readonly throttle: number;
+  readonly powerW: number;
+}
+
+interface Phase {
+  readonly startUnixS: number;
+  readonly propagator: Propagator;
+  readonly elements: OrbitalElements;
+  /** Sampled mean elements during a low-thrust transfer: [a, e, i, O, w, M] per point. */
+  readonly grid?: { readonly stepS: number; readonly values: Float64Array; readonly count: number };
+}
+
+interface MassKnot { readonly startUnixS: number; readonly endUnixS: number; readonly massStartKg: number; readonly massEndKg: number; readonly decayPerS: number }
+interface ThrustArc { readonly maneuverId: string; readonly startUnixS: number; readonly endUnixS: number; readonly law: LowThrustLaw; readonly accelerationMps2: number }
+
+const mod = (x: number, m: number): number => ((x % m) + m) % m;
+
+function stateOf(el: OrbitalElements, propagator: Propagator, timeUnixS: number, mu: number): CartesianState<"ECI"> {
+  return propagator === "twoBody" ? propagateTwoBody(el, timeUnixS, mu) : propagateJ2(el, timeUnixS, mu);
+}
+
+function meanMotion(el: OrbitalElements, propagator: Propagator, mu: number): number {
+  return propagator === "j2" ? j2SecularRates(el.semiMajorAxisM, el.eccentricity, el.inclinationRad)[2] : Math.sqrt(mu / el.semiMajorAxisM ** 3);
+}
+
+function meanAt(el: OrbitalElements, propagator: Propagator, timeUnixS: number, mu: number): OrbitalElements {
+  if (propagator === "j2") return propagateMeanElementsJ2(el, timeUnixS);
+  return { ...el, meanAnomalyRad: el.meanAnomalyRad + meanMotion(el, propagator, mu) * (timeUnixS - el.epochUnixS), epochUnixS: timeUnixS };
+}
+
+function meanFromTrue(nu: number, e: number): number {
+  const E = 2 * Math.atan2(Math.sqrt(1 - e) * Math.sin(nu / 2), Math.sqrt(1 + e) * Math.cos(nu / 2));
+  return E - e * Math.sin(E);
+}
+
+/** Next time at or after `afterUnixS` at which the (mean-element) orbit reaches true anomaly nu. */
+function timeAtTrueAnomaly(el: OrbitalElements, propagator: Propagator, nu: number, afterUnixS: number, mu: number): number {
+  const snap = meanAt(el, propagator, afterUnixS, mu);
+  return afterUnixS + mod(meanFromTrue(nu, el.eccentricity) - snap.meanAnomalyRad, TAU) / meanMotion(el, propagator, mu);
+}
+
+function burnAt(el: OrbitalElements, propagator: Propagator, timeUnixS: number, dvRtn: Vector3, mu: number): { after: OrbitalElements; state: CartesianState<"ECI"> } {
+  const state = stateOf(el, propagator, timeUnixS, mu);
+  const dv = rtnToEci(rtnBasis(state), dvRtn);
+  return { after: elementsFromState({ ...state, velocityMps: add(state.velocityMps, dv) }, mu), state };
+}
+
+class Skip extends Error {}
+
+// ---------------------------------------------------------------- timeline
+export class ManeuverTimeline {
+  readonly maneuvers: readonly ResolvedManeuver[];
+  readonly dryMassKg: number;
+  readonly initialPropellantKg: number;
+  readonly propulsion: PropulsionSystem | null;
+  private readonly phases: Phase[];
+  private readonly massKnots: MassKnot[];
+  private readonly arcs: ThrustArc[];
+  private readonly mu: number;
+
+  constructor(satellite: { orbit: OrbitalElements; propagator?: string; propulsion?: PropulsionSystem; maneuvers?: readonly Maneuver[] }, mu = EARTH_MU_M3_S2) {
+    this.mu = mu;
+    const propagator: Propagator = satellite.propagator === "twoBody" ? "twoBody" : "j2";
+    const propulsion = satellite.propulsion ?? null;
+    this.propulsion = propulsion;
+    this.dryMassKg = propulsion?.dryMassKg ?? 0;
+    this.initialPropellantKg = propulsion?.propellantMassKg ?? 0;
+    this.phases = [{ startUnixS: -Infinity, propagator, elements: satellite.orbit }];
+    this.massKnots = [];
+    this.arcs = [];
+    const resolved: ResolvedManeuver[] = [];
+    let current: OrbitalElements = satellite.orbit;
+    let currentProp: Propagator = propagator;
+    let mass = this.dryMassKg + this.initialPropellantKg;
+    let lastEnd = -Infinity;
+    const sorted = [...(satellite.maneuvers ?? [])].sort((p, q) => maneuverStartUnixS(p) - maneuverStartUnixS(q));
+    const g0 = STANDARD_GRAVITY_MPS2;
+
+    for (const m of sorted) {
+      const start = maneuverStartUnixS(m);
+      const base = { id: m.id, name: m.name, kind: m.kind };
+      const skip = (message: string): void => {
+        resolved.push({ ...base, status: "skipped", message, startUnixS: start, endUnixS: start, deltaVMps: 0, propellantKg: 0, massAfterKg: mass, burns: [] });
+      };
+      if (!propulsion) { skip("No propulsion system"); continue; }
+      if (start < lastEnd) { skip("Starts before the previous maneuver ends"); continue; }
+      const propellantLeft = mass - this.dryMassKg;
+      const chemicalUse = (dv: number, m0: number): number => m0 * (1 - Math.exp(-dv / (propulsion.chemicalIspS * g0)));
+      try {
+        // Impulsive goals produce a list of burns plus the phases they create.
+        if (m.kind === "lowThrust") {
+          if (currentProp !== "j2") throw new Skip("Low-thrust maneuvers need the J2 propagator");
+          if (!(propulsion.electricThrustN > 0)) throw new Skip("No electric thrust available");
+          const transfer = solveLowThrustTransfer(current, m.target, {
+            departureUnixS: m.departureUnixS, arrivalUnixS: m.arrivalUnixS, maxAccelerationMps2: propulsion.electricThrustN / mass,
+          });
+          if (!transfer) throw new Skip("No feasible low-thrust schedule for this window at the available thrust");
+          const decayScale = propulsion.electricIspS * g0;
+          // Propellant from the flown arcs (acceleration x duration), not the summed estimate.
+          const flownDv = transfer.segments.reduce((sum, seg) => sum + (seg.law ? seg.accelerationMps2 * seg.durationS : 0), 0);
+          const used = mass * (1 - Math.exp(-flownDv / decayScale));
+          if (used > propellantLeft + 1e-9) throw new Skip(`Needs ${used.toFixed(2)} kg of propellant, ${propellantLeft.toFixed(2)} kg left`);
+          const span = m.arrivalUnixS - m.departureUnixS;
+          const stepS = Math.max(GRID_STEP_S, span / MAX_GRID_POINTS);
+          const count = Math.ceil(span / stepS) + 1;
+          const times = Array.from({ length: count }, (_, k) => Math.min(m.arrivalUnixS, m.departureUnixS + k * stepS));
+          const sampled = propagateLowThrustTransfer(transfer, times, INTEGRATION_STEP_S);
+          const values = new Float64Array(count * 6);
+          sampled.forEach((el, k) => values.set([el.semiMajorAxisM, el.eccentricity, el.inclinationRad, el.raanRad, el.argumentOfPeriapsisRad, el.meanAnomalyRad], k * 6));
+          const final = sampled[count - 1]!;
+          this.phases.push({ startUnixS: m.departureUnixS, propagator: "j2", elements: sampled[0]!, grid: { stepS, values, count } });
+          this.phases.push({ startUnixS: m.arrivalUnixS, propagator: "j2", elements: final });
+          let mArc = mass;
+          for (const seg of transfer.segments) {
+            if (seg.law === null || seg.accelerationMps2 <= 0 || seg.durationS <= 0) continue;
+            const decay = seg.accelerationMps2 / decayScale;
+            const mEnd = mArc * Math.exp(-decay * seg.durationS);
+            this.massKnots.push({ startUnixS: seg.startUnixS, endUnixS: seg.startUnixS + seg.durationS, massStartKg: mArc, massEndKg: mEnd, decayPerS: decay });
+            this.arcs.push({ maneuverId: m.id, startUnixS: seg.startUnixS, endUnixS: seg.startUnixS + seg.durationS, law: seg.law, accelerationMps2: seg.accelerationMps2 });
+            mArc = mEnd;
+          }
+          mass = mArc;
+          current = final;
+          currentProp = "j2";
+          lastEnd = m.arrivalUnixS;
+          const p = magnitude(subtract(propagateJ2(final, m.arrivalUnixS).positionM, propagateJ2(propagateMeanElementsJ2(m.target, m.arrivalUnixS), m.arrivalUnixS).positionM));
+          resolved.push({
+            ...base, status: "planned", message: `Electric, ${transfer.segments.filter(s => s.law).length} arcs, arrival miss ${(p / 1000).toFixed(2)} km`,
+            startUnixS: m.departureUnixS, endUnixS: m.arrivalUnixS, deltaVMps: transfer.deltaVMps, propellantKg: used, massAfterKg: mass, burns: [], lowThrust: transfer,
+          });
+          continue;
+        }
+
+        const burns: ResolvedBurn[] = [];
+        const newPhases: Phase[] = [];
+        let next = current;
+        const nextProp = currentProp;
+        let end = start;
+        let note = "Chemical";
+        const addBurn = (timeUnixS: number, dvRtn: Vector3): void => {
+          burns.push({ timeUnixS, deltaVRtnMps: dvRtn, magnitudeMps: magnitude(dvRtn) });
+        };
+        switch (m.kind) {
+          case "deltaV": {
+            next = burnAt(current, currentProp, m.timeUnixS, m.deltaVRtnMps, mu).after;
+            addBurn(m.timeUnixS, m.deltaVRtnMps);
+            newPhases.push({ startUnixS: m.timeUnixS, propagator: currentProp, elements: next });
+            break;
+          }
+          case "coplanarTransfer": {
+            const snap = meanAt(current, currentProp, m.earliestUnixS, mu);
+            const to: OrbitalElements = { ...snap, semiMajorAxisM: m.semiMajorAxisM, eccentricity: m.eccentricity, argumentOfPeriapsisRad: m.argumentOfPeriapsisRad };
+            if (to.semiMajorAxisM * (1 - to.eccentricity) <= 6378137) throw new Skip("Target periapsis is below the Earth's surface");
+            const plan = coplanarApsisTransfer({ ...snap, raanRad: mod(snap.raanRad, TAU), argumentOfPeriapsisRad: mod(snap.argumentOfPeriapsisRad, TAU), meanAnomalyRad: mod(snap.meanAnomalyRad, TAU) }, to, mu);
+            const t1 = timeAtTrueAnomaly(current, currentProp, plan.departureTrueAnomalyRad, m.earliestUnixS, mu);
+            const transfer = burnAt(current, currentProp, t1, plan.departureBurn.deltaVRtnMps, mu).after;
+            const t2 = t1 + plan.transferTimeS;
+            next = burnAt(transfer, "twoBody", t2, plan.arrivalBurn.deltaVRtnMps, mu).after;
+            addBurn(t1, plan.departureBurn.deltaVRtnMps);
+            addBurn(t2, plan.arrivalBurn.deltaVRtnMps);
+            newPhases.push({ startUnixS: t1, propagator: "twoBody", elements: transfer }, { startUnixS: t2, propagator: currentProp, elements: next });
+            end = t2;
+            note = `Chemical, transfer ${(plan.transferTimeS / 60).toFixed(0)} min`;
+            break;
+          }
+          case "planeChange": {
+            // Find the node time with the satellite's own propagator (J2 moves the node).
+            let t = m.earliestUnixS;
+            let nodeTime = t;
+            for (let k = 0; k < 4; k++) {
+              const snap = meanAt(current, currentProp, t, mu);
+              const plan = planeChangeManeuver({ ...snap, raanRad: mod(snap.raanRad, TAU), argumentOfPeriapsisRad: mod(snap.argumentOfPeriapsisRad, TAU), meanAnomalyRad: mod(snap.meanAnomalyRad, TAU) }, m.inclinationRad, m.raanRad, mu);
+              nodeTime = plan.burn.timeUnixS;
+              if (plan.burn.magnitudeMps === 0) break;
+              t = Math.max(m.earliestUnixS, nodeTime - 60);
+            }
+            const state = stateOf(current, currentProp, nodeTime, mu);
+            const rHat = scale(state.positionM, 1 / magnitude(state.positionM));
+            const h2: Vector3 = [Math.sin(m.raanRad) * Math.sin(m.inclinationRad), -Math.cos(m.raanRad) * Math.sin(m.inclinationRad), Math.cos(m.inclinationRad)];
+            const basis = rtnBasis(state);
+            const vr = dot(state.velocityMps, rHat);
+            const vt = dot(state.velocityMps, basis.transverse);
+            const t2 = cross(h2, rHat);
+            const newV = add(scale(rHat, vr), scale(t2, vt / magnitude(t2)));
+            const dvRtn = eciToRtn(basis, subtract(newV, state.velocityMps));
+            next = elementsFromState({ ...state, velocityMps: newV }, mu);
+            addBurn(nodeTime, dvRtn);
+            newPhases.push({ startUnixS: nodeTime, propagator: currentProp, elements: next });
+            end = nodeTime;
+            break;
+          }
+          case "lambert": {
+            const plan = lambertTransfer(current, m.target, m.departureUnixS, m.arrivalUnixS, { propagator: currentProp, mu });
+            const targetState = stateOf(m.target, currentProp, m.arrivalUnixS, mu);
+            next = elementsFromState(targetState, mu);
+            addBurn(m.departureUnixS, plan.departureBurn.deltaVRtnMps);
+            addBurn(m.arrivalUnixS, plan.arrivalBurn.deltaVRtnMps);
+            newPhases.push({ startUnixS: m.departureUnixS, propagator: "twoBody", elements: plan.transferOrbit }, { startUnixS: m.arrivalUnixS, propagator: currentProp, elements: next });
+            end = m.arrivalUnixS;
+            note = `Chemical, rendezvous after ${((m.arrivalUnixS - m.departureUnixS) / 60).toFixed(0)} min`;
+            break;
+          }
+        }
+        if (next.semiMajorAxisM * (1 - next.eccentricity) <= 6378137) throw new Skip("Resulting periapsis is below the Earth's surface");
+        let m1 = mass;
+        const knots: MassKnot[] = [];
+        for (const burn of burns) {
+          const m2 = m1 - chemicalUse(burn.magnitudeMps, m1);
+          knots.push({ startUnixS: burn.timeUnixS, endUnixS: burn.timeUnixS, massStartKg: m1, massEndKg: m2, decayPerS: 0 });
+          m1 = m2;
+        }
+        const used = mass - m1;
+        if (used > propellantLeft + 1e-9) throw new Skip(`Needs ${used.toFixed(2)} kg of propellant, ${propellantLeft.toFixed(2)} kg left`);
+        this.phases.push(...newPhases);
+        this.massKnots.push(...knots);
+        mass = m1;
+        current = next;
+        currentProp = nextProp;
+        lastEnd = end;
+        resolved.push({
+          ...base, status: "planned", message: note, startUnixS: burns[0]?.timeUnixS ?? start, endUnixS: end,
+          deltaVMps: burns.reduce((sum, b) => sum + b.magnitudeMps, 0), propellantKg: used, massAfterKg: mass, burns,
+        });
+      } catch (error) {
+        if (error instanceof Skip || error instanceof RangeError) { skip(error.message); continue; }
+        throw error;
+      }
+    }
+    this.maneuvers = resolved;
+  }
+
+  private phaseAt(timeUnixS: number): Phase {
+    let lo = 0;
+    let hi = this.phases.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.phases[mid]!.startUnixS <= timeUnixS) lo = mid;
+      else hi = mid - 1;
+    }
+    return this.phases[lo]!;
+  }
+
+  /** Mean elements valid at `timeUnixS` and the propagator to apply them with. */
+  elementsAt(timeUnixS: number): { elements: OrbitalElements; propagator: Propagator } {
+    const phase = this.phaseAt(timeUnixS);
+    if (!phase.grid) return { elements: phase.elements, propagator: phase.propagator };
+    const { stepS, values, count } = phase.grid;
+    const k = Math.min(count - 1, Math.max(0, Math.floor((timeUnixS - phase.startUnixS) / stepS)));
+    const o = k * 6;
+    return {
+      elements: {
+        semiMajorAxisM: values[o]!, eccentricity: values[o + 1]!, inclinationRad: values[o + 2]!, raanRad: values[o + 3]!,
+        argumentOfPeriapsisRad: values[o + 4]!, meanAnomalyRad: values[o + 5]!, epochUnixS: phase.startUnixS + k * stepS,
+      },
+      propagator: "j2",
+    };
+  }
+
+  stateAt(timeUnixS: number): CartesianState<"ECI"> {
+    const { elements, propagator } = this.elementsAt(timeUnixS);
+    return stateOf(elements, propagator, timeUnixS, this.mu);
+  }
+
+  massAt(timeUnixS: number): number {
+    let mass = this.dryMassKg + this.initialPropellantKg;
+    for (const knot of this.massKnots) {
+      if (knot.startUnixS > timeUnixS) break;
+      mass = timeUnixS >= knot.endUnixS ? knot.massEndKg : knot.massStartKg * Math.exp(-knot.decayPerS * (timeUnixS - knot.startUnixS));
+    }
+    return mass;
+  }
+
+  propellantAt(timeUnixS: number): number {
+    return Math.max(0, this.massAt(timeUnixS) - this.dryMassKg);
+  }
+
+  thrustAt(timeUnixS: number): ThrustState | null {
+    const p = this.propulsion;
+    if (!p) return null;
+    for (const arc of this.arcs) {
+      if (arc.startUnixS > timeUnixS) break;
+      if (timeUnixS < arc.endUnixS) {
+        const throttle = p.electricThrustN > 0 ? Math.min(1, this.massAt(timeUnixS) * arc.accelerationMps2 / p.electricThrustN) : 0;
+        return { maneuverId: arc.maneuverId, law: arc.law, accelerationMps2: arc.accelerationMps2, throttle, powerW: throttle * p.electricPowerW };
+      }
+    }
+    return null;
+  }
+
+  /** Electric-thruster power drawn from the bus at `timeUnixS`, W. */
+  electricPowerW(timeUnixS: number): number {
+    return this.thrustAt(timeUnixS)?.powerW ?? 0;
+  }
+
+  /** Thrust-on intervals, for plotting. */
+  thrustIntervals(): readonly { readonly startUnixS: number; readonly endUnixS: number; readonly kind: "electric" | "chemical" }[] {
+    const out: { startUnixS: number; endUnixS: number; kind: "electric" | "chemical" }[] = this.arcs.map(arc => ({ startUnixS: arc.startUnixS, endUnixS: arc.endUnixS, kind: "electric" }));
+    for (const m of this.maneuvers) for (const burn of m.burns) out.push({ startUnixS: burn.timeUnixS, endUnixS: burn.timeUnixS, kind: "chemical" });
+    return out.sort((p, q) => p.startUnixS - q.startUnixS);
+  }
+}
+
+const timelines = new WeakMap<object, ManeuverTimeline>();
+
+/** Cached timeline for a satellite object (mission objects are immutable). */
+export function maneuverTimeline(satellite: { orbit: OrbitalElements; propagator?: string; propulsion?: PropulsionSystem; maneuvers?: readonly Maneuver[] }): ManeuverTimeline {
+  let timeline = timelines.get(satellite);
+  if (!timeline) {
+    timeline = new ManeuverTimeline(satellite);
+    timelines.set(satellite, timeline);
+  }
+  return timeline;
+}
+
+export function propagateManeuveredSatellite(satellite: { orbit: OrbitalElements; propagator?: string; propulsion?: PropulsionSystem; maneuvers?: readonly Maneuver[] }, timeUnixS: number): CartesianState<"ECI"> {
+  finite(timeUnixS, "timeUnixS");
+  return maneuverTimeline(satellite).stateAt(timeUnixS);
+}

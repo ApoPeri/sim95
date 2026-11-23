@@ -1,5 +1,5 @@
 import { eciToEcef, eciVectorToEcef } from "./frames.ts";
-import { sensorBasis, type SensorTargetResolver } from "./sensors.ts";
+import { mountedSensors, sensorBasis, type SensorTargetResolver } from "./sensors.ts";
 import type { CartesianState, SatelliteAsset, SensorGeometry, Vector3 } from "./types.ts";
 
 export const GRID_POINT_STRIDE = 13;
@@ -59,7 +59,7 @@ export function packCoverageSample(satellites: readonly { readonly asset: Satell
     packedSatellites.set(eciToEcef(eci).positionM, offset);
     packedSatellites[offset + 3] = sensorIndex;
     packedSatellites[offset + 4] = asset.sensors.length;
-    for (const sensor of asset.sensors) {
+    for (const sensor of mountedSensors(asset)) {
       const basis = sensorBasis(sensor, eci, resolveTarget);
       const sensorOffset = sensorIndex * SENSOR_STRIDE;
       packedSensors.set(geometryParameters(sensor.geometry), sensorOffset);

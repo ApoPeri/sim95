@@ -6,6 +6,7 @@ import { COLOR_SCALES, type RgbColor } from "./rf.ts";
 import { sensorBasis, sensorCoversTarget, type SensorTargetResolver } from "./sensors.ts";
 import { sunDirectionEcef, subsolarPoint } from "./sun.ts";
 import { cross, dot, magnitude, scale, subtract } from "./vector.ts";
+import { compileSensorExpression, evaluateSensorExpression, SENSOR_EXPRESSION_VARIABLE_NAMES } from "./sensor-expression.ts";
 import type { CartesianState, Sensor, SensorCustomAdvanced, SensorGeometry, SensorGsdAdvanced, Vector3 } from "./types.ts";
 
 export interface FootprintFieldPoint {
@@ -104,18 +105,12 @@ export const FOOTPRINT_EXPRESSION_VARIABLES = [
 
 export type FootprintExpressionVariables = { readonly [K in (typeof FOOTPRINT_EXPRESSION_VARIABLES)[number]]: K extends "sensor" ? Sensor : number };
 
+// Safe replacement for the old `new Function` compiler: parses with the sandboxed
+// expression language. Unknown names and syntax errors now throw at compile time.
 export function compileFootprintExpression(expression: string): (vars: FootprintExpressionVariables) => number {
-  const source = expression.trim();
-  if (!source) throw new RangeError("Custom contour expression is empty");
-  const fn = new Function("vars", `"use strict"; const { ${FOOTPRINT_EXPRESSION_VARIABLES.join(", ")} } = vars; return (${source});`) as (vars: FootprintExpressionVariables) => unknown;
-  return vars => {
-    try {
-      const value = fn(vars);
-      return typeof value === "number" ? value : typeof value === "boolean" ? Number(value) : NaN;
-    } catch {
-      return NaN;
-    }
-  };
+  if (!expression.trim()) throw new RangeError("Custom contour expression is empty");
+  const compiled = compileSensorExpression(expression);
+  return vars => compiled.evaluate(SENSOR_EXPRESSION_VARIABLE_NAMES.map(name => { const value = (vars as unknown as Record<string, unknown>)[name]; return typeof value === "number" ? value : NaN; }));
 }
 
 export function dipoleFieldMagnitudeNt(latitudeRad: number, longitudeRad: number): number {
@@ -187,8 +182,12 @@ export function footprintExpressionVariables(sensor: Sensor, stateECI: Cartesian
 }
 
 export function computeCustomFootprint(sensor: Sensor, stateECI: CartesianState<"ECI">, custom: SensorCustomAdvanced, resolveTarget?: SensorTargetResolver): FootprintField {
-  const evaluate = compileFootprintExpression(custom.expression);
-  return sampleSensorFootprint(sensor, stateECI, custom.resolutionDeg, sample => evaluate(footprintExpressionVariables(sensor, stateECI, sample, resolveTarget)), resolveTarget);
+  if (!custom.expression.trim()) throw new RangeError("Custom contour expression is empty");
+  const compiled = compileSensorExpression(custom.expression);
+  const basis = sensorBasis(sensor, stateECI, resolveTarget);
+  return sampleSensorFootprint(sensor, stateECI, custom.resolutionDeg, sample => evaluateSensorExpression(compiled, sensor, stateECI, basis, {
+    positionEciM: sample.groundEci.positionM, velocityEciMps: sample.groundEci.velocityMps, latitudeRad: sample.latitudeRad, longitudeRad: sample.longitudeRad, heightM: 0,
+  }), resolveTarget);
 }
 
 export function quantizeUnit(t: number, steps: number): number {

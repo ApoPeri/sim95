@@ -64,7 +64,7 @@ Define exactly one of `orbit` or `tle`.
 | `orbit.inclinationDeg` | number | required | |
 | `orbit.raanDeg`, `orbit.argumentOfPerigeeDeg`, `orbit.meanAnomalyDeg` | numbers | `0` | At the scenario epoch. |
 | `tle` | `[line1, line2]` | none | Propagated with SGP4. |
-| `propagator` | `"j2"` or `"twoBody"` | `"j2"` | Ignored for TLE satellites. |
+| `propagator` | `"j2"`, `"twoBody"` or `"numerical"` | `"j2"` | Ignored for TLE satellites. `"numerical"` uses the default force model (see docs/physics-and-frames.md). |
 | `sensors` | array of Sensor | `[]` | |
 
 ### Sensor

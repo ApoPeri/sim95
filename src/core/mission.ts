@@ -2,14 +2,17 @@ import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "./constants.ts";
 import { ecefToEci, eciToEcef, earthRotationAngle } from "./frames.ts";
 import { ecefToGeodetic, geodeticToEcef } from "./geodesy.ts";
 import { moverPosition, validateMover } from "./movers.ts";
+import { validateNumericalForceModel } from "./numerical-propagator.ts";
 import { propagateSatellite, validateOrbitalElements } from "./orbit.ts";
+import { cloneBus, createDefaultBus, validateBus } from "./bus.ts";
+import { cloneManeuver, validateManeuvers, validatePropulsion } from "./propulsion.ts";
 import { validateSensor, type SensorTargetResolver } from "./sensors.ts";
 import type { ConstellationNetwork, Mission, MissionSnapshot, OrbitalElements, SatelliteAsset, Sensor, SensorAdvanced } from "./types.ts";
 import { finite, inRange, positive } from "./validation.ts";
 
-export const MAX_SATELLITES = 1000;
 export const MAX_STATIONS = 200;
-export const MAX_MISSION_JSON_LENGTH = 2000000;
+// Constellation sizes are uncapped; the file limit only guards the import dialog.
+export const MAX_MISSION_JSON_LENGTH = 50000000;
 
 function object(value: unknown, name: string): void {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new RangeError(`${name} must be an object`);
@@ -105,7 +108,7 @@ export function createDefaultMission(epochUnixS = Date.now() / 1000): Mission {
   });
   const cone = (id: string, halfDeg: number): Sensor => sensor(id, { shape: "cone", halfAngleRad: halfDeg * deg });
   const satellite = (index: number, elements: OrbitalElements, payload: Sensor): SatelliteAsset => ({
-    id: `satellite-${index}`, name: `Sat-${index}`, color: "#00ffff", groupId: "group-1", orbit: elements, sensors: [payload],
+    id: `satellite-${index}`, name: `Sat-${index}`, color: "#00ffff", groupId: "group-1", orbit: elements, sensors: [payload], bus: createDefaultBus(),
   });
   return {
     version: 1, name: "Demo", epochUnixS,
@@ -145,7 +148,10 @@ export function validateMission(mission: Mission): void {
   if (mission.version !== 1) throw new RangeError("Unsupported mission version; expected version 1, not a legacy scenario");
   validateLabel(mission.name, "Mission name");
   finite(mission.epochUnixS, "Mission epochUnixS");
-  for (const [items, maximum, name] of [[mission.satellites, MAX_SATELLITES, "satellites"], [mission.stations, MAX_STATIONS, "stations"], [mission.groups, MAX_SATELLITES, "groups"], [mission.movers ?? [], MAX_STATIONS, "movers"]] as const) {
+  for (const [items, name] of [[mission.satellites, "satellites"], [mission.groups, "groups"]] as const) {
+    if (!Array.isArray(items)) throw new RangeError(`Mission ${name} must be an array`);
+  }
+  for (const [items, maximum, name] of [[mission.stations, MAX_STATIONS, "stations"], [mission.movers ?? [], MAX_STATIONS, "movers"]] as const) {
     if (!Array.isArray(items) || items.length > maximum) throw new RangeError(`Mission ${name} must be an array with at most ${maximum} entries`);
   }
   const ids = new Set<string>();
@@ -164,11 +170,16 @@ export function validateMission(mission: Mission): void {
     if (satellite.groupId !== null && !groups.has(satellite.groupId)) throw new RangeError("Satellite groupId does not reference a constellation");
     object(satellite.orbit, "Orbit");
     validateOrbitalElements(satellite.orbit);
+    if (satellite.propagator !== undefined && !["twoBody", "j2", "numerical"].includes(satellite.propagator)) throw new RangeError("Satellite propagator must be twoBody, j2 or numerical");
+    if (satellite.forceModel !== undefined) validateNumericalForceModel(satellite.forceModel);
     if (satellite.tle === undefined && satellite.orbit.semiMajorAxisM * (1 - satellite.orbit.eccentricity) <= WGS84_SEMI_MAJOR_AXIS_M) {
       throw new RangeError("Orbit periapsis must be above Earth's WGS84 equatorial radius");
     }
     if (!Array.isArray(satellite.sensors) || satellite.sensors.length > 16) throw new RangeError("Satellite sensors must be an array with at most 16 payloads");
     for (const sensor of satellite.sensors) { validateSensor(sensor); identity(sensor); }
+    if (satellite.bus !== undefined) validateBus(satellite.bus);
+    if (satellite.propulsion !== undefined) validatePropulsion(satellite.propulsion);
+    validateManeuvers(satellite);
   }
   for (const station of mission.stations) {
     identity(station);
@@ -192,8 +203,12 @@ export function cloneMission(mission: Mission): Mission {
       id: satellite.id, name: satellite.name, color: satellite.color, groupId: satellite.groupId,
       orbit: { ...satellite.orbit },
       ...(satellite.propagator ? { propagator: satellite.propagator } : {}),
+      ...(satellite.forceModel ? { forceModel: { ...satellite.forceModel } } : {}),
       ...(satellite.tle ? { tle: { ...satellite.tle } } : {}),
-      sensors: satellite.sensors.map(sensor => ({ id: sensor.id, name: sensor.name, geometry: { ...sensor.geometry }, pointing: { ...sensor.pointing }, ...(sensor.slew ? { slew: sensor.slew.map(step => ({ ...step, pointing: { ...step.pointing } })) } : {}), ...(sensor.constraints ? { constraints: { ...sensor.constraints } } : {}), ...(sensor.advanced ? { advanced: { ...sensor.advanced, gsd: { ...sensor.advanced.gsd }, rf: { ...sensor.advanced.rf }, custom: { ...sensor.advanced.custom } } } : {}) })),
+      sensors: satellite.sensors.map(sensor => ({ id: sensor.id, name: sensor.name, geometry: { ...sensor.geometry }, pointing: { ...sensor.pointing }, ...(sensor.slew ? { slew: sensor.slew.map(step => ({ ...step, pointing: { ...step.pointing } })) } : {}), ...(sensor.constraints ? { constraints: { ...sensor.constraints, ...(sensor.constraints.expressionGate ? { expressionGate: { ...sensor.constraints.expressionGate } } : {}) } } : {}), ...(sensor.advanced ? { advanced: { ...sensor.advanced, gsd: { ...sensor.advanced.gsd }, rf: { ...sensor.advanced.rf }, custom: { ...sensor.advanced.custom } } } : {}) })),
+      ...(satellite.bus ? { bus: cloneBus(satellite.bus) } : {}),
+      ...(satellite.propulsion ? { propulsion: { ...satellite.propulsion } } : {}),
+      ...(satellite.maneuvers ? { maneuvers: satellite.maneuvers.map(cloneManeuver) } : {}),
     })),
     stations: mission.stations.map(station => ({ id: station.id, name: station.name, position: { ...station.position } })),
     movers: (mission.movers ?? []).map(mover => ({ ...mover, waypoints: mover.waypoints.map(waypoint => ({ ...waypoint })) })),

@@ -49,7 +49,7 @@ test("mission imports reject wrong versions, oversized data, malformed assets an
     assert.throws(() => parseMission(JSON.stringify(value)), RangeError);
   }
   assert.throws(() => parseMission("not JSON"), /JSON/i);
-  assert.throws(() => parseMission(" ".repeat(2000001)), /size|large/i);
+  assert.throws(() => parseMission(" ".repeat(50000001)), /size|large/i);
   const satellite = base.satellites[0]!;
   for (const change of [{ id: "" }, { color: "red" }, { groupId: "missing" }, { orbit: { ...satellite.orbit, eccentricity: 1 } }, { sensors: null }]) {
     assert.throws(() => parseMission(JSON.stringify({ ...base, satellites: [{ ...satellite, ...change }] })), RangeError);
@@ -76,9 +76,21 @@ test("Walker Delta T/P/F has independent plane spacing and adjacent-plane phase 
 test("Walker Star spans pi in RAAN and parameters fail rather than silently truncate", () => {
   const result = generateWalker({ ...walker, pattern: "star" });
   assert.ok(Math.abs(result.satellites[4]!.orbit.raanRad - Math.PI / 6) < 1e-14);
-  for (const change of [{ total: 25 }, { total: 0 }, { total: 1001 }, { planes: 0 }, { planes: 2.5 }, { phasing: 6 }, { phasing: -1 }, { phasing: 0.5 }, { altitudeM: 0 }, { inclinationRad: 4 }, { pattern: "invalid" }]) {
+  for (const change of [{ total: 25 }, { total: 0 }, { total: 2.5 }, { planes: 0 }, { planes: 2.5 }, { phasing: 6 }, { phasing: -1 }, { phasing: 0.5 }, { altitudeM: 0 }, { inclinationRad: 4 }, { pattern: "invalid" }]) {
     assert.throws(() => generateWalker({ ...walker, ...change } as typeof walker), RangeError);
   }
+});
+
+test("Walker constellations are uncapped: large LEO shells generate and validate", () => {
+  const total = 1200;
+  const result = generateWalker({ ...walker, total });
+  assert.equal(result.satellites.length, total);
+  assert.equal(new Set(result.satellites.map(satellite => satellite.id)).size, total);
+  assert.ok(result.satellites.every(satellite => satellite.sensors.length === 0));
+  const base = createDefaultMission();
+  const mission = { ...base, groups: [result.group], satellites: result.satellites };
+  validateMission(mission);
+  assert.equal(simulateMission(mission, mission.epochUnixS).satellites.length, total);
 });
 
 test("ground track samples use the Earth-fixed geodetic surface, never orbit altitude", () => {

@@ -28,5 +28,6 @@ export interface WorkbenchContext {
   requestDraw(): void;
   setCoverage(result: CoverageResult | null, metric: CoverageMetric, scale?: readonly CoverageScaleStop[]): void;
   setFoldEnabled(enabled: boolean): number;
-  setNetworkEdges(edges: readonly NetworkEdge[], timeUnixS: number | null): void;
+  // chain: node IDs of the active routed chain (source first), drawn highlighted; null hides it.
+  setNetworkEdges(edges: readonly NetworkEdge[], timeUnixS: number | null, chain?: readonly string[] | null): void;
 }

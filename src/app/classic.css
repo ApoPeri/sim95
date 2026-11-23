@@ -27,3 +27,111 @@
   pointer-events: none;
   z-index: 5;
 }
+
+/* Sensor constraints and expression gate */
+.constraint-more { margin-top: 4px; }
+.constraint-more > summary { cursor: pointer; font-size: 11px; padding: 2px 0; }
+.constraint-more .hint { font-size: 10px; color: var(--win95-dark); margin-top: 2px; }
+.compile-status { font-family: monospace; font-size: 10px; min-height: 14px; margin: -4px 0 6px; white-space: pre-wrap; }
+.compile-status.ok { color: #0a7a2a; }
+.compile-status.error { color: #b00020; }
+.vars-group-row td { font-weight: bold; padding: 6px 4px 2px; border-bottom: 1px solid var(--win95-dark); }
+
+/* Frames & Propagator dialog */
+.frames-dialog { padding: 10px; background: var(--win95-bg); color: #000; font-size: 11px; line-height: 1.4; }
+.frames-dialog fieldset { margin: 0 0 8px; padding: 4px 8px 6px; }
+.frames-choice { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
+.frames-note { color: #444; font-size: 10px; margin-top: 3px; }
+.frames-dialog .cost { font-size: 10px; padding: 0 4px; border: 1px solid currentColor; margin-left: 4px; }
+.frames-dialog .cost-low { color: #0a6a2a; }
+.frames-dialog .cost-mid { color: #8a5a00; }
+.frames-warning { display: none; background: #fff8d6; border: 1px solid #c9a400; padding: 3px 6px; margin-bottom: 6px; }
+.frames-status { min-height: 0; margin-bottom: 6px; color: #333; }
+.frames-status:empty { display: none; }
+
+/* Network chain hover text */
+.chain-tooltip { position: absolute; z-index: 20; pointer-events: none; max-width: 260px; padding: 2px 5px; background: #ffffe1; color: #000; border: 1px solid #000; font: 11px/1.35 Tahoma, "MS Sans Serif", sans-serif; white-space: pre-line; box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.5); }
+.chain-tooltip strong { display: block; margin-bottom: 1px; }
+
+/* Realtime Route diagram */
+#net-metrics-rt-summary.route-diagram, .route-diagram { position: relative; gap: 2px; min-height: 0; padding: 4px 6px 3px; background: #fff; color: #000; border: 2px inset var(--win95-bg); white-space: normal; font: 11px/1.3 Tahoma, "MS Sans Serif", sans-serif; }
+.route-header { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+.route-time { font: 10px "Courier New", monospace; color: #404040; }
+.route-stats { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 2px; }
+.route-chip { padding: 0 5px; background: var(--win95-bg); color: #000; border: 1px solid; border-color: var(--win95-dark) var(--win95-light) var(--win95-light) var(--win95-dark); font: 10px "Courier New", monospace; }
+.route-stage { overflow-x: auto; }
+.route-svg { display: block; overflow: visible; }
+.route-badge { fill: #fff; }
+.route-node { outline: none; }
+.route-node:hover .route-badge, .route-node:focus-visible .route-badge { fill: #ffffe1; }
+.route-node:focus-visible { outline: 1px dotted #000; outline-offset: 2px; }
+.route-hop-label { fill: #404040; font: 9px "Courier New", monospace; }
+.route-flow { animation: route-flow 1.6s linear infinite; }
+@keyframes route-flow { from { stroke-dashoffset: 16; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .route-flow { animation: none; display: none; } }
+.route-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; padding-top: 2px; border-top: 1px solid #c0c0c0; color: #404040; font-size: 10px; }
+.route-legend span { display: inline-flex; align-items: center; gap: 3px; }
+.route-legend-hint { margin-left: auto; }
+.route-tip { position: absolute; z-index: 5; pointer-events: none; max-width: 220px; padding: 2px 5px; background: #ffffe1; color: #000; border: 1px solid #000; box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.5); font: 11px/1.35 Tahoma, "MS Sans Serif", sans-serif; }
+.route-tip strong { display: block; }
+
+/* Maneuvers unavailable on this propagator */
+.mnv-unavailable { display: flex; align-items: center; gap: 6px; background: #fff8d6; border: 1px solid #c9a400; padding: 3px 6px; margin-bottom: 6px; font-size: 11px; }
+.mnv-unavailable[hidden] { display: none; }
+.mnv-unavailable .btn { margin-left: auto; flex: none; }
+#mnv-editor[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
+.section-flash { animation: section-flash 1.2s ease-out; }
+@keyframes section-flash { from { box-shadow: 0 0 0 3px #2ee6ff; } to { box-shadow: 0 0 0 0 transparent; } }
+
+/* Stacked strip charts (Power & Thermal, Propellant & Power) */
+.strip-chart { position: relative; margin-top: 4px; }
+.strip-chart canvas { display: block; width: 100%; background: #fff; border: 1px solid; border-color: #808080 #fff #fff #808080; }
+#bus-chart, #prop-chart { margin-top: 0; }
+.strip-chart-expand { position: absolute; top: 2px; right: 2px; min-width: 0; padding: 0 4px; font-size: 11px; line-height: 14px; opacity: 0.75; }
+.strip-chart-expand:hover, .strip-chart-expand:focus-visible { opacity: 1; }
+.strip-chart-window { position: fixed; z-index: 900; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(1100px, 92vw); height: min(640px, 86vh); display: flex; flex-direction: column; box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.35); }
+.strip-chart-window canvas { flex: 1; min-height: 0; width: calc(100% - 12px); margin: 6px 6px 0; background: #fff; border: 2px solid; border-color: #808080 #fff #fff #808080; }
+.strip-chart-window .window-btn { line-height: 8px; padding: 0; }
+.strip-chart-hint { padding: 3px 8px 5px; font-size: 10px; color: #404040; }
+
+/* Maneuver Gantt in the panel */
+.mnv-gantt-wrap { margin-bottom: 6px; }
+.mnv-gantt-wrap[hidden] { display: none; }
+#mnv-gantt { display: block; width: 100%; background: #fff; border: 1px solid; border-color: #808080 #fff #fff #808080; }
+.burn-tip { position: fixed; z-index: 950; pointer-events: none; max-width: 280px; padding: 3px 6px; background: #ffffe1; color: #000; border: 1px solid #000; box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.5); font: 11px/1.35 Tahoma, "MS Sans Serif", sans-serif; white-space: pre-line; }
+
+/* Burn timeline window over the 3D viewport (Win95 style) */
+/* Burn timeline: a flat instrument strip. One hairline border, no bevels, no gradients,
+   no animation; state is carried by the status text colour alone. */
+.burn-hud { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); width: min(760px, calc(100% - 16px)); z-index: 4; background: #fff; color: #000; border: 1px solid #404040; font: 11px Tahoma, "MS Sans Serif", sans-serif; }
+.burn-hud[hidden] { display: none; }
+.burn-hud-title { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 6px; border-bottom: 1px solid #c0c0c0; font-weight: bold; user-select: none; }
+.burn-hud-close { width: 16px; height: 14px; padding: 0; border: 0; background: none; color: #404040; font: 13px/1 Tahoma, sans-serif; cursor: pointer; }
+.burn-hud-close:hover { color: #000; background: #e0e0e0; }
+.burn-hud-body { padding: 0; }
+.burn-hud-well { background: #fff; }
+#burn-hud-canvas { display: block; width: 100%; height: 30px; cursor: crosshair; }
+.burn-hud-fields { display: flex; align-items: stretch; white-space: nowrap; min-width: 0; border-top: 1px solid #c0c0c0; }
+.burn-hud-field { display: inline-flex; align-items: center; justify-content: center; padding: 2px 8px; border-right: 1px solid #c0c0c0; }
+.burn-hud-status { font-weight: bold; min-width: 82px; }
+.burn-hud-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: block; text-align: center; line-height: 18px; }
+.burn-hud-countdown { font: bold 12px "Courier New", monospace; font-variant-numeric: tabular-nums; min-width: 96px; }
+.burn-hud-dv { font-family: "Courier New", monospace; }
+.burn-hud-prop { gap: 5px; font-family: "Courier New", monospace; }
+.burn-hud-prop-bar { display: inline-block; width: 48px; height: 6px; border: 1px solid #808080; background: #fff; }
+#burn-hud-prop-fill { display: block; height: 100%; width: 0; background: #c06000; }
+.burn-hud-jump { padding: 0 10px; border: 0; background: none; color: #000080; font: 11px Tahoma, sans-serif; cursor: pointer; }
+.burn-hud-jump:hover { background: #000080; color: #fff; }
+.burn-hud-jump[hidden] { display: none; }
+.burn-hud[data-state="thrusting"] .burn-hud-status { color: #6000a0; }
+.burn-hud[data-state="done"] .burn-hud-status { color: #006000; }
+.burn-hud[data-state="firing"] .burn-hud-status, .burn-hud[data-state="firing"] .burn-hud-countdown { color: #c00000; }
+body.camera-fullscreen .burn-hud { display: none !important; }
+@media (max-width: 560px) { .burn-hud-prop, .burn-hud-dv { display: none; } }
+
+/* Burn readouts in the 3D view: monospace instrument text beside the burn point, like name labels */
+.burn-label { position: absolute; z-index: 3; pointer-events: none; transform: translate(calc(-100% - 10px), -50%); text-align: right; font: 10px/1.25 "Courier New", monospace; text-shadow: 0 1px 2px #000, 0 0 1px #000; white-space: pre; }
+.burn-label.next { font-weight: bold; }
+.burn-label.firing { color: #fff !important; font-weight: bold; }
+/* Range readout at the middle of each routed hop */
+.chain-hop-label { position: absolute; z-index: 2; pointer-events: none; transform: translate(-50%, -140%); font: 10px "Courier New", monospace; text-shadow: 0 1px 2px #000, 0 0 1px #000; white-space: nowrap; }

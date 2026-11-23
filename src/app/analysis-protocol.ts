@@ -1,6 +1,7 @@
 import type { ContactOptions, ContactWindow } from "../core/contacts.ts";
 import type { AnalysisProgress, CoverageOptions, CoverageResult } from "../core/coverage.ts";
 import type { ContactTargetRef, SensorContactOptions, SensorContactsResult } from "../core/sensor-contacts.ts";
+import type { EopTable } from "../core/earth-orientation.ts";
 import type { Mission } from "../core/types.ts";
 
 export type CoverageEngine = "wasm" | "typescript";
@@ -14,7 +15,12 @@ export interface ContactsResult {
   readonly windows: readonly ContactWindow[];
 }
 
-export type AnalysisRequest =
+export type AnalysisRequest = AnalysisJob & {
+  /** Earth-orientation table for IAU-76/FK5 frames; null selects the simplified frames. */
+  readonly eop?: EopTable | null;
+};
+
+export type AnalysisJob =
   | { readonly jobId: number; readonly kind: "coverage"; readonly mission: Mission; readonly options: CoverageOptions }
   | { readonly jobId: number; readonly kind: "contacts"; readonly mission: Mission; readonly options: ContactOptions; readonly satelliteId: string; readonly stationId: string }
   | { readonly jobId: number; readonly kind: "sensorContacts"; readonly mission: Mission; readonly options: SensorContactOptions; readonly observerIds: readonly string[]; readonly targets: readonly ContactTargetRef[] };

@@ -54,11 +54,33 @@ export interface SlewStep {
   readonly pointing: SensorPointing;
 }
 
+export type LightingRequirement = "any" | "sunlit" | "shadow";
+
+// Optional access constraints beyond the base four. Every optional field is off
+// when absent (or 0 for the exclusion angles and the angular-rate limit).
 export interface SensorConstraints {
   readonly minimumRangeM: number;
   readonly maximumRangeM: number;
   readonly minimumElevationRad: number;
   readonly innerCutoutHalfAngleRad: number;
+  // Minimum angle between the line of sight and the Sun / Moon, seen from the satellite.
+  readonly sunExclusionRad?: number;
+  readonly moonExclusionRad?: number;
+  // Minimum angle between the line of sight and Earth's limb (either side).
+  readonly earthLimbExclusionRad?: number;
+  // Sun elevation window at the target.
+  readonly sunElevationMinRad?: number;
+  readonly sunElevationMaxRad?: number;
+  // Incidence angle window at the target (0 = straight down, 90° = grazing).
+  readonly incidenceMinRad?: number;
+  readonly incidenceMaxRad?: number;
+  readonly targetLighting?: LightingRequirement;
+  readonly satelliteLighting?: LightingRequirement;
+  // Maximum inertial line-of-sight angular rate.
+  readonly maximumAngularRateRadS?: number;
+  // Uses advanced.custom.expression as an access gate: the target is visible only
+  // while the expression lies in [minValue, maxValue].
+  readonly expressionGate?: { readonly minValue: number; readonly maxValue: number };
 }
 
 export interface SensorGsdAdvanced {
@@ -130,6 +152,102 @@ export interface Sensor {
   readonly slew?: readonly SlewStep[];
   readonly constraints?: SensorConstraints;
   readonly advanced?: SensorAdvanced;
+  // Runtime only (never saved): the satellite's attitude profile and manual offset.
+  // When present, the sensor turns with the body by the offset's rotation, so the
+  // attitude rings re-point the sensors. Set by mountedSensors().
+  readonly bodyMount?: { readonly attitude: AttitudeProfile; readonly offset: AttitudeOffset };
+}
+
+// Directions an attitude profile can align a body axis with, all evaluated at the
+// satellite's ECI state: nadir is −r̂, velocity is v̂, orbit normal is (r × v)^, and
+// sun is the satellite-to-Sun unit vector.
+export type AttitudeTarget = "nadir" | "zenith" | "velocity" | "antiVelocity" | "orbitNormal" | "antiOrbitNormal" | "sun" | "antiSun";
+
+// Kinematic attitude profiles. alignConstrain points primaryBody exactly at
+// primaryTarget and turns about it to bring secondaryBody as close as possible to
+// secondaryTarget (the two-vector/TRIAD construction; GMAT NadirPointing and STK
+// "Aligned and Constrained" are special cases). inertial holds a body→ECI
+// quaternion [x, y, z, w]. Body vectors are unit-free directions in the body frame.
+export type AttitudeProfile =
+  | { readonly mode: "alignConstrain"; readonly primaryBody: Vector3; readonly primaryTarget: AttitudeTarget; readonly secondaryBody: Vector3; readonly secondaryTarget: AttitudeTarget }
+  | { readonly mode: "inertial"; readonly quaternion: readonly [number, number, number, number] };
+
+// A flat solar array wing. normalBody is the cell-side normal at the drive's zero
+// angle; a singleAxis array rotates about axisBody (perpendicular to normalBody)
+// to minimise the Sun incidence angle.
+export interface SolarArray {
+  readonly id: string;
+  readonly name: string;
+  readonly areaM2: number;
+  readonly efficiency: number;
+  readonly normalBody: Vector3;
+  readonly tracking: "fixed" | "singleAxis";
+  readonly axisBody?: Vector3;
+  readonly absorptivity: number;
+  readonly emissivity: number;
+  readonly heatCapacityJPerK: number;
+}
+
+// A flat radiator on the bus, rejecting heat from the single bus thermal node.
+export interface Radiator {
+  readonly id: string;
+  readonly name: string;
+  readonly areaM2: number;
+  readonly normalBody: Vector3;
+  readonly absorptivity: number;
+  readonly emissivity: number;
+}
+
+export interface PowerSystem {
+  readonly batteryCapacityWh: number;
+  readonly initialStateOfCharge: number;
+  readonly loadW: number;
+  readonly chargeEfficiency: number;
+  readonly dischargeEfficiency: number;
+}
+
+// Single isothermal bus node: all electrical load and battery losses become heat,
+// and radiators are its only exchange with the environment (the rest is insulated).
+export interface BusThermal {
+  readonly heatCapacityJPerK: number;
+  readonly initialTemperatureK: number;
+}
+
+// A manual orientation offset applied in the body frame after the attitude
+// profile: rotate azimuthRad about body +Z (yaw), then elevationRad about the
+// rotated body +Y (pitch). Final body→ECI = R_profile · Rz(azimuth) · Ry(elevation).
+export interface AttitudeOffset {
+  readonly azimuthRad: number;
+  readonly elevationRad: number;
+}
+
+export interface SatelliteBus {
+  readonly attitude: AttitudeProfile;
+  readonly attitudeOffset?: AttitudeOffset;
+  readonly solarArrays: readonly SolarArray[];
+  readonly radiators: readonly Radiator[];
+  readonly power: PowerSystem;
+  readonly thermal: BusThermal;
+}
+
+export type OrbitPropagator = "twoBody" | "j2" | "numerical";
+
+/**
+ * Force model and spacecraft properties for the numerical propagator.
+ * Units: kg, m², dimensionless coefficients. Gravity uses EGM96.
+ */
+export interface NumericalForceModel {
+  readonly gravityDegree: number;
+  readonly gravityOrder: number;
+  readonly sunGravity: boolean;
+  readonly moonGravity: boolean;
+  readonly drag: boolean;
+  readonly solarRadiationPressure: boolean;
+  readonly massKg: number;
+  readonly dragAreaM2: number;
+  readonly dragCoefficient: number;
+  readonly srpAreaM2: number;
+  readonly reflectivityCoefficient: number;
 }
 
 export interface SatelliteAsset {
@@ -138,10 +256,39 @@ export interface SatelliteAsset {
   readonly color: string;
   readonly groupId: string | null;
   readonly orbit: OrbitalElements;
-  readonly propagator?: "twoBody" | "j2";
+  readonly propagator?: OrbitPropagator;
+  /** Used only when propagator is "numerical"; defaults to DEFAULT_NUMERICAL_FORCE_MODEL. */
+  readonly forceModel?: NumericalForceModel;
   readonly tle?: TleElements;
   readonly sensors: readonly Sensor[];
+  readonly bus?: SatelliteBus;
+  readonly propulsion?: PropulsionSystem;
+  /** Planned maneuvers; applied in time order by src/core/propulsion.ts. */
+  readonly maneuvers?: readonly Maneuver[];
 }
+
+// One shared propellant tank feeding a chemical thruster (impulsive maneuvers) and an
+// electric thruster (low-thrust maneuvers). electricPowerW is drawn from the bus at
+// full thrust and scales with throttle.
+export interface PropulsionSystem {
+  readonly dryMassKg: number;
+  readonly propellantMassKg: number;
+  readonly chemicalIspS: number;
+  readonly electricThrustN: number;
+  readonly electricIspS: number;
+  readonly electricPowerW: number;
+}
+
+// Maneuver goals. Each is resolved against the orbit left by the previous maneuver.
+// Targets are mean elements (any epoch). Times are UTC Unix seconds.
+export type ManeuverGoal =
+  | { readonly kind: "deltaV"; readonly timeUnixS: number; readonly deltaVRtnMps: Vector3 }
+  | { readonly kind: "coplanarTransfer"; readonly earliestUnixS: number; readonly semiMajorAxisM: number; readonly eccentricity: number; readonly argumentOfPeriapsisRad: number }
+  | { readonly kind: "planeChange"; readonly earliestUnixS: number; readonly inclinationRad: number; readonly raanRad: number }
+  | { readonly kind: "lambert"; readonly departureUnixS: number; readonly arrivalUnixS: number; readonly target: OrbitalElements }
+  | { readonly kind: "lowThrust"; readonly departureUnixS: number; readonly arrivalUnixS: number; readonly target: OrbitalElements };
+
+export type Maneuver = { readonly id: string; readonly name: string } & ManeuverGoal;
 
 export interface GroundAsset {
   readonly id: string;

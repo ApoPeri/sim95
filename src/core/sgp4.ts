@@ -1,5 +1,6 @@
 import { propagate, twoline2satrec, type SatRec } from "satellite.js";
 import { EARTH_MU_M3_S2 } from "./constants.ts";
+import { temeVectorToEci } from "./frames.ts";
 import type { CartesianState, OrbitalElements, TleElements, Vector3 } from "./types.ts";
 import { finite, finiteVector } from "./validation.ts";
 
@@ -78,7 +79,8 @@ export function propagateSgp4(tle: TleElements, timeUnixS: number): CartesianSta
   const velocityMps: Vector3 = [result.velocity.x * 1000, result.velocity.y * 1000, result.velocity.z * 1000];
   finiteVector(positionM, "positionM");
   finiteVector(velocityMps, "velocityMps");
-  return { frame: "ECI", timeUnixS, positionM, velocityMps };
+  // TEME → ECI: identity under the simplified frames, P·N·ROT3(−EqEq) under IAU-76/FK5.
+  return { frame: "ECI", timeUnixS, positionM: temeVectorToEci(positionM, timeUnixS), velocityMps: temeVectorToEci(velocityMps, timeUnixS) };
 }
 
 function tleChecksum(line: string): number {

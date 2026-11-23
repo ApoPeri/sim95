@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createServer } from "vite";
-import { PINNED_EPOCH_ISO, pauseAtStart, pinWallClock } from "./fixtures.ts";
+import { PINNED_EPOCH_ISO, pauseAtStart, pinWallClock, skipFramesPrompt } from "./fixtures.ts";
 
 test("the development server resolves the shared source entry point and runs the app", async ({ page }) => {
   const server = await createServer({ server: { host: "127.0.0.1", port: 0, open: false } });
@@ -12,6 +12,7 @@ test("the development server resolves the shared source entry point and runs the
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     await pinWallClock(page);
+    await skipFramesPrompt(page);
     await page.goto(`http://127.0.0.1:${address.port}/`);
     await expect(page.locator("#sim-time")).toHaveAttribute("data-running", "true");
     await pauseAtStart(page);

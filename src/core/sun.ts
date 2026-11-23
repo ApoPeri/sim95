@@ -1,5 +1,5 @@
 import { DEG_TO_RAD, ROTATION_REFERENCE_UNIX_S, TAU } from "./constants.ts";
-import { earthRotationAngle } from "./frames.ts";
+import { earthRotationAngle as earthRotationAngleCompat, eciVectorToEcef, isSimplifiedFrames, meanOfDateVectorToEci } from "./frames.ts";
 import type { GeodeticPosition, Vector3 } from "./types.ts";
 import { finite } from "./validation.ts";
 
@@ -25,15 +25,37 @@ export function sunDirectionEci(timeUnixS: number): Vector3 {
     Math.cos(obliquityRad) * Math.sin(eclipticLongitudeRad),
     Math.sin(obliquityRad) * Math.sin(eclipticLongitudeRad),
   ];
-  return direction;
+  // The series is referred to the mean equator and equinox of date.
+  return meanOfDateVectorToEci(direction, timeUnixS);
+}
+
+export const ASTRONOMICAL_UNIT_M = 149597870700;
+
+/**
+ * Geocentric Sun position (m) in the core ECI frame from the same low-precision
+ * series as sunDirectionEci, with distance from the mean-anomaly expansion
+ * R = 1.00014 − 0.01671 cos g − 0.00014 cos 2g AU. Adequate for third-body and
+ * radiation-pressure forces, not for precise solar geometry.
+ */
+export function sunPositionEciM(timeUnixS: number): Vector3 {
+  const direction = sunDirectionEci(timeUnixS);
+  const days = (timeUnixS - ROTATION_REFERENCE_UNIX_S) / secondsPerDay;
+  const meanAnomalyRad = (357.528 + meanAnomalyCoefficientDeg * days) * DEG_TO_RAD;
+  const distanceM = (1.00014 - 0.01671 * Math.cos(meanAnomalyRad) - 0.00014 * Math.cos(2 * meanAnomalyRad)) * ASTRONOMICAL_UNIT_M;
+  return [direction[0] * distanceM, direction[1] * distanceM, direction[2] * distanceM];
 }
 
 export function subsolarPoint(timeUnixS: number): GeodeticPosition {
-  const [x, y, z] = sunDirectionEci(timeUnixS);
-  const latitudeRad = Math.asin(Math.min(1, Math.max(-1, z)));
-  const rightAscensionRad = Math.atan2(y, x);
-  const longitudeRad = normalizeLongitudeRad(rightAscensionRad - earthRotationAngle(timeUnixS));
-  return { latitudeRad, longitudeRad, heightM: 0 };
+  if (isSimplifiedFrames()) {
+    const [x, y, z] = sunDirectionEci(timeUnixS);
+    const latitudeRad = Math.asin(Math.min(1, Math.max(-1, z)));
+    const rightAscensionRad = Math.atan2(y, x);
+    const longitudeRad = normalizeLongitudeRad(rightAscensionRad - earthRotationAngleCompat(timeUnixS));
+    return { latitudeRad, longitudeRad, heightM: 0 };
+  }
+  const [x, y, z] = eciVectorToEcef(sunDirectionEci(timeUnixS), timeUnixS);
+  const length = Math.hypot(x, y, z);
+  return { latitudeRad: Math.asin(Math.min(1, Math.max(-1, z / length))), longitudeRad: normalizeLongitudeRad(Math.atan2(y, x)), heightM: 0 };
 }
 
 export function sunDirectionEcef(timeUnixS: number): Vector3 {

@@ -734,6 +734,95 @@
       .form-group {
         margin-bottom: 8px;
       }
+      .bus-status {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11px;
+      }
+      .bus-status th {
+        text-align: left;
+        font-weight: normal;
+        color: #404040;
+        padding: 1px 4px 1px 0;
+      }
+      .bus-status td {
+        text-align: right;
+        font-family: "Courier New", monospace;
+        font-variant-numeric: tabular-nums;
+      }
+      .bus-status td.warn {
+        color: #c00000;
+        font-weight: bold;
+      }
+      .bus-soc-bar {
+        height: 10px;
+        margin: 4px 0;
+        border: 1px solid;
+        border-color: #808080 #ffffff #ffffff #808080;
+        background: #ffffff;
+      }
+      #bus-soc-fill {
+        height: 100%;
+        width: 0;
+        background: #008000;
+      }
+      #bus-chart {
+        display: block;
+        width: 100%;
+        margin-top: 4px;
+        background: #ffffff;
+        border: 1px solid;
+        border-color: #808080 #ffffff #ffffff #808080;
+      }
+      .bus-offset-row {
+        display: flex;
+        gap: 6px;
+      }
+      .bus-offset-row .form-group {
+        flex: 1;
+        min-width: 0;
+      }
+      .bus-hint {
+        font-size: 10px;
+        color: #404040;
+        margin: 0 0 4px;
+      }
+      #btn-bus-offset-reset {
+        margin-bottom: 8px;
+      }
+      .bus-chart-caption {
+        font-size: 10px;
+        color: #404040;
+        margin-top: 2px;
+      }
+      #prop-fill {
+        height: 100%;
+        width: 0;
+        background: #c06000;
+      }
+      #prop-chart {
+        display: block;
+        width: 100%;
+        margin-top: 4px;
+        background: #ffffff;
+        border: 1px solid;
+        border-color: #808080 #ffffff #ffffff #808080;
+      }
+      .mnv-list td.skipped {
+        color: #c00000;
+      }
+      .mnv-list button {
+        padding: 0 4px;
+        min-width: 0;
+      }
+      .mnv-triple {
+        display: flex;
+        gap: 4px;
+      }
+      .mnv-triple .form-group {
+        flex: 1;
+        min-width: 0;
+      }
       .form-group label {
         display: block;
         margin-bottom: 2px;
@@ -1223,6 +1312,10 @@
             <div class="menu-dropdown-item" data-action="view-earth">
               Focus Earth
             </div>
+            <div class="menu-dropdown-separator"></div>
+            <div class="menu-dropdown-item" data-action="frames-settings">
+              Frames &amp; Propagator…
+            </div>
           </div>
         </div>
         <div class="menu-item" data-menu="camera">
@@ -1259,6 +1352,9 @@
             <div class="menu-dropdown-separator"></div>
             <div class="menu-dropdown-item" data-action="add-sensor">
               Sensor...
+            </div>
+            <div class="menu-dropdown-item" data-action="add-propulsion">
+              Propulsion &amp; Maneuvers...
             </div>
           </div>
         </div>
@@ -1513,6 +1609,20 @@
         </label>
         <label
           style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
+          title="Show the selected satellite's 3D bus model"
+        >
+          <input type="checkbox" id="show-model" />
+          <span>Model</span>
+        </label>
+        <label
+          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
+          title="Show drag rings on the model to offset its attitude (turns the sensors too)"
+        >
+          <input type="checkbox" id="show-rings" disabled />
+          <span>Rings</span>
+        </label>
+        <label
+          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
         >
           <input type="checkbox" id="show-clouds" />
           <span>Clouds</span>
@@ -1572,6 +1682,25 @@
               style="width: 60px; text-align: right"
             />
             <span>x</span>
+          </div>
+<div id="burn-hud" class="burn-hud" role="status" aria-live="off" hidden>
+            <div class="burn-hud-title">
+              <span>Burn Timeline — <span id="burn-hud-sat"></span></span>
+              <div class="window-buttons">
+                <button id="burn-hud-close" class="burn-hud-close" type="button" aria-label="Hide burn timeline" title="Hide until the plan changes">×</button>
+              </div>
+            </div>
+            <div class="burn-hud-body">
+              <div class="burn-hud-well"><canvas id="burn-hud-canvas" aria-label="Maneuver timeline for the whole plan"></canvas></div>
+              <div class="burn-hud-fields">
+                <span id="burn-hud-status" class="burn-hud-field burn-hud-status"></span>
+                <span id="burn-hud-name" class="burn-hud-field burn-hud-name"></span>
+                <span id="burn-hud-countdown" class="burn-hud-field burn-hud-countdown"></span>
+                <span id="burn-hud-dv" class="burn-hud-field burn-hud-dv"></span>
+                <span class="burn-hud-field burn-hud-prop" title="Propellant remaining"><span class="burn-hud-prop-bar"><span id="burn-hud-prop-fill"></span></span><span id="burn-hud-prop"></span></span>
+                <button id="burn-hud-jump" class="burn-hud-jump" type="button" title="Move the clock to one minute before the next burn">T−60 s</button>
+              </div>
+            </div>
           </div>
           <div class="watermark">SixthSensor.</div>
         </div>
@@ -1651,10 +1780,270 @@
                     ><select id="prop-propagator">
                       <option value="j2">J2-perturbed Keplerian</option>
                       <option value="twoBody">Two-body Keplerian</option>
+                      <option value="numerical">Numerical (RKF7(8), EGM96)</option>
                     </select>
+                  </div>
+                  <div id="prop-force-model" style="display: none">
+                    <div class="form-group">
+                      <label title="EGM96 degree and order, 0 to 20">Gravity d×o:</label
+                      ><span style="display: flex; gap: 2px"
+                        ><input type="number" id="prop-fm-degree" min="0" max="20" step="1" style="width: 50%" /><input
+                          type="number"
+                          id="prop-fm-order"
+                          min="0"
+                          max="20"
+                          step="1"
+                          style="width: 50%"
+                      /></span>
+                    </div>
+                    <div class="form-group">
+                      <label>Forces:</label
+                      ><span style="display: flex; flex-wrap: wrap; gap: 0 6px; font-size: 10px"
+                        ><label title="Solar point-mass gravity"><input type="checkbox" id="prop-fm-sun" />Sun</label
+                        ><label title="Lunar point-mass gravity"><input type="checkbox" id="prop-fm-moon" />Moon</label
+                        ><label title="Harris-Priester atmospheric drag"><input type="checkbox" id="prop-fm-drag" />Drag</label
+                        ><label title="Solar radiation pressure with conical Earth shadow"><input type="checkbox" id="prop-fm-srp" />SRP</label></span
+                      >
+                    </div>
+                    <div class="form-group">
+                      <label>Mass (kg):</label><input type="number" id="prop-fm-mass" min="0" step="1" />
+                    </div>
+                    <div class="form-group">
+                      <label>Drag A (m²), Cd:</label
+                      ><span style="display: flex; gap: 2px"
+                        ><input type="number" id="prop-fm-dragarea" min="0" step="0.1" style="width: 50%" /><input
+                          type="number"
+                          id="prop-fm-cd"
+                          min="0"
+                          step="0.1"
+                          style="width: 50%"
+                      /></span>
+                    </div>
+                    <div class="form-group">
+                      <label>SRP A (m²), Cr:</label
+                      ><span style="display: flex; gap: 2px"
+                        ><input type="number" id="prop-fm-srparea" min="0" step="0.1" style="width: 50%" /><input
+                          type="number"
+                          id="prop-fm-cr"
+                          min="0"
+                          max="2"
+                          step="0.1"
+                          style="width: 50%"
+                      /></span>
+                    </div>
                   </div>
                 </fieldset>
                 <button class="btn" id="btn-apply-sat">Apply</button>
+                <fieldset id="bus-config-fieldset" style="margin-top: 8px">
+                  <legend>Attitude &amp; Bus</legend>
+                  <div id="bus-none">
+                    <p style="color: #808080; margin: 2px 0 6px">No solar arrays, radiator or battery modeled.</p>
+                    <button class="btn" id="btn-bus-add">Add default bus</button>
+                  </div>
+                  <div id="bus-config">
+                    <div class="form-group">
+                      <label for="prop-bus-attitude">Attitude:</label
+                      ><select id="prop-bus-attitude">
+                        <option value="yawSteer">Nadir, yaw-steered to Sun</option>
+                        <option value="lvlh">Nadir, LVLH (+X velocity)</option>
+                        <option value="sun">Sun-pointing (arrays to Sun)</option>
+                        <option value="inertial">Inertial (ECI-aligned)</option>
+                        <option value="custom" disabled>Custom (from scenario file)</option>
+                      </select>
+                    </div>
+                    <div class="bus-offset-row">
+                      <div class="form-group">
+                        <label for="prop-bus-az">Az offset (°):</label
+                        ><input type="number" id="prop-bus-az" step="1" min="-180" max="180" />
+                      </div>
+                      <div class="form-group">
+                        <label for="prop-bus-el">El offset (°):</label
+                        ><input type="number" id="prop-bus-el" step="1" min="-90" max="90" />
+                      </div>
+                    </div>
+                    <p class="bus-hint">Drag the rings around the selected satellite in the 3D view to set these: azimuth yaws about body +Z, elevation pitches about body +Y.</p>
+                    <button class="btn" id="btn-bus-offset-reset">Zero offset</button>
+                    <div class="form-group">
+                      <label for="prop-bus-array-tracking">Array drive:</label
+                      ><select id="prop-bus-array-tracking">
+                        <option value="singleAxis">Single-axis Sun tracking</option>
+                        <option value="fixed">Fixed (body-mounted)</option>
+                      </select>
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-bus-array-area">Array area per wing (m²):</label
+                      ><input type="number" id="prop-bus-array-area" step="0.05" min="0.01" max="100" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-bus-array-eff">Cell efficiency (%):</label
+                      ><input type="number" id="prop-bus-array-eff" step="0.5" min="1" max="45" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-bus-battery">Battery capacity (Wh):</label
+                      ><input type="number" id="prop-bus-battery" step="10" min="1" max="1000000" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-bus-soc0">Initial SoC (%):</label
+                      ><input type="number" id="prop-bus-soc0" step="1" min="0" max="100" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-bus-load">Bus load (W):</label
+                      ><input type="number" id="prop-bus-load" step="5" min="0" max="1000000" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-bus-rad-area">Radiator area (m²):</label
+                      ><input type="number" id="prop-bus-rad-area" step="0.05" min="0.01" max="100" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-bus-rad-eps">Radiator emissivity:</label
+                      ><input type="number" id="prop-bus-rad-eps" step="0.01" min="0.01" max="1" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-bus-heatcap">Bus heat capacity (kJ/K):</label
+                      ><input type="number" id="prop-bus-heatcap" step="1" min="0.1" max="100000" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-bus-temp0">Initial bus temp (°C):</label
+                      ><input type="number" id="prop-bus-temp0" step="1" min="-150" max="150" />
+                    </div>
+                    <button class="btn" id="btn-bus-remove">Remove bus</button>
+                  </div>
+                </fieldset>
+                <fieldset id="bus-status-fieldset" style="margin-top: 8px">
+                  <legend>Power &amp; Thermal Status</legend>
+                  <table id="bus-status" class="bus-status"></table>
+                  <div class="bus-soc-bar" aria-hidden="true"><div id="bus-soc-fill"></div></div>
+                  <canvas id="bus-chart" aria-label="Battery state of charge, array power vs load, and bus temperature over the next two orbits"></canvas>
+                  <div id="bus-chart-caption" class="bus-chart-caption"></div>
+                </fieldset>
+                <fieldset id="prop-config-fieldset" style="margin-top: 8px">
+                  <legend>Propulsion</legend>
+                  <div id="prop-none">
+                    <p style="color: #808080; margin: 2px 0 6px">No thrusters or propellant modeled.</p>
+                    <button class="btn" id="btn-prop-add">Add default propulsion</button>
+                  </div>
+                  <div id="prop-config">
+                    <div class="form-group">
+                      <label for="prop-dry">Dry mass (kg):</label
+                      ><input type="number" id="prop-dry" step="1" min="0.1" max="1000000" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-propellant">Propellant (kg):</label
+                      ><input type="number" id="prop-propellant" step="1" min="0" max="1000000" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-chem-isp">Chemical Isp (s):</label
+                      ><input type="number" id="prop-chem-isp" step="5" min="1" max="100000" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-ep-thrust">Electric thrust (mN):</label
+                      ><input type="number" id="prop-ep-thrust" step="1" min="0" max="1000000" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-ep-isp">Electric Isp (s):</label
+                      ><input type="number" id="prop-ep-isp" step="50" min="1" max="1000000" />
+                    </div>
+                    <div class="form-group">
+                      <label for="prop-ep-power">Electric power at full thrust (W):</label
+                      ><input type="number" id="prop-ep-power" step="10" min="0" max="1000000" />
+                    </div>
+                    <button class="btn" id="btn-prop-remove">Remove propulsion</button>
+                  </div>
+                </fieldset>
+                <fieldset id="mnv-fieldset" style="margin-top: 8px">
+                  <legend>Maneuvers</legend>
+                  <div id="mnv-unavailable" class="mnv-unavailable" role="note" hidden>
+                    <span id="mnv-unavailable-text"></span>
+                    <button class="btn" id="btn-mnv-use-j2" type="button">Use J2</button>
+                  </div>
+                  <div id="mnv-editor">
+                  <div id="mnv-gantt-wrap" class="mnv-gantt-wrap" hidden>
+                    <canvas id="mnv-gantt" aria-label="Burn timeline: one lane per maneuver; click a burn to jump the clock a minute before it"></canvas>
+                    <div class="bus-chart-caption">◆ impulse (size ∝ Δv) · bar: maneuver window · solid: electric arcs · past greyed · click to jump</div>
+                  </div>
+                  <table id="mnv-list" class="bus-status mnv-list"></table>
+                  <div class="form-group">
+                    <label for="mnv-kind">Add:</label
+                    ><select id="mnv-kind">
+                      <option value="deltaV">Impulsive Δv burn (RTN)</option>
+                      <option value="coplanarTransfer">Impulsive transfer to new a, e, ω</option>
+                      <option value="planeChange">Impulsive plane change</option>
+                      <option value="lambert">Impulsive rendezvous (Lambert)</option>
+                      <option value="lowThrust">Low-thrust rendezvous (closed-form J2)</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="mnv-name">Name:</label
+                    ><input type="text" id="mnv-name" maxlength="120" />
+                  </div>
+                  <div class="form-group">
+                    <label for="mnv-start" id="mnv-start-label">Start (UTC):</label
+                    ><input type="datetime-local" id="mnv-start" step="1" />
+                  </div>
+                  <div class="form-group" data-mnv-kinds="lambert lowThrust">
+                    <label for="mnv-duration">Duration (h):</label
+                    ><input type="number" id="mnv-duration" step="0.25" min="0.01" max="20000" />
+                  </div>
+                  <div class="mnv-triple" data-mnv-kinds="deltaV">
+                    <div class="form-group"><label for="mnv-dv-r">ΔvR (m/s):</label><input type="number" id="mnv-dv-r" step="0.1" value="0" /></div>
+                    <div class="form-group"><label for="mnv-dv-t">ΔvT (m/s):</label><input type="number" id="mnv-dv-t" step="0.1" value="10" /></div>
+                    <div class="form-group"><label for="mnv-dv-n">ΔvN (m/s):</label><input type="number" id="mnv-dv-n" step="0.1" value="0" /></div>
+                  </div>
+                  <div class="mnv-triple" data-mnv-kinds="coplanarTransfer">
+                    <div class="form-group"><label for="mnv-a">a (km):</label><input type="number" id="mnv-a" step="10" min="6400" max="1000000" /></div>
+                    <div class="form-group"><label for="mnv-e">e:</label><input type="number" id="mnv-e" step="0.001" min="0" max="0.99" /></div>
+                    <div class="form-group"><label for="mnv-w">ω (°):</label><input type="number" id="mnv-w" step="1" /></div>
+                  </div>
+                  <div class="mnv-triple" data-mnv-kinds="planeChange">
+                    <div class="form-group"><label for="mnv-i">i (°):</label><input type="number" id="mnv-i" step="0.1" min="0" max="180" /></div>
+                    <div class="form-group"><label for="mnv-raan">RAAN (°):</label><input type="number" id="mnv-raan" step="0.1" /></div>
+                  </div>
+                  <div data-mnv-kinds="lambert lowThrust">
+                    <div class="form-group">
+                      <label for="mnv-target">Target:</label
+                      ><select id="mnv-target"></select>
+                    </div>
+                    <div data-mnv-manual>
+                      <div class="mnv-triple">
+                        <div class="form-group"><label for="mnv-t-a">a (km):</label><input type="number" id="mnv-t-a" step="1" min="6400" max="1000000" /></div>
+                        <div class="form-group"><label for="mnv-t-e">e:</label><input type="number" id="mnv-t-e" step="0.001" min="0" max="0.99" /></div>
+                        <div class="form-group"><label for="mnv-t-i">i (°):</label><input type="number" id="mnv-t-i" step="0.1" min="0" max="180" /></div>
+                      </div>
+                      <div class="mnv-triple">
+                        <div class="form-group"><label for="mnv-t-raan">RAAN (°):</label><input type="number" id="mnv-t-raan" step="0.1" /></div>
+                        <div class="form-group"><label for="mnv-t-argp">ω (°):</label><input type="number" id="mnv-t-argp" step="0.1" /></div>
+                        <div class="form-group"><label for="mnv-t-m">M (°):</label><input type="number" id="mnv-t-m" step="0.1" /></div>
+                      </div>
+                      <p class="bus-hint">Mean elements at the start time.</p>
+                    </div>
+                  </div>
+                  <p class="bus-hint" id="mnv-hint"></p>
+                  <button class="btn" id="btn-mnv-add">Add maneuver</button>
+                  <button class="btn" id="btn-mnv-optimize" data-mnv-kinds="lambert">Cheapest in next day</button>
+                  </div>
+                </fieldset>
+                <fieldset id="prop-status-fieldset" style="margin-top: 8px">
+                  <legend>Propellant &amp; Power Status</legend>
+                  <table id="prop-status" class="bus-status"></table>
+                  <div class="bus-soc-bar" aria-hidden="true"><div id="prop-fill"></div></div>
+                  <div class="form-group">
+                    <label for="prop-chart-span">Chart span:</label
+                    ><select id="prop-chart-span">
+                      <option value="orbits">Next 2 orbits</option>
+                      <option value="day">Next 24 h</option>
+                      <option value="plan">Whole maneuver plan</option>
+                    </select>
+                  </div>
+                  <canvas id="prop-chart" aria-label="Propellant, thruster power and battery state of charge over time"></canvas>
+                  <div id="prop-chart-caption" class="bus-chart-caption"></div>
+                  <div class="form-group" style="margin-top: 6px">
+                    <label>Reachability overlay (current propellant):</label>
+                    <label style="display: inline"><input type="checkbox" id="reach-impulsive" /> Chemical, single impulse</label>
+                    <label style="display: inline; margin-left: 8px"><input type="checkbox" id="reach-lowthrust" /> Electric, low thrust</label>
+                  </div>
+                  <table id="reach-status" class="bus-status"></table>
+                  <p class="bus-hint">Orange: points reachable with one chemical burn anywhere on the current orbit (Xue, Li &amp; Baoyin, JGCD 2010). Blue: radius and plane band reachable with the electric Δv (Edelbaum, 1961). Two-body, any arrival time.</p>
+                </fieldset>
               </div>
               <div id="props-target" style="display: none">
                 <fieldset>
@@ -1774,6 +2163,58 @@
                       placeholder="0 = none (off-nadir minimum)"
                     />
                   </div>
+                  <details id="prop-sensor-more-constraints" class="constraint-more">
+                    <summary>More constraints</summary>
+                  <div class="form-group">
+                    <label>Sun Exclusion (deg):</label
+                    ><input type="number" id="prop-sensor-sun-excl" step="1" min="0" max="180" placeholder="blank = off" title="Minimum angle between the line of sight and the Sun, seen from the satellite" />
+                  </div>
+                  <div class="form-group">
+                    <label>Moon Exclusion (deg):</label
+                    ><input type="number" id="prop-sensor-moon-excl" step="1" min="0" max="180" placeholder="blank = off" title="Minimum angle between the line of sight and the Moon, seen from the satellite" />
+                  </div>
+                  <div class="form-group">
+                    <label>Earth Limb Excl. (deg):</label
+                    ><input type="number" id="prop-sensor-limb-excl" step="1" min="0" max="90" placeholder="blank = off" title="Minimum angle between the line of sight and Earth's limb" />
+                  </div>
+                  <div class="form-group">
+                    <label>Sun Elev. Min (deg):</label
+                    ><input type="number" id="prop-sensor-sunel-min" step="1" min="-90" max="90" placeholder="blank = off" title="Sun elevation at the target must be at least this" />
+                  </div>
+                  <div class="form-group">
+                    <label>Sun Elev. Max (deg):</label
+                    ><input type="number" id="prop-sensor-sunel-max" step="1" min="-90" max="90" placeholder="blank = off" title="Sun elevation at the target must be at most this" />
+                  </div>
+                  <div class="form-group">
+                    <label>Incidence Min (deg):</label
+                    ><input type="number" id="prop-sensor-inc-min" step="1" min="0" max="90" placeholder="blank = off" title="Incidence angle at the target (0 = looking straight down)" />
+                  </div>
+                  <div class="form-group">
+                    <label>Incidence Max (deg):</label
+                    ><input type="number" id="prop-sensor-inc-max" step="1" min="0" max="90" placeholder="blank = off" title="Incidence angle at the target (90 = grazing)" />
+                  </div>
+                  <div class="form-group">
+                    <label>Target Lighting:</label>
+                    <select id="prop-sensor-target-light">
+                      <option value="any">Any</option>
+                      <option value="sunlit">Sunlit</option>
+                      <option value="shadow">In shadow</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>Satellite Lighting:</label>
+                    <select id="prop-sensor-sat-light">
+                      <option value="any">Any</option>
+                      <option value="sunlit">Sunlit</option>
+                      <option value="shadow">In shadow</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>Max Angular Rate (deg/s):</label
+                    ><input type="number" id="prop-sensor-max-rate" step="0.1" min="0" placeholder="blank = off" title="Maximum inertial line-of-sight rate to the target" />
+                  </div>
+                    <div class="hint" id="prop-sensor-constraint-note">Sensors using these skip the fast WASM coverage path.</div>
+                  </details>
                 </fieldset>
                 <fieldset>
                   <legend>Pointing</legend>
@@ -2412,25 +2853,36 @@
 radialAccelMps2</textarea
                       >
                     </div>
+                    <div id="prop-sensor-adv-custom-status" class="compile-status" role="status" aria-live="polite"></div>
+                    <div class="form-group">
+                      <label title="Also use the expression as an access constraint for contacts and coverage">
+                        <input type="checkbox" id="prop-sensor-gate-enabled" />
+                        Use as access gate
+                      </label>
+                    </div>
+                    <div id="prop-sensor-gate-panel" style="display: none">
+                      <div class="form-group">
+                        <label>Gate Min:</label
+                        ><input type="number" id="prop-sensor-gate-min" value="0" step="any" />
+                      </div>
+                      <div class="form-group">
+                        <label>Gate Max:</label
+                        ><input type="number" id="prop-sensor-gate-max" value="1" step="any" />
+                      </div>
+                    </div>
                     <div class="form-group">
                       <label>Example:</label>
                       <select
                         id="prop-sensor-adv-custom-example"
                         style="width: 100%"
                       >
-                        <option value="">Choose a starter</option>
-                        <option value="solar">
-                          Solar lighting quality (daylight × sun angle × nadir)
-                        </option>
-                        <option value="magnetic">
-                          Geomagnetic intensity (µT × nadir quality)
-                        </option>
-                        <option value="radialVelocity">
-                          Range rate to satellite (m/s)
-                        </option>
-                        <option value="angularRate">
-                          Angular rate across sky (deg/s)
-                        </option>
+                        <option value="">Choose a starter…</option>
+                        <option value="solar">Solar lighting quality (0–1)</option>
+                        <option value="magnetic">Geomagnetic intensity (µT)</option>
+                        <option value="radialVelocity">Range rate (m/s)</option>
+                        <option value="angularRate">Angular rate (deg/s)</option>
+                        <option value="glint">Sun-glint avoidance (0–1)</option>
+                        <option value="incidenceWindow">SAR incidence window (0/1)</option>
                       </select>
                     </div>
                     <div class="form-group">
@@ -3109,6 +3561,11 @@ radialAccelMps2</textarea
                   <label
                     ><input type="checkbox" id="links-show-mover" />
                     Mover→Sat</label
+                  >
+                  <label
+                    title="Highlight the evaluated realtime route as a live chain"
+                    ><input type="checkbox" id="links-show-route" checked />
+                    Route</label
                   >
                 </div>
                 <div
@@ -5023,7 +5480,7 @@ help()</textarea
           align-items: center;
         "
       >
-        <span>Custom Contour Variables</span>
+        <span>Expression Variables</span>
         <button
           id="custom-vars-modal-close"
           style="
@@ -5047,162 +5504,7 @@ help()</textarea
               <th style="text-align: left; padding: 4px">Description</th>
             </tr>
           </thead>
-          <tbody>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">rangeKm</td>
-              <td style="padding: 4px">km</td>
-              <td style="padding: 4px">Slant range from satellite to point</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">rangeM</td>
-              <td style="padding: 4px">m</td>
-              <td style="padding: 4px">Slant range from satellite to point</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">elevationDeg</td>
-              <td style="padding: 4px">deg</td>
-              <td style="padding: 4px">Elevation angle from satellite</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">offNadirDeg</td>
-              <td style="padding: 4px">deg</td>
-              <td style="padding: 4px">Off-nadir angle (0 at nadir)</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">lookAngleDeg</td>
-              <td style="padding: 4px">deg</td>
-              <td style="padding: 4px">Look angle (same as offNadirDeg)</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">azimuthDeg</td>
-              <td style="padding: 4px">deg</td>
-              <td style="padding: 4px">
-                Azimuth angle (satellite-local frame)
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">latDeg</td>
-              <td style="padding: 4px">deg</td>
-              <td style="padding: 4px">Ground point latitude</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">lonDeg</td>
-              <td style="padding: 4px">deg</td>
-              <td style="padding: 4px">Ground point longitude</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">satAltKm</td>
-              <td style="padding: 4px">km</td>
-              <td style="padding: 4px">Satellite altitude</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">localX</td>
-              <td style="padding: 4px">km</td>
-              <td style="padding: 4px">
-                X coordinate in satellite-local frame (cross-track)
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">localY</td>
-              <td style="padding: 4px">km</td>
-              <td style="padding: 4px">
-                Y coordinate in satellite-local frame (radial outward)
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">localZ</td>
-              <td style="padding: 4px">km</td>
-              <td style="padding: 4px">
-                Z coordinate in satellite-local frame (along-track)
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">rangeRateMps</td>
-              <td style="padding: 4px">m/s</td>
-              <td style="padding: 4px">
-                Range rate (inertial frame, positive = opening)
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">
-                closingVelocityMps
-              </td>
-              <td style="padding: 4px">m/s</td>
-              <td style="padding: 4px">
-                Closing velocity (negative of range rate)
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">
-                transverseVelocityMps
-              </td>
-              <td style="padding: 4px">m/s</td>
-              <td style="padding: 4px">
-                Transverse velocity (perpendicular to line-of-sight)
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">
-                crossTrackVelocityMps
-              </td>
-              <td style="padding: 4px">m/s</td>
-              <td style="padding: 4px">
-                Cross-track velocity (perpendicular to satellite velocity)
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">
-                radialAccelMps2
-              </td>
-              <td style="padding: 4px">m/s²</td>
-              <td style="padding: 4px">
-                Radial acceleration (second derivative of range)
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">
-                angularRateDegSec
-              </td>
-              <td style="padding: 4px">deg/s</td>
-              <td style="padding: 4px">Angular rate across sky (inertial)</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">sunLatDeg</td>
-              <td style="padding: 4px">deg</td>
-              <td style="padding: 4px">Sub-solar point latitude</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">sunLonDeg</td>
-              <td style="padding: 4px">deg</td>
-              <td style="padding: 4px">Sub-solar point longitude</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">
-                sunElevationDeg
-              </td>
-              <td style="padding: 4px">deg</td>
-              <td style="padding: 4px">Sun elevation at ground point</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">isDaylight</td>
-              <td style="padding: 4px">—</td>
-              <td style="padding: 4px">1 if daylight, 0 if night</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">
-                magneticFieldNT
-              </td>
-              <td style="padding: 4px">nT</td>
-              <td style="padding: 4px">
-                Geomagnetic field intensity at ground point
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 4px; font-family: monospace">sensor</td>
-              <td style="padding: 4px">—</td>
-              <td style="padding: 4px">Sensor object (advanced access)</td>
-            </tr>
-          </tbody>
+          <tbody id="custom-vars-tbody"></tbody>
         </table>
       </div>
     </div>

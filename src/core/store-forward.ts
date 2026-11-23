@@ -1,6 +1,7 @@
 import { eciToEcef } from "./frames.ts";
 import { moverPosition } from "./movers.ts";
 import { createDefaultConstellationNetwork } from "./mission.ts";
+import { groundSite, maybeVisibleFromSite, packedLineOfSight, packPositions, rangeNeighbors } from "./link-geometry.ts";
 import { hasEarthLineOfSight, observeGroundStation } from "./observation.ts";
 import { propagateSatellite } from "./orbit.ts";
 import type { CartesianState, ConstellationGroup, ConstellationNetwork, GeodeticPosition, Mission, SatelliteAsset } from "./types.ts";
@@ -90,16 +91,11 @@ export function buildStoreForwardGraph(mission: Mission, group: ConstellationGro
     const timeUnixS = startUnixS + step * stepS;
     const stepStates = satellites.map(satellite => eciToEcef(propagateSatellite(satellite, timeUnixS)));
     states.push(stepStates);
-    const neighbors = Array.from({ length: satellites.length }, () => [] as number[]);
-    for (let first = 0; first < satellites.length; first += 1) {
-      for (let second = first + 1; second < satellites.length; second += 1) {
-        const rangeM = magnitude(subtract(stepStates[first]!.positionM, stepStates[second]!.positionM));
-        if (rangeM < network.minimumRangeM || rangeM > network.maximumRangeM) continue;
-        if (!hasEarthLineOfSight(stepStates[first]!.positionM, stepStates[second]!.positionM)) continue;
-        neighbors[first]!.push(second);
-        neighbors[second]!.push(first);
-      }
-    }
+    // Exact range window and Earth occultation, pruned with a spatial hash; each neighbour
+    // list is kept in ascending index order so route tie-breaking is unchanged.
+    const packed = packPositions(stepStates.map(state => state.positionM));
+    const inRange = rangeNeighbors(packed, network.maximumRangeM, network.minimumRangeM, true);
+    const neighbors = inRange.index.map((list, first) => Array.from(list).filter(second => packedLineOfSight(packed, first, second)));
     adjacency.push(neighbors);
   }
   return { satellites, startUnixS, stepS, stepCount, adjacency, states };
@@ -130,15 +126,17 @@ function endpointContacts(graph: StoreForwardGraph, network: ConstellationNetwor
       continue;
     }
     const timeUnixS = graph.startUnixS + step * graph.stepS;
+    // The endpoint's own state is evaluated once per step, not once per satellite.
+    const endpointPositionM = endpoint.kind === "satellite" ? endpoint.ecefAt(timeUnixS).positionM : null;
+    const site = endpoint.kind === "ground" ? groundSite({ ...endpoint.geodeticAt(timeUnixS), minimumElevationRad: endpoint.minimumElevationRad }) : null;
     for (let localIdx = 0; localIdx < graph.satellites.length; localIdx += 1) {
       const satellite = graph.states[step]![localIdx]!;
       let access = false;
-      if (endpoint.kind === "satellite") {
-        const positionM = endpoint.ecefAt(timeUnixS).positionM;
-        const rangeM = magnitude(subtract(satellite.positionM, positionM));
-        access = rangeM >= network.minimumRangeM && rangeM <= network.maximumRangeM && hasEarthLineOfSight(satellite.positionM, positionM);
-      } else {
-        const observation = observeGroundStation({ ...endpoint.geodeticAt(timeUnixS), minimumElevationRad: endpoint.minimumElevationRad }, satellite);
+      if (endpointPositionM) {
+        const rangeM = magnitude(subtract(satellite.positionM, endpointPositionM));
+        access = rangeM >= network.minimumRangeM && rangeM <= network.maximumRangeM && hasEarthLineOfSight(satellite.positionM, endpointPositionM);
+      } else if (site && maybeVisibleFromSite(site, satellite.positionM, network.maximumRangeM)) {
+        const observation = observeGroundStation(site.station, satellite);
         access = observation.visible && observation.rangeM <= network.maximumRangeM;
       }
       if (access) contacts[step]!.push({ localIdx, direct: false });

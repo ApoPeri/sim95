@@ -1,6 +1,8 @@
 import { EARTH_J2, EARTH_MU_M3_S2, TAU, WGS84_SEMI_MAJOR_AXIS_M } from "./constants.ts";
+import { propagateNumerical } from "./numerical-propagator.ts";
+import { propagateManeuveredSatellite } from "./propulsion.ts";
 import { propagateSgp4 } from "./sgp4.ts";
-import type { CartesianState, OrbitalElements, TleElements, Vector3 } from "./types.ts";
+import type { CartesianState, Maneuver, NumericalForceModel, OrbitalElements, OrbitPropagator, PropulsionSystem, TleElements, Vector3 } from "./types.ts";
 import { finite, finiteVector, inRange, positive } from "./validation.ts";
 
 function validateEccentricity(eccentricity: number): void {
@@ -113,7 +115,60 @@ export function propagateJ2(elements: OrbitalElements, timeUnixS: number, mu = E
   return stateFromElements(elements, raan, argp, mean, timeUnixS, mu);
 }
 
-export function propagateSatellite(satellite: { orbit: OrbitalElements; propagator?: "twoBody" | "j2"; tle?: TleElements }, timeUnixS: number, mu = EARTH_MU_M3_S2): CartesianState<"ECI"> {
+/**
+ * Classical elements from an inertial state (inverse of `propagateTwoBody` at epoch).
+ * Equatorial orbits use RAAN = 0; circular orbits use omega = 0, so the anomaly then
+ * carries the argument of latitude (or true longitude).
+ */
+export function elementsFromState(state: CartesianState<"ECI">, mu = EARTH_MU_M3_S2): OrbitalElements {
+  finiteVector(state.positionM, "positionM");
+  finiteVector(state.velocityMps, "velocityMps");
+  positive(mu, "mu");
+  const r = state.positionM;
+  const v = state.velocityMps;
+  const rn = Math.hypot(...r);
+  const v2 = v[0] ** 2 + v[1] ** 2 + v[2] ** 2;
+  const rv = r[0] * v[0] + r[1] * v[1] + r[2] * v[2];
+  const h: Vector3 = [r[1] * v[2] - r[2] * v[1], r[2] * v[0] - r[0] * v[2], r[0] * v[1] - r[1] * v[0]];
+  const hn = Math.hypot(...h);
+  positive(hn, "angular momentum");
+  const energyInv = 2 / rn - v2 / mu;
+  positive(energyInv, "orbit energy (bound orbit required)");
+  const a = 1 / energyInv;
+  const eVec = r.map((x, k) => ((v2 - mu / rn) * x - rv * v[k]!) / mu) as unknown as Vector3;
+  const e = Math.hypot(...eVec);
+  if (e >= 1) throw new RangeError("Only elliptical orbits (eccentricity < 1) are supported");
+  const hHat = h.map((x) => x / hn) as unknown as Vector3;
+  const inclination = Math.acos(Math.max(-1, Math.min(1, hHat[2])));
+  const equatorial = Math.hypot(hHat[0], hHat[1]) < 1e-12;
+  const raan = equatorial ? 0 : Math.atan2(hHat[0], -hHat[1]);
+  const nHat: Vector3 = [Math.cos(raan), Math.sin(raan), 0];
+  const mHat: Vector3 = [hHat[1] * nHat[2] - hHat[2] * nHat[1], hHat[2] * nHat[0] - hHat[0] * nHat[2], hHat[0] * nHat[1] - hHat[1] * nHat[0]];
+  const along = (x: Vector3, u: Vector3): number => x[0] * u[0] + x[1] * u[1] + x[2] * u[2];
+  const latitudeArg = Math.atan2(along(r, mHat), along(r, nHat));
+  const circular = e < 1e-12;
+  const argp = circular ? 0 : Math.atan2(along(eVec, mHat), along(eVec, nHat));
+  const nu = latitudeArg - argp;
+  const ecc = 2 * Math.atan2(Math.sqrt(1 - e) * Math.sin(nu / 2), Math.sqrt(1 + e) * Math.cos(nu / 2));
+  const wrapPositive = (x: number): number => ((x % TAU) + TAU) % TAU;
+  return {
+    semiMajorAxisM: a,
+    eccentricity: e,
+    inclinationRad: inclination,
+    raanRad: wrapPositive(raan),
+    argumentOfPeriapsisRad: wrapPositive(argp),
+    meanAnomalyRad: wrapPositive(ecc - e * Math.sin(ecc)),
+    epochUnixS: state.timeUnixS,
+  };
+}
+
+/**
+ * Single propagation entry point. TLE satellites always use SGP4. "numerical"
+ * integrates the satellite's force model (EGM96 gravity, so `mu` is ignored).
+ */
+export function propagateSatellite(satellite: { orbit: OrbitalElements; propagator?: OrbitPropagator; forceModel?: NumericalForceModel; tle?: TleElements; propulsion?: PropulsionSystem; maneuvers?: readonly Maneuver[] }, timeUnixS: number, mu = EARTH_MU_M3_S2): CartesianState<"ECI"> {
   if (satellite.tle) return propagateSgp4(satellite.tle, timeUnixS);
+  if (satellite.propagator === "numerical") return propagateNumerical(satellite, timeUnixS);
+  if (satellite.maneuvers?.length) return propagateManeuveredSatellite(satellite, timeUnixS);
   return satellite.propagator === "twoBody" ? propagateTwoBody(satellite.orbit, timeUnixS, mu) : propagateJ2(satellite.orbit, timeUnixS, mu);
 }

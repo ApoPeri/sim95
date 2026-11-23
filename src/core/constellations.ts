@@ -1,7 +1,7 @@
 import { TAU, WGS84_SEMI_MAJOR_AXIS_M } from "./constants.ts";
 import { eciToEcef } from "./frames.ts";
 import { ecefToGeodetic, geodeticToEcef } from "./geodesy.ts";
-import { createDefaultConstellationNetwork, MAX_SATELLITES, validateColor, validateLabel } from "./mission.ts";
+import { createDefaultConstellationNetwork, validateColor, validateLabel } from "./mission.ts";
 import { orbitalPeriod, propagateTwoBody } from "./orbit.ts";
 import type { ConstellationGroup, OrbitalElements, SatelliteAsset, Vector3 } from "./types.ts";
 import { finite, inRange, positive } from "./validation.ts";
@@ -25,7 +25,7 @@ export function generateWalker(options: WalkerOptions): { group: ConstellationGr
   validateLabel(options.name, "Walker name", 100);
   validateColor(options.color);
   if (options.pattern !== "delta" && options.pattern !== "star") throw new RangeError("Walker pattern must be delta or star");
-  inRange(options.total, 1, MAX_SATELLITES, "Walker total");
+  positive(options.total, "Walker total");
   inRange(options.planes, 1, options.total, "Walker planes");
   inRange(options.phasing, 0, options.planes - 1, "Walker phasing");
   if (![options.total, options.planes, options.phasing].every(Number.isInteger) || options.total % options.planes !== 0) {

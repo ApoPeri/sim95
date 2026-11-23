@@ -6,6 +6,11 @@ export async function pinWallClock(page: Page, iso = PINNED_EPOCH_ISO): Promise<
   await page.addInitScript(fixedMs => { Date.now = () => fixedMs; }, Date.parse(iso));
 }
 
+/** Remembers "simplified frames" for any origin so the launch prompt stays closed. */
+export async function skipFramesPrompt(page: Page): Promise<void> {
+  await page.addInitScript(() => { try { localStorage.setItem("sim95.frames", "simplified"); } catch { /* opaque origin */ } });
+}
+
 export async function pauseAtStart(page: Page): Promise<void> {
   await page.locator("#btn-pause").click();
   await page.locator("#btn-reset").click();

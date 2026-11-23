@@ -34,7 +34,7 @@ export interface SatelliteSpec {
   readonly color?: string;
   readonly orbit?: OrbitSpec;
   readonly tle?: readonly [string, string];
-  readonly propagator: "j2" | "twoBody";
+  readonly propagator: "j2" | "twoBody" | "numerical";
   readonly sensors: readonly SensorSpec[];
 }
 
@@ -258,7 +258,7 @@ function parseSatellite(value: unknown, path: string): SatelliteSpec {
     id: identifier(json.id, `${path}.id`), ...(name !== undefined ? { name } : {}),
     ...(constellation !== undefined ? { constellation } : {}), ...(satelliteColor !== undefined ? { color: satelliteColor } : {}),
     ...(orbit ? { orbit } : {}), ...(tle ? { tle } : {}),
-    propagator: choice(json.propagator, `${path}.propagator`, ["j2", "twoBody"], "j2"),
+    propagator: choice(json.propagator, `${path}.propagator`, ["j2", "twoBody", "numerical"], "j2"),
     sensors: list(json.sensors, `${path}.sensors`, 16).map((sensor, index) => parseSensor(sensor, `${path}.sensors[${index}]`)),
   };
 }

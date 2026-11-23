@@ -2,7 +2,7 @@ import { TAU, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "./constan
 import { geodeticToEcef } from "./geodesy.ts";
 import type { CartesianState, GroundStation, Vector3 } from "./types.ts";
 import { finite, finiteVector, inRange, positive } from "./validation.ts";
-import { add, dot, magnitude, scale, subtract } from "./vector.ts";
+import { dot, magnitude, subtract } from "./vector.ts";
 
 const ellipsoidRadiusRoundoffTolerance = 32 * Number.EPSILON;
 const enuRoundoffFactor = 32 * Number.EPSILON;
@@ -21,20 +21,32 @@ function ellipsoidScaledPosition(positionM: Vector3): Vector3 {
 export function hasEarthLineOfSight(firstM: Vector3, secondM: Vector3): boolean {
   const first = ellipsoidScaledPosition(firstM);
   const second = ellipsoidScaledPosition(secondM);
-  const firstRadius = magnitude(first);
-  const secondRadius = magnitude(second);
+  return scaledEarthLineOfSight(first[0], first[1], first[2], second[0], second[1], second[2]);
+}
+
+/**
+ * Earth-occultation test on positions already divided by the WGS84 semi-axes (x/a, y/a, z/b),
+ * so the ellipsoid is the unit sphere. Same arithmetic as {@link hasEarthLineOfSight}, without
+ * validation or allocation, for hot loops that scale each position once and test many pairs.
+ */
+export function scaledEarthLineOfSight(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+  const firstRadius = Math.hypot(ax, ay, az);
+  const secondRadius = Math.hypot(bx, by, bz);
   const minimumClearRadius = 1 - ellipsoidRadiusRoundoffTolerance;
   if (firstRadius < minimumClearRadius || secondRadius < minimumClearRadius) return false;
-  const displacement = subtract(second, first);
-  const segmentLength = magnitude(displacement);
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dz = bz - az;
+  const segmentLength = Math.hypot(dx, dy, dz);
   if (segmentLength === 0) return true;
-  const direction: Vector3 = [displacement[0] / segmentLength, displacement[1] / segmentLength, displacement[2] / segmentLength];
-  const closestDistance = Math.max(0, Math.min(segmentLength, -dot(first, direction)));
+  const ux = dx / segmentLength;
+  const uy = dy / segmentLength;
+  const uz = dz / segmentLength;
+  const closestDistance = Math.max(0, Math.min(segmentLength, -(ax * ux + ay * uy + az * uz)));
   if (closestDistance === 0 || closestDistance === segmentLength) return true;
   const closestRadiusRoundoff = ellipsoidRadiusRoundoffTolerance * Math.max(1, firstRadius, secondRadius);
   if (closestRadiusRoundoff >= 1) throw new RangeError("segment roundoff is too large to resolve Earth occultation");
-  const closest = add(first, scale(direction, closestDistance));
-  return magnitude(closest) >= 1 - closestRadiusRoundoff;
+  return Math.hypot(ax + ux * closestDistance, ay + uy * closestDistance, az + uz * closestDistance) >= 1 - closestRadiusRoundoff;
 }
 
 export function observeGroundStation(station: GroundStation, target: CartesianState<"ECEF">): {

@@ -1,3 +1,4 @@
+import { SENSOR_DISPLAY_LIMIT } from "./render-limits.ts";
 import { computeRpoTrail, type RpoFrame } from "../core/rpo.ts";
 import { sampleMissionTrails, trailSampleTimes, type SatelliteTrail, type TrailWindow } from "../core/view-trails.ts";
 import type { Mission, SatelliteAsset, Vector3 } from "../core/types.ts";
@@ -35,6 +36,9 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   let showEcefAxes = false;
   let trails: readonly SatelliteTrail[] = [];
   let trailMission: Mission | undefined;
+  // Trails follow the selected satellite only: drawing every satellite's history is
+  // cluttered and costly with large constellations.
+  let trailSatelliteId: string | null = null;
   let trailTime = Number.NaN;
   let lastTrailWallMs = Number.NEGATIVE_INFINITY;
   let trailDirty = true;
@@ -65,13 +69,15 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   const rebuildTrails = (): void => {
     trailMission = context.getMission();
     trailTime = context.getTimeUnixS();
+    trailSatelliteId = context.getSelection().satelliteId;
     trailDirty = false;
-    if (!trailVisible()) {
+    const selected = trailMission.satellites.filter(satellite => satellite.id === trailSatelliteId);
+    if (!trailVisible() || selected.length === 0) {
       trails = [];
       return;
     }
     try {
-      trails = sampleMissionTrails(trailMission, trailTime, trailWindow());
+      trails = sampleMissionTrails({ ...trailMission, satellites: selected }, trailTime, trailWindow());
       trailError = "";
     } catch (error) {
       trails = [];
@@ -93,8 +99,41 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     changeTrails();
   };
   for (const id of ["show-names", "show-satellites", "show-sensors", "show-clouds", "show-grid"]) bind(id, "change", () => context.requestDraw());
+  const syncModelToggles = (): void => {
+    const rings = document.getElementById("show-rings") as HTMLInputElement | null;
+    const model = document.getElementById("show-model") as HTMLInputElement | null;
+    if (rings && model) rings.disabled = !model.checked;
+    context.requestDraw();
+  };
+  for (const id of ["show-model", "show-rings"]) bind(id, "change", syncModelToggles);
+  syncModelToggles();
   const sensorsControl = input("show-sensors");
-  if (sensorsControl) sensorsControl.title = "Sensor wireframes use model pointing and Earth-ray intersections. Rays missing Earth have illustrative lengths, not a sensor range limit.";
+  const sensorsTitle = "Sensor wireframes use model pointing and Earth-ray intersections. Rays missing Earth have illustrative lengths, not a sensor range limit.";
+  if (sensorsControl) sensorsControl.title = sensorsTitle;
+  // Large constellations: switch sensor display off once when the mission grows past the
+  // limit, but leave the toggle usable — ticking it draws every sensor (slower).
+  let wasLarge = context.getMission().satellites.length > SENSOR_DISPLAY_LIMIT;
+  const syncSensorLimit = (): void => {
+    const count = context.getMission().satellites.length;
+    const large = count > SENSOR_DISPLAY_LIMIT;
+    if (sensorsControl) sensorsControl.title = large ? `${sensorsTitle} ${count} satellites: may slow the view.` : sensorsTitle;
+    if (large && !wasLarge && sensorsControl?.checked) {
+      sensorsControl.checked = false;
+      context.requestDraw();
+    }
+    wasLarge = large;
+  };
+  if (wasLarge && sensorsControl) sensorsControl.checked = false;
+  syncSensorLimit();
+  const unsubscribeSensorLimit = context.subscribe(event => {
+    if (event === "mission") syncSensorLimit();
+    // A new selection swaps the trail at once rather than on the next throttled refresh.
+    if (event === "selection" && trailVisible() && trailSatelliteId !== context.getSelection().satelliteId) {
+      rebuildTrails();
+      context.requestDraw();
+    }
+  });
+  context.signal.addEventListener("abort", unsubscribeSensorLimit);
   bind("show-trails", "change", toolbarTrails);
   for (const id of ["coord-show-eci-trail", "coord-show-ecef-trail", "coord-show-ground-track"]) bind(id, "change", changeTrails);
 
@@ -364,6 +403,8 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       showOrbits: false,
       showGroundTrack: false,
       showSatellites: checked("show-satellites", true),
+      showModel: checked("show-model"),
+      showAttitudeRings: checked("show-model") && checked("show-rings"),
       showNames: checked("show-names", true),
       showSensors: checked("show-sensors", true),
       showClouds: checked("show-clouds"),
@@ -381,7 +422,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     tick: (wallMs: number): void => {
       if (context.signal.aborted || !Number.isFinite(wallMs)) return;
       currentWallMs = wallMs;
-      if (trailVisible() && (trailDirty || trailMission !== context.getMission() || trailTime !== context.getTimeUnixS()) && (wallMs - lastTrailWallMs >= 250 || wallMs < lastTrailWallMs)) {
+      if (trailVisible() && (trailDirty || trailMission !== context.getMission() || trailTime !== context.getTimeUnixS() || trailSatelliteId !== context.getSelection().satelliteId) && (wallMs - lastTrailWallMs >= 250 || wallMs < lastTrailWallMs)) {
         rebuildTrails();
         lastTrailWallMs = wallMs;
         context.requestDraw();

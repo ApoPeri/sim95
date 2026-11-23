@@ -1,8 +1,13 @@
 import { TAU, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "./constants.ts";
-import { eciVectorToEcef } from "./frames.ts";
+import { applyAttitudeOffset, bodyAxesEci, bodyToEci, eciToBody } from "./attitude.ts";
+import { solarIlluminationFraction } from "./eclipse.ts";
+import { earthAngularVelocityRadS, ecefVectorToEci, eciVectorToEcef } from "./frames.ts";
+import { moonPositionEciM } from "./moon.ts";
+import { compileSensorExpression, evaluateSensorExpression } from "./sensor-expression.ts";
+import { sunPositionEciM } from "./sun.ts";
 import { ecefToGeodetic } from "./geodesy.ts";
 import { hasEarthLineOfSight } from "./observation.ts";
-import type { CartesianState, Sensor, SensorGeometry, Vector3 } from "./types.ts";
+import type { AttitudeOffset, AttitudeProfile, CartesianState, Sensor, SensorGeometry, Vector3 } from "./types.ts";
 import { finite, finiteVector, inRange, positive } from "./validation.ts";
 import { add, cross, dot, magnitude, scale, subtract } from "./vector.ts";
 
@@ -141,6 +146,31 @@ export function validateSensor(sensor: Sensor): void {
   if (constraints.innerCutoutHalfAngleRad >= maximumOffBoresightRad) {
     throw new RangeError("constraints.innerCutoutHalfAngleRad must be smaller than the field of regard");
   }
+  const optionalAngle = (value: number | undefined, minimum: number, maximum: number, name: string): void => {
+    if (value !== undefined) inRange(value, minimum, maximum, `constraints.${name}`);
+  };
+  optionalAngle(constraints.sunExclusionRad, 0, Math.PI, "sunExclusionRad");
+  optionalAngle(constraints.moonExclusionRad, 0, Math.PI, "moonExclusionRad");
+  optionalAngle(constraints.earthLimbExclusionRad, 0, Math.PI / 2, "earthLimbExclusionRad");
+  optionalAngle(constraints.sunElevationMinRad, -Math.PI / 2, Math.PI / 2, "sunElevationMinRad");
+  optionalAngle(constraints.sunElevationMaxRad, -Math.PI / 2, Math.PI / 2, "sunElevationMaxRad");
+  optionalAngle(constraints.incidenceMinRad, 0, Math.PI / 2, "incidenceMinRad");
+  optionalAngle(constraints.incidenceMaxRad, 0, Math.PI / 2, "incidenceMaxRad");
+  if (constraints.maximumAngularRateRadS !== undefined) inRange(constraints.maximumAngularRateRadS, 0, Number.MAX_VALUE, "constraints.maximumAngularRateRadS");
+  if ((constraints.sunElevationMinRad ?? -Infinity) > (constraints.sunElevationMaxRad ?? Infinity)) throw new RangeError("constraints.sunElevationMinRad must not exceed sunElevationMaxRad");
+  if ((constraints.incidenceMinRad ?? -Infinity) > (constraints.incidenceMaxRad ?? Infinity)) throw new RangeError("constraints.incidenceMinRad must not exceed incidenceMaxRad");
+  for (const [value, name] of [[constraints.targetLighting, "targetLighting"], [constraints.satelliteLighting, "satelliteLighting"]] as const) {
+    if (value !== undefined && value !== "any" && value !== "sunlit" && value !== "shadow") throw new RangeError(`constraints.${name} must be any, sunlit or shadow`);
+  }
+  const gate = constraints.expressionGate;
+  if (gate !== undefined) {
+    if (!gate || typeof gate !== "object") throw new RangeError("constraints.expressionGate must be an object");
+    if (typeof gate.minValue !== "number" || typeof gate.maxValue !== "number" || Number.isNaN(gate.minValue) || Number.isNaN(gate.maxValue)) throw new RangeError("constraints.expressionGate bounds must be numbers");
+    if (gate.minValue > gate.maxValue) throw new RangeError("constraints.expressionGate.minValue must not exceed maxValue");
+    const source = sensor.advanced?.custom.expression.trim() ?? "";
+    if (!source) throw new RangeError("The expression access gate needs a custom expression");
+    compileSensorExpression(source);
+  }
 }
 
 function unit(vector: Vector3, name: string): Vector3 {
@@ -155,7 +185,35 @@ function rotate(vector: Vector3, axis: Vector3, sine: number, cosine: number): V
   return add(add(scale(vector, cosine), scale(cross(axis, vector), sine)), scale(axis, dot(axis, vector) * (1 - cosine)));
 }
 
+// Sensor axes in ECI. Pointing modes are defined in the orbit frame; a body-mounted
+// sensor (see mountedSensors) is then turned by the rotation the satellite's manual
+// attitude offset applies to its profile axes.
 export function sensorBasis(sensor: Sensor, state: CartesianState<"ECI">, resolveTarget?: SensorTargetResolver): SensorBasis {
+  const basis = pointingBasis(sensor, state, resolveTarget);
+  const mount = sensor.bodyMount;
+  if (!mount || (mount.offset.azimuthRad === 0 && mount.offset.elevationRad === 0)) return basis;
+  const nominal = bodyAxesEci(mount.attitude, state);
+  const turned = applyAttitudeOffset(nominal, mount.offset);
+  const rotate = (vector: Vector3): Vector3 => bodyToEci(turned, eciToBody(nominal, vector));
+  return { x: rotate(basis.x), y: rotate(basis.y), z: rotate(basis.z) };
+}
+
+const mountCache = new WeakMap<readonly Sensor[], { readonly key: string; readonly sensors: readonly Sensor[] }>();
+// The satellite's sensors, mounted on its body when it has a nonzero attitude offset.
+// `offset` overrides the bus offset (e.g. a ring drag preview).
+export function mountedSensors(satellite: { readonly sensors: readonly Sensor[]; readonly bus?: { readonly attitude: AttitudeProfile; readonly attitudeOffset?: AttitudeOffset } }, offset?: AttitudeOffset): readonly Sensor[] {
+  const bus = satellite.bus;
+  const effective = offset ?? bus?.attitudeOffset;
+  if (!bus || !effective || (effective.azimuthRad === 0 && effective.elevationRad === 0) || satellite.sensors.length === 0) return satellite.sensors;
+  const key = `${effective.azimuthRad},${effective.elevationRad},${JSON.stringify(bus.attitude)}`;
+  const hit = mountCache.get(satellite.sensors);
+  if (hit?.key === key) return hit.sensors;
+  const sensors = satellite.sensors.map(sensor => ({ ...sensor, bodyMount: { attitude: bus.attitude, offset: effective } }));
+  mountCache.set(satellite.sensors, { key, sensors });
+  return sensors;
+}
+
+function pointingBasis(sensor: Sensor, state: CartesianState<"ECI">, resolveTarget?: SensorTargetResolver): SensorBasis {
   validateSensor(sensor);
   if (!state || state.frame !== "ECI") throw new RangeError("state.frame must be ECI");
   finite(state.timeUnixS, "timeUnixS");
@@ -245,7 +303,9 @@ export function sensorBasis(sensor: Sensor, state: CartesianState<"ECI">, resolv
   }
 }
 
-export function sensorCoversTarget(sensor: Sensor, stateECI: CartesianState<"ECI">, targetPositionEciM: Vector3, resolveTarget?: SensorTargetResolver): boolean {
+// targetVelocityEciMps feeds the angular-rate limit and the expression gate; when it is
+// omitted the target is treated as fixed to the rotating Earth.
+export function sensorCoversTarget(sensor: Sensor, stateECI: CartesianState<"ECI">, targetPositionEciM: Vector3, resolveTarget?: SensorTargetResolver, targetVelocityEciMps?: Vector3): boolean {
   const basis = sensorBasis(sensor, stateECI, resolveTarget);
   finiteVector(targetPositionEciM, "targetPositionEciM");
   const displacement = subtract(targetPositionEciM, stateECI.positionM);
@@ -294,6 +354,97 @@ export function sensorCoversTarget(sensor: Sensor, stateECI: CartesianState<"ECI
     const displacementEcefM = subtract(satelliteEcefM, targetEcefM);
     const sineElevation = dot(up, scale(displacementEcefM, 1 / magnitude(displacementEcefM)));
     if (sineElevation < Math.sin(constraints.minimumElevationRad)) return false;
+  }
+  if (!hasExtendedConstraints(sensor)) return true;
+  return passesExtendedConstraints(sensor, stateECI, basis, targetPositionEciM, displacement, targetVelocityEciMps);
+}
+
+// True when the sensor uses any constraint beyond range, elevation and inner cutout. Those
+// are evaluated only on the scalar path, so the WASM coverage kernel must be skipped.
+export function hasExtendedConstraints(sensor: Sensor): boolean {
+  const c = sensor.constraints;
+  if (!c) return false;
+  return (c.sunExclusionRad ?? 0) > 0 || (c.moonExclusionRad ?? 0) > 0 || (c.earthLimbExclusionRad ?? 0) > 0
+    || c.sunElevationMinRad !== undefined || c.sunElevationMaxRad !== undefined
+    || c.incidenceMinRad !== undefined || c.incidenceMaxRad !== undefined
+    || (c.targetLighting ?? "any") !== "any" || (c.satelliteLighting ?? "any") !== "any"
+    || (c.maximumAngularRateRadS ?? 0) > 0 || c.expressionGate !== undefined;
+}
+
+const clampUnit = (value: number): number => Math.max(-1, Math.min(1, value));
+const sunDiscHalfAngleRad = 0.267 * Math.PI / 180;
+
+// Velocity of a point fixed to the rotating Earth, in ECI (rotation about the ECI z axis).
+export function earthFixedVelocityEci(positionEciM: Vector3, timeUnixS: number): Vector3 {
+  const omega = earthAngularVelocityRadS(timeUnixS);
+  return [-omega * positionEciM[1], omega * positionEciM[0], 0];
+}
+
+function passesExtendedConstraints(sensor: Sensor, stateECI: CartesianState<"ECI">, basis: SensorBasis, targetPositionEciM: Vector3, displacement: Vector3, targetVelocityEciMps: Vector3 | undefined): boolean {
+  const c = sensor.constraints!;
+  const timeUnixS = stateECI.timeUnixS;
+  const satM = stateECI.positionM;
+  const rangeM = magnitude(displacement);
+  const los = scale(displacement, 1 / rangeM);
+  const angleFromLos = (vector: Vector3): number => Math.acos(clampUnit(dot(los, vector) / magnitude(vector)));
+  let sunCache: Vector3 | undefined;
+  const sun = (): Vector3 => (sunCache ??= sunPositionEciM(timeUnixS));
+
+  if ((c.sunExclusionRad ?? 0) > 0 && angleFromLos(subtract(sun(), satM)) < c.sunExclusionRad!) return false;
+  if ((c.moonExclusionRad ?? 0) > 0 && angleFromLos(subtract(moonPositionEciM(timeUnixS), satM)) < c.moonExclusionRad!) return false;
+  if ((c.earthLimbExclusionRad ?? 0) > 0) {
+    const satRadiusM = magnitude(satM);
+    const earthAngularRadiusRad = Math.asin(Math.min(1, WGS84_SEMI_MAJOR_AXIS_M / satRadiusM));
+    const offNadirRad = Math.acos(clampUnit(-dot(los, satM) / satRadiusM));
+    if (Math.abs(offNadirRad - earthAngularRadiusRad) < c.earthLimbExclusionRad!) return false;
+  }
+
+  let groundCache: { readonly upEci: Vector3; readonly latitudeRad: number; readonly longitudeRad: number; readonly heightM: number } | undefined;
+  const ground = (): NonNullable<typeof groundCache> => {
+    if (groundCache) return groundCache;
+    const geodetic = ecefToGeodetic(eciVectorToEcef(targetPositionEciM, timeUnixS));
+    const cosLat = Math.cos(geodetic.latitudeRad);
+    const upEcef: Vector3 = [cosLat * Math.cos(geodetic.longitudeRad), cosLat * Math.sin(geodetic.longitudeRad), Math.sin(geodetic.latitudeRad)];
+    groundCache = { upEci: ecefVectorToEci(upEcef, timeUnixS), latitudeRad: geodetic.latitudeRad, longitudeRad: geodetic.longitudeRad, heightM: geodetic.heightM };
+    return groundCache;
+  };
+  const targetLighting = c.targetLighting ?? "any";
+  if (c.sunElevationMinRad !== undefined || c.sunElevationMaxRad !== undefined || targetLighting !== "any") {
+    const toSun = subtract(sun(), targetPositionEciM);
+    const sunElevationRad = Math.asin(clampUnit(dot(toSun, ground().upEci) / magnitude(toSun)));
+    if (c.sunElevationMinRad !== undefined && sunElevationRad < c.sunElevationMinRad) return false;
+    if (c.sunElevationMaxRad !== undefined && sunElevationRad > c.sunElevationMaxRad) return false;
+    if (targetLighting !== "any") {
+      // Within 10 km of the ellipsoid the conical shadow model is ill-posed, so ground
+      // points use the Sun's elevation with its disc, as the expression variables do.
+      const fraction = ground().heightM < 10_000
+        ? Math.max(0, Math.min(1, (sunElevationRad + sunDiscHalfAngleRad) / (2 * sunDiscHalfAngleRad)))
+        : solarIlluminationFraction(targetPositionEciM, sun());
+      if ((fraction >= 0.5) !== (targetLighting === "sunlit")) return false;
+    }
+  }
+  if (c.incidenceMinRad !== undefined || c.incidenceMaxRad !== undefined) {
+    const incidenceRad = Math.PI / 2 - Math.asin(clampUnit(-dot(los, ground().upEci)));
+    if (c.incidenceMinRad !== undefined && incidenceRad < c.incidenceMinRad) return false;
+    if (c.incidenceMaxRad !== undefined && incidenceRad > c.incidenceMaxRad) return false;
+  }
+  const satelliteLighting = c.satelliteLighting ?? "any";
+  if (satelliteLighting !== "any" && (solarIlluminationFraction(satM, sun()) >= 0.5) !== (satelliteLighting === "sunlit")) return false;
+
+  const targetVelocity = targetVelocityEciMps ?? earthFixedVelocityEci(targetPositionEciM, timeUnixS);
+  if ((c.maximumAngularRateRadS ?? 0) > 0) {
+    const relative = subtract(stateECI.velocityMps, targetVelocity);
+    const transverse = subtract(relative, scale(los, dot(relative, los)));
+    if (magnitude(transverse) / rangeM > c.maximumAngularRateRadS!) return false;
+  }
+  if (c.expressionGate) {
+    const source = sensor.advanced?.custom.expression.trim() ?? "";
+    if (!source) return false;
+    const g = ground();
+    const value = evaluateSensorExpression(compileSensorExpression(source), sensor, stateECI, basis, {
+      positionEciM: targetPositionEciM, velocityEciMps: targetVelocity, latitudeRad: g.latitudeRad, longitudeRad: g.longitudeRad, heightM: g.heightM,
+    });
+    if (!(value >= c.expressionGate.minValue && value <= c.expressionGate.maxValue)) return false;
   }
   return true;
 }

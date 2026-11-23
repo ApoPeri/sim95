@@ -5,7 +5,7 @@ import { geodeticToEcef } from "./geodesy.ts";
 import { missionTargetResolver, validateMission } from "./mission.ts";
 import { hasEarthLineOfSight } from "./observation.ts";
 import { propagateSatellite } from "./orbit.ts";
-import { sensorCoversTarget } from "./sensors.ts";
+import { hasExtendedConstraints, mountedSensors, sensorCoversTarget } from "./sensors.ts";
 import type { Mission, Vector3 } from "./types.ts";
 import { finite, inRange, positive } from "./validation.ts";
 import { dot, magnitude, subtract } from "./vector.ts";
@@ -135,6 +135,9 @@ export function* analyzeCoverage(mission: Mission, options: CoverageOptions, ker
   }
   const resolveTarget = missionTargetResolver(mission);
   const covered = new Uint8Array(points.length);
+  // The WASM kernel knows only range, elevation and cutout constraints; sensors using the
+  // lighting, exclusion, rate or expression constraints take the scalar path.
+  if (kernel && useSensors && mission.satellites.some(satellite => satellite.sensors.some(hasExtendedConstraints))) kernel = undefined;
   if (kernel) kernel.prepareGrid(packCoverageGrid(points), points.length);
   for (let sampleIndex = 0; sampleIndex < sampleCount; sampleIndex += 1) {
     const offsetS = sampleIndex * stepS;
@@ -153,7 +156,7 @@ export function* analyzeCoverage(mission: Mission, options: CoverageOptions, ker
           if (!clearsElevationMask(point, ecef.positionM, minimumElevationRad)) return false;
           if (!useSensors) return true;
           targetPositionEciM ??= ecefToEci({ frame: "ECEF", timeUnixS, positionM: point.positionEcefM, velocityMps: [0, 0, 0] }).positionM;
-          return satellite.sensors.some(sensor => sensorCoversTarget(sensor, eci, targetPositionEciM!, resolveTarget));
+          return mountedSensors(satellite).some(sensor => sensorCoversTarget(sensor, eci, targetPositionEciM!, resolveTarget));
         }) ? 1 : 0;
       });
     }

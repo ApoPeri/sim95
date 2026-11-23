@@ -1,6 +1,7 @@
 import "./classic.css";
 import { SimulationClock, startOfCurrentDayUnixS } from "../core/clock.ts";
 import { DEG_TO_RAD } from "../core/constants.ts";
+import { earthOrientationVersion } from "../core/frames.ts";
 import type { CoverageResult } from "../core/coverage.ts";
 import { createDefaultMission, MAX_MISSION_JSON_LENGTH, parseMission, serializeMission, simulateMission, validateMission } from "../core/mission.ts";
 import type { NetworkEdge } from "../core/network.ts";
@@ -8,8 +9,12 @@ import { observeGroundStation } from "../core/observation.ts";
 import { formatTle } from "../core/sgp4.ts";
 import type { Mission, MissionSnapshot } from "../core/types.ts";
 import { initClassicAnalysis } from "./classic-analysis.ts";
+import { initClassicBus } from "./classic-bus.ts";
+import { initClassicManeuvers } from "./classic-maneuvers.ts";
+import { initManeuverTimeline } from "./maneuver-timeline-view.ts";
 import type { ClassicContext } from "./classic-context.ts";
 import { initClassicCinematic } from "./classic-cinematic.ts";
+import { initClassicFrames } from "./classic-frames.ts";
 import { initClassicPasses } from "./classic-passes.ts";
 import { initClassicDesign } from "./classic-design.ts";
 import { createClassicShell } from "./classic-shell.ts";
@@ -32,6 +37,7 @@ let view: ReturnType<typeof initClassicView> | undefined;
 let cinematic: ReturnType<typeof initClassicCinematic> | undefined;
 let cached: MissionSnapshot | undefined;
 let cachedRevision = -1;
+let cachedFrames = -1;
 let rate = 10;
 let previousWallMs: number | null = null;
 let lastTelemetryMs = -Infinity;
@@ -46,6 +52,7 @@ let coverageScale: readonly CoverageScaleStop[] | undefined;
 let foldEnabled = false;
 let networkEdges: readonly NetworkEdge[] = [];
 let networkTime: number | null = null;
+let networkChain: readonly string[] | null = null;
 let savedMission = serializeMission(store.mission);
 let importGeneration = 0;
 clock.rate = rate;
@@ -65,9 +72,10 @@ document.body.append(fileInput);
 
 const emit = (event: WorkbenchEvent): void => { for (const listener of listeners) listener(event); };
 function snapshot(): MissionSnapshot {
-  if (!cached || cachedRevision !== store.revision || cached.timeUnixS !== clock.timeUnixS) {
+  if (!cached || cachedRevision !== store.revision || cached.timeUnixS !== clock.timeUnixS || cachedFrames !== earthOrientationVersion()) {
     cached = simulateMission(store.mission, clock.timeUnixS);
     cachedRevision = store.revision;
+    cachedFrames = earthOrientationVersion();
   }
   return cached;
 }
@@ -193,7 +201,7 @@ const context: ClassicContext = {
     forceTelemetry = true;
     return count;
   },
-  setNetworkEdges(edges, timeUnixS) { networkEdges = edges; networkTime = timeUnixS; forceTelemetry = true; },
+  setNetworkEdges(edges, timeUnixS, chain = null) { networkEdges = edges; networkTime = timeUnixS; networkChain = chain; forceTelemetry = true; },
   getRfFootprintStats() { return viewer?.rfFootprintStats() ?? null; },
   getFieldFootprintStats(kind) { return viewer?.fieldFootprintStats(kind) ?? null; },
 };
@@ -230,6 +238,7 @@ function draw(wallMs: number): void {
       showFootprints: input("show-sensors").checked, showLinks: true,
       ...view?.renderOptions(),
       networkEdges: networkTime === null ? [] : networkEdges,
+      networkChain: networkTime === null ? null : networkChain,
     });
     viewer?.updateCoverageAge(value.timeUnixS);
     if (foldEnabled) viewer?.updateFold(value, readNumber("coverage-min-elev") * DEG_TO_RAD, input("coverage-use-sensors").checked);
@@ -275,11 +284,23 @@ function animate(wallMs: number): void {
 
 initClassicTle(context);
 initClassicDesign(context);
+initClassicBus(context);
+initClassicManeuvers(context, () => viewer);
+initManeuverTimeline(context, () => viewer);
 initClassicAnalysis(context);
 initClassicRepl(context);
 view = initClassicView(context, () => viewer);
 cinematic = initClassicCinematic(context, () => viewer);
 initClassicPasses(context);
+initClassicFrames(context, message => {
+  // Every Earth-fixed result depends on the frames: rebuild the snapshot, trails and overlays.
+  cached = undefined;
+  try { viewer?.setMission(store.mission); } catch (error) { failViewer(error); }
+  emit("mission");
+  view?.refresh();
+  forceTelemetry = true;
+  shell.report(message);
+});
 for (const [id, action] of [
   ["btn-play", () => play(1)], ["btn-reverse", () => play(-1)], ["btn-pause", () => clock.pause()],
   ["btn-reset", () => clock.reset(store.mission.epochUnixS)],
@@ -341,7 +362,7 @@ fileInput.addEventListener("change", async () => {
   const generation = ++importGeneration;
   const revision = store.revision;
   try {
-    if (file.size > MAX_MISSION_JSON_LENGTH) throw new RangeError("Scenario file exceeds the 2 MB limit");
+    if (file.size > MAX_MISSION_JSON_LENGTH) throw new RangeError("Scenario file exceeds the 50 MB limit");
     const next = parseMission(await file.text());
     if (disposed || generation !== importGeneration) return;
     if ((store.revision !== revision || serializeMission(store.mission) !== savedMission) && !confirm("Open this scenario? Unsaved changes remain available through Undo.")) return;
@@ -383,7 +404,13 @@ animationId = requestAnimationFrame(animate);
 try {
   const { OrbitViewer } = await import("./viewer.ts");
   if (!disposed) {
-    viewer = new OrbitViewer(element("canvas-container"), failViewer, id => { context.selectAsset("satellite", id); context.focusAsset("satellite", id); });
+    viewer = new OrbitViewer(element("canvas-container"), failViewer, id => { context.selectAsset("satellite", id); context.focusAsset("satellite", id); }, (id, offset) => {
+      try {
+        const mission = store.mission;
+        const satellites = mission.satellites.map(asset => asset.id === id && asset.bus ? { ...asset, bus: { ...asset.bus, attitudeOffset: offset } } : asset);
+        context.commitMission({ ...mission, satellites }, `Attitude offset set: azimuth ${(offset.azimuthRad / DEG_TO_RAD).toFixed(1)}°, elevation ${(offset.elevationRad / DEG_TO_RAD).toFixed(1)}°`);
+      } catch (error) { shell.report(errorText(error)); }
+    });
     (window as unknown as { __viewer?: OrbitViewer }).__viewer = viewer;
     viewer.setMission(store.mission);
     viewer.setCoverage(coverage, coverageMetric, coverageScale);

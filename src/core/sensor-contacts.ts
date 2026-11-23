@@ -1,7 +1,8 @@
 import type { AnalysisProgress } from "./coverage.ts";
 import { missionTargetResolver, validateMission } from "./mission.ts";
 import { propagateSatellite } from "./orbit.ts";
-import { sensorCoversTarget } from "./sensors.ts";
+import { hasExtendedConstraints, mountedSensors, sensorCoversTarget } from "./sensors.ts";
+import { scale, subtract } from "./vector.ts";
 import type { Mission } from "./types.ts";
 import { finite, positive } from "./validation.ts";
 
@@ -38,6 +39,7 @@ export interface SensorContactsResult {
 
 const maximumSamples = 20000;
 const transitionToleranceS = 0.1;
+const velocityStepS = 0.5;
 
 export function* findSensorContacts(mission: Mission, observerIds: readonly string[], targets: readonly ContactTargetRef[], options: SensorContactOptions): Generator<AnalysisProgress, SensorContactsResult, void> {
   const { startUnixS, durationS, stepS } = options;
@@ -62,10 +64,19 @@ export function* findSensorContacts(mission: Mission, observerIds: readonly stri
   const endUnixS = startUnixS + durationS;
   const sampleCount = Math.ceil(durationS / stepS);
   const pairs = targets.flatMap(target => observers.filter(observer => observer.id !== target.id)
-    .flatMap(observer => observer.sensors.map(sensor => ({ target, observer, sensor }))));
+    .flatMap(observer => mountedSensors(observer).map(sensor => ({ target, observer, sensor }))));
   const covered = (pair: (typeof pairs)[number], timeUnixS: number): boolean => {
     const targetEci = resolveTarget(pair.target.id, timeUnixS);
-    return targetEci !== null && sensorCoversTarget(pair.sensor, propagateSatellite(pair.observer, timeUnixS), targetEci, resolveTarget);
+    if (targetEci === null) return false;
+    // The angular-rate limit and expression gate need the target's velocity; take it
+    // from a central difference of the resolver (satellites, stations and movers alike).
+    let targetVelocity;
+    if (hasExtendedConstraints(pair.sensor)) {
+      const before = resolveTarget(pair.target.id, timeUnixS - velocityStepS);
+      const after = resolveTarget(pair.target.id, timeUnixS + velocityStepS);
+      if (before && after) targetVelocity = scale(subtract(after, before), 1 / (2 * velocityStepS));
+    }
+    return sensorCoversTarget(pair.sensor, propagateSatellite(pair.observer, timeUnixS), targetEci, resolveTarget, targetVelocity);
   };
   const refine = (pair: (typeof pairs)[number], beforeS: number, afterS: number, beforeValue: boolean): number => {
     let low = beforeS;

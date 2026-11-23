@@ -1,6 +1,8 @@
 import { predictContacts } from "../core/contacts.ts";
 import { analyzeCoverage, type AnalysisProgress } from "../core/coverage.ts";
 import type { CoverageVisibilityKernel } from "../core/coverage-kernel.ts";
+import { createIau76Fk5Model } from "../core/earth-orientation.ts";
+import { getEarthOrientationModel, setEarthOrientationModel } from "../core/frames.ts";
 import { findSensorContacts } from "../core/sensor-contacts.ts";
 import { instantiateCoverageVisibilityKernel } from "../wasm/coverage-visibility-kernel.ts";
 import coverageKernelUrl from "../../wasm/build/coverage-visibility.wasm?url";
@@ -36,9 +38,18 @@ function loadCoverageKernel(): Promise<CoverageVisibilityKernel | undefined> {
   return coverageKernel;
 }
 
+// Match the main thread's frames; the table is re-sent with each job but only
+// rebuilt into a model when its id changes.
+function applyFrames(request: AnalysisRequest): void {
+  if (request.eop === undefined) return;
+  if (request.eop === null) { setEarthOrientationModel(null); return; }
+  if (getEarthOrientationModel().eop?.id !== request.eop.id) setEarthOrientationModel(createIau76Fk5Model(request.eop));
+}
+
 async function run(request: AnalysisRequest): Promise<void> {
   const { jobId, kind } = request;
   try {
+    applyFrames(request);
     send({ type: "progress", jobId, kind, progress: { completed: 0, total: 1 } });
     if (request.kind === "coverage") {
       const kernel = await loadCoverageKernel();

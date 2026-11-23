@@ -1,7 +1,8 @@
 import { DEG_TO_RAD } from "./constants.ts";
 import { geodeticToEcef } from "./geodesy.ts";
 import { moverPosition } from "./movers.ts";
-import { hasEarthLineOfSight, observeGroundStation } from "./observation.ts";
+import { crossLineOfSight, groundSite, maybeVisibleFromSite, packedLineOfSight, packedRange, packPositions, rangeNeighbors, sortByRangeThenIndex, type PackedPositions, type RangeNeighbors } from "./link-geometry.ts";
+import { observeGroundStation } from "./observation.ts";
 import type { CartesianState, Frame, Mission, MissionSnapshot, Vector3 } from "./types.ts";
 import { finite, finiteVector, inRange, positive } from "./validation.ts";
 import { magnitude, subtract } from "./vector.ts";
@@ -123,34 +124,35 @@ interface TopologyNode {
   readonly raanRad: number;
 }
 
-function inRangeLos(first: TopologyNode, second: TopologyNode, maxRangeM: number): boolean {
-  return magnitude(subtract(second.positionM, first.positionM)) <= maxRangeM && hasEarthLineOfSight(first.positionM, second.positionM);
+type Pairs = readonly (readonly [number, number])[];
+
+function inRangeLos(packed: PackedPositions, first: number, second: number, maxRangeM: number): boolean {
+  return packedRange(packed, first, second) <= maxRangeM && packedLineOfSight(packed, first, second);
 }
 
-function greedyPairs(nodes: readonly TopologyNode[], maxRangeM: number, maxIsl: number): readonly (readonly [number, number])[] {
-  const degree = new Array<number>(nodes.length).fill(0);
+// Each node, nearest first, offers links to in-range neighbours with line of sight while both
+// ends still have a free terminal. A pair that is already linked does not use a second terminal.
+function greedyPairs(packed: PackedPositions, neighbors: RangeNeighbors, maxIsl: number, limit = packed.count): Pairs {
+  const degree = new Int32Array(limit);
+  const linked = new Set<number>();
   const pairs: [number, number][] = [];
-  for (let i = 0; i < nodes.length; i += 1) {
-    const neighbors: { index: number; rangeM: number }[] = [];
-    for (let j = 0; j < nodes.length; j += 1) {
-      if (i === j) continue;
-      const rangeM = magnitude(subtract(nodes[j]!.positionM, nodes[i]!.positionM));
-      if (rangeM <= maxRangeM) neighbors.push({ index: j, rangeM });
-    }
-    neighbors.sort((first, second) => first.rangeM - second.rangeM);
-    for (const neighbor of neighbors) {
-      if (degree[i]! >= maxIsl || degree[neighbor.index]! >= maxIsl) continue;
-      if (hasEarthLineOfSight(nodes[i]!.positionM, nodes[neighbor.index]!.positionM)) {
-        pairs.push([i, neighbor.index]);
-        degree[i]! += 1;
-        degree[neighbor.index]! += 1;
-      }
+  for (let i = 0; i < limit; i += 1) {
+    const list = neighbors.index[i]!;
+    for (let k = 0; k < list.length && degree[i]! < maxIsl; k += 1) {
+      const j = list[k]!;
+      if (j >= limit || degree[j]! >= maxIsl) continue;
+      const key = i < j ? i * limit + j : j * limit + i;
+      if (linked.has(key) || !packedLineOfSight(packed, i, j)) continue;
+      linked.add(key);
+      pairs.push([i, j]);
+      degree[i]! += 1;
+      degree[j]! += 1;
     }
   }
   return pairs;
 }
 
-function ringPairs(nodes: readonly TopologyNode[], maxRangeM: number): readonly (readonly [number, number])[] {
+function ringPairs(nodes: readonly TopologyNode[], packed: PackedPositions, maxRangeM: number): Pairs {
   const planes = new Map<number, number[]>();
   nodes.forEach((node, index) => {
     const key = Math.round(node.raanRad / DEG_TO_RAD / 10) * 10;
@@ -163,7 +165,7 @@ function ringPairs(nodes: readonly TopologyNode[], maxRangeM: number): readonly 
     for (let i = 0; i < plane.length; i += 1) {
       const first = plane[i]!;
       const second = plane[(i + 1) % plane.length]!;
-      if (inRangeLos(nodes[first]!, nodes[second]!, maxRangeM)) pairs.push([first, second]);
+      if (inRangeLos(packed, first, second, maxRangeM)) pairs.push([first, second]);
     }
   }
   const keys = [...planes.keys()].sort((first, second) => first - second);
@@ -173,38 +175,32 @@ function ringPairs(nodes: readonly TopologyNode[], maxRangeM: number): readonly 
     for (let i = 0; i < Math.min(plane1.length, plane2.length); i += 1) {
       const first = plane1[i]!;
       const second = plane2[i]!;
-      if (first !== second && inRangeLos(nodes[first]!, nodes[second]!, maxRangeM)) pairs.push([first, second]);
+      if (first !== second && inRangeLos(packed, first, second, maxRangeM)) pairs.push([first, second]);
     }
   }
   return pairs;
 }
 
-function gridPairs(nodes: readonly TopologyNode[], maxRangeM: number): readonly (readonly [number, number])[] {
+function gridPairs(packed: PackedPositions, neighbors: RangeNeighbors): Pairs {
   const pairs: [number, number][] = [];
-  for (let i = 0; i < nodes.length; i += 1) {
-    const neighbors: { index: number; rangeM: number }[] = [];
-    for (let j = 0; j < nodes.length; j += 1) {
-      if (i === j) continue;
-      const rangeM = magnitude(subtract(nodes[j]!.positionM, nodes[i]!.positionM));
-      if (rangeM <= maxRangeM) neighbors.push({ index: j, rangeM });
-    }
-    neighbors.sort((first, second) => first.rangeM - second.rangeM);
-    for (let k = 0; k < Math.min(4, neighbors.length); k += 1) {
-      const j = neighbors[k]!.index;
-      if (hasEarthLineOfSight(nodes[i]!.positionM, nodes[j]!.positionM)) pairs.push([i, j]);
+  for (let i = 0; i < packed.count; i += 1) {
+    const list = neighbors.index[i]!;
+    for (let k = 0; k < Math.min(4, list.length); k += 1) {
+      const j = list[k]!;
+      if (packedLineOfSight(packed, i, j)) pairs.push([i, j]);
     }
   }
   return pairs;
 }
 
-function symmetricGreedyPairs(nodes: readonly TopologyNode[], maxRangeM: number, maxIsl: number): readonly (readonly [number, number])[] {
-  const n = nodes.length;
+function symmetricGreedyPairs(packed: PackedPositions, neighbors: RangeNeighbors, maxRangeM: number, maxIsl: number): Pairs {
+  const n = packed.count;
   const planeSize = Math.floor(Math.sqrt(n));
   if (planeSize < 1) return [];
   const planeCount = Math.ceil(n / planeSize);
-  if (planeCount < 3) return greedyPairs(nodes, maxRangeM, maxIsl);
+  if (planeCount < 3) return greedyPairs(packed, neighbors, maxIsl);
   const triSize = Math.min(planeSize * 3, n);
-  const triPairs = greedyPairs(nodes.slice(0, triSize), maxRangeM, maxIsl);
+  const triPairs = greedyPairs(packed, neighbors, maxIsl, triSize);
   const templates: { dPlane: number; dSlot: number }[][] = Array.from({ length: planeSize }, () => []);
   for (const [from, to] of triPairs) {
     const fromPlane = Math.floor(from / planeSize);
@@ -224,55 +220,69 @@ function symmetricGreedyPairs(nodes: readonly TopologyNode[], maxRangeM: number,
         const targetSlot = (s + template.dSlot + planeSize) % planeSize;
         const targetIndex = targetPlane * planeSize + targetSlot;
         if (targetIndex >= n || targetIndex === satIndex) continue;
-        if (inRangeLos(nodes[satIndex]!, nodes[targetIndex]!, maxRangeM)) pairs.push([satIndex, targetIndex]);
+        if (inRangeLos(packed, satIndex, targetIndex, maxRangeM)) pairs.push([satIndex, targetIndex]);
       }
     }
   }
   return pairs;
 }
 
-function shortestFirstPairs(nodes: readonly TopologyNode[], maxRangeM: number, maxIsl: number): readonly (readonly [number, number])[] {
-  const candidates: { first: number; second: number; rangeM: number }[] = [];
-  for (let i = 0; i < nodes.length; i += 1) {
-    for (let j = i + 1; j < nodes.length; j += 1) {
-      const rangeM = magnitude(subtract(nodes[j]!.positionM, nodes[i]!.positionM));
-      finite(rangeM, "satellite separation rangeM");
-      if (rangeM <= maxRangeM && hasEarthLineOfSight(nodes[i]!.positionM, nodes[j]!.positionM)) candidates.push({ first: i, second: j, rangeM });
+// Globally shortest links first. Line of sight is only evaluated for candidates that would
+// still fit both terminal budgets, which yields the same set as filtering everything first.
+function shortestFirstPairs(packed: PackedPositions, neighbors: RangeNeighbors, maxIsl: number): Pairs {
+  const n = packed.count;
+  let total = 0;
+  for (let i = 0; i < n; i += 1) total += neighbors.index[i]!.length;
+  // Each unordered pair once, keyed i * n + j (i < j) so (range, key) orders by (range, i, j).
+  const ranges = new Float64Array(total >> 1);
+  const keys = new Float64Array(total >> 1);
+  let count = 0;
+  for (let i = 0; i < n; i += 1) {
+    const list = neighbors.index[i]!;
+    const listRange = neighbors.rangeM[i]!;
+    for (let k = 0; k < list.length; k += 1) {
+      if (list[k]! <= i) continue;
+      ranges[count] = listRange[k]!;
+      keys[count] = i * n + list[k]!;
+      count += 1;
     }
   }
-  candidates.sort((first, second) => first.rangeM - second.rangeM || first.first - second.first || first.second - second.second);
-  const degree = new Array<number>(nodes.length).fill(0);
+  sortByRangeThenIndex(ranges, keys, 0, count - 1);
+  const degree = new Int32Array(n);
   const pairs: [number, number][] = [];
-  for (const candidate of candidates) {
-    if (degree[candidate.first]! >= maxIsl || degree[candidate.second]! >= maxIsl) continue;
-    pairs.push([candidate.first, candidate.second]);
-    degree[candidate.first]! += 1;
-    degree[candidate.second]! += 1;
+  for (let k = 0; k < count; k += 1) {
+    const i = Math.floor(keys[k]! / n);
+    const j = keys[k]! - i * n;
+    if (degree[i]! >= maxIsl || degree[j]! >= maxIsl) continue;
+    if (!packedLineOfSight(packed, i, j)) continue;
+    pairs.push([i, j]);
+    degree[i]! += 1;
+    degree[j]! += 1;
   }
   return pairs;
 }
 
 function spaceEdges(nodes: readonly TopologyNode[], options: NetworkOptions): NetworkEdge[] {
   const maxIsl = options.maxLinksPerSatellite;
-  let pairs: readonly (readonly [number, number])[];
-  switch (options.topology ?? "shortest_first") {
-    case "none": pairs = []; break;
-    case "greedy": pairs = greedyPairs(nodes, options.maxRangeM, maxIsl); break;
-    case "symgreedy": pairs = symmetricGreedyPairs(nodes, options.maxRangeM, maxIsl); break;
-    case "ring": pairs = ringPairs(nodes, options.maxRangeM); break;
-    case "grid": pairs = gridPairs(nodes, options.maxRangeM); break;
-    case "backhaul": pairs = options.role === "access" ? [] : greedyPairs(nodes, options.maxRangeM, maxIsl); break;
-    default: pairs = shortestFirstPairs(nodes, options.maxRangeM, maxIsl);
+  const topology = options.topology ?? "shortest_first";
+  if (topology === "none" || (topology === "backhaul" && options.role === "access") || nodes.length < 2) return [];
+  const packed = packPositions(nodes.map(node => node.positionM));
+  const neighbors = (): RangeNeighbors => rangeNeighbors(packed, options.maxRangeM);
+  let pairs: Pairs;
+  switch (topology) {
+    case "greedy": case "backhaul": pairs = greedyPairs(packed, neighbors(), maxIsl); break;
+    case "symgreedy": pairs = symmetricGreedyPairs(packed, neighbors(), options.maxRangeM, maxIsl); break;
+    case "ring": pairs = ringPairs(nodes, packed, options.maxRangeM); break;
+    case "grid": pairs = gridPairs(packed, neighbors()); break;
+    default: pairs = shortestFirstPairs(packed, neighbors(), maxIsl);
   }
-  const seen = new Set<string>();
+  const seen = new Set<number>();
   const edges: NetworkEdge[] = [];
   for (const [i, j] of pairs) {
-    const first = nodes[i]!;
-    const second = nodes[j]!;
-    const key = compareIds(first.id, second.id) < 0 ? `${first.id} ${second.id}` : `${second.id} ${first.id}`;
+    const key = i < j ? i * nodes.length + j : j * nodes.length + i;
     if (seen.has(key)) continue;
     seen.add(key);
-    edges.push(createEdge(first.id, second.id, magnitude(subtract(second.positionM, first.positionM)), "space", options.processingDelayS));
+    edges.push(createEdge(nodes[i]!.id, nodes[j]!.id, packedRange(packed, i, j), "space", options.processingDelayS));
   }
   return edges;
 }
@@ -291,9 +301,14 @@ export function buildNetwork(mission: Mission, snapshot: MissionSnapshot, option
   const movers = [...snapshot.movers].sort((first, second) => compareIds(first.id, second.id));
   const maxDownlinks = options.maxDownlinks ?? 0;
   if (maxDownlinks < 0 || !Number.isInteger(maxDownlinks)) throw new RangeError("maxDownlinks must be a nonnegative integer");
+  const stationSites = stations.map(station => groundSite(station.position));
+  const moverSites = movers.map(mover => groundSite({ ...mover.position, minimumElevationRad: 0 }, mover.ecefPositionM));
   for (const satellite of satellites) {
+    const satellitePositionM = satellite.ecef.positionM;
     const stationCandidates: { id: string; rangeM: number; elevationRad: number }[] = [];
-    for (const station of stations) {
+    for (let index = 0; index < stations.length; index += 1) {
+      if (!maybeVisibleFromSite(stationSites[index]!, satellitePositionM, options.maxRangeM)) continue;
+      const station = stations[index]!;
       const observation = observeGroundStation(station.position, satellite.ecef);
       if (observation.visible && observation.rangeM <= options.maxRangeM) {
         stationCandidates.push({ id: station.id, rangeM: observation.rangeM, elevationRad: observation.elevationRad });
@@ -303,10 +318,12 @@ export function buildNetwork(mission: Mission, snapshot: MissionSnapshot, option
     for (const candidate of maxDownlinks > 0 ? stationCandidates.slice(0, maxDownlinks) : stationCandidates) {
       edges.push(createEdge(satellite.id, candidate.id, candidate.rangeM, "ground", options.processingDelayS));
     }
-    for (const mover of movers) {
-      const observation = observeGroundStation({ ...mover.position, minimumElevationRad: 0 }, satellite.ecef);
+    for (let index = 0; index < movers.length; index += 1) {
+      const site = moverSites[index]!;
+      if (!maybeVisibleFromSite(site, satellitePositionM, options.maxRangeM)) continue;
+      const observation = observeGroundStation(site.station, satellite.ecef);
       if (observation.visible && observation.rangeM <= options.maxRangeM) {
-        edges.push(createEdge(satellite.id, mover.id, observation.rangeM, "ground", options.processingDelayS));
+        edges.push(createEdge(satellite.id, movers[index]!.id, observation.rangeM, "ground", options.processingDelayS));
       }
     }
   }
@@ -315,23 +332,43 @@ export function buildNetwork(mission: Mission, snapshot: MissionSnapshot, option
 
 export function crossConstellationEdges(mission: Mission, snapshot: MissionSnapshot, processingDelayS: number): readonly NetworkEdge[] {
   validateSnapshot(mission, snapshot);
-  const positionById = new Map(snapshot.satellites.map(satellite => [satellite.id, satellite.ecef.positionM]));
+  return crossConstellationEdgesUnchecked(mission, new Map(snapshot.satellites.map(satellite => [satellite.id, satellite.ecef.positionM])), processingDelayS);
+}
+
+/**
+ * crossConstellationEdges without snapshot validation, for per-frame callers that already hold
+ * a consistent snapshot. Candidates are pruned with a spatial hash, then checked exactly.
+ */
+export function crossConstellationEdgesUnchecked(mission: Mission, positionById: ReadonlyMap<string, Vector3>, processingDelayS: number): NetworkEdge[] {
   const edges: NetworkEdge[] = [];
+  let membersByGroup: Map<string, string[]> | null = null;
   for (const group of mission.groups) {
     const links = group.network?.interConstellationLinks ?? [];
     if (links.length === 0) continue;
-    const sourceIds = mission.satellites.filter(satellite => satellite.groupId === group.id).map(satellite => satellite.id);
+    if (!membersByGroup) {
+      membersByGroup = new Map();
+      for (const satellite of mission.satellites) {
+        if (satellite.groupId === null || !positionById.has(satellite.id)) continue;
+        const members = membersByGroup.get(satellite.groupId);
+        if (members) members.push(satellite.id); else membersByGroup.set(satellite.groupId, [satellite.id]);
+      }
+    }
+    const sourceIds = membersByGroup.get(group.id) ?? [];
     for (const link of links) {
-      const targetIds = mission.satellites.filter(satellite => satellite.groupId === link.targetGroupId).map(satellite => satellite.id);
+      const targetIds = membersByGroup.get(link.targetGroupId) ?? [];
+      if (sourceIds.length === 0 || targetIds.length === 0) continue;
+      const source = packPositions(sourceIds.map(id => positionById.get(id)!));
+      const target = packPositions(targetIds.map(id => positionById.get(id)!));
+      const limitSq = link.maximumRangeM * link.maximumRangeM * (1 + 1e-9);
       const candidates: { first: string; second: string; rangeM: number }[] = [];
-      for (const firstId of sourceIds) {
-        const firstPosition = positionById.get(firstId);
-        if (!firstPosition) continue;
-        for (const secondId of targetIds) {
-          const secondPosition = positionById.get(secondId);
-          if (!secondPosition) continue;
-          const rangeM = magnitude(subtract(secondPosition, firstPosition));
-          if (rangeM <= link.maximumRangeM && hasEarthLineOfSight(firstPosition, secondPosition)) candidates.push({ first: firstId, second: secondId, rangeM });
+      const s = source.positionM;
+      const t = target.positionM;
+      for (let i = 0; i < source.count; i += 1) {
+        for (let j = 0; j < target.count; j += 1) {
+          const dx = t[j * 3]! - s[i * 3]!, dy = t[j * 3 + 1]! - s[i * 3 + 1]!, dz = t[j * 3 + 2]! - s[i * 3 + 2]!;
+          if (dx * dx + dy * dy + dz * dz > limitSq) continue;
+          const rangeM = Math.hypot(dx, dy, dz);
+          if (rangeM <= link.maximumRangeM && crossLineOfSight(source, i, target, j)) candidates.push({ first: sourceIds[i]!, second: targetIds[j]!, rangeM });
         }
       }
       candidates.sort((first, second) => first.rangeM - second.rangeM || compareIds(first.first, second.first) || compareIds(first.second, second.second));
@@ -343,14 +380,71 @@ export function crossConstellationEdges(mission: Mission, snapshot: MissionSnaps
   return edges.sort(compareEdgeIds);
 }
 
-function compareRoutes(first: NetworkRoute, second: NetworkRoute): number {
+// Dijkstra over an immutable predecessor chain. The total order is the same as before:
+// latency, then hop count, then the node-ID sequence lexicographically, so ties between
+// equal-latency routes in symmetric constellations resolve identically. Paths are only
+// materialised when latency and hop count tie.
+interface RouteStep {
+  readonly id: string;
+  readonly parent: RouteStep | null;
+  readonly edgeCount: number;
+  readonly rangeM: number;
+  readonly latencyS: number;
+}
+
+function routePath(step: RouteStep): string[] {
+  const ids = new Array<string>(step.edgeCount + 1);
+  for (let cursor: RouteStep | null = step, index = step.edgeCount; cursor; cursor = cursor.parent, index -= 1) ids[index] = cursor.id;
+  return ids;
+}
+
+function compareSteps(first: RouteStep, second: RouteStep): number {
   if (first.latencyS !== second.latencyS) return first.latencyS < second.latencyS ? -1 : 1;
   if (first.edgeCount !== second.edgeCount) return first.edgeCount - second.edgeCount;
-  for (let index = 0; index < first.nodeIds.length; index += 1) {
-    const comparison = compareIds(first.nodeIds[index]!, second.nodeIds[index]!);
+  if (first === second) return 0;
+  const a = routePath(first);
+  const b = routePath(second);
+  for (let index = 0; index < a.length; index += 1) {
+    const comparison = compareIds(a[index]!, b[index]!);
     if (comparison !== 0) return comparison;
   }
   return 0;
+}
+
+class StepHeap {
+  private readonly items: RouteStep[] = [];
+  get size(): number { return this.items.length; }
+  push(step: RouteStep): void {
+    const items = this.items;
+    items.push(step);
+    let index = items.length - 1;
+    while (index > 0) {
+      const parent = (index - 1) >> 1;
+      if (compareSteps(items[parent]!, items[index]!) <= 0) break;
+      [items[parent], items[index]] = [items[index]!, items[parent]!];
+      index = parent;
+    }
+  }
+  pop(): RouteStep | undefined {
+    const items = this.items;
+    const top = items[0];
+    const last = items.pop();
+    if (items.length > 0 && last) {
+      items[0] = last;
+      let index = 0;
+      for (;;) {
+        const left = index * 2 + 1;
+        const right = left + 1;
+        let smallest = index;
+        if (left < items.length && compareSteps(items[left]!, items[smallest]!) < 0) smallest = left;
+        if (right < items.length && compareSteps(items[right]!, items[smallest]!) < 0) smallest = right;
+        if (smallest === index) break;
+        [items[smallest], items[index]] = [items[index]!, items[smallest]!];
+        index = smallest;
+      }
+    }
+    return top;
+  }
 }
 
 export function routeNetwork(edges: readonly NetworkEdge[], fromId: string, toId: string): NetworkRoute | null {
@@ -372,38 +466,32 @@ export function routeNetwork(edges: readonly NetworkEdge[], fromId: string, toId
     adjacency.set(edge.fromId, fromNeighbors);
     adjacency.set(edge.toId, toNeighbors);
   }
-  const initial: NetworkRoute = { nodeIds: [fromId], edgeCount: 0, rangeM: 0, latencyS: 0 };
-  if (fromId === toId) return initial;
+  if (fromId === toId) return { nodeIds: [fromId], edgeCount: 0, rangeM: 0, latencyS: 0 };
   if (!adjacency.has(fromId) || !adjacency.has(toId)) return null;
-  const pending = new Map<string, NetworkRoute>([[fromId, initial]]);
+  const best = new Map<string, RouteStep>();
   const settled = new Set<string>();
-  while (pending.size > 0) {
-    let currentId: string | undefined;
-    let current: NetworkRoute | undefined;
-    for (const [id, candidate] of pending) {
-      if (!current || compareRoutes(candidate, current) < 0) {
-        currentId = id;
-        current = candidate;
-      }
-    }
-    if (currentId === undefined || current === undefined) return null;
-    pending.delete(currentId);
-    if (currentId === toId) return current;
-    settled.add(currentId);
-    for (const [neighborId, edge] of adjacency.get(currentId)!) {
+  const heap = new StepHeap();
+  const start: RouteStep = { id: fromId, parent: null, edgeCount: 0, rangeM: 0, latencyS: 0 };
+  best.set(fromId, start);
+  heap.push(start);
+  while (heap.size > 0) {
+    const current = heap.pop()!;
+    if (best.get(current.id) !== current) continue; // superseded entry
+    if (current.id === toId) return { nodeIds: routePath(current), edgeCount: current.edgeCount, rangeM: current.rangeM, latencyS: current.latencyS };
+    settled.add(current.id);
+    best.delete(current.id);
+    for (const [neighborId, edge] of adjacency.get(current.id)!) {
       if (settled.has(neighborId)) continue;
       const rangeM = current.rangeM + edge.rangeM;
       const latencyS = current.latencyS + edge.latencyS;
       finite(rangeM, "route.rangeM");
       finite(latencyS, "route.latencyS");
-      const candidate: NetworkRoute = {
-        nodeIds: [...current.nodeIds, neighborId],
-        edgeCount: current.edgeCount + 1,
-        rangeM,
-        latencyS,
-      };
-      const previous = pending.get(neighborId);
-      if (!previous || compareRoutes(candidate, previous) < 0) pending.set(neighborId, candidate);
+      const candidate: RouteStep = { id: neighborId, parent: current, edgeCount: current.edgeCount + 1, rangeM, latencyS };
+      const previous = best.get(neighborId);
+      if (!previous || compareSteps(candidate, previous) < 0) {
+        best.set(neighborId, candidate);
+        heap.push(candidate);
+      }
     }
   }
   return null;

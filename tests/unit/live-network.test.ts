@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { liveNetworkEdges, type LiveTopologyCache } from "../../src/core/live-network.ts";
 import { createDefaultConstellationNetwork, createDefaultMission, simulateMission } from "../../src/core/mission.ts";
+import { hasEarthLineOfSight } from "../../src/core/observation.ts";
 import type { Mission } from "../../src/core/types.ts";
 
 const epoch = 946728000;
@@ -20,9 +21,30 @@ test("live network recomputes link ranges every call but holds topology within a
   const first = liveNetworkEdges(mission, simulateMission(mission, epoch), cache, all).filter(edge => edge.kind === "space");
   const later = liveNetworkEdges(mission, simulateMission(mission, epoch + 120), cache, all).filter(edge => edge.kind === "space");
   assert.ok(first.length > 0);
-  assert.deepEqual(later.map(edge => [edge.fromId, edge.toId]), first.map(edge => [edge.fromId, edge.toId]));
-  assert.ok(later.some((edge, index) => Math.abs(edge.rangeM - first[index]!.rangeM) > 1));
+  // No new pairs are planned mid-bucket; cached pairs only drop when geometry breaks them.
+  const firstKeys = first.map(edge => `${edge.fromId}|${edge.toId}`);
+  const laterKeys = later.map(edge => `${edge.fromId}|${edge.toId}`);
+  assert.ok(laterKeys.every(key => firstKeys.includes(key)));
+  const laterSnapshot = simulateMission(mission, epoch + 120);
+  const position = (id: string) => laterSnapshot.satellites.find(satellite => satellite.id === id)!.ecef.positionM;
+  for (const dropped of first.filter(edge => !laterKeys.includes(`${edge.fromId}|${edge.toId}`))) {
+    assert.equal(hasEarthLineOfSight(position(dropped.fromId), position(dropped.toId)), false, `${dropped.fromId}-${dropped.toId} dropped without being occulted`);
+  }
+  assert.ok(later.some(edge => Math.abs(edge.rangeM - first[firstKeys.indexOf(`${edge.fromId}|${edge.toId}`)]!.rangeM) > 1));
   assert.ok(first.every(edge => edge.color === "#00ff00"));
+});
+
+test("cached ISL pairs never cut through the Earth", () => {
+  const mission = fixture();
+  const cache: LiveTopologyCache = new Map();
+  liveNetworkEdges(mission, simulateMission(mission, epoch), cache, all);
+  for (let offset = 0; offset < 600; offset += 30) {
+    const snapshot = simulateMission(mission, epoch + offset);
+    const position = (id: string) => snapshot.satellites.find(satellite => satellite.id === id)!.ecef.positionM;
+    for (const edge of liveNetworkEdges(mission, snapshot, cache, all).filter(item => item.kind === "space")) {
+      assert.ok(hasEarthLineOfSight(position(edge.fromId), position(edge.toId)), `${edge.fromId}-${edge.toId} at +${offset}s`);
+    }
+  }
 });
 
 test("links-disabled groups draw nothing and filters and minimum range apply", () => {

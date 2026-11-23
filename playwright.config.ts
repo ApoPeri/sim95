@@ -8,6 +8,9 @@ export default defineConfig({
   reporter: "list",
   use: {
     baseURL: "http://127.0.0.1:4173",
+    // Existing specs run on the simplified frames without the launch prompt;
+    // tests/browser/classic-frames.spec.ts clears this to exercise the prompt.
+    storageState: { cookies: [], origins: [{ origin: "http://127.0.0.1:4173", localStorage: [{ name: "sim95.frames", value: "simplified" }] }] },
     browserName: "chromium",
     viewport: { width: 1440, height: 1000 },
     launchOptions: { args: ["--use-angle=swiftshader"] },

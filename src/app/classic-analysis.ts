@@ -1,10 +1,11 @@
 import { DEG_TO_RAD } from "../core/constants.ts";
+import { getEarthOrientationModel } from "../core/frames.ts";
 import type { CoverageOptions, CoverageResult } from "../core/coverage.ts";
 import { dilutionOfPrecision } from "../core/engineering.ts";
 import { gsdAngularResolutionRad } from "../core/footprint-fields.ts";
 import { toCsv } from "../core/export.ts";
 import { stationLighting } from "../core/lighting.ts";
-import { buildNetwork, crossConstellationEdges, routeNetwork, type NetworkEdge, type NetworkTopology } from "../core/network.ts";
+import { buildNetwork, crossConstellationEdges, routeNetwork, type NetworkEdge, type NetworkRoute, type NetworkTopology } from "../core/network.ts";
 import { geodeticToEcef } from "../core/geodesy.ts";
 import { liveNetworkEdges, type LiveTopologyCache } from "../core/live-network.ts";
 import { observeGroundStation } from "../core/observation.ts";
@@ -12,6 +13,7 @@ import type { ContactTargetKind, ContactTargetRef, SensorContactsResult } from "
 import { buildStoreForwardGraph, routeStoreForward } from "../core/store-forward.ts";
 import { subsolarPoint } from "../core/sun.ts";
 import { readConstellationNetwork } from "./classic-design.ts";
+import { renderRouteDiagram, type RouteDiagramNode } from "./route-diagram.ts";
 import { openCoverageMap } from "./coverage-map.ts";
 import type { Vector3 } from "../core/types.ts";
 import { magnitude, subtract } from "../core/vector.ts";
@@ -53,6 +55,9 @@ export function initClassicAnalysis(context: ClassicContext): void {
   }
   let networkTime: number | null = null;
   let edges: readonly NetworkEdge[] = [];
+  let activeChain: { fromId: string; toId: string } | null = null;
+  // Set once the user evaluates a route; until then the default endpoints are routed live.
+  let routeChosen = false;
   let nextJobId = 0;
   let activeJob: { worker: Worker; request: AnalysisRequest } | null = null;
 
@@ -207,7 +212,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     }, eventOptions);
     worker.addEventListener("error", event => { event.preventDefault(); fail(event.message || "Analysis worker could not load."); }, eventOptions);
     worker.addEventListener("messageerror", () => fail("Analysis worker result could not be decoded."), eventOptions);
-    try { worker.postMessage(request); } catch (error) { fail(errorText(error)); }
+    try { worker.postMessage({ ...request, eop: getEarthOrientationModel().eop }); } catch (error) { fail(errorText(error)); }
   }
 
   const pickerGroups = [["satellite", "Satellites"], ["station", "Ground Targets"], ["mover", "Movers"]] as const;
@@ -278,8 +283,46 @@ export function initClassicAnalysis(context: ClassicContext): void {
     renderPicker("observer");
     renderPicker("target");
     const assets = [...mission.satellites, ...mission.stations, ...(mission.movers ?? [])];
-    options("net-metrics-sf-source", assets, selection.satelliteId);
-    options("net-metrics-sf-dest", assets, selection.stationId);
+    // Default route: Tokyo → Atlanta (else the first two ground stations). A choice the
+    // user already made is kept while its asset still exists.
+    const station = (pattern: RegExp, fallback: number) => mission.stations.find(item => pattern.test(item.name)) ?? mission.stations[fallback] ?? mission.stations[0];
+    const keep = (id: string, fallback: string | undefined): string | undefined => assets.some(asset => asset.id === select(id).value) ? select(id).value : fallback;
+    const defaultFrom = station(/tokyo/i, 0)?.id;
+    const defaultTo = station(/atlanta/i, 1)?.id;
+    options("net-metrics-sf-source", assets, keep("net-metrics-sf-source", defaultFrom ?? selection.satelliteId ?? undefined));
+    options("net-metrics-sf-dest", assets, keep("net-metrics-sf-dest", defaultTo ?? selection.stationId ?? undefined));
+    if (!routeChosen) {
+      const from = select("net-metrics-sf-source").value;
+      const to = select("net-metrics-sf-dest").value;
+      activeChain = from && to && from !== to ? { fromId: from, toId: to } : null;
+    }
+  }
+  // Graphical Realtime Route: glyphs for each node, names on hover.
+  function routeNode(id: string): RouteDiagramNode {
+    const mission = context.getMission();
+    const satellite = mission.satellites.find(asset => asset.id === id);
+    if (satellite) return { id, name: satellite.name, kind: "satellite" };
+    const station = mission.stations.find(asset => asset.id === id);
+    if (station) return { id, name: station.name, kind: "station" };
+    const mover = (mission.movers ?? []).find(asset => asset.id === id);
+    return { id, name: mover?.name ?? id, kind: mover ? "mover" : "satellite" };
+  }
+  function showRouteDiagram(route: NetworkRoute | null, routeEdges: readonly NetworkEdge[], fromId: string, toId: string): void {
+    const edgeBetween = (a: string, b: string): NetworkEdge | undefined => routeEdges.find(edge => (edge.fromId === a && edge.toId === b) || (edge.fromId === b && edge.toId === a));
+    const nodes = route?.nodeIds.map(routeNode) ?? [];
+    renderRouteDiagram(element("net-metrics-rt-summary"), {
+      timeUnixS: networkTime,
+      source: routeNode(fromId),
+      target: routeNode(toId),
+      route: route && route.edgeCount > 0 ? {
+        nodes,
+        hops: route.nodeIds.slice(1).map((id, index) => {
+          const edge = edgeBetween(route.nodeIds[index]!, id);
+          return { rangeM: edge?.rangeM ?? 0, latencyS: edge?.latencyS ?? 0, kind: edge?.kind ?? "space" };
+        }),
+      } : null,
+      onFocus: node => context.focusAsset(node.kind === "station" ? "station" : node.kind, node.id),
+    });
   }
   function renderSensorContacts(result: SensorContactsResult): void {
     const mission = context.getMission();
@@ -375,6 +418,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
   function clearNetwork(message: string): void {
     edges = [];
     networkTime = null;
+    activeChain = null;
     context.setNetworkEdges([], null);
     context.requestDraw();
     tableRows("links-table-body", []);
@@ -478,25 +522,51 @@ export function initClassicAnalysis(context: ClassicContext): void {
     if (updateTable) lastTableRefreshMs = now;
     displayEdges(updateTable);
   }
+  // The realtime route the user evaluated, kept live: it is re-routed over the drawn links on
+  // every refresh so handovers and link drops show up as the chain re-forms.
+  const speedOfLightMps = 299792458;
+  function routeChain(visible: readonly NetworkEdge[]): NetworkRoute | null {
+    if (!activeChain) return null;
+    const seen = new Set<string>();
+    const routable: NetworkEdge[] = [];
+    for (const edge of visible) {
+      if (edge.fromId === edge.toId) continue;
+      const key = edge.fromId < edge.toId ? `${edge.fromId}\n${edge.toId}` : `${edge.toId}\n${edge.fromId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      // Manual links carry no latency of their own; route them on light time like the rest.
+      routable.push(edge.latencyS > 0 ? edge : { ...edge, latencyS: edge.rangeM / speedOfLightMps });
+    }
+    return routeNetwork(routable, activeChain.fromId, activeChain.toId);
+  }
   function displayEdges(updateTable = true): void {
     const mission = context.getMission();
-    const snapshot = context.getSnapshot();
-    const names = new Map([...mission.satellites, ...mission.stations, ...(mission.movers ?? [])].map(asset => [asset.id, asset.name]));
+    const showIsl = input("links-show-isl").checked;
+    const showDownlinks = input("links-show-downlinks").checked;
+    const showMovers = input("links-show-mover").checked;
+    const showRoute = (document.getElementById("links-show-route") as HTMLInputElement | null)?.checked ?? true;
     const moverIds = new Set((mission.movers ?? []).map(asset => asset.id));
     const autoVisible = edges.filter(edge => {
-      if (edge.kind === "space") return input("links-show-isl").checked;
-      const isMover = moverIds.has(edge.fromId) || moverIds.has(edge.toId);
-      return input(isMover ? "links-show-mover" : "links-show-downlinks").checked;
+      if (edge.kind === "space") return showIsl;
+      return moverIds.has(edge.fromId) || moverIds.has(edge.toId) ? showMovers : showDownlinks;
     });
     const manual = manualEdges();
     const visible = [...autoVisible, ...manual];
-    context.setNetworkEdges(visible, networkTime);
+    const route = showRoute ? routeChain(visible) : null;
+    context.setNetworkEdges(visible, networkTime, route && route.edgeCount > 0 ? route.nodeIds : null);
     context.requestDraw();
     if (!updateTable) return;
+    const snapshot = context.getSnapshot();
+    const names = new Map([...mission.satellites, ...mission.stations, ...(mission.movers ?? [])].map(asset => [asset.id, asset.name]));
+    const stationById = new Map(mission.stations.map(asset => [asset.id, asset]));
+    const satelliteById = new Map(snapshot.satellites.map(asset => [asset.id, asset]));
+    if (activeChain && showRoute) {
+      showRouteDiagram(route, visible, activeChain.fromId, activeChain.toId);
+    }
     tableRows("links-table-body", [
       ...autoVisible.slice(0, 300).map(edge => {
-        const station = mission.stations.find(asset => asset.id === edge.fromId || asset.id === edge.toId);
-        const satellite = snapshot.satellites.find(asset => asset.id === edge.fromId || asset.id === edge.toId);
+        const station = stationById.get(edge.fromId) ?? stationById.get(edge.toId);
+        const satellite = satelliteById.get(edge.fromId) ?? satelliteById.get(edge.toId);
         const elevation = station && satellite ? format(observeGroundStation(station.position, satellite.ecef).elevationRad / DEG_TO_RAD) : "—";
         const isMover = moverIds.has(edge.fromId) || moverIds.has(edge.toId);
         return [names.get(edge.fromId) ?? edge.fromId, names.get(edge.toId) ?? edge.toId, format(edge.rangeM / 1000), elevation, edge.kind === "space" ? "ISL" : isMover ? "Mover" : "Downlink"];
@@ -527,6 +597,8 @@ export function initClassicAnalysis(context: ClassicContext): void {
       const to = select("net-metrics-sf-dest").value;
       if (!names.has(from) || !names.has(to)) throw new Error("Choose route endpoints in the active satellite group or ground stations.");
       const route = routeNetwork(edges, from, to);
+      activeChain = from === to ? null : { fromId: from, toId: to };
+      routeChosen = true;
       const routeText = route ? `${route.nodeIds.map(id => names.get(id) ?? id).join(" → ")}; ${route.edgeCount} hops; ${format(route.rangeM / 1000)} km; ${format(route.latencyS * 1000)} ms light time.${from === to ? " Identical endpoints: zero-hop route, not a link." : ""}` : "No route at this snapshot under the selected geometry and link constraints.";
       networkTime = snapshot.timeUnixS;
       displayEdges();
@@ -537,7 +609,8 @@ export function initClassicAnalysis(context: ClassicContext): void {
       text("net-metrics-max-length", format(space.reduce((max, edge) => Math.max(max, edge.rangeM), 0) / 1000));
       text("net-metrics-avg-degree", format(satellites.length ? space.length * 2 / satellites.length : 0));
       text("net-metrics-topology", topology.value);
-      text("net-metrics-rt-summary", `${utc(snapshot.timeUnixS)}\n${routeText}`);
+      // The live diagram (drawn by displayEdges) follows the drawn links; identical endpoints have none.
+      if (!activeChain) text("net-metrics-rt-summary", `${utc(snapshot.timeUnixS)}\n${routeText}`);
       const result: Report = { title: "Geometric network snapshot", timeUnixS: snapshot.timeUnixS,
         body: `UTC ${utc(snapshot.timeUnixS)}\n${edges.length} bidirectional links. ${routeText}\n\n${element("net-metrics-analysis-note").textContent}`,
         headers: ["snapshot_utc", "from_id", "from_name", "to_id", "to_name", "kind", "range_m", "light_time_s"],
@@ -716,13 +789,18 @@ export function initClassicAnalysis(context: ClassicContext): void {
     if (!(event.target instanceof Element) || !event.target.matches("input, select")) return;
     attempt(() => runNetwork(false));
   }, eventOptions);
-  for (const id of ["links-show-isl", "links-show-downlinks", "links-show-mover"]) element(id).addEventListener("change", () => attempt(() => refreshLiveNetwork(true)), eventOptions);
+  for (const id of ["links-show-isl", "links-show-downlinks", "links-show-mover", "links-show-route"]) document.getElementById(id)?.addEventListener("change", () => attempt(() => refreshLiveNetwork(true)), eventOptions);
   const unsubscribe = context.subscribe(event => {
     if (context.signal.aborted) return;
     if (event === "mission") {
       cancelJob("Mission changed; analysis results cleared.");
       clearCoverage();
       liveTopology.clear();
+      if (activeChain) {
+        const mission = context.getMission();
+        const ids = new Set([...mission.satellites, ...mission.stations, ...(mission.movers ?? [])].map(asset => asset.id));
+        if (!ids.has(activeChain.fromId) || !ids.has(activeChain.toId)) activeChain = null;
+      }
       attempt(() => refreshLiveNetwork(true));
       populateSelection();
     } else if (event === "selection") {

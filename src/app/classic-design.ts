@@ -1,12 +1,16 @@
+import { createDefaultBus } from "../core/bus.ts";
 import { startOfDayUnixS } from "../core/clock.ts";
 import { DEG_TO_RAD } from "../core/constants.ts";
 import { generateWalker } from "../core/constellations.ts";
+import { DEFAULT_NUMERICAL_FORCE_MODEL } from "../core/numerical-propagator.ts";
 import { createDefaultConstellationNetwork, createDefaultSensorAdvanced, validateMission } from "../core/mission.ts";
-import type { ConstellationGroup, GainPattern, ConstellationNetwork, Mission, MoverAsset, MoverWaypoint, SatelliteAsset, Sensor, SensorAdvanced, SensorGeometry, SensorPointing, SlewStep } from "../core/types.ts";
+import type { LightingRequirement, SensorConstraints, ConstellationGroup, GainPattern, ConstellationNetwork, Mission, MoverAsset, MoverWaypoint, NumericalForceModel, OrbitPropagator, SatelliteAsset, Sensor, SensorAdvanced, SensorGeometry, SensorPointing, SlewStep } from "../core/types.ts";
 import type { ClassicContext } from "./classic-context.ts";
 import { download, element, errorText, format, input, options, readNumber, readUtc, select, text, utc } from "./dom.ts";
 import { COLOR_SCALES, gainPatternCsvTemplate, parseGainPatternCsv } from "../core/rf.ts";
 import { quantizeUnit } from "../core/footprint-fields.ts";
+import { SENSOR_DISPLAY_LIMIT } from "./render-limits.ts";
+import { compileSensorExpression, SENSOR_EXPRESSION_EXAMPLES, SENSOR_EXPRESSION_VARIABLES } from "../core/sensor-expression.ts";
 
 const treeIcons = { constellation: "⚫", satellite: "🛰️", sensor: "📡", target: "📍", mover: "✈️" } as const;
 type TreeSelection = { type: "satellite" | "target" | "sensor" | "constellation" | "mover"; id: string; parentId?: string } | null;
@@ -21,6 +25,30 @@ function copySensor(value: Sensor): Sensor {
 function copyName(name: string): string { return `${name.slice(0, 115)}-copy`; }
 function set(id: string, value: string | number): void { input(id).value = typeof value === "number" ? String(Number(value.toPrecision(12))) : value; }
 function visible(id: string, show: boolean): void { element(id).style.display = show ? "block" : "none"; }
+const FORCE_MODEL_FIELDS = ["prop-fm-degree", "prop-fm-order", "prop-fm-sun", "prop-fm-moon", "prop-fm-drag", "prop-fm-srp", "prop-fm-mass", "prop-fm-dragarea", "prop-fm-cd", "prop-fm-srparea", "prop-fm-cr"] as const;
+function showForceModel(model: NumericalForceModel, show: boolean): void {
+  set("prop-fm-degree", model.gravityDegree);
+  set("prop-fm-order", model.gravityOrder);
+  input("prop-fm-sun").checked = model.sunGravity;
+  input("prop-fm-moon").checked = model.moonGravity;
+  input("prop-fm-drag").checked = model.drag;
+  input("prop-fm-srp").checked = model.solarRadiationPressure;
+  set("prop-fm-mass", model.massKg);
+  set("prop-fm-dragarea", model.dragAreaM2);
+  set("prop-fm-cd", model.dragCoefficient);
+  set("prop-fm-srparea", model.srpAreaM2);
+  set("prop-fm-cr", model.reflectivityCoefficient);
+  visible("prop-force-model", show);
+}
+function readForceModel(): NumericalForceModel {
+  return {
+    gravityDegree: readNumber("prop-fm-degree"), gravityOrder: readNumber("prop-fm-order"),
+    sunGravity: input("prop-fm-sun").checked, moonGravity: input("prop-fm-moon").checked,
+    drag: input("prop-fm-drag").checked, solarRadiationPressure: input("prop-fm-srp").checked,
+    massKg: readNumber("prop-fm-mass"), dragAreaM2: readNumber("prop-fm-dragarea"), dragCoefficient: readNumber("prop-fm-cd"),
+    srpAreaM2: readNumber("prop-fm-srparea"), reflectivityCoefficient: readNumber("prop-fm-cr"),
+  };
+}
 function promptNumber(message: string, initial: string): number | null {
   const answer = window.prompt(message, initial);
   if (answer === null) return null;
@@ -47,6 +75,101 @@ function sensorAdvancedFields(): void {
   visible("prop-sensor-adv-gsd-panel", input("prop-sensor-adv-gsd-enabled").checked);
   visible("prop-sensor-adv-rf-panel", input("prop-sensor-adv-rf-enabled").checked);
   visible("prop-sensor-adv-custom-panel", input("prop-sensor-adv-custom-enabled").checked);
+  visible("prop-sensor-gate-panel", input("prop-sensor-gate-enabled").checked);
+  updateCompileStatus();
+}
+const EXTENDED_CONSTRAINT_FIELDS = ["prop-sensor-sun-excl", "prop-sensor-moon-excl", "prop-sensor-limb-excl", "prop-sensor-sunel-min", "prop-sensor-sunel-max", "prop-sensor-inc-min", "prop-sensor-inc-max", "prop-sensor-target-light", "prop-sensor-sat-light", "prop-sensor-max-rate", "prop-sensor-gate-enabled", "prop-sensor-gate-min", "prop-sensor-gate-max"];
+// A blank input means the constraint is off; returns the value in radians.
+function optionalDegrees(id: string): number | undefined {
+  const raw = input(id).value.trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) throw new RangeError(`${id.replace("prop-sensor-", "")} must be a number or blank`);
+  return value * DEG_TO_RAD;
+}
+function readExtendedConstraints(): Partial<SensorConstraints> {
+  const out: { -readonly [K in keyof SensorConstraints]?: SensorConstraints[K] } = {};
+  const sunExclusionRad = optionalDegrees("prop-sensor-sun-excl");
+  const moonExclusionRad = optionalDegrees("prop-sensor-moon-excl");
+  const earthLimbExclusionRad = optionalDegrees("prop-sensor-limb-excl");
+  if (sunExclusionRad) out.sunExclusionRad = sunExclusionRad;
+  if (moonExclusionRad) out.moonExclusionRad = moonExclusionRad;
+  if (earthLimbExclusionRad) out.earthLimbExclusionRad = earthLimbExclusionRad;
+  const windows = { sunElevationMinRad: "prop-sensor-sunel-min", sunElevationMaxRad: "prop-sensor-sunel-max", incidenceMinRad: "prop-sensor-inc-min", incidenceMaxRad: "prop-sensor-inc-max" } as const;
+  for (const [key, id] of Object.entries(windows) as [keyof typeof windows, string][]) {
+    const value = optionalDegrees(id);
+    if (value !== undefined) out[key] = value;
+  }
+  const targetLighting = select("prop-sensor-target-light").value as LightingRequirement;
+  const satelliteLighting = select("prop-sensor-sat-light").value as LightingRequirement;
+  if (targetLighting !== "any") out.targetLighting = targetLighting;
+  if (satelliteLighting !== "any") out.satelliteLighting = satelliteLighting;
+  const rate = optionalDegrees("prop-sensor-max-rate");
+  if (rate) out.maximumAngularRateRadS = rate;
+  if (input("prop-sensor-gate-enabled").checked) out.expressionGate = { minValue: readNumber("prop-sensor-gate-min"), maxValue: readNumber("prop-sensor-gate-max") };
+  return out;
+}
+function populateExtendedConstraints(constraints: SensorConstraints | undefined): void {
+  const degrees = (id: string, rad: number | undefined): void => { input(id).value = rad === undefined || rad === 0 ? "" : String(+(rad / DEG_TO_RAD).toFixed(6)); };
+  degrees("prop-sensor-sun-excl", constraints?.sunExclusionRad);
+  degrees("prop-sensor-moon-excl", constraints?.moonExclusionRad);
+  degrees("prop-sensor-limb-excl", constraints?.earthLimbExclusionRad);
+  degrees("prop-sensor-max-rate", constraints?.maximumAngularRateRadS);
+  // Window bounds can legitimately be 0, so only undefined clears them.
+  const bound = (id: string, rad: number | undefined): void => { input(id).value = rad === undefined ? "" : String(+(rad / DEG_TO_RAD).toFixed(6)); };
+  bound("prop-sensor-sunel-min", constraints?.sunElevationMinRad);
+  bound("prop-sensor-sunel-max", constraints?.sunElevationMaxRad);
+  bound("prop-sensor-inc-min", constraints?.incidenceMinRad);
+  bound("prop-sensor-inc-max", constraints?.incidenceMaxRad);
+  select("prop-sensor-target-light").value = constraints?.targetLighting ?? "any";
+  select("prop-sensor-sat-light").value = constraints?.satelliteLighting ?? "any";
+  const gate = constraints?.expressionGate;
+  input("prop-sensor-gate-enabled").checked = gate !== undefined;
+  if (gate) { set("prop-sensor-gate-min", gate.minValue); set("prop-sensor-gate-max", gate.maxValue); }
+  const active = [constraints?.sunExclusionRad, constraints?.moonExclusionRad, constraints?.earthLimbExclusionRad, constraints?.sunElevationMinRad, constraints?.sunElevationMaxRad, constraints?.incidenceMinRad, constraints?.incidenceMaxRad, constraints?.maximumAngularRateRadS].some(value => value !== undefined && value !== 0)
+    || (constraints?.targetLighting ?? "any") !== "any" || (constraints?.satelliteLighting ?? "any") !== "any";
+  if (active) (element("prop-sensor-more-constraints") as HTMLDetailsElement).open = true;
+  sensorAdvancedFields();
+}
+function updateCompileStatus(): void {
+  const status = element("prop-sensor-adv-custom-status");
+  const source = input("prop-sensor-adv-custom-expression").value;
+  status.classList.remove("ok", "error");
+  if (!source.trim()) { status.textContent = "Expression is empty"; status.classList.add("error"); return; }
+  try {
+    const compiled = compileSensorExpression(source);
+    status.textContent = `✓ Compiles · reads ${compiled.variables.length ? compiled.variables.join(", ") : "no variables"}`;
+    status.classList.add("ok");
+  } catch (error) {
+    status.textContent = `✗ ${errorText(error)}`;
+    status.classList.add("error");
+  }
+}
+function renderVariablesTable(): void {
+  const body = element("custom-vars-tbody");
+  body.replaceChildren();
+  let group = "";
+  for (const variable of SENSOR_EXPRESSION_VARIABLES) {
+    if (variable.group !== group) {
+      group = variable.group;
+      const header = document.createElement("tr");
+      header.className = "vars-group-row";
+      const cell = document.createElement("td");
+      cell.colSpan = 3;
+      cell.textContent = group;
+      header.append(cell);
+      body.append(header);
+    }
+    const row = document.createElement("tr");
+    for (const [value, mono] of [[variable.name, true], [variable.unit, false], [variable.description, false]] as const) {
+      const cell = document.createElement("td");
+      cell.style.padding = "4px";
+      if (mono) cell.style.fontFamily = "monospace";
+      cell.textContent = value;
+      row.append(cell);
+    }
+    body.append(row);
+  }
 }
 function populateSensorAdvanced(adv: SensorAdvanced): void {
   input("prop-sensor-adv-mask-pointing").checked = adv.maskByPointing;
@@ -376,6 +499,7 @@ export function initClassicDesign(context: ClassicContext): void {
       set("prop-epoch", utc(orbit.epochUnixS).slice(0, 23));
       input("prop-epoch").title = "UTC epoch (not browser local time)";
       select("prop-propagator").value = asset.propagator ?? "j2";
+      showForceModel(asset.forceModel ?? DEFAULT_NUMERICAL_FORCE_MODEL, asset.propagator === "numerical");
     } else if (selected?.type === "target") {
       const asset = mission.stations.find(asset => asset.id === selected?.id)!;
       set("prop-lat", asset.position.latitudeRad / DEG_TO_RAD);
@@ -406,6 +530,7 @@ export function initClassicDesign(context: ClassicContext): void {
       set("prop-sensor-maxrange", (constraints?.maximumRangeM ?? 0) / 1000);
       set("prop-sensor-inner-cutout", (constraints?.innerCutoutHalfAngleRad ?? 0) / DEG_TO_RAD);
       populateSensorAdvanced(payload.advanced ?? createDefaultSensorAdvanced());
+      populateExtendedConstraints(constraints);
       input("prop-sensor-adv-rf-gp-file").value = "";
       text("prop-sensor-adv-rf-gp-status", payload.advanced?.rf.gainPattern ? `Loaded ${payload.advanced.rf.gainPattern.rowCount} rows` : "Using constant gain (no pattern)");
       updateLegends();
@@ -503,11 +628,14 @@ export function initClassicDesign(context: ClassicContext): void {
 
   const applySatellite = (): void => {
     if (selected?.type !== "satellite") throw new RangeError("Select a satellite first");
-    const asset = satellite();
-    replaceSatellite({ id: asset.id, name: asset.name, color: asset.color, groupId: asset.groupId, sensors: asset.sensors, propagator: select("prop-propagator").value as "twoBody" | "j2", orbit: { semiMajorAxisM: readNumber("prop-sma") * 1000, eccentricity: readNumber("prop-ecc"), inclinationRad: readNumber("prop-inc") * DEG_TO_RAD, raanRad: readNumber("prop-raan") * DEG_TO_RAD, argumentOfPeriapsisRad: readNumber("prop-argp") * DEG_TO_RAD, meanAnomalyRad: readNumber("prop-ma") * DEG_TO_RAD, epochUnixS: readUtc("prop-epoch") } }, "Satellite orbital elements updated (UTC epoch)");
+    const { tle: _tle, ...asset } = satellite();
+    const propagator = select("prop-propagator").value as OrbitPropagator;
+    const forceModel = propagator === "numerical" ? readForceModel() : asset.forceModel;
+    visible("prop-force-model", propagator === "numerical");
+    replaceSatellite({ ...asset, propagator, ...(forceModel ? { forceModel } : {}), orbit: { semiMajorAxisM: readNumber("prop-sma") * 1000, eccentricity: readNumber("prop-ecc"), inclinationRad: readNumber("prop-inc") * DEG_TO_RAD, raanRad: readNumber("prop-raan") * DEG_TO_RAD, argumentOfPeriapsisRad: readNumber("prop-argp") * DEG_TO_RAD, meanAnomalyRad: readNumber("prop-ma") * DEG_TO_RAD, epochUnixS: readUtc("prop-epoch") } }, "Satellite orbital elements updated (UTC epoch)");
   };
   bind("btn-apply-sat", applySatellite);
-  live(applySatellite, ["prop-sma", "prop-ecc", "prop-inc", "prop-raan", "prop-argp", "prop-ma", "prop-epoch", "prop-propagator"]);
+  live(applySatellite, ["prop-sma", "prop-ecc", "prop-inc", "prop-raan", "prop-argp", "prop-ma", "prop-epoch", "prop-propagator", ...FORCE_MODEL_FIELDS]);
   const applyTarget = (): void => {
     const mission = context.getMission();
     const asset = mission.stations.find(asset => selected?.type === "target" && asset.id === selected.id);
@@ -528,17 +656,30 @@ export function initClassicDesign(context: ClassicContext): void {
       minimumElevationRad: readNumber("prop-sensor-minelev") * DEG_TO_RAD,
       maximumRangeM: readNumber("prop-sensor-maxrange") * 1000,
       innerCutoutHalfAngleRad: readNumber("prop-sensor-inner-cutout") * DEG_TO_RAD,
+      ...readExtendedConstraints(),
     };
     const updated: Sensor = { ...payload, geometry: geometry(shape, readNumber("prop-sensor-halfangle"), shape === "rect" ? readNumber("prop-sensor-crossangle") : 0, shape === "axeBlade" ? readNumber("prop-sensor-blade") : 120, shape === "axeBlade" ? readNumber("prop-sensor-cutout") : 40), pointing: mode === "target" && payload.pointing.mode === "track" ? payload.pointing : pointing(mode, mode === "custom" ? readNumber("prop-sensor-el") : -90, mode === "custom" ? readNumber("prop-sensor-az") : 0, context.getMission().epochUnixS), constraints, advanced: withGainPattern(readSensorAdvanced(), payload.advanced?.rf.gainPattern) };
     replaceSatellite({ ...asset, sensors: asset.sensors.map(item => item.id === payload.id ? updated : item) }, "Sensor updated (angles are half-FOV degrees; ranges in km; 0 disables a constraint). Constraints affect coverage checks, not the drawn footprint outline.");
   };
   bind("btn-apply-sensor", applySensor);
-  live(applySensor, ["prop-sensor-shape", "prop-sensor-pointing", "prop-sensor-halfangle", "prop-sensor-crossangle", "prop-sensor-blade", "prop-sensor-cutout", "prop-sensor-az", "prop-sensor-el", "prop-sensor-sweeprate", "prop-sensor-sweepradius", "prop-sensor-sweepdirection", "prop-sensor-sweepphase", "prop-sensor-raster-az-step", "prop-sensor-raster-el-step", "prop-sensor-raster-az-count", "prop-sensor-raster-el-count", "prop-sensor-raster-dwell", "prop-sensor-minrange", "prop-sensor-minelev", "prop-sensor-maxrange", "prop-sensor-inner-cutout",
+  live(applySensor, ["prop-sensor-shape", "prop-sensor-pointing", "prop-sensor-halfangle", "prop-sensor-crossangle", "prop-sensor-blade", "prop-sensor-cutout", "prop-sensor-az", "prop-sensor-el", "prop-sensor-sweeprate", "prop-sensor-sweepradius", "prop-sensor-sweepdirection", "prop-sensor-sweepphase", "prop-sensor-raster-az-step", "prop-sensor-raster-el-step", "prop-sensor-raster-az-count", "prop-sensor-raster-el-count", "prop-sensor-raster-dwell", "prop-sensor-minrange", "prop-sensor-minelev", "prop-sensor-maxrange", "prop-sensor-inner-cutout", ...EXTENDED_CONSTRAINT_FIELDS,
     "prop-sensor-adv-mask-pointing", "prop-sensor-adv-render",
     "prop-sensor-adv-gsd-enabled", "prop-sensor-adv-gsd-use-pixels", "prop-sensor-adv-gsd-wavelength", "prop-sensor-adv-gsd-focal", "prop-sensor-adv-gsd-mirror", "prop-sensor-adv-gsd-width", "prop-sensor-adv-gsd-pixels", "prop-sensor-adv-gsd-res", "prop-sensor-adv-gsd-scale", "prop-sensor-adv-gsd-min", "prop-sensor-adv-gsd-max", "prop-sensor-adv-gsd-steps",
     "prop-sensor-adv-rf-enabled", "prop-sensor-adv-rf-band", "prop-sensor-adv-rf-target-snr", "prop-sensor-adv-rf-rx-gain", "prop-sensor-adv-rf-nf", "prop-sensor-adv-rf-bw", "prop-sensor-adv-rf-rate", "prop-sensor-adv-rf-losses", "prop-sensor-adv-rf-atm", "prop-sensor-adv-rf-rain", "prop-sensor-adv-rf-iono", "prop-sensor-adv-rf-res", "prop-sensor-adv-rf-scale", "prop-sensor-adv-rf-min-dbm", "prop-sensor-adv-rf-max-dbm", "prop-sensor-adv-rf-steps",
     "prop-sensor-adv-custom-enabled", "prop-sensor-adv-custom-expression", "prop-sensor-adv-custom-example", "prop-sensor-adv-custom-res", "prop-sensor-adv-custom-scale", "prop-sensor-adv-custom-min", "prop-sensor-adv-custom-max", "prop-sensor-adv-custom-steps"]);
   for (const field of ["gsd", "rf", "custom"]) input(`prop-sensor-adv-${field}-enabled`).addEventListener("change", sensorAdvancedFields, events);
+  input("prop-sensor-gate-enabled").addEventListener("change", sensorAdvancedFields, events);
+  element("prop-sensor-adv-custom-expression").addEventListener("input", updateCompileStatus, events);
+  select("prop-sensor-adv-custom-example").addEventListener("change", () => {
+    const example = SENSOR_EXPRESSION_EXAMPLES[select("prop-sensor-adv-custom-example").value];
+    if (!example) return;
+    input("prop-sensor-adv-custom-expression").value = example.source;
+    set("prop-sensor-adv-custom-min", example.minValue);
+    set("prop-sensor-adv-custom-max", example.maxValue);
+    updateCompileStatus();
+    applySensor();
+  }, events);
+  renderVariablesTable();
   const legendSpec = {
     gsd: { min: "prop-sensor-adv-gsd-min", max: "prop-sensor-adv-gsd-max", scale: "prop-sensor-adv-gsd-scale", steps: "prop-sensor-adv-gsd-steps", log: true, unit: " m" },
     rf: { min: "prop-sensor-adv-rf-min-dbm", max: "prop-sensor-adv-rf-max-dbm", scale: "prop-sensor-adv-rf-scale", steps: "prop-sensor-adv-rf-steps", log: false, unit: " dBm" },
@@ -760,7 +901,8 @@ export function initClassicDesign(context: ClassicContext): void {
     const updated = { ...mission, satellites: [...mission.satellites.filter(item => item.groupId !== asset.id), ...satellites] };
     validateMission(updated);
     if (mission.satellites.some(item => item.groupId === asset.id) && !window.confirm(`Replace all satellites and sensors in ${asset.name} with Walker ${satellites.length}/${readNumber("walker-p")}/${readNumber("walker-f")}?`)) return;
-    commit(updated, `Generated ${satellites.length} Walker Delta satellites with 60° half-angle nadir sensors; two-body propagation, e=0.001`);
+    const large = updated.satellites.length > SENSOR_DISPLAY_LIMIT;
+    commit(updated, `Generated ${satellites.length} Walker Delta satellites with 60° half-angle nadir sensors; two-body propagation, e=0.001${large ? ". Sensor display is off for speed; tick Sensors to show them." : ""}`);
   });
 
   const actions: Record<string, () => void> = {
@@ -797,7 +939,7 @@ export function initClassicDesign(context: ClassicContext): void {
       if (!group) throw new RangeError("Right-click a constellation to add a satellite");
       const name = window.prompt("Satellite name:", `Sat-${mission.satellites.filter(item => item.groupId === group.id).length + 1}`);
       if (!name) return;
-      const asset: SatelliteAsset = { id: id("sat"), name: name.trim(), groupId: group.id, color: group.color, orbit: { semiMajorAxisM: 7000000, eccentricity: 0.001, inclinationRad: 45 * DEG_TO_RAD, raanRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: 0, epochUnixS: context.getTimeUnixS() }, sensors: [sensor()] };
+      const asset: SatelliteAsset = { id: id("sat"), name: name.trim(), groupId: group.id, color: group.color, orbit: { semiMajorAxisM: 7000000, eccentricity: 0.001, inclinationRad: 45 * DEG_TO_RAD, raanRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: 0, epochUnixS: context.getTimeUnixS() }, sensors: [sensor()], bus: createDefaultBus() };
       commit({ ...mission, satellites: [...mission.satellites, asset] }, `Added satellite to ${group.name}`);
       expanded.set(group.id, true);
       choose({ type: "satellite", id: asset.id });
