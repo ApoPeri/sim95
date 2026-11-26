@@ -26,6 +26,7 @@ export * from "./egm96.ts";
 export * from "./gravity-field.ts";
 export * from "./integrator.ts";
 export * from "./moon.ts";
+export * from "./cr3bp.ts";
 export * from "./eclipse.ts";
 export * from "./atmosphere.ts";
 export * from "./numerical-propagator.ts";

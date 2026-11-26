@@ -78,6 +78,17 @@ Limits: the ephemeris extends at most 60 days either side of the orbit epoch. In
 
 Verification in `tests/unit/numerical-propagator.test.ts`: tableau consistency and observed 8th-order convergence; gravity acceleration against finite differences of an independently coded potential; point-mass motion against analytic two-body (under 1 m over ±3 days); Jacobi-integral conservation for the 20×20 field; J2 nodal regression against the secular rate (within 1%); the Moon series against Meeus's example 47.a; shadow geometry; Harris-Priester bounds; drag decay against the analytic rate; SRP magnitude; span and re-entry limits. `tests/unit/moon.test.ts` checks a low lunar orbit against an independently coded selenocentric integration (under 5 m over a day), the Moon velocity, lunar impact, the Moon shadow and mission validation.
 
+## Earth–Moon rotating frame and CR3BP
+
+`src/core/cr3bp.ts` provides the circular restricted three-body problem (CR3BP) for the Earth–Moon system and the frame that connects it to ECI.
+
+- **Units:** length = Earth–Moon distance, mass = Earth + Moon, time = 1/mean motion. μ = GM_Moon / (GM_Earth + GM_Moon) ≈ 0.0121506. Earth is at (−μ, 0, 0), the Moon at (1 − μ, 0, 0), origin at the barycentre.
+- **Dynamics:** `propagateCr3bp` integrates the standard synodic equations with adaptive RKF7(8) and stops inside either primary. `jacobiConstant` returns C = 2Ω − v².
+- **Libration points:** L1–L3 by Newton iteration on dΩ/dx = 0, L4/L5 at the equilateral points.
+- **Instantaneous rotating frame:** built from the modelled Moon at each time: x from Earth to the Moon, z along the Moon's orbital angular momentum, origin at the barycentre, rate |h|/|r|². `eciToEarthMoonRotating`/`earthMoonRotatingToEci` are exact inverses. `eciToCr3bp`/`cr3bpToEci` also scale by the instantaneous distance and rate, so a CR3BP state maps to a real ECI state, but CR3BP motion is only an approximation of the eccentric, Sun-perturbed motion that the numerical propagator flies.
+
+Verification (`tests/unit/cr3bp.test.ts`): μ and the collinear points against published values, zero acceleration at all five points, Jacobi-constant conservation (under 1e-9 over about two months), time reversibility, L4 stability, frame round-trips, and the Earth and Moon on the rotating x axis.
+
 ## Advanced frames (IAU-76/FK5)
 
 On launch the app asks whether to use advanced frames (View → Coordinate Frames… reopens the dialog; the choice can be remembered). Accepting downloads CelesTrak's [EOP-All.csv](https://celestrak.org/SpaceData/EOP-All.csv) (about 2.4 MB: daily IERS polar motion, UT1−UTC, LOD, nutation corrections dPsi/dEps and TAI−UTC from 1962, plus about six months of predictions). It is cached in the browser's Cache Storage and re-downloaded after 7 days; if a download fails, a cached copy is used. The core then uses `createIau76Fk5Model(table)` from `src/core/earth-orientation.ts`:
