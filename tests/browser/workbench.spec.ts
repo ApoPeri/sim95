@@ -36,7 +36,7 @@ test("original desktop shell boots locally with working WebGL and a known physic
   });
   await boot(page);
   await expect(page.locator("#main-window > .window-titlebar .title")).toContainText("Old Reliable");
-  expect(await page.locator(".panel-tab").allTextContents()).toEqual(["Props", "Network", "Covg", "Trails", "Optimize"]);
+  expect(await page.locator(".panel-tab").allTextContents()).toEqual(["Props", "Network", "Covg", "Trails", "Report"]);
   await expect(page.locator(".orbit-canvas")).toBeVisible();
   await expect(page.locator("#viewer-error")).toBeHidden();
   const observation = JSON.parse((await page.locator("#canvas-container").getAttribute("data-observation"))!);
@@ -65,7 +65,7 @@ test("original tabs and ECI/ECEF axes commands preserve the physical state", asy
   const viewport = page.locator("#canvas-container");
   const before = await viewport.getAttribute("data-eci");
   const observation = await viewport.getAttribute("data-observation");
-  for (const tab of ["links", "analysis", "coord", "premium", "properties"]) {
+  for (const tab of ["links", "analysis", "coord", "report", "properties"]) {
     await page.locator(`[data-tab="${tab}"]`).click();
     await expect(page.locator(`#tab-${tab}`)).toBeVisible();
   }
@@ -157,7 +157,12 @@ test("static assets work under a subdirectory without remote legacy dependencies
   const errors: string[] = [];
   const paths: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  page.on("request", request => { if (["script", "stylesheet"].includes(request.resourceType())) paths.push(new URL(request.url()).pathname); });
+  const textures: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (["script", "stylesheet"].includes(request.resourceType())) paths.push(path);
+    if (path.includes("/textures/")) textures.push(path);
+  });
   await page.route(`${baseURL}/nested/**`, async route => {
     await route.fulfill({ response: await route.fetch({ url: route.request().url().replace("/nested/", "/") }) });
   });
@@ -168,6 +173,9 @@ test("static assets work under a subdirectory without remote legacy dependencies
   await expect(page.locator("#sim-time")).toHaveAttribute("datetime", PINNED_EPOCH_ISO);
   expect(paths.length).toBeGreaterThan(0);
   expect(paths.every(path => path.startsWith("/nested/assets/"))).toBe(true);
+  // Earth and Moon maps too: a site that hosts the simulator under /sim95/ must get them from there.
+  await expect.poll(() => textures.filter(path => path.includes("earth-day")).length, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(textures.filter(path => !path.startsWith("/nested/textures/"))).toEqual([]);
   expect(errors).toEqual([]);
 });
 

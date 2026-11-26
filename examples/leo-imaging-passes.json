@@ -69,7 +69,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-2",
@@ -105,7 +107,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-3",
@@ -141,7 +145,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-4",
@@ -177,7 +183,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-5",
@@ -213,7 +221,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-6",
@@ -249,7 +259,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-7",
@@ -285,7 +297,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-8",
@@ -321,7 +335,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-9",
@@ -357,7 +373,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-10",
@@ -393,7 +411,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-11",
@@ -429,7 +449,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-12",
@@ -465,7 +487,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-13",
@@ -501,7 +525,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-14",
@@ -537,7 +563,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-15",
@@ -573,7 +601,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-16",
@@ -609,7 +639,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-17",
@@ -645,7 +677,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-18",
@@ -681,7 +715,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-19",
@@ -717,7 +753,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     },
     {
       "id": "imaging-20-sat-20",
@@ -753,7 +791,9 @@
             "innerCutoutHalfAngleRad": 0
           }
         }
-      ]
+      ],
+      "role": "Imager",
+      "notes": "500 km sun-synchronous; pushbroom imager 3° along track by 24° across, usable above 20° elevation."
     }
   ],
   "stations": [
@@ -765,7 +805,8 @@
         "longitudeRad": -1.5303745013187078,
         "heightM": 0,
         "minimumElevationRad": 0.17453292519943295
-      }
+      },
+      "role": "Imaging target"
     },
     {
       "id": "svalbard",
@@ -775,7 +816,8 @@
         "longitudeRad": 0.2689203311472863,
         "heightM": 0,
         "minimumElevationRad": 0.08726646259971647
-      }
+      },
+      "role": "Ground station and imaging target"
     },
     {
       "id": "sydney",
@@ -785,8 +827,167 @@
         "longitudeRad": 2.6390949086481057,
         "heightM": 0,
         "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Imaging target"
+    }
+  ],
+  "movers": [],
+  "study": {
+    "summary": "A 20-satellite Walker constellation images three cities. The study asks how often each city is imaged and how long imagery waits for a downlink, and whether a higher orbit or a wider imager buys more than it costs.",
+    "objective": "Choose between the baseline design, a 600 km orbit and a wider imager by revisit to the three targets.",
+    "questions": [
+      "How many imaging windows does each target get per day?",
+      "What is the longest wait between images of a target?",
+      "How much ground-station contact does Svalbard give the constellation?"
+    ],
+    "assumptions": [
+      "J2 propagation; no drag decay over the day.",
+      "A target is imaged whenever it falls inside an imager's field of view above 20° elevation; cloud cover is ignored.",
+      "Svalbard downlinks above 5° elevation."
+    ],
+    "limitations": [
+      "Geometric access only: no tasking conflicts, data volume or onboard storage limits."
+    ],
+    "tags": [
+      "LEO",
+      "imaging",
+      "revisit",
+      "example"
+    ],
+    "durationS": 86400
+  },
+  "events": [
+    {
+      "timeOffsetS": 0,
+      "label": "Study start"
+    },
+    {
+      "timeOffsetS": 43200,
+      "label": "Half day"
+    }
+  ],
+  "view": {
+    "timeRate": 30,
+    "selectedId": "imaging-20-sat-1",
+    "display": {
+      "sensors": true
+    }
+  },
+  "cases": [
+    {
+      "id": "baseline",
+      "name": "Baseline, 500 km",
+      "description": "As designed."
+    },
+    {
+      "id": "high",
+      "name": "600 km orbit",
+      "description": "Every satellite raised by 100 km: wider ground footprint, lower resolution.",
+      "set": {
+        "satellites[imaging-20-sat-1].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-2].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-3].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-4].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-5].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-6].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-7].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-8].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-9].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-10].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-11].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-12].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-13].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-14].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-15].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-16].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-17].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-18].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-19].orbit.semiMajorAxisM": 6978137,
+        "satellites[imaging-20-sat-20].orbit.semiMajorAxisM": 6978137
+      }
+    },
+    {
+      "id": "wide",
+      "name": "Wider imager (±18°)",
+      "description": "Imager swath widened from ±12° to ±18° across track.",
+      "set": {
+        "satellites[imaging-20-sat-1].sensors[imaging-20-sat-1-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-2].sensors[imaging-20-sat-2-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-3].sensors[imaging-20-sat-3-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-4].sensors[imaging-20-sat-4-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-5].sensors[imaging-20-sat-5-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-6].sensors[imaging-20-sat-6-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-7].sensors[imaging-20-sat-7-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-8].sensors[imaging-20-sat-8-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-9].sensors[imaging-20-sat-9-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-10].sensors[imaging-20-sat-10-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-11].sensors[imaging-20-sat-11-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-12].sensors[imaging-20-sat-12-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-13].sensors[imaging-20-sat-13-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-14].sensors[imaging-20-sat-14-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-15].sensors[imaging-20-sat-15-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-16].sensors[imaging-20-sat-16-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-17].sensors[imaging-20-sat-17-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-18].sensors[imaging-20-sat-18-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-19].sensors[imaging-20-sat-19-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793,
+        "satellites[imaging-20-sat-20].sensors[imaging-20-sat-20-imager].geometry.crossTrackHalfAngleRad": 0.3141592653589793
       }
     }
   ],
-  "movers": []
+  "analyses": [
+    {
+      "id": "imaging",
+      "kind": "sensorContacts",
+      "name": "Imaging windows per target",
+      "observerIds": [
+        "imaging-20-sat-1",
+        "imaging-20-sat-2",
+        "imaging-20-sat-3",
+        "imaging-20-sat-4",
+        "imaging-20-sat-5",
+        "imaging-20-sat-6",
+        "imaging-20-sat-7",
+        "imaging-20-sat-8",
+        "imaging-20-sat-9",
+        "imaging-20-sat-10",
+        "imaging-20-sat-11",
+        "imaging-20-sat-12",
+        "imaging-20-sat-13",
+        "imaging-20-sat-14",
+        "imaging-20-sat-15",
+        "imaging-20-sat-16",
+        "imaging-20-sat-17",
+        "imaging-20-sat-18",
+        "imaging-20-sat-19",
+        "imaging-20-sat-20"
+      ],
+      "targetIds": [
+        "evanston",
+        "svalbard",
+        "sydney"
+      ],
+      "stepS": 10
+    },
+    {
+      "id": "downlink",
+      "kind": "contacts",
+      "name": "Svalbard downlink contact",
+      "stationIds": [
+        "svalbard"
+      ],
+      "stepS": 30,
+      "cases": [
+        "baseline",
+        "high"
+      ]
+    },
+    {
+      "id": "lighting",
+      "kind": "lighting",
+      "name": "Target lighting",
+      "cases": [
+        "baseline"
+      ]
+    }
+  ]
 }

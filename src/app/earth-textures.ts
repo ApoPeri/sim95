@@ -149,10 +149,10 @@ export interface EarthTextures {
 // the separate layer on the cloud shell, toggled by the toolbar checkbox.
 export async function loadEarthTextures(): Promise<EarthTextures> {
   const [day, night, clouds, normal] = await Promise.all([
-    loadTexture("/textures/earth-day.jpg"),
-    loadTexture("/textures/earth-night.jpg"),
-    loadTexture("/textures/earth-clouds.jpg"),
-    loadTexture("/textures/earth-normal.jpg"),
+    loadTexture("textures/earth-day.jpg"),
+    loadTexture("textures/earth-night.jpg"),
+    loadTexture("textures/earth-clouds.jpg"),
+    loadTexture("textures/earth-normal.jpg"),
   ]);
   const textures = day && night ? { day, night } : generateTextures();
   for (const texture of [textures.day, textures.night]) texture.colorSpace = SRGBColorSpace;

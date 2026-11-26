@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Imaging Revisit Study</title>
+  <meta name="description" content="A worked example of a sim95 scenario embedded in an article: background, the live simulation, and conclusions." />
+  <style>
+    :root {
+      --ink: #1d232b; --muted: #5b6673; --line: #dde2e8; --bg: #fbfbf9; --card: #ffffff;
+      --accent: #1f5fae; --accent-soft: #e8f0fa; --good: #1e7a4c; --bad: #a33a2b;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --ink: #e6e9ed; --muted: #9aa5b1; --line: #2c333c; --bg: #12161b; --card: #191e25; --accent: #7fb0ec; --accent-soft: #1d2a3a; --good: #6fcf9d; --bad: #f08a7b; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 Georgia, "Iowan Old Style", serif; }
+    header, main, footer { max-width: 760px; margin: 0 auto; padding: 0 20px; }
+    header { padding-top: 56px; }
+    .kicker { font: 600 12px/1 system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+    h1 { font-size: 2.3rem; line-height: 1.15; margin: 12px 0 10px; }
+    .dek { font-size: 1.15rem; color: var(--muted); margin: 0 0 8px; }
+    h2 { font: 700 1.35rem/1.3 system-ui, sans-serif; margin: 48px 0 8px; }
+    p, li { max-width: 68ch; }
+    .figure { margin: 28px -20px 8px; }
+    @media (min-width: 900px) { .figure { margin-left: -110px; margin-right: -110px; } }
+    .sim { border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: #000; }
+    .sim-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 20px 0; font: 14px system-ui, sans-serif; }
+    @media (min-width: 900px) { .sim-bar { margin-left: 0; margin-right: 0; } }
+    .sim-bar .label { color: var(--muted); margin-right: 4px; }
+    button.chip { font: 600 13px system-ui, sans-serif; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+    button.chip:hover { border-color: var(--accent); }
+    button.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .status { font: 13px ui-monospace, Menlo, monospace; color: var(--muted); margin: 6px 20px 0; min-height: 1.4em; }
+    @media (min-width: 900px) { .status { margin-left: 0; } }
+    figcaption { font: 14px/1.5 system-ui, sans-serif; color: var(--muted); margin: 6px 20px 0; }
+    @media (min-width: 900px) { figcaption { margin-left: 0; } }
+    .moments { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 10px; }
+    .moments li { display: flex; gap: 12px; align-items: baseline; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; max-width: none; }
+    .moments li p { margin: 0; font-size: 15px; }
+    .table-wrap { overflow-x: auto; margin: 16px 0; }
+    table { width: 100%; border-collapse: collapse; font: 14px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+    th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { color: var(--muted); font-weight: 600; }
+    td.best { color: var(--good); font-weight: 700; }
+    td.worst { color: var(--bad); }
+    .callout { background: var(--accent-soft); border-left: 4px solid var(--accent); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 20px 0; }
+    .callout p { margin: 0; }
+    pre { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; overflow-x: auto; font: 13px/1.5 ui-monospace, Menlo, monospace; }
+    footer { color: var(--muted); font: 13px system-ui, sans-serif; padding-top: 40px; padding-bottom: 60px; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="kicker">Mission study · worked example</div>
+    <h1>Does a higher orbit buy more imaging than a wider camera?</h1>
+    <p class="dek">A 20-satellite imaging constellation, three cities, one day. The simulation below is live: press play, switch cases, or jump to the moments that decide the study.</p>
+  </header>
+
+  <main>
+    <h2>Background</h2>
+    <p>The constellation is a Walker design of 20 satellites at 500 km, each carrying an imager that sees ±12° across its ground track. Imagery is collected over three targets that stress the design differently: <strong>Evanston</strong> at mid-latitude, <strong>Sydney</strong> in the southern hemisphere, and <strong>Svalbard</strong> in the high Arctic, which also hosts the only downlink station.</p>
+    <p>Two upgrades are on the table. Raising every satellite to <strong>600 km</strong> widens each satellite's view of the ground at the cost of resolution. Widening the imager to <strong>±18°</strong> does the same from 500 km, at the cost of a bigger instrument. The study asks which upgrade does more for revisit, and what each does for the wait between collecting an image and downlinking it.</p>
+    <p>The study assumes J2 orbit propagation with no drag over the day, counts a target as imaged whenever it is inside an imager's field of view above 20° elevation, and ignores cloud cover. Svalbard downlinks above 5° elevation.</p>
+
+    <div class="figure">
+      <div class="sim" id="sim" data-sim95-scenario="../scenarios/leo-imaging-passes.json" data-case="baseline" data-height="520" data-label="Simulation of the imaging constellation"></div>
+      <div class="sim-bar" role="group" aria-label="Study case">
+        <span class="label">Case:</span>
+        <button class="chip" data-case="baseline" aria-pressed="true">Baseline, 500 km</button>
+        <button class="chip" data-case="high" aria-pressed="false">600 km orbit</button>
+        <button class="chip" data-case="wide" aria-pressed="false">Wider imager (±18°)</button>
+      </div>
+      <div class="status" id="sim-status" aria-live="polite">Loading the simulation…</div>
+      <figcaption>The scenario file holds the constellation, the three cases and the analyses. Drag to orbit the camera; “Open ↗” opens the full simulator on the same file.</figcaption>
+    </div>
+
+    <h2>Moments worth watching</h2>
+    <p>Imaging windows are short: a target crosses a ±12° swath in about five seconds. Each button below sets the case, moves the clock to a minute before a window, and follows the satellite that takes the image.</p>
+    <ul class="moments">
+      <li><button class="chip" data-moment='{"case":"baseline","t":10708,"follow":"imaging-20-sat-14"}'>Watch</button><p><strong>Baseline, 2 h 59 min:</strong> Imaging-20 sat 14 catches Sydney. It is one of only two Sydney images all day.</p></li>
+      <li><button class="chip" data-moment='{"case":"high","t":2656,"follow":"imaging-20-sat-9"}'>Watch</button><p><strong>600 km, 45 min:</strong> the first of eight Evanston images. At 500 km, Evanston is never imaged.</p></li>
+      <li><button class="chip" data-moment='{"case":"wide","t":32027,"follow":"imaging-20-sat-20"}'>Watch</button><p><strong>Wider imager, 8 h 55 min:</strong> one of four Sydney images, double the baseline.</p></li>
+    </ul>
+
+    <h2>Results</h2>
+    <p>Each analysis in the scenario file was run on every case over the full day (10 s steps for imaging, 30 s for downlink contact).</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Over 24 hours</th><th>Baseline, 500 km</th><th>600 km orbit</th><th>Wider imager</th></tr></thead>
+        <tbody>
+          <tr><td>Imaging windows, all targets</td><td>12</td><td class="best">20</td><td class="best">20</td></tr>
+          <tr><td>Evanston images</td><td class="worst">0</td><td class="best">8</td><td>1</td></tr>
+          <tr><td>Longest gap, Evanston</td><td class="worst">24.0 h</td><td class="best">5.1 h</td><td>23.3 h</td></tr>
+          <tr><td>Longest gap, Sydney</td><td class="worst">18.7 h</td><td>14.2 h</td><td class="best">6.9 h</td></tr>
+          <tr><td>Longest gap, Svalbard</td><td>4.7 h</td><td class="best">4.4 h</td><td>4.7 h</td></tr>
+          <tr><td>Svalbard contact, whole fleet</td><td>34.0 h</td><td class="best">41.9 h</td><td>—</td></tr>
+          <tr><td>Worst satellite's wait for a downlink</td><td class="worst">6.3 h</td><td class="best">1.6 h</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The downlink analysis was run for the baseline and 600 km cases only; the imager width does not change ground-station contact.</p>
+
+    <h2>Conclusion</h2>
+    <div class="callout"><p><strong>Raise the orbit.</strong> The 600 km case is the only one that images Evanston at all, cutting its longest wait from a full day to about five hours, and it cuts the worst wait for a downlink from 6.3 h to 1.6 h.</p></div>
+    <p>The wider imager is the better answer for Sydney alone, with the longest gap falling from 18.7 h to 6.9 h against 14.2 h at 600 km. But it leaves Evanston with a single image all day and does nothing for downlink. If Sydney revisit matters as much as Evanston's, the two upgrades are complementary rather than competing, and a combined case is the obvious next run.</p>
+    <p>Two things this study does not settle. It counts geometric access only: there are no tasking conflicts, onboard storage or data-volume limits, and no clouds. And it does not price the resolution lost by imaging from 100 km higher, which is the real cost of the recommended option.</p>
+
+    <h2>Embedding a scenario like this</h2>
+    <p>This page is an ordinary static page. One script tag and one element put the simulator in it:</p>
+<pre><code>&lt;script src="https://your-sim-host/sim95-embed.js" defer&gt;&lt;/script&gt;
+&lt;div data-sim95-scenario="studies/leo-imaging-passes.json"
+     data-case="baseline" data-height="520"&gt;&lt;/div&gt;</code></pre>
+    <p>The buttons above use the controller the script attaches to that element:</p>
+<pre><code>const sim = document.querySelector("#sim").sim95;
+sim.setCase("high");
+sim.seek(2656);               // seconds after the scenario epoch
+sim.follow("imaging-20-sat-9");
+sim.play();
+sim.on("state", s =&gt; console.log(s.t, s.activeCase));</code></pre>
+  </main>
+
+  <footer>Results computed with <code>node tools/run-study.ts examples/leo-imaging-passes.json</code>. Scenario epoch 1 March 2026, 00:00 UTC.</footer>
+
+  <script src="../sim95-embed.js"></script>
+  <script>
+    const host = document.getElementById("sim");
+    const sim = host.sim95;
+    const status = document.getElementById("sim-status");
+    const caseButtons = document.querySelectorAll("button[data-case]");
+
+    function clock(t) {
+      const s = Math.max(0, Math.round(t));
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+      return `T+${h}h ${String(m).padStart(2, "0")}m ${String(sec).padStart(2, "0")}s`;
+    }
+    sim.on("state", state => {
+      const active = state.cases.find(item => item.id === state.activeCase);
+      status.textContent = `${clock(state.t)} · ${active ? active.name : "Base scenario"} · ${state.playing ? "playing" : "paused"}`;
+      caseButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.case === state.activeCase)));
+    });
+    sim.on("error", error => { status.textContent = `Simulation error: ${error.message}`; });
+
+    caseButtons.forEach(button => button.addEventListener("click", () => sim.setCase(button.dataset.case)));
+    document.querySelectorAll("[data-moment]").forEach(button => button.addEventListener("click", () => {
+      const moment = JSON.parse(button.dataset.moment);
+      sim.setCase(moment.case);
+      sim.seek(moment.t);
+      sim.select(moment.follow);
+      sim.follow(moment.follow);
+      sim.setRate(5);
+      sim.play();
+      host.scrollIntoView({ behavior: "smooth", block: "center" });
+    }));
+  </script>
+</body>
+</html>

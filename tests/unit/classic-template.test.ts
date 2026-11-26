@@ -21,7 +21,7 @@ test("classic shell loads only the modular controller, without legacy runtime or
 });
 
 test("the tutorial toolbar icon uses the original earthy.png when present and a local SVG fallback otherwise", () => {
-  assert.ok(classicTemplate(original, { hasTutorialIcon: true }).includes('src="/textures/earthy.png"'));
+  assert.ok(classicTemplate(original, { hasTutorialIcon: true }).includes('src="textures/earthy.png"'));
   const fallback = classicTemplate(original);
   assert.ok(!fallback.includes("earthy.png"));
   assert.ok(fallback.includes('src="data:image/svg+xml,'));

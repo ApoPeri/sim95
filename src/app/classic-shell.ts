@@ -118,6 +118,8 @@ export function createClassicShell(signal: AbortSignal) {
     const command = event.ctrlKey || event.metaKey;
     const action = command ? event.shiftKey && event.key.toLowerCase() === "z" ? "redo" : shortcuts[event.key.toLowerCase()]
       : event.key === "Delete" ? "delete" : event.key === "Home" ? "view-reset" : event.key === "F1" ? "help-contents" : event.code === "Space" ? "toggle-play" : undefined;
+    // An embedded view is for watching: only Space (play/pause) works there.
+    if (action && document.body.classList.contains("embed") && action !== "toggle-play") return;
     if (action) { event.preventDefault(); runAction(action); }
   }, eventOptions);
   element("object-tree").addEventListener("contextmenu", event => {
@@ -148,6 +150,48 @@ export function createClassicShell(signal: AbortSignal) {
     element("results-content").style.display = collapsed ? "block" : "none";
     text("results-toggle", collapsed ? "[−]" : "[+]");
   });
+  // Every boxed group (fieldset) in the side-panel tabs folds from its title. The state is
+  // remembered per box (tab, then legend text) so a tidy layout survives reloads.
+  const FOLD_KEY = "sim95.foldedBoxes";
+  let folded = new Set<string>();
+  try { folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) ?? "[]") as string[]); } catch { /* fresh layout */ }
+  const saveFolded = (): void => { try { localStorage.setItem(FOLD_KEY, JSON.stringify([...folded])); } catch { /* not persisted */ } };
+  for (const legend of document.querySelectorAll<HTMLLegendElement>(".tab-page fieldset > legend")) {
+    const box = legend.parentElement as HTMLFieldSetElement;
+    if (legend.querySelector("#results-toggle")) continue; // has its own collapse control
+    const title = legend.textContent?.trim().replace(/\s+/g, " ") ?? "";
+    const key = `${legend.closest(".tab-page")?.id ?? ""}/${title}`;
+    const marker = document.createElement("span");
+    marker.className = "fold-marker";
+    marker.setAttribute("aria-hidden", "true");
+    legend.prepend(marker);
+    legend.classList.add("foldable");
+    legend.tabIndex = 0;
+    legend.setAttribute("role", "button");
+    const apply = (collapsed: boolean): void => {
+      box.classList.toggle("folded", collapsed);
+      legend.setAttribute("aria-expanded", String(!collapsed));
+      legend.title = collapsed ? `Show ${title}` : `Hide ${title}`;
+      marker.textContent = collapsed ? "[+]" : "[−]";
+    };
+    apply(folded.has(key));
+    const toggle = (): void => {
+      const collapsed = !box.classList.contains("folded");
+      apply(collapsed);
+      if (collapsed) folded.add(key); else folded.delete(key);
+      saveFolded();
+    };
+    legend.addEventListener("click", event => {
+      // Controls inside a legend (checkboxes, buttons) keep their own behaviour.
+      if (event.target instanceof Element && event.target.closest("input, select, button, a, label") && event.target !== legend) return;
+      toggle();
+    }, eventOptions);
+    legend.addEventListener("keydown", event => {
+      if (event.target !== legend || (event.key !== "Enter" && event.key !== " ")) return;
+      event.preventDefault();
+      toggle();
+    }, eventOptions);
+  }
   bind("results-modal-clear", () => { text("analysis-output", "Ready."); text("results-modal-output", "Ready."); });
   const copy = (id: string): void => {
     void navigator.clipboard.writeText(element(id).textContent ?? "").then(() => report("Copied to clipboard"), error => report(errorText(error)));

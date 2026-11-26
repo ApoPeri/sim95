@@ -297,9 +297,15 @@
         background: transparent;
       }
       .tree-icon {
+        display: inline-flex;
         width: 16px;
+        height: 16px;
         margin-right: 4px;
-        font-size: 12px;
+        vertical-align: middle;
+        flex: none;
+      }
+      .tree-icon svg {
+        display: block;
       }
       .tree-children {
         margin-left: 16px;
@@ -536,10 +542,16 @@
         display: none;
       }
       .repl-folder summary::before {
-        content: "📁 ";
+        content: "";
+        display: inline-block;
+        width: 16px;
+        height: 16px;
+        margin-right: 4px;
+        vertical-align: middle;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.5 4.5V13.5H14.5V5.5H7.5L6 3.5H2.5z' fill='%23ffe680' stroke='%23806600' stroke-linejoin='round'/%3E%3Cpath d='M1.5 6.5H14.5' stroke='%23806600'/%3E%3C/svg%3E") no-repeat;
       }
       .repl-folder[open] summary::before {
-        content: "📂 ";
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.5 4.5V13.5H12.5L14.5 7.5H4.5L1.5 13.5' fill='%23ffe680' stroke='%23806600' stroke-linejoin='round'/%3E%3Cpath d='M1.5 13.5V3.5H5.5L7 5H12.5V7.5' fill='none' stroke='%23806600' stroke-linejoin='round'/%3E%3C/svg%3E");
       }
       .repl-folder-body {
         display: grid;
@@ -1127,29 +1139,82 @@
         text-shadow: 0px 1px 2px rgba(0, 0, 0, 0.8);
         letter-spacing: 0.5px;
       }
-      .panel-tab.premium {
-        background: linear-gradient(135deg, #ffd700, #ff8c00);
-        color: #000;
-        border-color: #fff #8b4513 #8b4513 #fff;
+      .report-empty {
+        padding: 6px;
+        font-size: 11px;
+        color: var(--win95-dark);
+      }
+      .report-prose {
+        font-size: 11px;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+      }
+      .report-prose h4 {
+        margin: 6px 0 2px;
+        font-size: 11px;
+      }
+      .report-prose ul {
+        margin: 2px 0 4px;
+        padding-left: 16px;
+      }
+      .report-prose .role {
+        color: #000080;
         font-weight: bold;
-        text-shadow: 0 0 2px rgba(255, 255, 255, 0.8);
-        box-shadow: 0 0 8px rgba(255, 215, 0, 0.6);
-        animation: premium-glow 2s infinite alternate;
       }
-      .panel-tab.premium.active {
-        background: #ffd700;
-        border-bottom-color: #ffd700;
-        box-shadow: 0 0 12px rgba(255, 215, 0, 0.8);
+      .report-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-bottom: 4px;
       }
-      @keyframes premium-glow {
-        from {
-          box-shadow: 0 0 4px rgba(255, 215, 0, 0.4);
-        }
-        to {
-          box-shadow: 0 0 12px rgba(255, 215, 0, 0.9);
-        }
+      .report-events button {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border: none;
+        background: none;
+        padding: 2px;
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
       }
-
+      .report-events button:hover,
+      .report-events button:focus-visible {
+        background: #000080;
+        color: #fff;
+      }
+      .report-analysis {
+        margin: 6px 0;
+      }
+      .report-analysis h4 {
+        margin: 0 0 2px;
+        font-size: 11px;
+      }
+      .report-table-wrap {
+        max-width: 100%;
+        overflow-x: auto;
+      }
+      .report-table {
+        border-collapse: collapse;
+        font-size: 10px;
+        background: #fff;
+      }
+      .report-table th,
+      .report-table td {
+        border: 1px solid var(--win95-dark);
+        padding: 1px 4px;
+        text-align: right;
+        white-space: nowrap;
+      }
+      .report-table th:first-child,
+      .report-table td:first-child {
+        text-align: left;
+      }
+      .report-table .error {
+        color: #a00000;
+        white-space: normal;
+        text-align: left;
+      }
       @media (max-width: 980px) {
         body {
           overflow: auto;
@@ -1568,7 +1633,7 @@
         </div>
         <div class="toolbar-btn" id="btn-tutorial" title="Tutorial">
           <img
-            src="/textures/earthy.png"
+            src="textures/earthy.png"
             alt="Tutorial"
             style="width: 16px; height: 16px; image-rendering: auto"
           />
@@ -1734,7 +1799,7 @@
             <div class="panel-tab" data-tab="links">Network</div>
             <div class="panel-tab" data-tab="analysis">Covg</div>
             <div class="panel-tab" data-tab="coord">Trails</div>
-            <div class="panel-tab premium" data-tab="premium">Optimize</div>
+            <div class="panel-tab" data-tab="report">Report</div>
           </div>
           <div class="panel-content">
             <div class="tab-page active" id="tab-properties">
@@ -1763,7 +1828,8 @@
                 </p>
               </div>
               <div id="props-satellite" style="display: none">
-                <fieldset>
+                <p id="prop-ephemeris-note" class="prop-ephemeris-note" hidden></p>
+                <fieldset id="prop-orbit-fieldset">
                   <legend>Orbital Elements</legend>
                   <div class="form-group">
                     <label>SMA (km):</label
@@ -1880,7 +1946,7 @@
                 <fieldset id="bus-config-fieldset" style="margin-top: 8px">
                   <legend>Attitude &amp; Bus</legend>
                   <div id="bus-none">
-                    <p style="color: #808080; margin: 2px 0 6px">No solar arrays, radiator or battery modeled.</p>
+                    <p id="bus-none-text" style="color: #808080; margin: 2px 0 6px">No solar arrays, radiator or battery modeled.</p>
                     <button class="btn" id="btn-bus-add">Add default bus</button>
                   </div>
                   <div id="bus-config">
@@ -3107,6 +3173,13 @@ radialAccelMps2</textarea
                     <label>Satellites:</label
                     ><span id="prop-const-satcount">0</span>
                   </div>
+                  <div class="form-group">
+                    <label
+                      for="prop-const-bus-model"
+                      title="Model attitude, solar arrays, battery and radiator for every satellite in this constellation. Off: low-complexity satellites (orbit and sensors only)."
+                      >Bus model:</label
+                    ><span><input type="checkbox" id="prop-const-bus-model" /> attitude, power, thermal</span>
+                  </div>
                 </fieldset>
                 <fieldset>
                   <legend>Walker Generator (T/P/F)</legend>
@@ -3387,7 +3460,15 @@ radialAccelMps2</textarea
                       min="0"
                       max="20"
                       step="1"
+                      title="Ground links per satellite; 0 = every visible station"
                     />
+                  </div>
+                  <div class="form-group">
+                    <label
+                      for="prop-const-downlinks-enabled"
+                      title="Off for satellites that only link in space (they relay through another constellation)"
+                      >Downlinks:</label
+                    ><span><input type="checkbox" id="prop-const-downlinks-enabled" checked /> link to ground stations</span>
                   </div>
                 </fieldset>
                 <fieldset data-constellation-network-section="true">
@@ -3614,6 +3695,11 @@ radialAccelMps2</textarea
                     title="Highlight the evaluated realtime route as a live chain"
                     ><input type="checkbox" id="links-show-route" checked />
                     Route</label
+                  >
+                  <label
+                    title="Annotate each hop of the route with its length in the 3D view"
+                    ><input type="checkbox" id="links-show-lengths" checked />
+                    Lengths</label
                   >
                 </div>
                 <div
@@ -4502,13 +4588,20 @@ radialAccelMps2</textarea
               <fieldset>
                 <legend>Trail Settings</legend>
                 <div class="form-group">
+                  <label for="coord-trail-scope">Trails for:</label>
+                  <select id="coord-trail-scope" style="width: 100%">
+                    <option value="selected" selected>Selected satellite</option>
+                    <option value="all">All satellites</option>
+                  </select>
+                </div>
+                <div class="form-group">
                   <label>Start Offset (min):</label>
                   <input
                     type="number"
                     id="coord-trail-start-offset"
                     value="-30"
-                    min="-1440"
-                    max="1440"
+                    min="-43200"
+                    max="43200"
                     step="1"
                     style="width: 60px"
                   />
@@ -4519,14 +4612,14 @@ radialAccelMps2</textarea
                     type="number"
                     id="coord-trail-end-offset"
                     value="0"
-                    min="-1440"
-                    max="1440"
+                    min="-43200"
+                    max="43200"
                     step="1"
                     style="width: 60px"
                   />
                 </div>
                 <div class="form-group">
-                  <label>Timestep (sec):</label>
+                  <label title="Longest gap between trail points. Points are added where the path bends, so curves stay smooth at any step.">Max step (sec):</label>
                   <input
                     type="number"
                     id="coord-trail-step"
@@ -4539,113 +4632,53 @@ radialAccelMps2</textarea
                 </div>
               </fieldset>
             </div>
-            <div class="tab-page" id="tab-premium">
-              <fieldset>
-                <legend>You're Using: SpaceSim95</legend>
-                <div
-                  style="
-                    padding: 8px;
-                    background: #fff;
-                    border: 2px inset var(--win95-bg);
-                    margin-bottom: 8px;
-                  "
-                >
-                  <div
-                    style="
-                      font-weight: bold;
-                      margin-bottom: 4px;
-                      color: #000080;
-                    "
-                  >
-                    Old Reliable
-                  </div>
-                  <div style="font-size: 10px; color: #000; line-height: 1.4">
-                    Seem familiar? These "classic" tools are perfect for
-                    building a point solution or visualizing constellations. But
-                    how do you know your constellation is optimal? Your
-                    satellites deserve the best possible orbits.
-                  </div>
-                </div>
-                <div style="padding: 4px; font-size: 10px; color: #666">
-                  ✓ Manual constellation design<br />
-                  ✓ 3D scenario viewer<br />
-                  ✓ Contact & coverage analysis<br />
-                  ✓ TLE import/export
-                </div>
+            <div class="tab-page" id="tab-report">
+              <div id="report-empty" class="report-empty">
+                This scenario carries no study. Add <code>study</code>, <code>cases</code>, <code>events</code>
+                or <code>analyses</code> to the scenario file to describe it here; see docs/studies.md.
+              </div>
+              <fieldset id="report-study-box" hidden>
+                <legend>Study</legend>
+                <div id="report-study" class="report-prose"></div>
               </fieldset>
-
-              <fieldset
-                style="
-                  border-color: #ffd700;
-                  background: linear-gradient(135deg, #fffef0 0%, #fff8dc 100%);
-                "
-              >
-                <div style="padding: 8px">
-                  <div
-                    style="
-                      font-weight: bold;
-                      margin-bottom: 6px;
-                      color: #8b4513;
-                      font-size: 12px;
-                    "
-                  >
-                    Automated Constellation Optimization
-                  </div>
-                  <div
-                    style="
-                      font-size: 10px;
-                      color: #000;
-                      margin-bottom: 8px;
-                      line-height: 1.4;
-                    "
-                  >
-                    Rapidly design optimal constellations with our custom
-                    optimization package.
-                  </div>
-
-                  <div
-                    style="
-                      background: #fff;
-                      border: 1px solid #daa520;
-                      padding: 6px;
-                      margin-bottom: 8px;
-                      font-size: 10px;
-                    "
-                  >
-                    <div style="font-weight: bold; margin-bottom: 4px">
-                      Premium Features:
-                    </div>
-                    <div style="line-height: 1.6">
-                      • Minimize constellation size<br />
-                      • Maximize coverage efficiency<br />
-                      • Optimize launch sequencing<br />
-                      • Advanced coverage conditions
-                    </div>
-                  </div>
-
-                  <button
-                    class="btn"
-                    style="
-                      width: 100%;
-                      height: 32px;
-                      background: linear-gradient(
-                        180deg,
-                        #ffd700 0%,
-                        #daa520 100%
-                      );
-                      border: 2px outset #ffd700;
-                      font-weight: bold;
-                      color: #000;
-                      text-shadow: 1px 1px 0px rgba(255, 255, 255, 0.5);
-                    "
-                    onclick="
-                      window.location.replace(
-                        window.location.href.replace('/sim95/', '/walker/'),
-                      )
-                    "
-                  >
-                    SatSolve Optimizer
-                  </button>
+              <fieldset id="report-cases-box" hidden>
+                <legend>Case</legend>
+                <div class="form-group">
+                  <label for="report-case">Showing:</label>
+                  <select id="report-case"></select>
+                </div>
+                <div id="report-case-description" class="report-prose"></div>
+              </fieldset>
+              <fieldset id="report-results-box" hidden>
+                <legend>Analyses</legend>
+                <div class="report-actions">
+                  <button class="btn" id="report-run">Run Analyses</button>
+                  <button class="btn" id="report-csv" disabled>Export CSV</button>
+                  <button class="btn" id="report-text" disabled>Export Report</button>
+                </div>
+                <div id="report-status" class="bus-chart-caption"></div>
+                <div id="report-results"></div>
+              </fieldset>
+              <fieldset id="control-loop-panel" style="display: none">
+                <legend>Control Loop</legend>
+                <div id="control-loop-summary" class="bus-chart-caption"></div>
+                <canvas id="control-loop-chart" aria-label="Follower range to the target over the run for each command path"></canvas>
+                <div class="bus-chart-caption">Range to the target per follower (hold limit dashed); ground time shaded; target burns marked. Click the chart to seek the clock. Runs automatically for scenarios with a <code>controlLoop</code> block.</div>
+                <pre id="control-loop-report" class="control-loop-report" hidden></pre>
+              </fieldset>
+              <fieldset id="report-events-box" hidden>
+                <legend>Timeline</legend>
+                <div id="report-events" class="report-events"></div>
+              </fieldset>
+              <fieldset id="report-assets-box" hidden>
+                <legend>Assets</legend>
+                <div id="report-assets" class="report-prose"></div>
+              </fieldset>
+              <fieldset>
+                <legend>View</legend>
+                <div class="report-actions">
+                  <button class="btn" id="report-save-view" title="Store the camera, clock rate, selection and display toggles in the scenario, so the file opens this way">Save View to Scenario</button>
+                  <button class="btn" id="report-apply-view" title="Restore the view stored in the scenario">Restore Saved View</button>
                 </div>
               </fieldset>
             </div>
@@ -5210,7 +5243,7 @@ help()</textarea
         >
           <div style="display: flex; gap: 12px; align-items: flex-start">
             <img
-              src="/textures/earthy.png"
+              src="textures/earthy.png"
               alt="Tutorial guide"
               style="width: 72px; height: 72px; flex: 0 0 auto"
             />
@@ -5311,7 +5344,7 @@ help()</textarea
           "
         >
           <img
-            src="/textures/earthy.png"
+            src="textures/earthy.png"
             alt="Earthy"
             style="
               width: 120px;

@@ -2,6 +2,8 @@
 
 A satellite may carry an optional `bus` (`SatelliteBus` in `src/core/types.ts`): an attitude profile, solar array wings, radiators, a battery and a lumped thermal model. Select a satellite to edit it under **Props → Attitude & Bus** and to watch **Power & Thermal Status**, with a chart of state of charge and bus temperature over the next two orbits.
 
+Satellites are low complexity by default: no bus, just an orbit and sensors. Bus modelling is switched on per constellation: set `busModel: true` on the group in the scenario file, or tick **Bus model** in the constellation's properties. Ticking it gives every member the default bus (keeping any bus a member already has) and gives new members one too; unticking removes every member's bus. Scenario files written before `busModel` existed, where satellites carry a bus, open with `busModel` enabled on those satellites' constellations.
+
 ## Attitude (`src/core/attitude.ts`)
 
 Attitude is kinematic: a function of the ECI state and time, with no actuators, rate limits or slews.

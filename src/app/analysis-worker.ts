@@ -1,9 +1,11 @@
+import { compareControlLoop } from "../core/control-loop.ts";
 import { predictContacts } from "../core/contacts.ts";
 import { analyzeCoverage, type AnalysisProgress } from "../core/coverage.ts";
 import type { CoverageVisibilityKernel } from "../core/coverage-kernel.ts";
 import { createIau76Fk5Model } from "../core/earth-orientation.ts";
 import { getEarthOrientationModel, setEarthOrientationModel } from "../core/frames.ts";
 import { findSensorContacts } from "../core/sensor-contacts.ts";
+import { runStudy } from "../core/study-runner.ts";
 import { instantiateCoverageVisibilityKernel } from "../wasm/coverage-visibility-kernel.ts";
 import coverageKernelUrl from "../../wasm/build/coverage-visibility.wasm?url";
 import type { AnalysisRequest, AnalysisResponse } from "./analysis-protocol.ts";
@@ -55,6 +57,20 @@ async function run(request: AnalysisRequest): Promise<void> {
       const kernel = await loadCoverageKernel();
       send({ type: "result", jobId, kind: "coverage", result: drain(analyzeCoverage(request.mission, request.options, kernel), request), engine: kernel ? "wasm" : "typescript" });
       return;
+    }
+    if (request.kind === "controlLoop") {
+      if (!request.mission.controlLoop) throw new RangeError("This scenario has no control loop");
+      send({ type: "result", jobId, kind: "controlLoop", result: compareControlLoop(request.mission, request.mission.controlLoop) });
+      return;
+    }
+    if (request.kind === "study") {
+      // Every step is a whole analysis, so report each one.
+      const study = runStudy(request.mission);
+      for (;;) {
+        const next = study.next();
+        if (next.done) { send({ type: "result", jobId, kind: "study", result: next.value }); return; }
+        send({ type: "progress", jobId, kind, progress: next.value });
+      }
     }
     if (request.kind === "sensorContacts") {
       send({ type: "result", jobId, kind: "sensorContacts", result: drain(findSensorContacts(request.mission, request.observerIds, request.targets, request.options), request) });

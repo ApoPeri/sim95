@@ -1,3 +1,4 @@
+import { propagateEphemeris, type SatelliteEphemeris } from "./ephemeris.ts";
 import { EARTH_J2, EARTH_MU_M3_S2, TAU, WGS84_SEMI_MAJOR_AXIS_M } from "./constants.ts";
 import { propagateNumerical } from "./numerical-propagator.ts";
 import { propagateManeuveredSatellite } from "./propulsion.ts";
@@ -166,7 +167,8 @@ export function elementsFromState(state: CartesianState<"ECI">, mu = EARTH_MU_M3
  * Single propagation entry point. TLE satellites always use SGP4. "numerical"
  * integrates the satellite's force model (EGM96 gravity, so `mu` is ignored).
  */
-export function propagateSatellite(satellite: { orbit: OrbitalElements; propagator?: OrbitPropagator; centralBody?: CentralBody; forceModel?: NumericalForceModel; tle?: TleElements; propulsion?: PropulsionSystem; maneuvers?: readonly Maneuver[] }, timeUnixS: number, mu = EARTH_MU_M3_S2): CartesianState<"ECI"> {
+export function propagateSatellite(satellite: { orbit: OrbitalElements; ephemeris?: SatelliteEphemeris; propagator?: OrbitPropagator; centralBody?: CentralBody; forceModel?: NumericalForceModel; tle?: TleElements; propulsion?: PropulsionSystem; maneuvers?: readonly Maneuver[] }, timeUnixS: number, mu = EARTH_MU_M3_S2): CartesianState<"ECI"> {
+  if (satellite.ephemeris) return propagateEphemeris(satellite.ephemeris, timeUnixS);
   if (satellite.tle) return propagateSgp4(satellite.tle, timeUnixS);
   if (satellite.propagator === "numerical") return propagateNumerical(satellite, timeUnixS);
   if (satellite.centralBody === "moon") throw new RangeError("Moon-centred satellites need the numerical propagator");

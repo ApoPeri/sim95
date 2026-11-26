@@ -1,14 +1,20 @@
 import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "./constants.ts";
 import { MOON_RADIUS_M } from "./moon.ts";
+import { cloneControlLoop, validateControlLoop } from "./control-loop.ts";
 import { ecefToEci, eciToEcef, earthRotationAngle } from "./frames.ts";
 import { ecefToGeodetic, geodeticToEcef } from "./geodesy.ts";
 import { moverPosition, validateMover } from "./movers.ts";
+import { ephemerisDisplayOrbit, validateEphemeris } from "./ephemeris.ts";
+import { extensionFields, validateExtensionFields } from "./extension-fields.ts";
 import { validateNumericalForceModel } from "./numerical-propagator.ts";
 import { propagateSatellite, validateOrbitalElements } from "./orbit.ts";
-import { cloneBus, createDefaultBus, validateBus } from "./bus.ts";
+import { cloneBus, validateBus } from "./bus.ts";
+import { validateVehicleShape } from "./vehicle-shape.ts";
 import { cloneManeuver, validateManeuvers, validatePropulsion } from "./propulsion.ts";
 import { validateSensor, type SensorTargetResolver } from "./sensors.ts";
 import type { ConstellationNetwork, Mission, MissionSnapshot, OrbitalElements, SatelliteAsset, Sensor, SensorAdvanced } from "./types.ts";
+import { applyStudyCase, cloneStudyFields, describedAsset, resolveStudyCases, validateAssetDescription, validateStudyAnalyses, validateStudyEvents, validateStudyInfo, validateStudyView } from "./study.ts";
+import { validateGroundRadio, validateLinkRf } from "./link-budget.ts";
 import { finite, inRange, positive } from "./validation.ts";
 
 export const MAX_STATIONS = 200;
@@ -45,6 +51,7 @@ function validateConstellationNetwork(network: ConstellationNetwork): void {
   if (typeof network.role !== "string" || !network.role) throw new RangeError("Constellation network role must be a non-empty string");
   inRange(network.maxCrossLinks, 0, 64, "Constellation network maxCrossLinks");
   inRange(network.maxDownlinks, 0, 64, "Constellation network maxDownlinks");
+  if (network.downlinksEnabled !== undefined && typeof network.downlinksEnabled !== "boolean") throw new RangeError("Constellation network downlinksEnabled must be a boolean");
   inRange(network.downlinkMinimumElevationRad, 0, Math.PI / 2, "Constellation network downlinkMinimumElevationRad");
   object(network.storeForward, "Constellation network storeForward");
   if (typeof network.storeForward.enabled !== "boolean") throw new RangeError("Constellation network storeForward.enabled must be a boolean");
@@ -60,6 +67,7 @@ function validateConstellationNetwork(network: ConstellationNetwork): void {
     inRange(link.capacityGbps, 0, Number.MAX_VALUE, "interConstellationLinks.capacityGbps");
     positive(link.maximumRangeM, "interConstellationLinks.maximumRangeM");
   }
+  if (network.rf !== undefined) validateLinkRf(network.rf);
 }
 
 export function createDefaultSensor(id: string): Sensor {
@@ -109,7 +117,7 @@ export function createDefaultMission(epochUnixS = Date.now() / 1000): Mission {
   });
   const cone = (id: string, halfDeg: number): Sensor => sensor(id, { shape: "cone", halfAngleRad: halfDeg * deg });
   const satellite = (index: number, elements: OrbitalElements, payload: Sensor): SatelliteAsset => ({
-    id: `satellite-${index}`, name: `Sat-${index}`, color: "#00ffff", groupId: "group-1", orbit: elements, sensors: [payload], bus: createDefaultBus(),
+    id: `satellite-${index}`, name: `Sat-${index}`, color: "#00ffff", groupId: "group-1", orbit: elements, sensors: [payload],
   });
   return {
     version: 1, name: "Demo", epochUnixS,
@@ -148,6 +156,8 @@ export function validateMission(mission: Mission): void {
   object(mission, "Mission");
   if (mission.version !== 1) throw new RangeError("Unsupported mission version; expected version 1, not a legacy scenario");
   validateLabel(mission.name, "Mission name");
+  if (mission.$schema !== undefined && (typeof mission.$schema !== "string" || mission.$schema.length > 2000)) throw new RangeError("$schema must be a URL or path");
+  validateExtensionFields(mission, "Mission");
   finite(mission.epochUnixS, "Mission epochUnixS");
   for (const [items, name] of [[mission.satellites, "satellites"], [mission.groups, "groups"]] as const) {
     if (!Array.isArray(items)) throw new RangeError(`Mission ${name} must be an array`);
@@ -163,18 +173,31 @@ export function validateMission(mission: Mission): void {
     if (ids.has(item.id)) throw new RangeError(`Duplicate asset id: ${item.id}`);
     ids.add(item.id);
   };
-  for (const group of mission.groups) { identity(group); validateColor(group.color); if (group.network !== undefined) validateConstellationNetwork(group.network); }
+  for (const group of mission.groups) {
+    identity(group); validateColor(group.color);
+    if (group.network !== undefined) validateConstellationNetwork(group.network);
+    if (group.busModel !== undefined && typeof group.busModel !== "boolean") throw new TypeError("busModel must be a boolean");
+  }
   const groups = new Set(mission.groups.map(group => group.id));
   for (const satellite of mission.satellites) {
     identity(satellite);
     validateColor(satellite.color);
     if (satellite.groupId !== null && !groups.has(satellite.groupId)) throw new RangeError("Satellite groupId does not reference a constellation");
-    object(satellite.orbit, "Orbit");
-    validateOrbitalElements(satellite.orbit);
+    if (satellite.ephemeris !== undefined) {
+      validateEphemeris(satellite.ephemeris, `Satellite ${satellite.id} ephemeris`);
+      if (satellite.tle !== undefined || satellite.propagator !== undefined || satellite.centralBody !== undefined || satellite.forceModel !== undefined || satellite.maneuvers?.length) {
+        throw new RangeError(`Satellite ${satellite.id} flies from its ephemeris, so it cannot also have a tle, propagator, centralBody, forceModel or maneuvers`);
+      }
+    }
+    // A table-driven satellite needs no orbit in the file: one is derived for display.
+    if (satellite.ephemeris === undefined || satellite.orbit !== undefined) {
+      object(satellite.orbit, "Orbit");
+      validateOrbitalElements(satellite.orbit);
+    }
     if (satellite.propagator !== undefined && !["twoBody", "j2", "numerical"].includes(satellite.propagator)) throw new RangeError("Satellite propagator must be twoBody, j2 or numerical");
     if (satellite.forceModel !== undefined) validateNumericalForceModel(satellite.forceModel);
     if (satellite.centralBody !== undefined && satellite.centralBody !== "earth" && satellite.centralBody !== "moon") throw new RangeError("Satellite centralBody must be earth or moon");
-    const periapsisM = satellite.orbit.semiMajorAxisM * (1 - satellite.orbit.eccentricity);
+    const periapsisM = satellite.ephemeris ? Infinity : satellite.orbit.semiMajorAxisM * (1 - satellite.orbit.eccentricity);
     if (satellite.centralBody === "moon") {
       if (satellite.tle !== undefined || satellite.propagator !== "numerical") throw new RangeError("Moon-centred satellites need the numerical propagator");
       if (satellite.forceModel !== undefined && !satellite.forceModel.moonGravity) throw new RangeError("Moon-centred satellites need Moon gravity in the force model");
@@ -183,7 +206,8 @@ export function validateMission(mission: Mission): void {
       throw new RangeError("Orbit periapsis must be above Earth's WGS84 equatorial radius");
     }
     if (!Array.isArray(satellite.sensors) || satellite.sensors.length > 16) throw new RangeError("Satellite sensors must be an array with at most 16 payloads");
-    for (const sensor of satellite.sensors) { validateSensor(sensor); identity(sensor); }
+    for (const sensor of satellite.sensors) { validateSensor(sensor); identity(sensor); validateExtensionFields(sensor, `Sensor ${sensor.id}`); }
+    if (satellite.shape !== undefined) validateVehicleShape(satellite.shape, `Satellite ${satellite.id} shape`);
     if (satellite.bus !== undefined) validateBus(satellite.bus);
     if (satellite.propulsion !== undefined) validatePropulsion(satellite.propulsion);
     validateManeuvers(satellite);
@@ -194,32 +218,60 @@ export function validateMission(mission: Mission): void {
     geodeticToEcef(station.position);
     inRange(station.position.heightM, 0, Number.MAX_VALUE, "Station heightM");
     inRange(station.position.minimumElevationRad, 0, Math.PI / 2, "Station minimumElevationRad");
+    if (station.rf !== undefined) validateGroundRadio(station.rf);
   }
   for (const mover of mission.movers ?? []) {
     identity(mover);
     validateColor(mover.color);
     validateMover(mover);
   }
+  if (mission.controlLoop !== undefined) validateControlLoop(mission.controlLoop, mission);
+  for (const asset of [...mission.groups, ...mission.satellites, ...mission.stations, ...(mission.movers ?? [])]) validateAssetDescription(asset, `${asset.id}`);
+  validateStudy(mission, ids);
+}
+
+/** Study fields: prose, events, view, and cases that must each still produce a valid scenario. */
+function validateStudy(mission: Mission, assetIds: ReadonlySet<string>): void {
+  if (mission.study !== undefined) validateStudyInfo(mission.study);
+  if (mission.events !== undefined) validateStudyEvents(mission.events, assetIds);
+  if (mission.view !== undefined) validateStudyView(mission.view, assetIds);
+  const cases = resolveStudyCases(mission.cases);
+  if (mission.activeCase !== undefined && !cases.some(item => item.id === mission.activeCase)) throw new RangeError(`activeCase names an unknown case: ${mission.activeCase}`);
+  for (const item of cases) {
+    let variant: Mission;
+    try { variant = applyStudyCase(mission, item); } catch (error) { throw new RangeError(`case ${item.id}: ${error instanceof Error ? error.message : String(error)}`); }
+    const { cases: _cases, analyses: _analyses, activeCase: _active, ...plain } = variant;
+    try { validateMission(plain); } catch (error) { throw new RangeError(`case ${item.id} does not produce a valid scenario: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+  if (mission.analyses !== undefined) validateStudyAnalyses(mission.analyses, mission, new Set(cases.map(item => item.id)));
 }
 
 export function cloneMission(mission: Mission): Mission {
   return {
+    ...(mission.$schema !== undefined ? { $schema: mission.$schema } : {}),
     version: mission.version, name: mission.name, epochUnixS: mission.epochUnixS,
-    groups: mission.groups.map(group => ({ id: group.id, name: group.name, color: group.color, ...(group.sensorColor ? { sensorColor: group.sensorColor } : {}), ...(group.trailColor ? { trailColor: group.trailColor } : {}), ...(group.network ? { network: { ...group.network, storeForward: { ...group.network.storeForward }, interConstellationLinks: group.network.interConstellationLinks.map(link => ({ ...link })) } } : {}) })),
+    groups: mission.groups.map(group => ({ id: group.id, name: group.name, color: group.color, ...(group.sensorColor ? { sensorColor: group.sensorColor } : {}), ...(group.trailColor ? { trailColor: group.trailColor } : {}), ...(group.network ? { network: { ...group.network, storeForward: { ...group.network.storeForward }, interConstellationLinks: group.network.interConstellationLinks.map(link => ({ ...link })), ...(group.network.rf ? { rf: { ...group.network.rf } } : {}) } } : {}), ...(group.busModel ? { busModel: true } : {}), ...describedAsset(group) })),
     satellites: mission.satellites.map(satellite => ({
       id: satellite.id, name: satellite.name, color: satellite.color, groupId: satellite.groupId,
-      orbit: { ...satellite.orbit },
+      orbit: satellite.orbit ? { ...satellite.orbit } : ephemerisDisplayOrbit(satellite.ephemeris!),
+      // The table is shared, not copied: it can be large and is never edited in place.
+      ...(satellite.ephemeris ? { ephemeris: { ...satellite.ephemeris } } : {}),
       ...(satellite.propagator ? { propagator: satellite.propagator } : {}),
       ...(satellite.centralBody === "moon" ? { centralBody: satellite.centralBody } : {}),
       ...(satellite.forceModel ? { forceModel: { ...satellite.forceModel } } : {}),
       ...(satellite.tle ? { tle: { ...satellite.tle } } : {}),
-      sensors: satellite.sensors.map(sensor => ({ id: sensor.id, name: sensor.name, geometry: { ...sensor.geometry }, pointing: { ...sensor.pointing }, ...(sensor.slew ? { slew: sensor.slew.map(step => ({ ...step, pointing: { ...step.pointing } })) } : {}), ...(sensor.constraints ? { constraints: { ...sensor.constraints, ...(sensor.constraints.expressionGate ? { expressionGate: { ...sensor.constraints.expressionGate } } : {}) } } : {}), ...(sensor.advanced ? { advanced: { ...sensor.advanced, gsd: { ...sensor.advanced.gsd }, rf: { ...sensor.advanced.rf }, custom: { ...sensor.advanced.custom } } } : {}) })),
+      sensors: satellite.sensors.map(sensor => ({ id: sensor.id, name: sensor.name, geometry: { ...sensor.geometry }, pointing: { ...sensor.pointing }, ...(sensor.slew ? { slew: sensor.slew.map(step => ({ ...step, pointing: { ...step.pointing } })) } : {}), ...(sensor.constraints ? { constraints: { ...sensor.constraints, ...(sensor.constraints.expressionGate ? { expressionGate: { ...sensor.constraints.expressionGate } } : {}) } } : {}), ...(sensor.advanced ? { advanced: { ...sensor.advanced, gsd: { ...sensor.advanced.gsd }, rf: { ...sensor.advanced.rf }, custom: { ...sensor.advanced.custom } } } : {}), ...extensionFields(sensor) })),
+      ...(satellite.shape ? { shape: { ...satellite.shape } } : {}),
       ...(satellite.bus ? { bus: cloneBus(satellite.bus) } : {}),
       ...(satellite.propulsion ? { propulsion: { ...satellite.propulsion } } : {}),
       ...(satellite.maneuvers ? { maneuvers: satellite.maneuvers.map(cloneManeuver) } : {}),
+      ...describedAsset(satellite),
     })),
-    stations: mission.stations.map(station => ({ id: station.id, name: station.name, position: { ...station.position } })),
+    stations: mission.stations.map(station => ({ id: station.id, name: station.name, position: { ...station.position }, ...(station.rf ? { rf: { ...station.rf } } : {}), ...describedAsset(station) })),
     movers: (mission.movers ?? []).map(mover => ({ ...mover, waypoints: mover.waypoints.map(waypoint => ({ ...waypoint })) })),
+    ...(mission.controlLoop ? { controlLoop: cloneControlLoop(mission.controlLoop) } : {}),
+    ...cloneStudyFields(mission),
+    ...extensionFields(mission),
   };
 }
 
@@ -228,7 +280,16 @@ export function parseMission(text: string): Mission {
   let value: unknown;
   try { value = JSON.parse(text); } catch { throw new RangeError("Mission file is not valid JSON"); }
   validateMission(value as Mission);
-  return cloneMission(value as Mission);
+  return migrateBusModel(cloneMission(value as Mission));
+}
+
+/**
+ * Files written before constellations carried `busModel` stored a bus on every satellite.
+ * A constellation whose members carry a bus is treated as having bus modelling enabled.
+ */
+function migrateBusModel(mission: Mission): Mission {
+  if (!mission.groups.some(group => group.busModel === undefined && mission.satellites.some(item => item.groupId === group.id && item.bus))) return mission;
+  return { ...mission, groups: mission.groups.map(group => group.busModel === undefined && mission.satellites.some(item => item.groupId === group.id && item.bus) ? { ...group, busModel: true } : group) };
 }
 
 export function serializeMission(mission: Mission): string {

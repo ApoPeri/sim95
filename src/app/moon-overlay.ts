@@ -7,6 +7,7 @@ import { MOON_RADIUS_M, moonPositionEciM } from "../core/moon.ts";
 import { sunPositionEciM } from "../core/sun.ts";
 import type { Vector3 } from "../core/types.ts";
 import type { SatelliteTrail } from "../core/view-trails.ts";
+import type { TrailEnds } from "./trail-set.ts";
 import { toRenderCoordinates } from "./render-frame.ts";
 
 /**
@@ -65,7 +66,7 @@ function flatNormalTexture(): DataTexture {
 function loadMoonMaps(onLoad: (color: Texture, normal: Texture) => void): void {
   if (typeof document === "undefined") return;
   const load = (path: string): Promise<Texture> => new Promise((resolve, reject) => new TextureLoader().load(path, resolve, undefined, reject));
-  Promise.all([load("/textures/moon-color.jpg"), load("/textures/moon-normal.jpg")]).then(([color, normal]) => {
+  Promise.all([load("textures/moon-color.jpg"), load("textures/moon-normal.jpg")]).then(([color, normal]) => {
     color.colorSpace = SRGBColorSpace;
     normal.colorSpace = NoColorSpace;
     for (const texture of [color, normal]) { texture.wrapS = RepeatWrapping; texture.anisotropy = 8; }
@@ -130,6 +131,7 @@ export interface MoonOverlayOptions {
 export class MoonOverlay {
   readonly group = new Group();
   readonly rotatingTrail = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.65 }));
+  readonly rotatingTrailEnds = new LineSegments(new BufferGeometry(), this.rotatingTrail.material);
   readonly moonRadiusRender = MOON_RADIUS_M / RENDER_SCALE_M;
   private readonly moon: Mesh<SphereGeometry, ShaderMaterial>;
   private readonly lagrange: Points<BufferGeometry, PointsMaterial>;
@@ -173,6 +175,8 @@ export class MoonOverlay {
     this.lagrange.frustumCulled = false;
     this.rotatingTrail.frustumCulled = false;
     this.rotatingTrail.visible = false;
+    this.rotatingTrailEnds.frustumCulled = false;
+    this.rotatingTrailEnds.visible = false;
     this.group.add(this.moon, this.lagrange);
     for (const name of LAGRANGE_POINT_NAMES) {
       const element = document.createElement("span");
@@ -259,6 +263,41 @@ export class MoonOverlay {
     geometry.setDrawRange(0, vertex);
   }
 
+  /** The per-frame pieces joining each rotating trail to its exact window edges. */
+  updateRotatingTrailEnds(ends: readonly TrailEnds[] | undefined, colorOf: (trail: TrailEnds) => { r: number; g: number; b: number }): void {
+    const vertices = (ends ?? []).reduce((count, item) => count + item.pairs.length * 2, 0);
+    const geometry = this.rotatingTrailEnds.geometry;
+    let positions = geometry.getAttribute("position") as BufferAttribute | undefined;
+    let colors = geometry.getAttribute("color") as BufferAttribute | undefined;
+    if (!positions || positions.count < vertices) {
+      const capacity = 2 ** Math.ceil(Math.log2(Math.max(2, vertices)));
+      positions = new BufferAttribute(new Float32Array(capacity * 3), 3);
+      colors = new BufferAttribute(new Float32Array(capacity * 3), 3);
+      geometry.setAttribute("position", positions);
+      geometry.setAttribute("color", colors);
+    }
+    let vertex = 0;
+    for (const item of ends ?? []) {
+      const color = colorOf(item);
+      for (const pair of item.pairs) {
+        for (const point of pair) {
+          positions.setXYZ(vertex, ...this.rotatedRender(point.eci, point.t));
+          colors!.setXYZ(vertex, color.r, color.g, color.b);
+          vertex += 1;
+        }
+      }
+    }
+    positions.needsUpdate = true;
+    colors!.needsUpdate = true;
+    geometry.setDrawRange(0, vertex);
+  }
+
+  private rotatedRender(point: Vector3, time: number): Vector3 {
+    const f = earthMoonFrame(time);
+    const dot = (a: Vector3): number => a[0] * point[0] + a[1] * point[1] + a[2] * point[2];
+    return toRenderCoordinates([dot(f.xAxis), dot(f.yAxis), dot(f.zAxis)]);
+  }
+
   /** Clears the cached trail so the next updateRotatingTrail call rebuilds it. */
   invalidateTrail(): void { this.trailKey = null; }
 
@@ -296,7 +335,7 @@ export class MoonOverlay {
     this.disposed = true;
     this.moon.material.uniforms.map?.value?.dispose();
     this.moon.material.uniforms.normalMap?.value?.dispose();
-    for (const object of [this.moon, this.lagrange, this.rotatingTrail]) {
+    for (const object of [this.moon, this.lagrange, this.rotatingTrail, this.rotatingTrailEnds]) {
       object.geometry.dispose();
       (object.material as { dispose(): void }).dispose();
     }

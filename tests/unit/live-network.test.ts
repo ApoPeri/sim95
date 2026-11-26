@@ -59,3 +59,38 @@ test("links-disabled groups draw nothing and filters and minimum range apply", (
   assert.ok(liveNetworkEdges(far, simulateMission(far, epoch), new Map(), all).filter(edge => edge.kind === "space").every(edge => edge.rangeM >= cutoff));
   for (const edge of edges.filter(item => item.kind === "ground" && mission.stations.some(station => station.id === item.toId))) assert.equal(edge.color, "#ffff00");
 });
+
+test("a constellation with downlinks off draws no ground links", () => {
+  const mission = fixture({ downlinksEnabled: false });
+  const edges = liveNetworkEdges(mission, simulateMission(mission, epoch), new Map(), all);
+  assert.ok(edges.some(edge => edge.kind === "space"));
+  assert.equal(edges.filter(edge => edge.kind === "ground").length, 0);
+  assert.ok(liveNetworkEdges(fixture(), simulateMission(fixture(), epoch), new Map(), all).some(edge => edge.kind === "ground"));
+});
+
+test("links that pass through the Moon are not drawn", async () => {
+  const { eciVectorToEcef } = await import("../../src/core/frames.ts");
+  const { MOON_RADIUS_M, moonPositionEciM } = await import("../../src/core/moon.ts");
+  const mission = fixture();
+  const snapshot = simulateMission(mission, epoch);
+  const moonEci = moonPositionEciM(epoch);
+  const moonEcef = eciVectorToEcef(moonEci, epoch);
+  const place = (moon: readonly number[], along: number, aside: number): [number, number, number] => {
+    const r = Math.hypot(...moon);
+    const u = moon.map(x => x / r);
+    const v = [-u[1]!, u[0]!, 0].map(x => x / Math.hypot(u[0]!, u[1]!));
+    return [0, 1, 2].map(i => moon[i]! + u[i]! * along * MOON_RADIUS_M + v[i]! * aside * MOON_RADIUS_M) as [number, number, number];
+  };
+  // Two satellites straddling the Moon on the Earth–Moon line, then the far one moved aside.
+  const pair = (asideFar: number) => {
+    const [first, second] = snapshot.satellites;
+    const at = (base: typeof first, along: number, aside: number) => ({
+      ...base!, eci: { ...base!.eci, positionM: place(moonEci, along, aside) }, ecef: { ...base!.ecef, positionM: place(moonEcef, along, aside) },
+    });
+    const satellites = [at(first, -2, 0), at(second, 2, asideFar)];
+    const scoped = { ...mission, satellites: mission.satellites.slice(0, 2), stations: [], movers: [] };
+    return liveNetworkEdges(scoped, { ...snapshot, satellites, stations: [], movers: [] }, new Map(), all).filter(edge => edge.kind === "space");
+  };
+  assert.equal(pair(0).length, 0);
+  assert.equal(pair(4).length, 1);
+});

@@ -81,6 +81,47 @@ map needs. Two conventions in that map were measured from the map itself rather 
 using known slopes with flat ocean as the baseline: red encodes east, and green encodes **south**
 (inverted from the OpenGL convention). There is no specular ocean glint. The day map is cloudless; the cloud map is a separate shell layer.
 
+## Orbit trails
+
+`core/trail-cache.ts` keeps trails smooth and cheap while the clock runs. Time is cut into cells
+on a grid anchored at the Unix epoch; the grid step is a power of two of seconds. It is set by the
+window and the panel's max step, and stays fixed as the window slides. Each cell is sampled once
+and cached: its start point, plus midpoints wherever the path bends more than about a degree, in
+ECI or ECEF. So points go where the path curves: dense round a perigee, sparse along a
+transfer's outer arc.
+
+As the window slides, only the cells newly inside it are sampled. The body changes only when a
+cell boundary is crossed, so the viewer re-uploads it rarely. The two partial cells at the
+window's edges are short end pieces to the exact positions at that frame's start and end time, so
+the head sits on the vehicle every frame.
+
+Cells fill from the head backwards within a few milliseconds a frame, so a long trail, or one per
+satellite with **Trails for: All satellites**, appears progressively instead of stalling. Trail
+lines store vertices relative to a point near the head and are moved there. float32 then keeps
+centimetres where a close-up camera looks.
+
+`app/trail-set.ts` holds one cache per satellite shown and splits a point budget between them.
+
+## Close-ups
+
+The near plane is half the distance to the nearest thing the camera could be next to:
+- the ellipsoid below;
+- satellites (less their drawn size);
+- sensor cones;
+- ground sites and movers;
+- the Moon.
+
+That lets a followed vehicle be approached to metres without clipping, and keeps depth precision
+for everything further away. A satellite's `shape` (`core/vehicle-shape.ts`) is drawn at true
+scale by `app/vehicle-shapes.ts` once it spans a few pixels, replacing its marker.
+
+Below 150 km, `app/ground-patch.ts` draws a finely divided piece of the true ellipsoid under the
+camera, out past the horizon, with the globe's own material. The 128×96 globe's facets lie up to
+2 km inside the surface, which would otherwise leave a vehicle on its pad hanging in the air.
+Ground-site pins are raised by half their on-screen height, so their tips touch the site at any
+zoom. Close in on a followed object, the camera's up turns to the local vertical, so the horizon
+stays level.
+
 ## Target passes
 
 `core/target-passes.ts` turns contact windows into drawable passes: `analyzeTargetPasses` asks

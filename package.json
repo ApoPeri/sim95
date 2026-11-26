@@ -2,10 +2,45 @@
   "name": "sim95",
   "version": "0.1.0",
   "private": true,
+  "description": "Orbit and mission simulator: write scenarios as JSON, check and analyse them from the command line, and embed them live in any web page.",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
   },
+  "bin": {
+    "sim95": "lib/cli/sim95.js"
+  },
+  "main": "./lib/core/index.js",
+  "types": "./lib/core/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/core/index.d.ts",
+      "default": "./lib/core/index.js"
+    },
+    "./core/*": {
+      "types": "./lib/core/*.d.ts",
+      "default": "./lib/core/*.js"
+    },
+    "./schema": "./schema/scenario.schema.json",
+    "./embed": "./dist/sim95-embed.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "dist",
+    "!dist/scenarios/private-*",
+    "schema",
+    "docs/authoring.md",
+    "docs/embedding.md",
+    "docs/studies.md",
+    "docs/package.md",
+    "examples/sounding-rocket-tracking.json",
+    "examples/multi-source-comms.json",
+    "examples/leo-imaging-passes.json",
+    "LICENSE",
+    "README.md"
+  ],
   "scripts": {
     "dev": "npm run build:wasm && vite --host 127.0.0.1",
     "build:wasm": "asc --config wasm/asconfig.json",
@@ -14,19 +49,23 @@
     "test:coverage": "npm run build:wasm && node --test --experimental-test-coverage --test-coverage-include=\"src/core/**\" tests/unit/*.test.ts",
     "test:browser": "npm run build && playwright test",
     "build:core": "tsc -p tsconfig.core.json",
-    "build": "npm run build:wasm && npm run typecheck && npm run build:core && vite build",
+    "build": "npm run build:wasm && npm run typecheck && npm run build:core && vite build && npm run build:lib",
     "preview": "vite preview --host 127.0.0.1",
-    "check": "npm run test && npm run build"
+    "check": "npm run test && npm run build",
+    "validate": "node tools/validate-scenario.ts",
+    "schema": "node tools/make-schema.ts",
+    "build:lib": "node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\" && tsc -p tsconfig.package.json",
+    "prepack": "node tools/check-package.ts --before && npm run build && node tools/check-package.ts"
   },
   "dependencies": {
-    "satellite.js": "^6.0.2",
-    "three": "0.180.0"
+    "satellite.js": "^6.0.2"
   },
   "devDependencies": {
     "@playwright/test": "1.58.2",
     "@types/node": "22.18.0",
     "@types/three": "0.180.0",
     "assemblyscript": "0.28.20",
+    "three": "0.180.0",
     "typescript": "5.9.3",
     "vite": "7.3.6"
   }

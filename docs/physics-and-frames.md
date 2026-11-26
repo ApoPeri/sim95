@@ -91,6 +91,67 @@ Verification in `tests/unit/numerical-propagator.test.ts`: tableau consistency a
 
 Verification (`tests/unit/cr3bp.test.ts`): μ and the collinear points against published values, zero acceleration at all five points, Jacobi-constant conservation (under 1e-9 over about two months), time reversibility, L4 stability, frame round-trips, and the Earth and Moon on the rotating x axis.
 
+## Closed control loops
+
+`src/core/control-loop.ts` flies followers that try to hold a standoff on a manoeuvring target,
+where every command has to travel a **command path** before it is applied. Several paths are
+flown on the same run so they can be compared.
+
+**Dynamics.** Every vehicle is integrated in ECI with a fixed-step RKF7(8) under Earth, Moon and
+Sun point masses (`src/core/point-mass.ts`). The target flies scripted impulsive burns in its
+radial / along-track / cross-track frame about `frameBody` (`earth` or `moon`).
+
+**Command paths.** A path is a list of nodes from the sensor to the follower. A node is a
+satellite id, `"ground"` (any listed station) or `"follower"` (the follower itself). The first
+node measures the target, exactly one node `decides` (computes the command), and the last node is
+the follower. Each node may add `processingS`. For example:
+
+- the follower decides for itself: `[{ "at": "follower", "processingS": 30, "decides": true }]`;
+- a relay decides: `[{ "at": "relay", "processingS": 10, "decides": true }, { "at": "follower" }]`;
+- the ground decides through a relay: `relay → ground (decides) → relay → follower`.
+
+Every hop needs a line of sight that neither the Moon sphere nor the Earth ellipsoid blocks
+(`src/core/occultation.ts`). A ground hop also needs a station above its elevation mask, inside a
+`groundWindows` entry when the block lists any. Each hop adds light time. A message waiting for a
+hop is replaced by a newer one for the same follower. A command older than `commandTimeoutS` is
+dropped and the follower coasts. `sensorRangeM` limits what the path's sensor sees.
+
+**Guidance.** Every path uses the same law; only its loop delay τ differs.
+
+- The deciding node predicts the measured relative state forward to when the command will apply.
+- The commanded closing speed is min(v_max, √(a_max·|e|), (k/4)·|e|).
+- Acceleration tracks that speed with gain k = min(0.05, 0.25/τ) and saturates at a_max.
+
+A slower loop therefore gets a lower gain, as a stable design would require. The law assumes the
+gravity gradient across the standoff is small next to a_max: high orbits and lunar orbits, not
+low Earth orbit.
+
+**In a scenario file.** The `controlLoop` block (`ControlLoopConfig`) names the target and
+followers by id and sets timing, guidance limits, target burns, ground stations and windows, the
+`paths`, the `pathId` the scenario represents, and an optional `sweep` that re-flies one path with
+continuous ground time and other processing times at its deciding node.
+
+There is no command to start it: the block itself is the request. Opening a scenario with a
+`controlLoop` block runs the comparison in the background, and editing it or the satellites and
+stations it uses runs it again. Results appear in the **Control Loop** box on the Report tab:
+
+- a one-line hold summary per path;
+- a strip chart of each follower's range to the target per path, with ground windows and target
+  burns;
+- the full report: time within `holdRangeM`, path availability, latency, Δv and coasting per
+  follower, plus the sweep.
+
+The report also goes to the Results box, so **CSV...** exports every row. Opening the file
+validates the block and names any bad field.
+
+Limits of the model:
+
+- Measurements are exact.
+- The deciding node knows the followers' states.
+- Point-mass gravity only.
+- The 3D view shows ballistic orbits; target burns and follower thrust exist only in the
+  analysis.
+
 ## Advanced frames (IAU-76/FK5)
 
 On launch the app asks whether to use advanced frames (View → Coordinate Frames… reopens the dialog; the choice can be remembered). Accepting downloads CelesTrak's [EOP-All.csv](https://celestrak.org/SpaceData/EOP-All.csv) (about 2.4 MB: daily IERS polar motion, UT1−UTC, LOD, nutation corrections dPsi/dEps and TAI−UTC from 1962, plus about six months of predictions). It is cached in the browser's Cache Storage and re-downloaded after 7 days; if a download fails, a cached copy is used. The core then uses `createIau76Fk5Model(table)` from `src/core/earth-orientation.ts`:

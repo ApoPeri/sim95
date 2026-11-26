@@ -67,4 +67,8 @@ test("a satellite can be made Moon-centred from the property panel", async ({ pa
   // In lunar orbit: within the Moon's perigee–apogee range of Earth, plus the 1837 km orbit radius.
   await expect.poll(distanceKm).toBeGreaterThan(354000);
   expect(await distanceKm()).toBeLessThan(409000);
+  // A constellation member stays under its constellation; the Moon row lists only ungrouped lunar satellites.
+  const moonRow = page.locator('#object-tree .tree-item[data-key="moon"]');
+  await expect(moonRow).not.toContainText("orbiting");
+  await expect(page.locator('#object-tree .tree-item[data-type=satellite][data-id="satellite-1"]')).toHaveCount(1);
 });

@@ -1,6 +1,8 @@
 import { createDefaultConstellationNetwork } from "./mission.ts";
 import { groundSite, maybeVisibleFromSite, type GroundSite } from "./link-geometry.ts";
 import { buildNetwork, crossConstellationEdgesUnchecked, type NetworkEdge, type NetworkTopology } from "./network.ts";
+import { eciVectorToEcef } from "./frames.ts";
+import { MOON_RADIUS_M, moonPositionEciM } from "./moon.ts";
 import { hasEarthLineOfSight, observeGroundStation } from "./observation.ts";
 import type { ConstellationGroup, ConstellationNetwork, Mission, MissionSnapshot, SatelliteSnapshot, Vector3 } from "./types.ts";
 
@@ -85,7 +87,7 @@ export function liveNetworkEdges(mission: Mission, snapshot: MissionSnapshot, ca
         edges.push(edge(fromId, toId, rangeM, "space", network.linkColor));
       }
     }
-    if (filter.showDownlinks && mission.stations.length > 0) {
+    if (filter.showDownlinks && network.downlinksEnabled !== false && mission.stations.length > 0) {
       const sites: GroundSite[] = mission.stations.map(station => {
         const position = { ...station.position, minimumElevationRad: Math.max(station.position.minimumElevationRad, network.downlinkMinimumElevationRad) };
         return groundSite(position, stationPositions.get(station.id));
@@ -125,5 +127,30 @@ export function liveNetworkEdges(mission: Mission, snapshot: MissionSnapshot, ca
       edges.push(color === undefined ? item : { ...item, color });
     }
   }
-  return edges;
+  return withoutMoonOcclusion(edges, snapshot, positionById, stationPositions);
+}
+
+/**
+ * Drops links whose line of sight passes through the Moon. Only links with an end beyond
+ * low lunar distance can, so near-Earth networks skip the test entirely.
+ */
+function withoutMoonOcclusion(edges: NetworkEdge[], snapshot: MissionSnapshot, satellites: ReadonlyMap<string, Vector3>, stations: ReadonlyMap<string, Vector3>): NetworkEdge[] {
+  if (edges.length === 0) return edges;
+  const moon = eciVectorToEcef(moonPositionEciM(snapshot.timeUnixS), snapshot.timeUnixS);
+  const moonDistanceM = Math.hypot(moon[0], moon[1], moon[2]);
+  const reachM = moonDistanceM - 2 * MOON_RADIUS_M;
+  const movers = new Map(snapshot.movers.map(mover => [mover.id, mover.ecefPositionM]));
+  const at = (id: string): Vector3 | undefined => satellites.get(id) ?? stations.get(id) ?? movers.get(id);
+  return edges.filter(item => {
+    const a = at(item.fromId), b = at(item.toId);
+    if (!a || !b || Math.max(Math.hypot(a[0], a[1], a[2]), Math.hypot(b[0], b[1], b[2])) < reachM) return true;
+    return segmentClearsSphere(a, b, moon, MOON_RADIUS_M);
+  });
+}
+
+function segmentClearsSphere(a: Vector3, b: Vector3, center: Vector3, radiusM: number): boolean {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const lengthSq = d[0]! * d[0]! + d[1]! * d[1]! + d[2]! * d[2]!;
+  const t = lengthSq > 0 ? Math.max(0, Math.min(1, ((center[0] - a[0]) * d[0]! + (center[1] - a[1]) * d[1]! + (center[2] - a[2]) * d[2]!) / lengthSq)) : 0;
+  return Math.hypot(a[0] + d[0]! * t - center[0], a[1] + d[1]! * t - center[1], a[2] + d[2]! * t - center[2]) > radiusM;
 }

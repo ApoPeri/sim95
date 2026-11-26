@@ -134,7 +134,7 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
 
   // The propagator the mission uses now: one value, "mixed", or null with no orbit-propagated satellites.
   const missionPropagator = (): OrbitPropagator | "mixed" | null => {
-    const kinds = new Set(context.getMission().satellites.filter(satellite => !satellite.tle && satellite.centralBody !== "moon").map(satellite => satellite.propagator ?? "j2"));
+    const kinds = new Set(context.getMission().satellites.filter(satellite => !satellite.tle && !satellite.ephemeris && satellite.centralBody !== "moon").map(satellite => satellite.propagator ?? "j2"));
     return kinds.size === 0 ? null : kinds.size === 1 ? [...kinds][0]! : "mixed";
   };
   const syncPropagator = (): void => {
@@ -169,8 +169,9 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
     const mission = context.getMission();
     context.commitMission({
       ...mission,
-      // TLE satellites stay on SGP4 and Moon-centred satellites need the numerical propagator.
-      satellites: mission.satellites.map(satellite => satellite.tle || satellite.centralBody === "moon" ? satellite : {
+      // TLE satellites stay on SGP4, ephemeris satellites on their tables, and Moon-centred
+      // satellites need the numerical propagator.
+      satellites: mission.satellites.map(satellite => satellite.tle || satellite.ephemeris || satellite.centralBody === "moon" ? satellite : {
         ...satellite, propagator: choice,
         ...(choice === "numerical" ? { forceModel: satellite.forceModel ?? DEFAULT_NUMERICAL_FORCE_MODEL } : {}),
       }),
@@ -290,5 +291,6 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
 
   const preference = readPreference();
   if (preference === "advanced") void enable(false, true);
-  else if (preference === null) open();
+  // An embedded view never asks: it runs on the simplified frames unless this browser chose otherwise.
+  else if (preference === null && !document.body.classList.contains("embed")) open();
 }

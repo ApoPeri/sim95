@@ -1,3 +1,4 @@
+import { ephemerisSpan } from "../core/ephemeris.ts";
 import { createDefaultBus } from "../core/bus.ts";
 import { startOfDayUnixS } from "../core/clock.ts";
 import { DEG_TO_RAD } from "../core/constants.ts";
@@ -13,9 +14,9 @@ import { download, element, errorText, format, input, options, readNumber, readU
 import { COLOR_SCALES, gainPatternCsvTemplate, parseGainPatternCsv } from "../core/rf.ts";
 import { quantizeUnit } from "../core/footprint-fields.ts";
 import { SENSOR_DISPLAY_LIMIT } from "./render-limits.ts";
+import { moverIcon, TREE_ICONS } from "./tree-icons.ts";
 import { compileSensorExpression, SENSOR_EXPRESSION_EXAMPLES, SENSOR_EXPRESSION_VARIABLES } from "../core/sensor-expression.ts";
 
-const treeIcons = { constellation: "⚫", satellite: "🛰️", sensor: "📡", target: "📍", mover: "✈️" } as const;
 type TreeSelection = { type: "satellite" | "target" | "sensor" | "constellation" | "mover"; id: string; parentId?: string } | null;
 
 function id(prefix: string): string { return `${prefix}-${crypto.randomUUID()}`; }
@@ -286,6 +287,7 @@ export function readConstellationNetwork(interConstellationLinks: ConstellationN
     role: select("prop-const-role").value,
     maxCrossLinks: readNumber("prop-const-max-cross-links"),
     maxDownlinks: readNumber("prop-const-max-downlinks"),
+    ...(input("prop-const-downlinks-enabled").checked ? {} : { downlinksEnabled: false }),
     downlinkMinimumElevationRad: readNumber("prop-const-downlink-min-elev") * DEG_TO_RAD,
     storeForward: {
       enabled: input("prop-const-store-forward-enabled").checked,
@@ -312,6 +314,7 @@ function populateConstellationNetwork(network: ConstellationNetwork): void {
   select("prop-const-role").value = network.role;
   set("prop-const-max-cross-links", network.maxCrossLinks);
   set("prop-const-max-downlinks", network.maxDownlinks);
+  input("prop-const-downlinks-enabled").checked = network.downlinksEnabled !== false;
   set("prop-const-downlink-min-elev", network.downlinkMinimumElevationRad / DEG_TO_RAD);
   input("prop-const-store-forward-enabled").checked = network.storeForward.enabled;
   set("prop-const-store-forward-window", network.storeForward.windowS);
@@ -416,7 +419,7 @@ export function initClassicDesign(context: ClassicContext): void {
   function renderTree(): void {
     const mission = context.getMission();
     const fragment = document.createDocumentFragment();
-    function row(parent: Node, label: string, key: string, value: TreeSelection, branch = false, open = true): HTMLElement {
+    function row(parent: Node, label: string, key: string, value: TreeSelection, branch = false, open = true, symbol?: string, tint?: string): HTMLElement {
       const wrapper = document.createElement("div");
       const item = document.createElement("div");
       item.className = "tree-item";
@@ -442,7 +445,10 @@ export function initClassicDesign(context: ClassicContext): void {
       }
       const icon = document.createElement("span");
       icon.className = "tree-icon";
-      icon.textContent = value ? treeIcons[value.type] : key === "earth" ? "🌍" : "📁";
+      const showOpen = branch && (expanded.get(key) ?? open);
+      icon.innerHTML = symbol ?? (value ? (value.type === "mover" ? moverIcon(undefined) : TREE_ICONS[value.type]) : key === "earth" ? TREE_ICONS.earth
+        : key === "moon" ? TREE_ICONS.moon : showOpen ? TREE_ICONS.folderOpen : TREE_ICONS.folder);
+      if (tint) icon.style.color = tint;
       item.append(expander, icon, document.createTextNode(label));
       wrapper.append(item, children);
       parent.appendChild(wrapper);
@@ -453,13 +459,18 @@ export function initClassicDesign(context: ClassicContext): void {
       for (const payload of asset.sensors) row(children, payload.name, payload.id, { type: "sensor", id: payload.id, parentId: asset.id });
     }
     row(fragment, "Earth (View Reset)", "earth", null);
+    // The Moon is a central body too: its satellites (orbital elements referred to the Moon) hang under it.
+    // Satellites in a constellation are listed there; the Moon holds the ungrouped ones.
+    const lunar = mission.satellites.filter(asset => asset.centralBody === "moon" && asset.groupId === null);
+    const moon = row(fragment, lunar.length ? `Moon (${lunar.length} orbiting)` : "Moon", "moon", null, lunar.length > 0);
+    for (const member of lunar) satelliteRow(moon, member);
     const constellations = row(fragment, "Constellations", "root-const", null, true);
     for (const asset of mission.groups) {
       const members = mission.satellites.filter(item => item.groupId === asset.id);
-      const children = row(constellations, asset.name, asset.id, { type: "constellation", id: asset.id }, members.length > 0);
+      const children = row(constellations, asset.name, asset.id, { type: "constellation", id: asset.id }, members.length > 0, true, undefined, asset.color);
       for (const member of members) satelliteRow(children, member);
     }
-    const ungrouped = mission.satellites.filter(asset => asset.groupId === null);
+    const ungrouped = mission.satellites.filter(asset => asset.groupId === null && asset.centralBody !== "moon");
     if (ungrouped.length) {
       const children = row(constellations, "Ungrouped Satellites", "root-ungrouped", null, true);
       for (const member of ungrouped) satelliteRow(children, member);
@@ -467,7 +478,7 @@ export function initClassicDesign(context: ClassicContext): void {
     const targets = row(fragment, "Ground Targets", "root-targets", null, true);
     for (const asset of mission.stations) row(targets, asset.name, asset.id, { type: "target", id: asset.id });
     const movers = row(fragment, "Movers", "root-movers", null, true);
-    for (const asset of mission.movers ?? []) row(movers, asset.name, asset.id, { type: "mover", id: asset.id });
+    for (const asset of mission.movers ?? []) row(movers, asset.name, asset.id, { type: "mover", id: asset.id }, false, true, moverIcon(asset.type));
     tree.replaceChildren(fragment);
   }
   function sensorFields(): void {
@@ -510,6 +521,16 @@ export function initClassicDesign(context: ClassicContext): void {
       select("prop-propagator").value = asset.propagator ?? "j2";
       select("prop-central-body").value = asset.centralBody ?? "earth";
       showForceModel(asset.forceModel ?? DEFAULT_NUMERICAL_FORCE_MODEL, asset.propagator === "numerical");
+      // A table-driven satellite's elements are a stand-in: show them, but not as editable.
+      const ephemeris = asset.ephemeris;
+      const note = element("prop-ephemeris-note");
+      note.hidden = !ephemeris;
+      element("prop-orbit-fieldset").toggleAttribute("disabled", Boolean(ephemeris));
+      for (const id of ["prop-propagator", "prop-central-body"]) select(id).disabled = Boolean(ephemeris);
+      if (ephemeris) {
+        const span = ephemerisSpan(ephemeris);
+        note.textContent = `Flown from an ephemeris table: ${ephemeris.points.length} rows, ${ephemeris.frame ?? "ECI"} frame, ${utc(span.startUnixS).slice(0, 19)} to ${utc(span.endUnixS).slice(0, 19)} UTC. The elements below are the osculating orbit at its first row, for reference; edit the table in the scenario file.`;
+      }
     } else if (selected?.type === "target") {
       const asset = mission.stations.find(asset => asset.id === selected?.id)!;
       set("prop-lat", asset.position.latitudeRad / DEG_TO_RAD);
@@ -566,6 +587,7 @@ export function initClassicDesign(context: ClassicContext): void {
       set("prop-const-sensor-color", asset.sensorColor ?? asset.color);
       set("prop-const-trail-color", asset.trailColor ?? asset.color);
       text("prop-const-satcount", String(count));
+      input("prop-const-bus-model").checked = asset.busModel === true;
       populateConstellationNetwork(asset.network ?? createDefaultConstellationNetwork());
       renderInterLinks(asset);
     }
@@ -613,6 +635,9 @@ export function initClassicDesign(context: ClassicContext): void {
     else if (item.dataset.key === "earth") {
       choose(null);
       document.querySelector<HTMLElement>('[data-action="view-reset"]')?.click();
+    } else if (item.dataset.key === "moon") {
+      choose(null);
+      context.focusAsset("moon", null);
     }
   }
   tree.setAttribute("role", "tree");
@@ -648,6 +673,7 @@ export function initClassicDesign(context: ClassicContext): void {
 
   const applySatellite = (): void => {
     if (selected?.type !== "satellite") throw new RangeError("Select a satellite first");
+    if (satellite().ephemeris) throw new RangeError("This satellite flies from its ephemeris table; edit the table in the scenario file");
     const { tle: _tle, centralBody: previousBody, ...asset } = satellite();
     const centralBody = select("prop-central-body").value as CentralBody;
     if (centralBody !== (previousBody ?? "earth")) {
@@ -874,6 +900,22 @@ export function initClassicDesign(context: ClassicContext): void {
     commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? updated : item), satellites: mission.satellites.map(item => item.groupId === asset.id ? { ...item, color: updated.color } : item) }, "Constellation updated. Sensor-color and trail-color settings are not saved by this editor.");
   };
   bind("btn-apply-constellation", applyConstellation);
+  // Bus modelling is a constellation-level switch: on gives every member the default bus
+  // (keeping any it already has), off removes every member's bus.
+  input("prop-const-bus-model").addEventListener("change", () => attempt(() => {
+    const asset = group();
+    const mission = context.getMission();
+    const enabled = input("prop-const-bus-model").checked;
+    const { busModel: _old, ...rest } = asset;
+    const updated: ConstellationGroup = enabled ? { ...rest, busModel: true } : rest;
+    const satellites = mission.satellites.map(item => {
+      if (item.groupId !== asset.id) return item;
+      if (enabled) return item.bus ? item : { ...item, bus: createDefaultBus() };
+      const { bus: _bus, ...plain } = item;
+      return plain;
+    });
+    commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? updated : item), satellites }, enabled ? `Bus model enabled for ${asset.name}: default bus on each satellite.` : `Bus model disabled for ${asset.name}.`);
+  }), events);
   bind("btn-add-inter-link", () => {
     const asset = group();
     const mission = context.getMission();
@@ -885,7 +927,7 @@ export function initClassicDesign(context: ClassicContext): void {
     const updated = { ...asset, network: { ...network, interConstellationLinks: [...network.interConstellationLinks, link] } };
     commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? updated : item) }, `Added inter-constellation link to ${mission.groups.find(item => item.id === targetGroupId)?.name ?? targetGroupId}.`);
   });
-  live(applyConstellation, ["prop-const-name", "prop-const-sat-color", "prop-const-sensor-color", "prop-const-trail-color", "prop-const-links-enabled", "prop-const-link-color", "prop-const-link-min", "prop-const-link-max", "prop-const-downlink-color", "prop-const-downlink-min-elev", "prop-const-topology", "prop-const-max-isl", "prop-const-link-capacity", "prop-const-link-type", "prop-const-update-rate", "prop-const-role", "prop-const-store-forward-enabled", "prop-const-store-forward-window", "prop-const-store-forward-step", "prop-const-store-forward-objective", "prop-const-max-cross-links", "prop-const-max-downlinks"]);
+  live(applyConstellation, ["prop-const-name", "prop-const-sat-color", "prop-const-sensor-color", "prop-const-trail-color", "prop-const-links-enabled", "prop-const-link-color", "prop-const-link-min", "prop-const-link-max", "prop-const-downlink-color", "prop-const-downlink-min-elev", "prop-const-topology", "prop-const-max-isl", "prop-const-link-capacity", "prop-const-link-type", "prop-const-update-rate", "prop-const-role", "prop-const-store-forward-enabled", "prop-const-store-forward-window", "prop-const-store-forward-step", "prop-const-store-forward-objective", "prop-const-max-cross-links", "prop-const-max-downlinks", "prop-const-downlinks-enabled"]);
   const applyConstSensors = (): void => {
     const asset = group();
     const mission = context.getMission();
@@ -969,7 +1011,7 @@ export function initClassicDesign(context: ClassicContext): void {
       const groupId = group.id;
       const count = mission.satellites.filter(item => item.groupId === groupId).length;
       const payload: Sensor = { ...sensor("Sensor", 60), constraints: { minimumRangeM: 0, maximumRangeM: 0, minimumElevationRad: 5 * DEG_TO_RAD, innerCutoutHalfAngleRad: 0 } };
-      const asset: SatelliteAsset = { id: id("sat"), name: `Sat-${count + 1}`, groupId, color: group.color, orbit: { semiMajorAxisM: 6878137, eccentricity: 0, inclinationRad: 45 * DEG_TO_RAD, raanRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: Math.random() * 2 * Math.PI, epochUnixS: context.getTimeUnixS() }, sensors: [payload] };
+      const asset: SatelliteAsset = { id: id("sat"), name: `Sat-${count + 1}`, groupId, color: group.color, orbit: { semiMajorAxisM: 6878137, eccentricity: 0, inclinationRad: 45 * DEG_TO_RAD, raanRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: Math.random() * 2 * Math.PI, epochUnixS: context.getTimeUnixS() }, sensors: [payload], ...(group.busModel ? { bus: createDefaultBus() } : {}) };
       commit({ ...mission, satellites: [...mission.satellites, asset] }, `Added satellite to ${group.name}`);
       expanded.set(groupId, true);
       choose({ type: "satellite", id: asset.id });
@@ -981,7 +1023,7 @@ export function initClassicDesign(context: ClassicContext): void {
       if (!group) throw new RangeError("Right-click a constellation to add a satellite");
       const name = window.prompt("Satellite name:", `Sat-${mission.satellites.filter(item => item.groupId === group.id).length + 1}`);
       if (!name) return;
-      const asset: SatelliteAsset = { id: id("sat"), name: name.trim(), groupId: group.id, color: group.color, orbit: { semiMajorAxisM: 7000000, eccentricity: 0.001, inclinationRad: 45 * DEG_TO_RAD, raanRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: 0, epochUnixS: context.getTimeUnixS() }, sensors: [sensor()], bus: createDefaultBus() };
+      const asset: SatelliteAsset = { id: id("sat"), name: name.trim(), groupId: group.id, color: group.color, orbit: { semiMajorAxisM: 7000000, eccentricity: 0.001, inclinationRad: 45 * DEG_TO_RAD, raanRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: 0, epochUnixS: context.getTimeUnixS() }, sensors: [sensor()], ...(group.busModel ? { bus: createDefaultBus() } : {}) };
       commit({ ...mission, satellites: [...mission.satellites, asset] }, `Added satellite to ${group.name}`);
       expanded.set(group.id, true);
       choose({ type: "satellite", id: asset.id });

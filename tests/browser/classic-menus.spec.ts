@@ -36,7 +36,7 @@ test("Analysis > Access and Lighting write the legacy reports to the results pan
   await action(page, "analysis", "run-lighting");
   await expect(page.locator("#analysis-output")).toContainText("Lighting Times Report");
   await expect(page.locator("#analysis-output")).toContainText("Current sun position:");
-  await expect(page.locator("#analysis-output")).toContainText(/Tokyo: (☀️ Daylight|🌙 Night) \(\d+\.\d° from subsolar\)/);
+  await expect(page.locator("#analysis-output")).toContainText(/Tokyo: (Daylight|Night) \(\d+\.\d° from subsolar\)/);
   await page.locator('[data-tab="properties"]').click();
   await action(page, "analysis", "show-results");
   await expect(page.locator("#tab-analysis")).toBeVisible();

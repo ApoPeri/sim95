@@ -112,6 +112,9 @@ export class NetworkChainOverlay {
   private readonly toPoint = new Vector3();
   private labelHost: HTMLElement | null = null;
   private readonly hopLabels: HTMLSpanElement[] = [];
+  private nodeColors: Color[] = [];
+  /** Per shown node: hidden behind the Earth from the current camera. */
+  private occluded: boolean[] = [];
 
   constructor() {
     this.coreMaterial = new LineMaterial({ vertexColors: true, linewidth: 1.5, transparent: true, opacity: 0.9, depthWrite: false });
@@ -130,6 +133,36 @@ export class NetworkChainOverlay {
     this.satelliteNodes.renderOrder = this.groundNodes.renderOrder = 4;
     this.group.add(this.core, this.packets, this.satelliteNodes, this.groundNodes);
     this.group.visible = false;
+  }
+
+  /**
+   * Upload the node icons, leaving out any the Earth hides. The icons skip the depth test so
+   * they stay legible over links and the atmosphere; the Earth's occlusion is applied here.
+   */
+  private uploadNodes(occluded: readonly boolean[]): void {
+    const nodes = this.shownNodes;
+    let satellites = 0;
+    let grounds = 0;
+    const satellitePositions = this.satelliteNodes.geometry.getAttribute("position") as BufferAttribute;
+    const satelliteColors = this.satelliteNodes.geometry.getAttribute("color") as BufferAttribute;
+    const groundPositions = this.groundNodes.geometry.getAttribute("position") as BufferAttribute;
+    const groundColors = this.groundNodes.geometry.getAttribute("color") as BufferAttribute;
+    for (let index = 0; index < nodes.length; index += 1) {
+      if (occluded[index]) continue;
+      const p = nodes[index]!.position;
+      const color = this.nodeColors[index]!;
+      if (nodes[index]!.kind === "satellite") {
+        satellitePositions.setXYZ(satellites, p[0], p[1], p[2]);
+        satelliteColors.setXYZ(satellites, color.r, color.g, color.b);
+        satellites += 1;
+      } else {
+        groundPositions.setXYZ(grounds, p[0], p[1], p[2]);
+        groundColors.setXYZ(grounds, color.r, color.g, color.b);
+        grounds += 1;
+      }
+    }
+    this.upload(this.satelliteNodes.geometry, satellites);
+    this.upload(this.groundNodes.geometry, grounds);
   }
 
   /** Element that hop range readouts are added to (the viewer's container). */
@@ -171,29 +204,13 @@ export class NetworkChainOverlay {
     colorStart.data.needsUpdate = true;
     geometry.instanceCount = segments;
 
-    let satellites = 0;
-    let grounds = 0;
-    const satellitePositions = this.satelliteNodes.geometry.getAttribute("position") as BufferAttribute;
-    const satelliteColors = this.satelliteNodes.geometry.getAttribute("color") as BufferAttribute;
-    const groundPositions = this.groundNodes.geometry.getAttribute("position") as BufferAttribute;
-    const groundColors = this.groundNodes.geometry.getAttribute("color") as BufferAttribute;
-    for (let index = 0; index < nodes.length; index += 1) {
-      const p = points[index]!;
+    this.nodeColors = nodes.map((_, index) => {
       // Endpoints keep their full source/target colour; relays are lightened toward white.
-      const color = colorAt(cumulative[index]!);
-      if (index > 0 && index < nodes.length - 1) color.lerp(this.white, 0.5);
-      if (nodes[index]!.kind === "satellite") {
-        satellitePositions.setXYZ(satellites, p[0], p[1], p[2]);
-        satelliteColors.setXYZ(satellites, color.r, color.g, color.b);
-        satellites += 1;
-      } else {
-        groundPositions.setXYZ(grounds, p[0], p[1], p[2]);
-        groundColors.setXYZ(grounds, color.r, color.g, color.b);
-        grounds += 1;
-      }
-    }
-    this.upload(this.satelliteNodes.geometry, satellites);
-    this.upload(this.groundNodes.geometry, grounds);
+      const color = colorAt(cumulative[index]!).clone();
+      return index > 0 && index < nodes.length - 1 ? color.lerp(this.white, 0.5) : color;
+    });
+    if (this.occluded.length !== nodes.length) this.occluded = nodes.map(() => false);
+    this.uploadNodes(this.occluded);
 
     // Packets: evenly spaced along arc length, phase advancing with wall time, hidden
     // within half a spacing of either end so they never sit on top of a marker.
@@ -219,9 +236,10 @@ export class NetworkChainOverlay {
 
   /**
    * Place the per-hop range readouts for this frame. `width`/`height` are the canvas size
-   * in CSS pixels. Hops that are short on screen or hidden behind the Earth get no label.
+   * in CSS pixels. Hops that are short on screen or hidden behind the Earth get no label;
+   * with `showLengths` off there are none (node icons are still occluded by the Earth).
    */
-  placeLabels(camera: Camera, width: number, height: number): void {
+  placeLabels(camera: Camera, width: number, height: number, showLengths = true): void {
     const nodes = this.shownNodes;
     const host = this.labelHost;
     const hops = this.group.visible ? Math.max(0, nodes.length - 1) : 0;
@@ -235,6 +253,13 @@ export class NetworkChainOverlay {
     if (hops === 0) { for (const label of this.hopLabels) label.hidden = true; return; }
     this.group.updateWorldMatrix(true, false);
     camera.updateMatrixWorld();
+    // Node icons the Earth stands in front of are not drawn.
+    const occluded = nodes.map(node => this.behindEarth(node.position, camera));
+    if (occluded.some((value, index) => value !== this.occluded[index])) {
+      this.occluded = occluded;
+      this.uploadNodes(occluded);
+    }
+    if (!showLengths) { for (const label of this.hopLabels) label.hidden = true; return; }
     const total = this.cumulative[hops] || 1;
     const screen = (p: readonly [number, number, number], out: Vector3): Vector3 => out.set(p[0], p[1], p[2]).applyMatrix4(this.group.matrixWorld).project(camera);
     // Readouts that would land on an earlier one (near-parallel hops) are skipped.
@@ -279,6 +304,7 @@ export class NetworkChainOverlay {
   hide(): void {
     this.group.visible = false;
     this.shownNodes = [];
+    this.occluded = [];
     for (const label of this.hopLabels) label.hidden = true;
   }
 

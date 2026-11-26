@@ -1,10 +1,13 @@
 import { SENSOR_DISPLAY_LIMIT } from "./render-limits.ts";
 import { computeRpoTrail, type RpoFrame } from "../core/rpo.ts";
-import { sampleMissionTrails, trailSampleTimes, type SatelliteTrail, type TrailWindow } from "../core/view-trails.ts";
+import { trailSampleTimes, type TrailWindow } from "../core/view-trails.ts";
+import { MAX_TRAILED_SATELLITES, TrailSet } from "./trail-set.ts";
 import type { Mission, SatelliteAsset, Vector3 } from "../core/types.ts";
 import { cameraPathDuration, sampleCameraPath, type CameraKeyframe } from "./camera-path.ts";
 import type { ClassicContext } from "./classic-context.ts";
 import type { OrbitViewer, ViewerOptions } from "./viewer.ts";
+
+const TRAIL_MAX_MINUTES = 43_200;
 
 export function initClassicView(context: ClassicContext, getViewer: () => OrbitViewer | undefined): {
   renderOptions(): Partial<ViewerOptions>;
@@ -37,14 +40,10 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   let showMoon = true;
   let showLagrangePoints = false;
   let earthMoonRotating = false;
-  let trails: readonly SatelliteTrail[] = [];
-  let trailMission: Mission | undefined;
-  // Trails follow the selected satellite only: drawing every satellite's history is
-  // cluttered and costly with large constellations.
-  let trailSatelliteId: string | null = null;
-  let trailTime = Number.NaN;
+  // Trails are brought up to date every frame from cached cells (see trail-set.ts), for the
+  // selected satellite or, with "All satellites", every one.
+  const trailSet = new TrailSet();
   let lastTrailWallMs = Number.NEGATIVE_INFINITY;
-  let trailDirty = true;
   let trailError = "";
   let frames: CameraKeyframe[] = [];
   let nextFrameId = 1;
@@ -64,30 +63,37 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     const start = input("coord-trail-start-offset")?.valueAsNumber ?? -30;
     const end = input("coord-trail-end-offset")?.valueAsNumber ?? 0;
     const step = input("coord-trail-step")?.valueAsNumber ?? 30;
-    if (![start, end, step].every(Number.isFinite) || Math.abs(start) > 1440 || Math.abs(end) > 1440 || step < 1 || step > 3600) {
-      throw new RangeError("Trail offsets must be within -1440 to 1440 minutes and timestep within 1 to 3600 seconds. Limits: 10000 points per satellite, 100000 total.");
+    if (![start, end, step].every(Number.isFinite) || Math.abs(start) > TRAIL_MAX_MINUTES || Math.abs(end) > TRAIL_MAX_MINUTES || step < 1 || step > 3600) {
+      throw new RangeError(`Trail offsets must be within -${TRAIL_MAX_MINUTES} to ${TRAIL_MAX_MINUTES} minutes (30 days) and timestep within 1 to 3600 seconds.`);
     }
     return { startOffsetS: start * 60, endOffsetS: end * 60, stepS: step };
   };
-  const rebuildTrails = (): void => {
-    trailMission = context.getMission();
-    trailTime = context.getTimeUnixS();
-    trailSatelliteId = context.getSelection().satelliteId;
-    trailDirty = false;
-    const selected = trailMission.satellites.filter(satellite => satellite.id === trailSatelliteId);
-    if (!trailVisible() || selected.length === 0) {
-      trails = [];
-      return;
-    }
+  const trailSatellites = (mission: Mission): SatelliteAsset[] => {
+    const selectedId = context.getSelection().satelliteId;
+    const selected = mission.satellites.filter(satellite => satellite.id === selectedId);
+    if (input("coord-trail-scope")?.value !== "all") return selected;
+    // Every satellite, the selected one first so its trail fills in first.
+    return [...selected, ...mission.satellites.filter(satellite => satellite.id !== selectedId)];
+  };
+  /** Brings the trails up to the current time; cheap when nothing new has come into the window. */
+  const updateTrails = (): void => {
+    if (!trailVisible()) { trailSet.clear(); return; }
+    const mission = context.getMission();
     try {
-      trails = sampleMissionTrails({ ...trailMission, satellites: selected }, trailTime, trailWindow());
+      const satellites = trailSatellites(mission);
+      if (satellites.length > MAX_TRAILED_SATELLITES) throw new RangeError(`Trails are drawn for the first ${MAX_TRAILED_SATELLITES} of ${satellites.length} satellites.`);
+      trailSet.update(mission, satellites, context.getTimeUnixS(), trailWindow());
       trailError = "";
     } catch (error) {
-      trails = [];
       const message = error instanceof Error ? error.message : String(error);
       if (message !== trailError) context.report(message);
       trailError = message;
+      if (!(error instanceof RangeError && message.startsWith("Trails are drawn"))) trailSet.clear();
     }
+  };
+  const rebuildTrails = (): void => {
+    trailSet.clear();
+    updateTrails();
   };
   const changeTrails = (): void => {
     syncTrails();
@@ -131,8 +137,8 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   const unsubscribeSensorLimit = context.subscribe(event => {
     if (event === "mission") syncSensorLimit();
     // A new selection swaps the trail at once rather than on the next throttled refresh.
-    if (event === "selection" && trailVisible() && trailSatelliteId !== context.getSelection().satelliteId) {
-      rebuildTrails();
+    if (event === "selection" && trailVisible()) {
+      updateTrails();
       context.requestDraw();
     }
   });
@@ -201,6 +207,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   populateRpo();
   for (const id of ["coord-rpo-chief", "coord-rpo-deputy", "coord-rpo-frame", "coord-rpo-enabled"]) bind(id, "change", changeRpo);
   for (const id of ["coord-trail-start-offset", "coord-trail-end-offset", "coord-trail-step"]) bind(id, "input", changeTrails);
+  bind("coord-trail-scope", "change", changeTrails);
   register("view-eci", () => {
     showEciAxes = !showEciAxes;
     menuCheck("view-eci", "ECI Axes", showEciAxes);
@@ -233,7 +240,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     toolbarTrails();
   });
   register("clear-trails", () => {
-    trails = [];
+    trailSet.clear();
     rpoDirty = true;
     rebuildRpo();
     changeTrails();
@@ -409,7 +416,6 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
 
   const refresh = (): void => {
     if (context.signal.aborted) return;
-    trailDirty = true;
     syncTrails();
     rebuildTrails();
     cameraStatus();
@@ -441,19 +447,21 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       showEciTrail: checked("coord-show-eci-trail"),
       showEcefTrail: checked("coord-show-ecef-trail"),
       showTrailGroundTrack: checked("coord-show-ground-track"),
-      trails,
+      trails: trailSet.trails,
+      trailEnds: trailSet.ends,
       rpoTrail: rpoPoints ?? [],
     }),
     refresh,
     tick: (wallMs: number): void => {
       if (context.signal.aborted || !Number.isFinite(wallMs)) return;
       currentWallMs = wallMs;
-      if (trailVisible() && (trailDirty || trailMission !== context.getMission() || trailTime !== context.getTimeUnixS() || trailSatelliteId !== context.getSelection().satelliteId) && (wallMs - lastTrailWallMs >= 250 || wallMs < lastTrailWallMs)) {
-        rebuildTrails();
-        lastTrailWallMs = wallMs;
-        context.requestDraw();
+      if (trailVisible()) {
+        updateTrails();
+        // Keep drawing while a long trail is still filling in.
+        if (!trailSet.complete) context.requestDraw();
       }
-      if (checked("coord-rpo-enabled") && (rpoDirty || wallMs - lastTrailWallMs >= 250)) {
+      if (checked("coord-rpo-enabled") && (rpoDirty || wallMs - lastTrailWallMs >= 250 || wallMs < lastTrailWallMs)) {
+        lastTrailWallMs = wallMs;
         rebuildRpo();
         context.requestDraw();
       }

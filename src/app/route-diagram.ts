@@ -95,7 +95,9 @@ const states = new WeakMap<HTMLElement, DiagramState>();
 // shape (its nodes and link kinds) or the panel width changes; otherwise the time, totals,
 // hop labels and any open tooltip are updated in place so hover and focus survive.
 export function renderRouteDiagram(container: HTMLElement, input: RouteDiagramInput): void {
-  const width = Math.max(180, container.clientWidth || 240);
+  // The SVG is sized from the panel, so it must never widen the panel itself (see
+  // .route-diagram's inline-size containment), or each refresh would grow it again.
+  const width = Math.max(160, Math.floor(container.clientWidth) - 16 || 240);
   const key = [width, input.route ? input.route.nodes.map(node => `${node.kind}:${node.id}`).join(",") + "|" + input.route.hops.map(hop => hop.kind).join(",") : `none:${input.source.id}:${input.target.id}`].join("#");
   const previous = states.get(container);
   if (previous && previous.key === key && container.querySelector(".route-svg")) { previous.update(input); return; }
@@ -145,21 +147,22 @@ function buildRouteDiagram(container: HTMLElement, initial: RouteDiagramInput, w
   }
 
   // Snake layout: as many glyphs per row as fit, alternate rows run right to left.
-  const pad = 18;
-  const pitch = 56;
-  const rowHeight = 62;
+  // Small glyphs so typical routes fit one or two rows of the side panel.
+  const pad = 12;
+  const pitch = 32;
+  const rowHeight = 32;
   const columns = Math.max(2, Math.floor((width - 2 * pad) / pitch) + 1);
   const used = Math.min(columns, nodes.length);
   const span = used > 1 ? Math.min(pitch, (width - 2 * pad) / (used - 1)) : 0;
   const left = (width - span * (used - 1)) / 2;
   const rows = Math.ceil(nodes.length / columns);
-  const height = rows * rowHeight + 6;
+  const height = rows * rowHeight - 2;
   const position = (index: number): [number, number] => {
     const row = Math.floor(index / columns);
     const column = index % columns;
     const slot = row % 2 === 0 ? column : columns - 1 - column;
     const x = rows === 1 ? left + slot * span : pad + slot * ((width - 2 * pad) / (columns - 1));
-    return [x, 24 + row * rowHeight];
+    return [x, 14 + row * rowHeight];
   };
 
   const figure = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": route ? `Route: ${nodes.map(node => node.name).join(" to ")}` : `No path from ${input.source.name} to ${input.target.name}` });
@@ -180,7 +183,7 @@ function buildRouteDiagram(container: HTMLElement, initial: RouteDiagramInput, w
     const svgBox = figure.getBoundingClientRect();
     const hostBox = container.getBoundingClientRect();
     const x = svgBox.left - hostBox.left + anchor[0];
-    const y = svgBox.top - hostBox.top + anchor[1] + 22;
+    const y = svgBox.top - hostBox.top + anchor[1] + 14;
     tip.style.left = `${Math.max(2, Math.min(x - tip.offsetWidth / 2, container.clientWidth - tip.offsetWidth - 2))}px`;
     tip.style.top = `${y}px`;
   };
@@ -200,14 +203,14 @@ function buildRouteDiagram(container: HTMLElement, initial: RouteDiagramInput, w
       linkLayer.append(gradient);
       // Row changes bend around the end of the row.
       const sameRow = y1 === y2;
-      const bulge = x1 > width / 2 ? 18 : -18;
+      const bulge = x1 > width / 2 ? 12 : -12;
       const d = sameRow ? `M${x1} ${y1} L${x2} ${y2}` : `M${x1} ${y1} C${x1 + bulge} ${y1}, ${x2 + bulge} ${y2}, ${x2} ${y2}`;
       const line = svg("path", { d, fill: "none", stroke: `url(#${gradientId})`, "stroke-width": 1.5, ...(hop.kind === "ground" ? { "stroke-dasharray": "5 3" } : {}) });
       line.classList.add("route-link");
       // A flowing dash shows direction of travel.
-      const flow = svg("path", { d, fill: "none", stroke: "#000", "stroke-width": 3, "stroke-dasharray": "2 14", opacity: 0.55 });
+      const flow = svg("path", { d, fill: "none", stroke: "#000", "stroke-width": 2, "stroke-dasharray": "2 10", opacity: 0.55 });
       flow.classList.add("route-flow");
-      const hit = svg("path", { d, fill: "none", stroke: "transparent", "stroke-width": 14 });
+      const hit = svg("path", { d, fill: "none", stroke: "transparent", "stroke-width": 10 });
       hit.style.cursor = "help";
       const mid: [number, number] = sameRow ? [(x1 + x2) / 2, y1] : [x1 + bulge * 0.75, (y1 + y2) / 2];
       const lines = (): string[] => {
@@ -229,7 +232,7 @@ function buildRouteDiagram(container: HTMLElement, initial: RouteDiagramInput, w
   } else {
     const [x1, y1] = position(0);
     const [x2, y2] = position(1);
-    linkLayer.append(svg("path", { d: `M${x1 + 18} ${y1} L${x2 - 18} ${y2}`, stroke: BROKEN_COLOR, "stroke-width": 1.5, "stroke-dasharray": "4 3", fill: "none" }));
+    linkLayer.append(svg("path", { d: `M${x1 + 11} ${y1} L${x2 - 11} ${y2}`, stroke: BROKEN_COLOR, "stroke-width": 1.5, "stroke-dasharray": "4 3", fill: "none" }));
     const mx = (x1 + x2) / 2;
     const cross = svg("path", { d: `M${mx - 5} ${y1 - 5} L${mx + 5} ${y1 + 5} M${mx + 5} ${y1 - 5} L${mx - 5} ${y1 + 5}`, stroke: BROKEN_COLOR, "stroke-width": 2 });
     linkLayer.append(cross);
@@ -243,10 +246,10 @@ function buildRouteDiagram(container: HTMLElement, initial: RouteDiagramInput, w
     const group = svg("g", { transform: `translate(${x} ${y})`, tabindex: 0, role: "button", "aria-label": `${KIND_LABEL[node.kind]} ${node.name}` });
     group.classList.add("route-node");
     group.style.color = color;
-    const radius = isEndpoint ? 15 : 13;
-    if (isEndpoint) group.append(svg("circle", { r: radius + 3, fill: "none", stroke: color, "stroke-width": 1 }));
+    const radius = isEndpoint ? 9 : 8;
+    if (isEndpoint) group.append(svg("circle", { r: radius + 2, fill: "none", stroke: color, "stroke-width": 1 }));
     group.append(svg("circle", { r: radius, class: "route-badge", stroke: color, "stroke-width": 1.5 }));
-    const scale = (radius * 1.25) / 24;
+    const scale = (radius * 1.3) / 24;
     const glyph = svg("g", { transform: `translate(${-12 * scale} ${-12 * scale}) scale(${scale})` });
     glyph.innerHTML = GLYPHS[node.kind];
     group.append(glyph);

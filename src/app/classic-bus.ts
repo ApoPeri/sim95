@@ -4,7 +4,7 @@ import { busChartSampleCount, releaseBusPropagator, selectedBusPropagator } from
 import { orbitalPeriod } from "../core/orbit.ts";
 import type { AttitudeProfile, SatelliteAsset, SatelliteBus, SolarArray, Vector3 } from "../core/types.ts";
 import type { ClassicContext } from "./classic-context.ts";
-import { element, errorText, input, readNumber, select } from "./dom.ts";
+import { element, errorText, input, readNumber, select, text } from "./dom.ts";
 import { maneuverTimeline } from "../core/propulsion.ts";
 import { eclipseBands, maneuverOverlays } from "./maneuver-timeline-view.ts";
 import { StripChart, type Point } from "./strip-chart.ts";
@@ -69,6 +69,13 @@ export function initClassicBus(context: ClassicContext): void {
     const asset = selectedSatellite();
     const bus = asset?.bus;
     element("bus-none").style.display = bus ? "none" : "block";
+    if (!bus) {
+      const group = context.getMission().groups.find(item => item.id === asset?.groupId);
+      element("btn-bus-add").style.display = group?.busModel ? "" : "none";
+      text("bus-none-text", group?.busModel ? "No solar arrays, radiator or battery modeled."
+        : group ? `Low-complexity satellite: no bus modeled. Turn on Bus model in ${group.name}'s constellation properties to model attitude, power and thermal.`
+        : "Low-complexity satellite: no bus modeled. Bus models are enabled per constellation.");
+    }
     element("bus-config").style.display = bus ? "block" : "none";
     element("bus-status-fieldset").style.display = bus ? "block" : "none";
     if (!bus) return;

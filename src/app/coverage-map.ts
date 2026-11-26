@@ -48,7 +48,7 @@ export function openCoverageMap(result: CoverageResult, metric: CoverageMetric, 
       ageOfDataS: cell.ageOfDataS,
     } satisfies MapPoint)),
   };
-  const basemapUrl = new URL("/textures/earth-day.jpg", window.location.href).href;
+  const basemapUrl = new URL("textures/earth-day.jpg", window.location.href).href;
   const payloadJson = JSON.stringify(payload).replaceAll("<", "\\u003c");
   const metricsJson = JSON.stringify(METRICS);
   const popup = window.open("", "coverage-gap-map", "width=1100,height=760,resizable=yes,scrollbars=yes");

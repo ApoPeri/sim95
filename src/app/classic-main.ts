@@ -9,6 +9,7 @@ import type { NetworkEdge } from "../core/network.ts";
 import { observeGroundStation } from "../core/observation.ts";
 import { formatTle } from "../core/sgp4.ts";
 import type { Mission, MissionSnapshot } from "../core/types.ts";
+import { applyStudyCase, resolveStudyCases, STUDY_DISPLAY_KEYS, studyBase, studyCaseBaseline, type StudyDisplayKey, type StudyView } from "../core/study.ts";
 import { initClassicAnalysis } from "./classic-analysis.ts";
 import { initClassicBus } from "./classic-bus.ts";
 import { initClassicManeuvers } from "./classic-maneuvers.ts";
@@ -20,8 +21,13 @@ import { initClassicPasses } from "./classic-passes.ts";
 import { initClassicDesign } from "./classic-design.ts";
 import { createClassicShell } from "./classic-shell.ts";
 import { initClassicRepl } from "./classic-repl.ts";
+import { initClassicReport } from "./classic-report.ts";
 import { initClassicTle } from "./classic-tle.ts";
 import { initClassicView } from "./classic-view.ts";
+import { parseEmbedOptions, type EmbedOptions } from "./embed-options.ts";
+import { checkSchema } from "../core/schema-check.ts";
+import scenarioSchemaText from "../../schema/scenario.schema.json?raw";
+import { enterEmbedLayout, initEmbed, postEmbedError, showEmbedError } from "./embed.ts";
 import type { CoverageMetric, CoverageScaleStop, Selection, WorkbenchEvent } from "./context.ts";
 import { download, element, errorText, input, readNumber, utc } from "./dom.ts";
 import { MissionStore } from "./mission-store.ts";
@@ -34,6 +40,10 @@ const clock = new SimulationClock(store.mission.epochUnixS);
 const listeners = new Set<(event: WorkbenchEvent) => void>();
 let selection: Selection = { kind: "satellite", satelliteId: store.mission.satellites[0]?.id ?? null, stationId: store.mission.stations[0]?.id ?? null, moverId: store.mission.movers[0]?.id ?? null, sensorId: null };
 let viewer: OrbitViewer | undefined;
+/** Values the active study case replaced, so the base scenario can be recovered and saved. */
+let studyBaseline: Readonly<Record<string, unknown>> = {};
+/** Each stored mission's baseline, so undo and redo restore the right one. */
+const studyBaselines = new WeakMap<Mission, Readonly<Record<string, unknown>>>();
 let view: ReturnType<typeof initClassicView> | undefined;
 let cinematic: ReturnType<typeof initClassicCinematic> | undefined;
 let cached: MissionSnapshot | undefined;
@@ -156,6 +166,7 @@ const context: ClassicContext = {
     validateForEditor(mission);
     simulateMission(mission, settings?.resetTime ? mission.epochUnixS : clock.timeUnixS);
     store.commit(mission);
+    studyBaselines.set(store.mission, studyBaseline);
     changed(message, settings?.resetTime);
   },
   selectAsset(kind, id) {
@@ -185,8 +196,61 @@ const context: ClassicContext = {
     clock.step(timeUnixS - clock.timeUnixS);
     forceTelemetry = true;
   },
+  getStudyBase: () => studyBase(store.mission, studyBaseline),
+  selectStudyCase(caseId) {
+    const base = studyBase(store.mission, studyBaseline);
+    const previous = studyBaseline;
+    // Record the baseline first: committing notifies listeners, which read the base back.
+    try {
+      if (caseId === null) {
+        studyBaseline = {};
+        context.commitMission(base, "Showing the base scenario");
+        return;
+      }
+      const item = resolveStudyCases(base.cases).find(entry => entry.id === caseId);
+      if (!item) throw new RangeError(`Unknown case: ${caseId}`);
+      studyBaseline = studyCaseBaseline(base, item);
+      context.commitMission({ ...applyStudyCase(base, item), activeCase: item.id }, `Showing case: ${item.name}`);
+    } catch (error) {
+      studyBaseline = previous;
+      throw error;
+    }
+  },
+  applyStudyView(next: StudyView) {
+    for (const [key, on] of Object.entries(next.display ?? {}) as [StudyDisplayKey, boolean][]) setDisplay(key, on);
+    if (next.tab) shell.showTab(next.tab);
+    if (next.selectedId) {
+      const kind = assetKind(next.selectedId);
+      if (kind) context.selectAsset(kind, next.selectedId);
+    }
+    clockAction(() => {
+      if (next.startOffsetS !== undefined) clock.step(store.mission.epochUnixS + next.startOffsetS - clock.timeUnixS);
+      if (next.timeRate !== undefined && next.timeRate !== 0) { rate = next.timeRate; clock.rate = Math.abs(rate); }
+      if (next.playing) clock.play(); else if (next.playing === false) clock.pause();
+    });
+    if (next.follow === "earth") viewer?.focusEarth();
+    else if (next.follow === "moon") context.focusAsset("moon", null);
+    else if (next.follow) {
+      const kind = assetKind(next.follow);
+      if (kind) context.focusAsset(kind, next.follow);
+    } else if (next.camera) viewer?.applyCamera(next.camera);
+  },
+  captureStudyView() {
+    const camera = viewer?.captureCamera();
+    const follow = viewer?.followedId() ?? null;
+    const display = Object.fromEntries(STUDY_DISPLAY_KEYS.map(key => [key, displayState(key)]).filter(([, value]) => value !== undefined));
+    const selectedId = selection.kind === "station" ? selection.stationId : selection.kind === "mover" ? selection.moverId : selection.satelliteId;
+    const tab = document.querySelector<HTMLElement>(".panel-tab.active")?.dataset.tab;
+    return {
+      startOffsetS: Math.round((clock.timeUnixS - store.mission.epochUnixS) * 1000) / 1000,
+      timeRate: rate, playing: clock.running,
+      ...(selectedId ? { selectedId } : {}),
+      ...(follow ? { follow } : camera ? { camera } : {}),
+      display, ...(tab ? { tab } : {}),
+    };
+  },
   focusAsset(kind, id) {
-    viewer?.focusOn(kind === "constellation" ? "earth" : kind, kind === "constellation" ? null : id);
+    viewer?.focusOn(kind === "constellation" ? "earth" : kind, kind === "constellation" || kind === "moon" ? null : id);
   },
   setCoverage(result, metric, scale) {
     coverage = result;
@@ -236,7 +300,7 @@ function draw(wallMs: number): void {
     viewer?.render(value, "ECI", {
       selectedSatelliteId: selection.satelliteId, selectedStationId: selection.stationId, selectedMoverId: selection.moverId,
       showOrbits: false, showGroundTrack: false,
-      showFootprints: input("show-sensors").checked, showLinks: true,
+      showFootprints: input("show-sensors").checked, showLinks: true, showLinkLengths: input("links-show-lengths").checked,
       ...view?.renderOptions(),
       networkEdges: networkTime === null ? [] : networkEdges,
       networkChain: networkTime === null ? null : networkChain,
@@ -283,6 +347,19 @@ function animate(wallMs: number): void {
   animationId = requestAnimationFrame(animate);
 }
 
+// URL options (?scenario=, ?embed=1, ...): read before anything draws so the layout is right.
+const { options: urlOptions, problems: urlProblems } = parseEmbedOptions(location.search);
+// Fetch the linked scenario while the 3D view loads; it opens once the view is ready.
+const urlScenario = urlOptions.scenario === undefined ? null : fetchScenario(new URL(urlOptions.scenario, location.href));
+urlScenario?.catch(() => { /* reported when the scenario would open */ });
+async function fetchScenario(url: URL): Promise<{ readonly url: URL; readonly text: string; readonly mission: Mission }> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Scenario not loaded: ${url.href} answered ${response.status}`);
+  const text = await response.text();
+  if (text.length > MAX_MISSION_JSON_LENGTH) throw new RangeError("Scenario file exceeds the 50 MB limit");
+  try { return { url, text, mission: parseMission(text) }; } catch (error) { throw new Error(`Scenario not loaded from ${url.href}: ${errorText(error)}`); }
+}
+if (urlOptions.embed) enterEmbedLayout(urlOptions);
 initClassicTle(context);
 initClassicDesign(context);
 initClassicBus(context);
@@ -290,6 +367,7 @@ initClassicManeuvers(context, () => viewer);
 initManeuverTimeline(context, () => viewer);
 initClassicAnalysis(context);
 initClassicRepl(context);
+initClassicReport(context);
 view = initClassicView(context, () => viewer);
 cinematic = initClassicCinematic(context, () => viewer);
 initClassicPasses(context);
@@ -320,12 +398,18 @@ editMenu[0]!.dataset.action = "undo";
 editMenu[1]!.dataset.action = "redo";
 for (const action of ["undo", "redo"] as const) shell.registerAction(action, () => {
   const previousEpoch = store.mission.epochUnixS;
-  if (store[action]()) changed(action === "undo" ? "Undone" : "Redone", previousEpoch !== store.mission.epochUnixS);
+  if (!store[action]()) return;
+  studyBaseline = studyBaselines.get(store.mission) ?? {};
+  changed(action === "undo" ? "Undone" : "Redone", previousEpoch !== store.mission.epochUnixS);
 });
+/** What a file holds: the base scenario's values, with the active case named but not applied. */
+function fileMission(mission: Mission): Mission {
+  return mission.activeCase ? { ...studyBase(mission, studyBaseline), activeCase: mission.activeCase } : mission;
+}
 function save(filename: string): void {
-  const content = serializeMission(store.mission);
+  const content = serializeMission(fileMission(store.mission));
   download(filename, content, "application/json");
-  savedMission = content;
+  savedMission = serializeMission(store.mission);
   updateTitle();
   shell.report(filename === "scenario.json" ? "Scenario saved" : `Saved as: ${filename}`);
 }
@@ -357,12 +441,56 @@ shell.bind("btn-clear-all", () => {
   if (!confirm("Clear all scenario objects? This can be undone.")) return;
   context.commitMission({ ...store.mission, groups: [], satellites: [], stations: [] }, "All objects cleared");
 });
+/** Fields in a scenario file that the simulator does not know (it drops them), for the status bar. */
+function ignoredFields(text: string): string | null {
+  try {
+    const unknown = checkSchema(JSON.parse(text), JSON.parse(scenarioSchemaText) as Record<string, unknown>).filter(problem => problem.severity === "unknown");
+    if (unknown.length === 0) return null;
+    return `${unknown.length} unknown field${unknown.length === 1 ? "" : "s"} ignored: ${unknown.slice(0, 3).map(problem => problem.path).join(", ")}${unknown.length > 3 ? ", …" : ""} (prefix custom fields with x-)`;
+  } catch { return null; }
+}
 /** Opens a scenario (File → Open or the Scenarios menu); unsaved edits stay reachable through Undo. */
-function openScenario(next: Mission, message: string, revision = store.revision): void {
+function openScenario(next: Mission, message: string, revision = store.revision, text?: string): void {
   if ((store.revision !== revision || serializeMission(store.mission) !== savedMission) && !confirm("Open this scenario? Unsaved changes remain available through Undo.")) return;
-  context.commitMission(next, message, { resetTime: true });
+  // A file names its active case; its own values are the base, so apply the case here.
+  const active = next.activeCase ? resolveStudyCases(next.cases).find(item => item.id === next.activeCase) : undefined;
+  const previous = studyBaseline;
+  studyBaseline = active ? studyCaseBaseline(next, active) : {};
+  try { context.commitMission(active ? applyStudyCase(next, active) : next, message, { resetTime: true }); } catch (error) { studyBaseline = previous; throw error; }
   savedMission = serializeMission(store.mission);
   updateTitle();
+  if (next.view) {
+    try { context.applyStudyView(next.view); } catch (error) { shell.report(`Saved view not applied: ${errorText(error)}`); }
+  }
+  const ignored = text === undefined ? null : ignoredFields(text);
+  if (ignored) { shell.report(ignored); console.warn(`${next.name}: ${ignored}`); }
+}
+const DISPLAY_CONTROLS: Record<StudyDisplayKey, { checkbox: string } | { menu: string }> = {
+  trails: { checkbox: "show-trails" }, names: { checkbox: "show-names" }, sensors: { checkbox: "show-sensors" },
+  satellites: { checkbox: "show-satellites" }, model: { checkbox: "show-model" }, rings: { checkbox: "show-rings" },
+  clouds: { checkbox: "show-clouds" }, grid: { checkbox: "show-grid" },
+  eciAxes: { menu: "view-eci" }, ecefAxes: { menu: "view-ecef" }, moon: { menu: "view-moon" },
+  lagrangePoints: { menu: "view-lagrange" }, earthMoonRotating: { menu: "view-em-rotating" },
+  isl: { checkbox: "links-show-isl" }, downlinks: { checkbox: "links-show-downlinks" }, moverLinks: { checkbox: "links-show-mover" },
+  route: { checkbox: "links-show-route" }, linkLengths: { checkbox: "links-show-lengths" },
+};
+function displayState(key: StudyDisplayKey): boolean | undefined {
+  const control = DISPLAY_CONTROLS[key];
+  if ("checkbox" in control) return document.getElementById(control.checkbox) instanceof HTMLInputElement ? input(control.checkbox).checked : undefined;
+  const item = document.querySelector<HTMLElement>(`[data-action="${control.menu}"]`);
+  return item?.hasAttribute("aria-checked") ? item.getAttribute("aria-checked") === "true" : undefined;
+}
+function setDisplay(key: StudyDisplayKey, on: boolean): void {
+  if (displayState(key) === undefined || displayState(key) === on) return;
+  const control = DISPLAY_CONTROLS[key];
+  if ("menu" in control) { shell.runAction(control.menu); return; }
+  const box = input(control.checkbox);
+  box.checked = on;
+  box.dispatchEvent(new Event("change", { bubbles: true }));
+}
+function assetKind(id: string): "satellite" | "station" | "mover" | null {
+  return store.mission.satellites.some(item => item.id === id) ? "satellite" : store.mission.stations.some(item => item.id === id) ? "station"
+    : (store.mission.movers ?? []).some(item => item.id === id) ? "mover" : null;
 }
 fileInput.addEventListener("change", async () => {
   const file = fileInput.files?.[0];
@@ -371,9 +499,10 @@ fileInput.addEventListener("change", async () => {
   const revision = store.revision;
   try {
     if (file.size > MAX_MISSION_JSON_LENGTH) throw new RangeError("Scenario file exceeds the 50 MB limit");
-    const next = parseMission(await file.text());
+    const text = await file.text();
+    const next = parseMission(text);
     if (disposed || generation !== importGeneration) return;
-    openScenario(next, "Scenario opened", revision);
+    openScenario(next, "Scenario opened", revision, text);
   } catch (error) { if (!disposed) shell.report(`Import rejected: ${errorText(error)}`); }
   finally { fileInput.value = ""; }
 }, { signal: events.signal });
@@ -396,7 +525,7 @@ shell.registerAction("scenario-default", () => openScenario(createDefaultMission
     }, { signal: events.signal });
     menu.append(item);
     shell.registerAction(item.dataset.action, () => {
-      try { openScenario(parseMission(scenario.text), `${scenario.name} opened`); }
+      try { openScenario(parseMission(scenario.text), `${scenario.name} opened`, store.revision, scenario.text); }
       catch (error) { shell.report(`Scenario rejected: ${errorText(error)}`); }
     });
   }
@@ -447,3 +576,46 @@ try {
     forceTelemetry = true;
   }
 } catch (error) { if (!disposed) failViewer(error); }
+/** Opens the scenario a link names and applies its options; in an embed, hands control to the host page. */
+async function startFromUrl(options: EmbedOptions): Promise<void> {
+  if (urlProblems.length > 0) shell.report(`Link options ignored: ${urlProblems.join("; ")}`);
+  if (urlScenario) {
+    const { url, text, mission } = await urlScenario;
+    if (disposed) return;
+    openScenario(mission, `${url.pathname.slice(url.pathname.lastIndexOf("/") + 1)} opened`, store.revision, text);
+  }
+  if (options.caseId !== undefined) {
+    context.selectStudyCase(options.caseId);
+    // Choosing the case in the link is how the file is being opened, not an edit to it.
+    savedMission = serializeMission(store.mission);
+    updateTitle();
+  }
+  const overrides: StudyView = {
+    ...(options.startOffsetS !== undefined ? { startOffsetS: options.startOffsetS } : {}),
+    ...(options.timeRate !== undefined ? { timeRate: options.timeRate } : {}),
+    ...(options.playing !== undefined ? { playing: options.playing } : {}),
+    ...(options.follow !== undefined ? { follow: options.follow } : {}),
+    ...(options.selectedId !== undefined ? { selectedId: options.selectedId } : {}),
+  };
+  if (Object.keys(overrides).length > 0) context.applyStudyView(overrides);
+  if (!options.embed) return;
+  initEmbed({
+    mission: () => store.mission,
+    timeOffsetS: () => clock.timeUnixS - store.mission.epochUnixS,
+    playing: () => clock.running,
+    play: () => clockAction(() => play()),
+    pause: () => clockAction(() => clock.pause()),
+    seek: offsetS => clockAction(() => clock.step(store.mission.epochUnixS + offsetS - clock.timeUnixS)),
+    setRate: next => clockAction(() => { rate = next; clock.rate = Math.abs(rate); }),
+    selectCase: caseId => context.selectStudyCase(caseId),
+    applyView: next => context.applyStudyView(next),
+    subscribe: listener => context.subscribe(event => { if (event === "mission") listener(); }),
+  }, options, events.signal);
+}
+if (!disposed && location.search.length > 1) {
+  try { await startFromUrl(urlOptions); } catch (error) {
+    const message = errorText(error);
+    shell.report(message);
+    if (urlOptions.embed) { showEmbedError(message); postEmbedError(urlOptions, message); }
+  }
+}

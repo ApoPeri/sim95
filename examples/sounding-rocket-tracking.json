@@ -1,0 +1,798 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "version": 1,
+  "name": "Sounding rocket tracking",
+  "epochUnixS": 1780322400,
+  "groups": [],
+  "satellites": [
+    {
+      "id": "rocket",
+      "name": "Sounding rocket",
+      "color": "#ff8c42",
+      "groupId": null,
+      "orbit": {
+        "semiMajorAxisM": 6370131.3478247365,
+        "eccentricity": 1.2212169594460132e-16,
+        "inclinationRad": 0.6571813764747947,
+        "raanRad": 5.17736796239573,
+        "argumentOfPeriapsisRad": 0,
+        "meanAnomalyRad": 1.5714257502152353,
+        "epochUnixS": 1780323000
+      },
+      "ephemeris": {
+        "frame": "ECEF",
+        "epochUnixS": 1780323000,
+        "points": [
+          [
+            0,
+            1264456.7,
+            -4882259.9,
+            3891434.3
+          ],
+          [
+            5,
+            1264595.3,
+            -4882578.7,
+            3891676.1
+          ],
+          [
+            10,
+            1264998,
+            -4883504.8,
+            3892378.5
+          ],
+          [
+            15,
+            1265665,
+            -4885038.2,
+            3893541.6
+          ],
+          [
+            20,
+            1266596.5,
+            -4887179,
+            3895165.4
+          ],
+          [
+            25,
+            1267792.8,
+            -4889927.3,
+            3897249.8
+          ],
+          [
+            30,
+            1269254.3,
+            -4893283.4,
+            3899795
+          ],
+          [
+            35,
+            1270981.5,
+            -4897247.5,
+            3902801.1
+          ],
+          [
+            40,
+            1272975,
+            -4901819.7,
+            3906268
+          ],
+          [
+            45,
+            1275235.5,
+            -4907000.5,
+            3910196
+          ],
+          [
+            50,
+            1277763.8,
+            -4912790.2,
+            3914585
+          ],
+          [
+            55,
+            1280560.6,
+            -4919189,
+            3919435.2
+          ],
+          [
+            60,
+            1283461.8,
+            -4925780.4,
+            3924426.3
+          ],
+          [
+            65,
+            1286318.1,
+            -4932187.4,
+            3929268.8
+          ],
+          [
+            70,
+            1289129.4,
+            -4938410.5,
+            3933963
+          ],
+          [
+            75,
+            1291895.9,
+            -4944450.2,
+            3938509.3
+          ],
+          [
+            80,
+            1294617.4,
+            -4950306.9,
+            3942908.2
+          ],
+          [
+            85,
+            1297294,
+            -4955981,
+            3947160.1
+          ],
+          [
+            90,
+            1299925.7,
+            -4961473.1,
+            3951265.3
+          ],
+          [
+            95,
+            1302512.3,
+            -4966783.5,
+            3955224.1
+          ],
+          [
+            100,
+            1305054,
+            -4971912.6,
+            3959037
+          ],
+          [
+            105,
+            1307550.6,
+            -4976860.7,
+            3962704.3
+          ],
+          [
+            110,
+            1310002.1,
+            -4981628.3,
+            3966226.3
+          ],
+          [
+            115,
+            1312408.5,
+            -4986215.7,
+            3969603.3
+          ],
+          [
+            120,
+            1314769.8,
+            -4990623.3,
+            3972835.6
+          ],
+          [
+            125,
+            1317085.8,
+            -4994851.3,
+            3975923.5
+          ],
+          [
+            130,
+            1319356.6,
+            -4998900.1,
+            3978867.3
+          ],
+          [
+            135,
+            1321582.1,
+            -5002770,
+            3981667.3
+          ],
+          [
+            140,
+            1323762.3,
+            -5006461.2,
+            3984323.7
+          ],
+          [
+            145,
+            1325897.1,
+            -5009974.1,
+            3986836.8
+          ],
+          [
+            150,
+            1327986.4,
+            -5013308.9,
+            3989206.8
+          ],
+          [
+            155,
+            1330030.1,
+            -5016465.8,
+            3991433.9
+          ],
+          [
+            160,
+            1332028.3,
+            -5019445,
+            3993518.4
+          ],
+          [
+            165,
+            1333980.8,
+            -5022246.9,
+            3995460.5
+          ],
+          [
+            170,
+            1335887.5,
+            -5024871.5,
+            3997260.3
+          ],
+          [
+            175,
+            1337748.5,
+            -5027319.2,
+            3998918.1
+          ],
+          [
+            180,
+            1339563.5,
+            -5029589.9,
+            4000434
+          ],
+          [
+            185,
+            1341332.6,
+            -5031684.1,
+            4001808.2
+          ],
+          [
+            190,
+            1343055.6,
+            -5033601.7,
+            4003040.9
+          ],
+          [
+            195,
+            1344732.4,
+            -5035342.9,
+            4004132.2
+          ],
+          [
+            200,
+            1346363,
+            -5036907.9,
+            4005082.2
+          ],
+          [
+            205,
+            1347947.3,
+            -5038296.8,
+            4005891
+          ],
+          [
+            210,
+            1349485.1,
+            -5039509.7,
+            4006558.8
+          ],
+          [
+            215,
+            1350976.3,
+            -5040546.6,
+            4007085.7
+          ],
+          [
+            220,
+            1352420.9,
+            -5041407.7,
+            4007471.8
+          ],
+          [
+            225,
+            1353818.8,
+            -5042093.1,
+            4007717.2
+          ],
+          [
+            230,
+            1355169.8,
+            -5042602.7,
+            4007821.9
+          ],
+          [
+            235,
+            1356473.8,
+            -5042936.6,
+            4007786
+          ],
+          [
+            240,
+            1357730.7,
+            -5043094.9,
+            4007609.5
+          ],
+          [
+            245,
+            1358940.3,
+            -5043077.6,
+            4007292.6
+          ],
+          [
+            250,
+            1360102.7,
+            -5042884.6,
+            4006835.3
+          ],
+          [
+            255,
+            1361217.5,
+            -5042516,
+            4006237.5
+          ],
+          [
+            260,
+            1362284.7,
+            -5041971.8,
+            4005499.3
+          ],
+          [
+            265,
+            1363304.2,
+            -5041252,
+            4004620.7
+          ],
+          [
+            270,
+            1364275.8,
+            -5040356.4,
+            4003601.7
+          ],
+          [
+            275,
+            1365199.4,
+            -5039285,
+            4002442.3
+          ],
+          [
+            280,
+            1366074.8,
+            -5038037.9,
+            4001142.5
+          ],
+          [
+            285,
+            1366901.9,
+            -5036614.8,
+            3999702.3
+          ],
+          [
+            290,
+            1367680.5,
+            -5035015.7,
+            3998121.5
+          ],
+          [
+            295,
+            1368410.5,
+            -5033240.5,
+            3996400.2
+          ],
+          [
+            300,
+            1369091.8,
+            -5031289.1,
+            3994538.3
+          ],
+          [
+            305,
+            1369724.1,
+            -5029161.4,
+            3992535.6
+          ],
+          [
+            310,
+            1370307.2,
+            -5026857.2,
+            3990392.3
+          ],
+          [
+            315,
+            1370841.1,
+            -5024376.3,
+            3988108.1
+          ],
+          [
+            320,
+            1371325.6,
+            -5021718.7,
+            3985682.9
+          ],
+          [
+            325,
+            1371760.4,
+            -5018884,
+            3983116.7
+          ],
+          [
+            330,
+            1372145.4,
+            -5015872.2,
+            3980409.3
+          ],
+          [
+            335,
+            1372480.4,
+            -5012683,
+            3977560.6
+          ],
+          [
+            340,
+            1372765.2,
+            -5009316.2,
+            3974570.4
+          ],
+          [
+            345,
+            1372999.7,
+            -5005771.6,
+            3971438.6
+          ],
+          [
+            350,
+            1373183.6,
+            -5002049,
+            3968165.1
+          ],
+          [
+            355,
+            1373316.7,
+            -4998148,
+            3964749.6
+          ],
+          [
+            360,
+            1373398.9,
+            -4994068.4,
+            3961192
+          ],
+          [
+            365,
+            1373429.9,
+            -4989810,
+            3957492.1
+          ],
+          [
+            370,
+            1373409.5,
+            -4985372.4,
+            3953649.7
+          ],
+          [
+            375,
+            1373337.5,
+            -4980755.3,
+            3949664.6
+          ],
+          [
+            380,
+            1373213.6,
+            -4975958.4,
+            3945536.5
+          ],
+          [
+            385,
+            1373037.8,
+            -4970981.3,
+            3941265.2
+          ],
+          [
+            390,
+            1372809.7,
+            -4965823.8,
+            3936850.4
+          ],
+          [
+            395,
+            1372529,
+            -4960485.4,
+            3932292
+          ],
+          [
+            400,
+            1372195.7,
+            -4954965.8,
+            3927589.6
+          ],
+          [
+            405,
+            1371809.3,
+            -4949264.6,
+            3922742.9
+          ],
+          [
+            410,
+            1371369.8,
+            -4943381.3,
+            3917751.7
+          ],
+          [
+            415,
+            1370876.7,
+            -4937315.6,
+            3912615.7
+          ],
+          [
+            420,
+            1370330,
+            -4931066.9,
+            3907334.5
+          ],
+          [
+            425,
+            1369729.2,
+            -4924634.9,
+            3901907.8
+          ],
+          [
+            430,
+            1369074.2,
+            -4918019.1,
+            3896335.2
+          ],
+          [
+            435,
+            1368364.7,
+            -4911219,
+            3890616.5
+          ],
+          [
+            440,
+            1367600.4,
+            -4904234,
+            3884751.2
+          ],
+          [
+            445,
+            1366781.1,
+            -4897063.8,
+            3878739
+          ],
+          [
+            450,
+            1365906.4,
+            -4889707.6,
+            3872579.4
+          ],
+          [
+            455,
+            1364976,
+            -4882165.1,
+            3866272.1
+          ],
+          [
+            457.75,
+            1364496.5,
+            -4878137.1,
+            3862899.5
+          ]
+        ]
+      },
+      "sensors": [],
+      "shape": {
+        "kind": "rocket",
+        "lengthM": 12,
+        "diameterM": 0.44
+      },
+      "role": "Vehicle",
+      "notes": "Flown from an Earth-fixed ephemeris table (frame ECEF): it sits on the pad before launch and stays at the impact point after."
+    }
+  ],
+  "stations": [
+    {
+      "id": "pad-radar",
+      "name": "Pad radar",
+      "position": {
+        "latitudeRad": 0.6607816548050531,
+        "longitudeRad": -1.3178981181809184,
+        "heightM": 10,
+        "minimumElevationRad": 0.03490658503988659
+      },
+      "role": "Primary tracker"
+    }
+  ],
+  "movers": [
+    {
+      "id": "ship",
+      "name": "Recovery ship",
+      "type": "ship",
+      "color": "#ffd166",
+      "loop": false,
+      "startUnixS": 1780322400,
+      "role": "Downrange tracker and recovery",
+      "waypoints": [
+        {
+          "timeS": 0,
+          "latitudeRad": 0.6560840800358967,
+          "longitudeRad": -1.3024831221908795,
+          "heightM": 0
+        },
+        {
+          "timeS": 7200,
+          "latitudeRad": 0.6560840800358967,
+          "longitudeRad": -1.3016104575648824,
+          "heightM": 0
+        }
+      ]
+    }
+  ],
+  "study": {
+    "summary": "A sounding rocket launched from the Virginia coast climbs to about 213 km and falls into the Atlantic 104 km downrange. A radar at the pad and a recovery ship downrange share the tracking. The study asks how much of the flight at least one of them sees, and whether the ship can stand further out.",
+    "objective": "Choose the ship's station: 80 km downrange, short of the impact point, or 200 km, beyond it.",
+    "questions": [
+      "What fraction of the flight is in view of at least one tracker?",
+      "How long is the rocket above 100 km?",
+      "How close does the ship get to the impact point?"
+    ],
+    "assumptions": [
+      "Simplified point-mass trajectory: 55 s of constant thrust along an 84° rail, then a ballistic arc.",
+      "Both trackers see the rocket above 2° elevation; the pad radar's mask is set in the station."
+    ],
+    "limitations": [
+      "No atmosphere, winds or dispersions: one nominal trajectory.",
+      "The trajectory table holds positions every 5 s; values between rows are interpolated."
+    ],
+    "tags": [
+      "suborbital",
+      "tracking",
+      "ephemeris"
+    ],
+    "durationS": 7200
+  },
+  "events": [
+    {
+      "timeOffsetS": 600,
+      "label": "Launch",
+      "assetId": "rocket"
+    },
+    {
+      "timeOffsetS": 655,
+      "label": "Burnout",
+      "assetId": "rocket"
+    },
+    {
+      "timeOffsetS": 844,
+      "label": "Apogee, 213 km",
+      "assetId": "rocket"
+    },
+    {
+      "timeOffsetS": 1058,
+      "label": "Splashdown",
+      "assetId": "rocket",
+      "notes": "104 km downrange"
+    }
+  ],
+  "view": {
+    "startOffsetS": 580,
+    "timeRate": 5,
+    "playing": false,
+    "selectedId": "rocket",
+    "follow": "rocket",
+    "display": {
+      "names": true
+    }
+  },
+  "cases": [
+    {
+      "id": "near",
+      "name": "Ship at 80 km",
+      "description": "The ship holds station 80 km downrange, short of the impact point."
+    },
+    {
+      "id": "far",
+      "name": "Ship at 200 km",
+      "description": "The ship holds station 200 km downrange, about 100 km beyond the impact point.",
+      "set": {
+        "movers[ship].waypoints": [
+          {
+            "timeS": 0,
+            "latitudeRad": 0.6493622192432059,
+            "longitudeRad": -1.2803348611323486,
+            "heightM": 0
+          },
+          {
+            "timeS": 7200,
+            "latitudeRad": 0.6493622192432059,
+            "longitudeRad": -1.2794621965063515,
+            "heightM": 0
+          }
+        ]
+      }
+    }
+  ],
+  "analyses": [
+    {
+      "id": "tracking",
+      "kind": "metric",
+      "name": "In view of a tracker",
+      "startOffsetS": 600,
+      "durationS": 458,
+      "stepS": 1,
+      "notes": "Elevation of the rocket above whichever tracker sees it best; the condition is that one of them sees it above 2°.",
+      "quantities": {
+        "pad": {
+          "of": "elevation",
+          "from": "pad-radar",
+          "to": "rocket"
+        },
+        "ship": {
+          "of": "elevation",
+          "from": "ship",
+          "to": "rocket"
+        }
+      },
+      "expression": "deg(max(pad, ship))",
+      "unit": "deg",
+      "condition": "max(pad, ship) > rad(2)"
+    },
+    {
+      "id": "space",
+      "kind": "metric",
+      "name": "Above 100 km",
+      "startOffsetS": 600,
+      "durationS": 458,
+      "stepS": 1,
+      "cases": [
+        "near"
+      ],
+      "quantities": {
+        "h": {
+          "of": "altitude",
+          "asset": "rocket"
+        }
+      },
+      "expression": "h / 1000",
+      "unit": "km",
+      "condition": "h > 100e3"
+    },
+    {
+      "id": "ship-range",
+      "kind": "metric",
+      "name": "Ship to rocket",
+      "startOffsetS": 600,
+      "durationS": 458,
+      "stepS": 1,
+      "quantities": {
+        "r": {
+          "of": "range",
+          "from": "ship",
+          "to": "rocket"
+        }
+      },
+      "expression": "r / 1000",
+      "unit": "km",
+      "condition": "r < 150e3"
+    },
+    {
+      "id": "pad-passes",
+      "kind": "contacts",
+      "name": "Pad radar contact",
+      "startOffsetS": 600,
+      "durationS": 458,
+      "stepS": 1,
+      "cases": [
+        "near"
+      ],
+      "stationIds": [
+        "pad-radar"
+      ]
+    }
+  ],
+  "activeCase": "near",
+  "x-generatedBy": "tools/make-sounding-rocket.ts"
+}

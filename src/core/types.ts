@@ -1,3 +1,8 @@
+import type { ControlLoopConfig } from "./control-loop.ts";
+import type { SatelliteEphemeris } from "./ephemeris.ts";
+import type { VehicleShape } from "./vehicle-shape.ts";
+import type { ExtensionFields } from "./extension-fields.ts";
+import type { AssetDescription, StudyAnalysis, StudyCase, StudyEvent, StudyInfo, StudyView } from "./study.ts";
 export type Vector3 = readonly [number, number, number];
 export type Frame = "ECI" | "ECEF";
 
@@ -149,7 +154,7 @@ export interface SensorAdvanced {
   readonly custom: SensorCustomAdvanced;
 }
 
-export interface Sensor {
+export interface Sensor extends ExtensionFields {
   readonly id: string;
   readonly name: string;
   readonly geometry: SensorGeometry;
@@ -261,7 +266,7 @@ export interface NumericalForceModel {
   readonly reflectivityCoefficient: number;
 }
 
-export interface SatelliteAsset {
+export interface SatelliteAsset extends AssetDescription {
   readonly id: string;
   readonly name: string;
   readonly color: string;
@@ -273,7 +278,14 @@ export interface SatelliteAsset {
   /** Used only when propagator is "numerical"; defaults to DEFAULT_NUMERICAL_FORCE_MODEL. */
   readonly forceModel?: NumericalForceModel;
   readonly tle?: TleElements;
+  /**
+   * Fly the satellite from a table of positions instead of an orbit model. `orbit` is then
+   * optional in the file and stands in only where the app needs elements (see ephemeris.ts).
+   */
+  readonly ephemeris?: SatelliteEphemeris;
   readonly sensors: readonly Sensor[];
+  /** The vehicle's outline at true scale, shown in close-ups. Presentation only. */
+  readonly shape?: VehicleShape;
   readonly bus?: SatelliteBus;
   readonly propulsion?: PropulsionSystem;
   /** Planned maneuvers; applied in time order by src/core/propulsion.ts. */
@@ -303,10 +315,18 @@ export type ManeuverGoal =
 
 export type Maneuver = { readonly id: string; readonly name: string } & ManeuverGoal;
 
-export interface GroundAsset {
+export interface GroundAsset extends AssetDescription {
   readonly id: string;
   readonly name: string;
   readonly position: GroundStation;
+  /** The site's receiving antenna for link budgets. */
+  readonly rf?: GroundRadio;
+}
+
+/** A receiving antenna: its gain and system noise temperature. */
+export interface GroundRadio {
+  readonly antennaGainDbi: number;
+  readonly systemNoiseTemperatureK: number;
 }
 
 export interface StoreForwardConfig {
@@ -337,18 +357,37 @@ export interface ConstellationNetwork {
   readonly role: string;
   readonly maxCrossLinks: number;
   readonly maxDownlinks: number;
+  /** Members link to ground stations (default true). Off for satellites that only talk in space. */
+  readonly downlinksEnabled?: boolean;
   readonly downlinkMinimumElevationRad: number;
   readonly storeForward: StoreForwardConfig;
   readonly interConstellationLinks: readonly InterConstellationLink[];
+  /** Members' radio, for a free-space link budget on their links (src/core/link-budget.ts). */
+  readonly rf?: LinkRf;
 }
 
-export interface ConstellationGroup {
+/** A satellite constellation's radio: transmitter and receiver (src/core/link-budget.ts). */
+export interface LinkRf extends GroundRadio {
+  readonly frequencyHz: number;
+  readonly transmitPowerW: number;
+  readonly dataRateBps: number;
+  readonly requiredEbN0Db: number;
+  /** Pointing, polarisation, implementation and other losses on transmit. */
+  readonly otherLossesDb?: number;
+}
+
+export interface ConstellationGroup extends AssetDescription {
   readonly id: string;
   readonly name: string;
   readonly color: string;
   readonly sensorColor?: string;
   readonly trailColor?: string;
   readonly network?: ConstellationNetwork;
+  /**
+   * Model each member's bus (attitude, solar arrays, battery, radiator). Off by default:
+   * satellites are low-complexity point masses with sensors unless their constellation opts in.
+   */
+  readonly busModel?: boolean;
 }
 
 export interface MoverWaypoint {
@@ -360,7 +399,7 @@ export interface MoverWaypoint {
 
 export type MoverType = "aircraft" | "ship" | "vehicle" | "uav";
 
-export interface MoverAsset {
+export interface MoverAsset extends AssetDescription {
   readonly id: string;
   readonly name: string;
   readonly type: MoverType;
@@ -370,7 +409,9 @@ export interface MoverAsset {
   readonly waypoints: readonly MoverWaypoint[];
 }
 
-export interface Mission {
+export interface Mission extends ExtensionFields {
+  /** Optional JSON Schema reference for editors (schema/scenario.schema.json); kept on save. */
+  readonly $schema?: string;
   readonly version: 1;
   readonly name: string;
   readonly epochUnixS: number;
@@ -378,6 +419,20 @@ export interface Mission {
   readonly stations: readonly GroundAsset[];
   readonly groups: readonly ConstellationGroup[];
   readonly movers: readonly MoverAsset[];
+  /** Optional closed control loop: followers holding a standoff on a manoeuvring target (src/core/control-loop.ts). */
+  readonly controlLoop?: ControlLoopConfig;
+  /** What the study is for: prose shown in the Report tab and written into reports (src/core/study.ts). */
+  readonly study?: StudyInfo;
+  /** Notable moments on the study timeline. */
+  readonly events?: readonly StudyEvent[];
+  /** How the scene looks when the file opens. */
+  readonly view?: StudyView;
+  /** Variants of this scenario that the study compares. */
+  readonly cases?: readonly StudyCase[];
+  /** The case currently applied (the file's own values are the base when absent). */
+  readonly activeCase?: string;
+  /** Analyses that produce the study's results, run for every case. */
+  readonly analyses?: readonly StudyAnalysis[];
 }
 
 export interface SatelliteSnapshot {

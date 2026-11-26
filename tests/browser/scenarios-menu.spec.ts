@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 import { pauseAtStart, pinWallClock } from "./fixtures.ts";
 
 const examples = readdirSync(new URL("../../examples/", import.meta.url)).filter(file => file.endsWith(".json"))
+  // Builds leave private study files out of the menu (vite.config.ts); these tests run on a build.
+  .filter(file => !/^private-/.test(file))
   .map(file => ({ file, name: (JSON.parse(readFileSync(new URL(`../../examples/${file}`, import.meta.url), "utf8")) as { name: string }).name }));
 
 test("the Scenarios menu opens every example scenario and the default demo", async ({ page }) => {

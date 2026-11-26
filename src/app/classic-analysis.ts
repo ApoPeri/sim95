@@ -15,11 +15,16 @@ import { subsolarPoint } from "../core/sun.ts";
 import { readConstellationNetwork } from "./classic-design.ts";
 import { renderRouteDiagram, type RouteDiagramNode } from "./route-diagram.ts";
 import { openCoverageMap } from "./coverage-map.ts";
+import { controlLoopChartSpec, controlLoopReport } from "./control-loop-report.ts";
+import { StripChart } from "./strip-chart.ts";
+import type { ControlLoopComparison } from "../core/control-loop.ts";
+import type { Mission } from "../core/types.ts";
 import type { Vector3 } from "../core/types.ts";
 import { magnitude, subtract } from "../core/vector.ts";
 import type { AnalysisRequest, AnalysisResponse, ContactsResult, CoverageEngine } from "./analysis-protocol.ts";
 import type { ClassicContext } from "./classic-context.ts";
 import type { CoverageMetric, CoverageScaleStop } from "./context.ts";
+import { linkBudget } from "../core/link-budget.ts";
 import { element, errorText, format, input, options, readNumber, select, tableRows, text, utc } from "./dom.ts";
 
 type CsvCell = string | number | boolean | null;
@@ -84,6 +89,13 @@ export function initClassicAnalysis(context: ClassicContext): void {
     bind(id, action);
     return button;
   }
+  function setReportQuietly(value: Report): void {
+    report = value;
+    csvButton.disabled = false;
+    text("analysis-output", `${value.title}\n\n${value.body}`);
+    text("results-modal-output", `${value.title}\n\n${value.body}`);
+    context.report(`${value.title} updated.`);
+  }
   function setReport(value: Report): void {
     report = value;
     csvButton.disabled = false;
@@ -135,6 +147,8 @@ export function initClassicAnalysis(context: ClassicContext): void {
     cancelButton.disabled = true;
     element("coverage-progress-container").style.display = "none";
     for (const id of ["btn-run-analysis", "btn-run-coverage"]) element(id).removeAttribute("aria-busy");
+    // A control-loop run waiting behind another analysis starts once that one is done.
+    if (previous && previous.request.kind !== "controlLoop") queueMicrotask(() => { if (!context.signal.aborted && !activeJob) attempt(syncControlLoop); });
   }
   function cancelJob(message: string): void {
     const kind = activeJob?.request.kind;
@@ -174,6 +188,46 @@ export function initClassicAnalysis(context: ClassicContext): void {
         settings.latitudeMinRad / DEG_TO_RAD, settings.latitudeMaxRad / DEG_TO_RAD, settings.longitudeMinRad / DEG_TO_RAD, settings.longitudeMaxRad / DEG_TO_RAD,
         settings.minimumElevationRad / DEG_TO_RAD, settings.useSensors, result.sampleCount]) });
   }
+  let loopChart: StripChart | null = null;
+  let loopChartRender: (() => void) | null = null;
+  // The control-loop comparison has no command of its own: a scenario with a `controlLoop` block
+  // runs it whenever the loop or the assets it depends on change.
+  let loopDoneKey = "";
+  let loopRunningKey = "";
+  function syncControlLoop(): void {
+    const mission = context.getMission();
+    if (!mission.controlLoop) {
+      loopDoneKey = loopRunningKey = "";
+      loopChartRender = null;
+      element("control-loop-panel").style.display = "none";
+      return;
+    }
+    const key = JSON.stringify([mission.epochUnixS, mission.satellites, mission.stations, mission.controlLoop]);
+    element("control-loop-panel").style.display = "";
+    if (key === loopDoneKey || (key === loopRunningKey && activeJob?.request.kind === "controlLoop")) return;
+    if (activeJob) return; // another analysis is running; retried when it finishes
+    loopRunningKey = key;
+    text("control-loop-summary", "Flying each command path...");
+    startJob({ jobId: ++nextJobId, kind: "controlLoop", mission });
+  }
+  function renderControlLoop(mission: Mission, result: ControlLoopComparison): void {
+    const report = controlLoopReport(mission, result);
+    loopDoneKey = loopRunningKey;
+    // Results go to the panel and the Results box (CSV export) without opening a dialog.
+    setReportQuietly({ title: report.title, body: report.body, headers: report.headers, rows: report.rows, timeUnixS: null });
+    element("control-loop-panel").style.display = "";
+    text("control-loop-summary", report.summary);
+    const full = element("control-loop-report");
+    full.textContent = report.body;
+    full.hidden = false;
+    loopChart ??= new StripChart(element<HTMLCanvasElement>("control-loop-chart"), { stripHeight: 80, signal: context.signal, onSeek: t => context.setSimulationTime(t) });
+    const chart = loopChart;
+    loopChartRender = () => chart.render(controlLoopChartSpec(mission, result, context.getTimeUnixS()));
+    loopChartRender();
+  }
+  // Keep the chart's time cursor following the simulation clock.
+  const loopCursor = window.setInterval(() => { if (loopChartRender && element("control-loop-panel").offsetParent !== null) loopChartRender(); }, 500);
+  context.signal.addEventListener("abort", () => window.clearInterval(loopCursor));
   function startJob(request: AnalysisRequest): void {
     const worker = new Worker(new URL("./analysis-worker.ts", import.meta.url), { type: "module" });
     const job = { worker, request };
@@ -181,13 +235,14 @@ export function initClassicAnalysis(context: ClassicContext): void {
     cancelButton.disabled = false;
     element("coverage-progress-container").style.display = "block";
     element(request.kind === "coverage" ? "btn-run-coverage" : "btn-run-analysis").setAttribute("aria-busy", "true");
-    text("coverage-progress-text", request.kind === "coverage" ? "Preparing coverage..." : "Finding contacts (worker)...");
+    text("coverage-progress-text", request.kind === "coverage" ? "Preparing coverage..." : request.kind === "controlLoop" ? "Flying each command path (worker)..." : "Finding contacts (worker)...");
     element("coverage-progress-bar").style.width = "0%";
     const current = (): boolean => !context.signal.aborted && activeJob === job;
     const fail = (message: string): void => {
       if (!current()) return;
       releaseJob();
       if (request.kind === "coverage") clearCoverage();
+      if (request.kind === "controlLoop") text("control-loop-summary", `Control loop failed: ${message}`);
       clearReport(`Analysis failed: ${message}`);
       context.report(`Analysis failed: ${message}`);
     };
@@ -205,7 +260,8 @@ export function initClassicAnalysis(context: ClassicContext): void {
         try {
           if (response.kind === "coverage") renderCoverage(response.result, response.engine);
           else if (response.kind === "sensorContacts") renderSensorContacts(response.result);
-          else renderContacts(response.result);
+          else if (response.kind === "controlLoop") renderControlLoop(request.kind === "controlLoop" ? request.mission : context.getMission(), response.result);
+          else if (response.kind === "contacts") renderContacts(response.result);
           releaseJob();
         } catch (error) { fail(errorText(error)); }
       }
@@ -590,7 +646,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       const scopedSnapshot = { ...snapshot, satellites: snapshot.satellites.filter(asset => ids.has(asset.id)) };
       const degree = readNumber("prop-const-max-isl");
       edges = buildNetwork(scopedMission, scopedSnapshot, { maxRangeM: readNumber("prop-const-link-max") * 1000, maxLinksPerSatellite: topology.value === "none" || degree === 0 ? 1 : degree, processingDelayS: 0, topology: topology.value as NetworkTopology, role: select("prop-const-role").value, maxDownlinks: readNumber("prop-const-max-downlinks") })
-        .filter(edge => edge.kind === "ground" || (topology.value !== "none" && degree !== 0 && edge.rangeM >= readNumber("prop-const-link-min") * 1000));
+        .filter(edge => edge.kind === "ground" ? input("prop-const-downlinks-enabled").checked : topology.value !== "none" && degree !== 0 && edge.rangeM >= readNumber("prop-const-link-min") * 1000);
       edges = [...edges, ...crossConstellationEdges(mission, snapshot, 0)];
       const names = new Map([...satellites, ...mission.stations, ...(mission.movers ?? [])].map(asset => [asset.id, asset.name]));
       const from = select("net-metrics-sf-source").value;
@@ -599,7 +655,12 @@ export function initClassicAnalysis(context: ClassicContext): void {
       const route = routeNetwork(edges, from, to);
       activeChain = from === to ? null : { fromId: from, toId: to };
       routeChosen = true;
-      const routeText = route ? `${route.nodeIds.map(id => names.get(id) ?? id).join(" → ")}; ${route.edgeCount} hops; ${format(route.rangeM / 1000)} km; ${format(route.latencyS * 1000)} ms light time.${from === to ? " Identical endpoints: zero-hop route, not a link." : ""}` : "No route at this snapshot under the selected geometry and link constraints.";
+      const margin = (edge: { fromId: string; toId: string; rangeM: number }): number | null => linkBudget(mission, edge.fromId, edge.toId, edge.rangeM)?.marginDb ?? null;
+      const routeMargins = route ? route.nodeIds.slice(1).map((id, index) => {
+        const hop = edges.find(edge => (edge.fromId === route.nodeIds[index] && edge.toId === id) || (edge.toId === route.nodeIds[index] && edge.fromId === id));
+        return hop ? margin(hop) : null;
+      }).filter((value): value is number => value !== null) : [];
+      const routeText = route ? `${route.nodeIds.map(id => names.get(id) ?? id).join(" → ")}; ${route.edgeCount} hops; ${format(route.rangeM / 1000)} km; ${format(route.latencyS * 1000)} ms light time${routeMargins.length ? `; worst link margin ${format(Math.min(...routeMargins), 1)} dB` : ""}.${from === to ? " Identical endpoints: zero-hop route, not a link." : ""}` : "No route at this snapshot under the selected geometry and link constraints.";
       networkTime = snapshot.timeUnixS;
       displayEdges();
       const space = edges.filter(edge => edge.kind === "space");
@@ -613,8 +674,8 @@ export function initClassicAnalysis(context: ClassicContext): void {
       if (!activeChain) text("net-metrics-rt-summary", `${utc(snapshot.timeUnixS)}\n${routeText}`);
       const result: Report = { title: "Geometric network snapshot", timeUnixS: snapshot.timeUnixS,
         body: `UTC ${utc(snapshot.timeUnixS)}\n${edges.length} bidirectional links. ${routeText}\n\n${element("net-metrics-analysis-note").textContent}`,
-        headers: ["snapshot_utc", "from_id", "from_name", "to_id", "to_name", "kind", "range_m", "light_time_s"],
-        rows: edges.map(edge => [utc(snapshot.timeUnixS), edge.fromId, names.get(edge.fromId) ?? edge.fromId, edge.toId, names.get(edge.toId) ?? edge.toId, edge.kind, edge.rangeM, edge.latencyS]) };
+        headers: ["snapshot_utc", "from_id", "from_name", "to_id", "to_name", "kind", "range_m", "light_time_s", "link_margin_db"],
+        rows: edges.map(edge => [utc(snapshot.timeUnixS), edge.fromId, names.get(edge.fromId) ?? edge.fromId, edge.toId, names.get(edge.toId) ?? edge.toId, edge.kind, edge.rangeM, edge.latencyS, margin(edge)]) };
       if (openResults) setReport(result);
       else { report = result; csvButton.disabled = false; text("analysis-output", `${result.title}\n${result.body}`); }
     } catch (error) { clearNetwork(errorText(error)); throw error; }
@@ -685,7 +746,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     const rule = "=".repeat(40);
     const subsolar = subsolarPoint(snapshot.timeUnixS);
     const results = mission.stations.map(station => ({ station, lighting: stationLighting(station.position, snapshot.timeUnixS) }));
-    const lines = results.map(({ station, lighting }) => `${station.name}: ${lighting.daylight ? "☀️ Daylight" : "🌙 Night"} (${format(lighting.subsolarDistanceRad / DEG_TO_RAD, 1)}° from subsolar)`);
+    const lines = results.map(({ station, lighting }) => `${station.name}: ${lighting.daylight ? "Daylight" : "Night"} (${format(lighting.subsolarDistanceRad / DEG_TO_RAD, 1)}° from subsolar)`);
     const header = `Current sun position: ${format(subsolar.latitudeRad / DEG_TO_RAD, 1)}° lat, ${format(subsolar.longitudeRad / DEG_TO_RAD, 1)}° lon`;
     report = { title: `Lighting Times Report\n${rule}`, timeUnixS: snapshot.timeUnixS, body: `${header}\n\n${lines.join("\n")}`,
       headers: ["snapshot_utc", "station_id", "station_name", "daylight", "sun_elevation_deg", "subsolar_distance_deg"],
@@ -743,6 +804,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
   const clearAllCoverage = (): void => { cancelJob("Coverage cleared."); clearCoverage(); };
   bind("btn-clear-coverage", clearAllCoverage);
   for (const [name, action] of [["run-contact", runContacts], ["run-coverage", runCoverage], ["run-access", runAccess], ["run-lighting", runLighting], ["toggle-coverage", toggleCoverage], ["clear-coverage", clearAllCoverage], ["run-network", () => runNetwork(true)], ["run-dop", runDop], ["run-gsd", runGsd]] as const) context.registerAction(name, () => attempt(action));
+  attempt(syncControlLoop);
   for (const id of ["coverage-region", "coverage-duration", "coverage-step", "coverage-lat-min", "coverage-lat-max", "coverage-lon-min", "coverage-lon-max", "coverage-resolution", "coverage-min-elev", "coverage-use-sensors"]) {
     element(id).addEventListener("change", () => {
       element("coverage-custom-bounds").style.display = select("coverage-region").value === "custom" ? "block" : "none";
@@ -789,7 +851,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     if (!(event.target instanceof Element) || !event.target.matches("input, select")) return;
     attempt(() => runNetwork(false));
   }, eventOptions);
-  for (const id of ["links-show-isl", "links-show-downlinks", "links-show-mover", "links-show-route"]) document.getElementById(id)?.addEventListener("change", () => attempt(() => refreshLiveNetwork(true)), eventOptions);
+  for (const id of ["links-show-isl", "links-show-downlinks", "links-show-mover", "links-show-route", "links-show-lengths"]) document.getElementById(id)?.addEventListener("change", () => attempt(() => refreshLiveNetwork(true)), eventOptions);
   const unsubscribe = context.subscribe(event => {
     if (context.signal.aborted) return;
     if (event === "mission") {
@@ -803,6 +865,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       }
       attempt(() => refreshLiveNetwork(true));
       populateSelection();
+      attempt(syncControlLoop);
     } else if (event === "selection") {
       if (activeJob?.request.kind === "contacts") cancelJob("Selection changed; contact job cancelled.");
       clearReport("Selection changed. Run analysis again.");
