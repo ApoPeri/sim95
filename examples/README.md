@@ -1,6 +1,6 @@
 # Example scenarios
 
-Open these with **File → Open** in the app.
+Open these from the **Scenarios** menu, or with **File → Open**. Every JSON file in this folder appears in the Scenarios menu under its scenario `name`, so adding a scenario means adding a file here.
 
 ## `leo-imaging-passes.json`
 

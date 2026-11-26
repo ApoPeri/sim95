@@ -3,6 +3,7 @@ import { SimulationClock, startOfCurrentDayUnixS } from "../core/clock.ts";
 import { DEG_TO_RAD } from "../core/constants.ts";
 import { earthOrientationVersion } from "../core/frames.ts";
 import type { CoverageResult } from "../core/coverage.ts";
+import { SCENARIO_LIBRARY } from "./scenario-library.ts";
 import { createDefaultMission, MAX_MISSION_JSON_LENGTH, parseMission, serializeMission, simulateMission, validateMission } from "../core/mission.ts";
 import type { NetworkEdge } from "../core/network.ts";
 import { observeGroundStation } from "../core/observation.ts";
@@ -356,6 +357,13 @@ shell.bind("btn-clear-all", () => {
   if (!confirm("Clear all scenario objects? This can be undone.")) return;
   context.commitMission({ ...store.mission, groups: [], satellites: [], stations: [] }, "All objects cleared");
 });
+/** Opens a scenario (File → Open or the Scenarios menu); unsaved edits stay reachable through Undo. */
+function openScenario(next: Mission, message: string, revision = store.revision): void {
+  if ((store.revision !== revision || serializeMission(store.mission) !== savedMission) && !confirm("Open this scenario? Unsaved changes remain available through Undo.")) return;
+  context.commitMission(next, message, { resetTime: true });
+  savedMission = serializeMission(store.mission);
+  updateTitle();
+}
 fileInput.addEventListener("change", async () => {
   const file = fileInput.files?.[0];
   if (!file) return;
@@ -365,13 +373,34 @@ fileInput.addEventListener("change", async () => {
     if (file.size > MAX_MISSION_JSON_LENGTH) throw new RangeError("Scenario file exceeds the 50 MB limit");
     const next = parseMission(await file.text());
     if (disposed || generation !== importGeneration) return;
-    if ((store.revision !== revision || serializeMission(store.mission) !== savedMission) && !confirm("Open this scenario? Unsaved changes remain available through Undo.")) return;
-    context.commitMission(next, "Scenario opened", { resetTime: true });
-    savedMission = serializeMission(store.mission);
-    updateTitle();
+    openScenario(next, "Scenario opened", revision);
   } catch (error) { if (!disposed) shell.report(`Import rejected: ${errorText(error)}`); }
   finally { fileInput.value = ""; }
 }, { signal: events.signal });
+// Scenarios menu: the default demo plus every scenario file in examples/.
+shell.registerAction("scenario-default", () => openScenario(createDefaultMission(), "Default demo opened"));
+{
+  const menu = document.getElementById("scenarios-menu")!;
+  for (const scenario of SCENARIO_LIBRARY) {
+    const item = document.createElement("div");
+    item.className = "menu-dropdown-item";
+    item.dataset.action = `scenario:${scenario.file}`;
+    item.title = `examples/${scenario.file}`;
+    item.tabIndex = 0;
+    item.setAttribute("role", "button");
+    item.textContent = scenario.name;
+    item.addEventListener("keydown", event => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      item.click();
+    }, { signal: events.signal });
+    menu.append(item);
+    shell.registerAction(item.dataset.action, () => {
+      try { openScenario(parseMission(scenario.text), `${scenario.name} opened`); }
+      catch (error) { shell.report(`Scenario rejected: ${errorText(error)}`); }
+    });
+  }
+}
 document.addEventListener("visibilitychange", () => {
   clock.pause();
   previousWallMs = null;

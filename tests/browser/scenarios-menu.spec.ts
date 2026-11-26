@@ -1,0 +1,23 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import { pauseAtStart, pinWallClock } from "./fixtures.ts";
+
+const examples = readdirSync(new URL("../../examples/", import.meta.url)).filter(file => file.endsWith(".json"))
+  .map(file => ({ file, name: (JSON.parse(readFileSync(new URL(`../../examples/${file}`, import.meta.url), "utf8")) as { name: string }).name }));
+
+test("the Scenarios menu opens every example scenario and the default demo", async ({ page }) => {
+  await pinWallClock(page);
+  await page.goto("/");
+  await expect(page.locator(".orbit-canvas")).toBeVisible();
+  await pauseAtStart(page);
+  page.on("dialog", dialog => dialog.accept());
+  expect(examples.length).toBeGreaterThan(0);
+  for (const { file, name } of examples) {
+    await page.locator('[data-menu="scenarios"]').click();
+    await page.locator(`[data-menu="scenarios"] [data-action="scenario:${file}"]`).click();
+    await expect(page).toHaveTitle(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+  await page.locator('[data-menu="scenarios"]').click();
+  await page.locator('[data-menu="scenarios"] [data-action="scenario-default"]').click();
+  await expect(page).toHaveTitle(/\[Demo\]/);
+});
