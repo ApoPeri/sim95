@@ -1299,6 +1299,16 @@
               ☐ ECEF Axes
             </div>
             <div class="menu-dropdown-separator"></div>
+            <div class="menu-dropdown-item" data-action="view-moon">
+              ☑ Moon
+            </div>
+            <div class="menu-dropdown-item" data-action="view-lagrange">
+              ☐ Earth–Moon Lagrange Points
+            </div>
+            <div class="menu-dropdown-item" data-action="view-em-rotating">
+              ☐ Earth–Moon Rotating View
+            </div>
+            <div class="menu-dropdown-separator"></div>
             <div class="menu-dropdown-item" data-action="view-trails">
               ☑ Show Trails
             </div>
@@ -1311,6 +1321,9 @@
             </div>
             <div class="menu-dropdown-item" data-action="view-earth">
               Focus Earth
+            </div>
+            <div class="menu-dropdown-item" data-action="view-focus-moon">
+              Focus Moon
             </div>
             <div class="menu-dropdown-separator"></div>
             <div class="menu-dropdown-item" data-action="frames-settings">
@@ -1774,6 +1787,26 @@
                       step="1"
                       style="width: 100%; font-size: 10px"
                     />
+                  </div>
+                  <div class="form-group">
+                    <label title="Body the orbital elements are referred to. Moon-centred elements use ECI-parallel axes and need the numerical propagator.">Central body:</label
+                    ><select id="prop-central-body">
+                      <option value="earth">Earth</option>
+                      <option value="moon">Moon</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label title="Place the satellite at rest in the Earth–Moon rotating frame at a libration point, at the current simulation time. Switches to the numerical propagator with Moon gravity.">Place at:</label
+                    ><span style="display: flex; gap: 2px"
+                      ><select id="prop-lagrange-point" style="flex: 1">
+                        <option value="L1">Earth–Moon L1</option>
+                        <option value="L2">Earth–Moon L2</option>
+                        <option value="L3">Earth–Moon L3</option>
+                        <option value="L4">Earth–Moon L4</option>
+                        <option value="L5">Earth–Moon L5</option>
+                      </select
+                      ><button id="btn-place-lagrange" type="button">Place</button></span
+                    >
                   </div>
                   <div class="form-group">
                     <label>Propagator:</label

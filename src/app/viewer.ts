@@ -69,6 +69,8 @@ import type { AttitudeOffset } from "../core/types.ts";
 import { SpacecraftModel, type RingKind } from "./spacecraft-model.ts";
 import { NetworkChainOverlay, type ChainNode } from "./network-chain.ts";
 import { ManeuverOverlay, type ManeuverScenePlan } from "./maneuver-overlay.ts";
+import { MoonOverlay } from "./moon-overlay.ts";
+import { moonPositionEciM } from "../core/moon.ts";
 
 export type PassTrailKind = "groundTrack" | "ecef" | "eci";
 
@@ -124,7 +126,15 @@ export interface ViewerOptions {
   readonly showTrailGroundTrack?: boolean;
   readonly trails?: readonly SatelliteTrail[];
   readonly rpoTrail?: readonly Vector3[];
+  // The Moon and the Earth–Moon libration points; the Moon is on unless turned off.
+  readonly showMoon?: boolean;
+  readonly showLagrangePoints?: boolean;
+  // Rotate the inertial scene with the Earth–Moon line (Earth-centred synodic view).
+  readonly earthMoonRotating?: boolean;
 }
+
+/** Distance (Earth radii) the far plane must reach to include the Moon and L3–L5 with margin. */
+const MOON_SCENE_RADIUS = 72;
 
 type CoverageMetric = "coverageFraction" | "maxGapS" | "meanTimeToAccessS" | "ageOfDataS" | "accessCount";
 type CoverageScaleStop = { readonly thresholdS: number; readonly color: string };
@@ -413,6 +423,11 @@ export class OrbitViewer {
   private readonly controls: OrbitControls;
   private readonly earth = new Group();
   private readonly inertial = new Group();
+  // ECI-aligned root of everything physical; rotated only in the Earth–Moon rotating view.
+  private readonly world = new Group();
+  private readonly worldRotation = new Matrix4();
+  private readonly moonOverlay: MoonOverlay;
+  private earthMoonRotating = false;
   private readonly frameRotation = new Matrix4();
   private readonly globe: Mesh<SphereGeometry, Material>;
   private readonly atmosphereMesh: Mesh<SphereGeometry, ShaderMaterial>;
@@ -511,9 +526,9 @@ export class OrbitViewer {
   private previewOffset: { satelliteId: string; offset: AttitudeOffset } | null = null;
   private hoverRing: RingKind | null = null;
   private pointerDown: { id: number; x: number; y: number } | null = null;
-  private follow: { kind: "satellite" | "mover"; id: string } | null = null;
+  private follow: { kind: "satellite" | "mover"; id: string } | { kind: "moon"; id: null } | null = null;
   private readonly followPrevious = new ThreeVector3();
-  private focusAnimation: { kind: "satellite" | "station" | "mover" | "earth"; id: string | null; startMs: number; fromPosition: ThreeVector3; fromTarget: ThreeVector3; distance: number } | null = null;
+  private focusAnimation: { kind: "satellite" | "station" | "mover" | "earth" | "moon"; id: string | null; startMs: number; fromPosition: ThreeVector3; fromTarget: ThreeVector3; distance: number } | null = null;
   private orbitSignature = "";
   private missionExtent = 0;
   private frameNextMission = false;
@@ -599,7 +614,10 @@ export class OrbitViewer {
     this.earth.add(this.groundTrack, this.coverage, this.rfFootprint, this.gsdFootprint, this.customFootprint, this.passFootprint);
     this.passFootprint.scale.setScalar(surfaceOverlayScale);
     this.inertial.add(this.orbit, this.footprints);
-    this.scene.add(this.earth, this.inertial, this.satellites, this.stationMarkers, this.movers, this.links, this.chain.group, this.spacecraft.group);
+    this.world.add(this.earth, this.inertial, this.satellites, this.stationMarkers, this.movers, this.links, this.chain.group, this.spacecraft.group);
+    this.moonOverlay = new MoonOverlay(this.container);
+    this.world.add(this.moonOverlay.group);
+    this.scene.add(this.world, this.moonOverlay.rotatingTrail);
     const radius = WGS84_SEMI_MAJOR_AXIS_M * 1.18;
     const axes: ReadonlyArray<readonly [string, Vector3]> = [
       ["+X", [radius, 0, 0]],
@@ -894,7 +912,11 @@ export class OrbitViewer {
       this.orbitSignature = signature;
     }
     let extent = 1.2;
-    for (const satellite of mission.satellites) extent = Math.max(extent, satellite.orbit.semiMajorAxisM * (1 + satellite.orbit.eccentricity) / WGS84_SEMI_MAJOR_AXIS_M);
+    const moonDistanceM = magnitude(moonPositionEciM(mission.epochUnixS));
+    for (const satellite of mission.satellites) {
+      const apoapsisM = satellite.orbit.semiMajorAxisM * (1 + satellite.orbit.eccentricity);
+      extent = Math.max(extent, (satellite.centralBody === "moon" ? moonDistanceM + apoapsisM : apoapsisM) / WGS84_SEMI_MAJOR_AXIS_M);
+    }
     for (const station of mission.stations) extent = Math.max(extent, renderPoint(geodeticToEcef(station.position)).length());
     const halfAngle = Math.atan(Math.tan(this.camera.fov * Math.PI / 360) * Math.min(1, this.camera.aspect));
     const fitDistance = Math.max(4.4, extent * 1.12 / Math.sin(halfAngle));
@@ -903,7 +925,7 @@ export class OrbitViewer {
     }
     this.frameNextMission = false;
     this.missionExtent = extent;
-    this.controls.maxDistance = Math.max(30, fitDistance * 5, this.camera.position.length() * 1.2);
+    this.controls.maxDistance = Math.max(30, fitDistance * 5, this.camera.position.length() * 1.2, MOON_SCENE_RADIUS * 3);
     this.camera.far = Math.max(100, this.controls.maxDistance * 2);
     this.camera.updateProjectionMatrix();
     this.controls.update();
@@ -1577,20 +1599,27 @@ export class OrbitViewer {
     this.applyCamera({ position: [position.x, position.y, position.z], target: [0, 0, 0], up: [0, 1, 0] });
   }
 
-  focusOn(kind: "satellite" | "station" | "mover" | "earth", id: string | null): void {
+  focusOn(kind: "satellite" | "station" | "mover" | "earth" | "moon", id: string | null): void {
     if (this.disposed || this.contextLost || this.cameraPlayback) return;
-    this.follow = (kind === "satellite" || kind === "mover") && id !== null ? { kind, id } : null;
+    this.follow = (kind === "satellite" || kind === "mover") && id !== null ? { kind, id } : kind === "moon" ? { kind, id: null } : null;
     this.followPrevious.set(0, 0, 0);
     this.focusAnimation = {
       kind, id, startMs: performance.now(),
       fromPosition: this.camera.position.clone(),
       fromTarget: this.controls.target.clone(),
-      distance: kind === "satellite" ? 1.5 : kind === "earth" ? 4 : 2,
+      distance: kind === "satellite" ? 1.5 : kind === "earth" ? 4 : kind === "moon" ? this.moonOverlay.moonRadiusRender * 4 : 2,
     };
   }
 
-  private focusTarget(snapshot: MissionSnapshot, frame: Frame, kind: "satellite" | "station" | "mover" | "earth", id: string | null): ThreeVector3 | null {
+  // Focus targets in scene coordinates: physics positions rotated by the world group.
+  private focusTarget(snapshot: MissionSnapshot, frame: Frame, kind: "satellite" | "station" | "mover" | "earth" | "moon", id: string | null): ThreeVector3 | null {
+    const target = this.focusTargetWorld(snapshot, frame, kind, id);
+    return target ? target.applyQuaternion(this.world.quaternion) : null;
+  }
+
+  private focusTargetWorld(snapshot: MissionSnapshot, frame: Frame, kind: "satellite" | "station" | "mover" | "earth" | "moon", id: string | null): ThreeVector3 | null {
     if (kind === "earth") return new ThreeVector3();
+    if (kind === "moon") return this.moonOverlay.moonRenderPosition(snapshot.timeUnixS);
     if (kind === "satellite") {
       const satellite = snapshot.satellites.find(asset => asset.id === id);
       return satellite ? renderPoint(frame === "ECI" ? satellite.eci.positionM : satellite.ecef.positionM) : null;
@@ -1914,6 +1943,7 @@ export class OrbitViewer {
     const boxes: number[] = [];
     const keyOf = (cx: number, cy: number) => cx * 100003 + cy;
     for (const candidate of candidates) {
+      candidate.position.applyQuaternion(this.world.quaternion);
       this.projected.copy(candidate.position).project(this.camera);
       if (!(this.projected.z >= -1 && this.projected.z <= 1 && Math.abs(this.projected.x) < 0.96 && Math.abs(this.projected.y) < 0.96)) continue;
       if (this.occludedByGlobe(candidate.position)) continue;
@@ -1982,6 +2012,19 @@ export class OrbitViewer {
       if (frame === "ECI") { this.earth.quaternion.setFromRotationMatrix(this.frameRotation); this.inertial.rotation.set(0, 0, 0); }
       else { this.inertial.quaternion.setFromRotationMatrix(this.frameRotation.transpose()); this.earth.rotation.set(0, 0, 0); }
     }
+    // Earth–Moon rotating view: rotate every physical object about Earth's centre so the
+    // Earth–Moon line stays fixed. Only meaningful with ECI positions.
+    const rotating = options.earthMoonRotating === true && frame === "ECI";
+    if (rotating) this.world.quaternion.setFromRotationMatrix(this.moonOverlay.rotatingViewMatrix(snapshot.timeUnixS, this.worldRotation));
+    else this.world.quaternion.identity();
+    if (rotating !== this.earthMoonRotating) {
+      this.earthMoonRotating = rotating;
+      this.moonOverlay.invalidateTrail();
+      this.follow = null;
+    }
+    this.world.updateMatrixWorld(true);
+    const moonScene = options.showMoon !== false || options.showLagrangePoints === true || rotating;
+    this.moonOverlay.update(snapshot.timeUnixS, { showMoon: options.showMoon !== false, showLagrangePoints: options.showLagrangePoints === true });
     const cameraRadius = this.camera.position.length();
     this.atmosphereMesh.visible = cameraRadius > atmosphereShellRadius;
     if (this.cloudsMesh) this.cloudsMesh.visible = options.showClouds !== false && cameraRadius > cloudShellRadius;
@@ -2008,7 +2051,9 @@ export class OrbitViewer {
     this.satellites.visible = options.showSatellites !== false;
     this.eciAxes.visible = options.showEciAxes === true;
     this.ecefAxes.visible = options.showEcefAxes === true;
-    this.eciTrail.visible = options.showEciTrail === true;
+    this.eciTrail.visible = options.showEciTrail === true && !rotating;
+    this.moonOverlay.rotatingTrail.visible = options.showEciTrail === true && rotating;
+    if (this.moonOverlay.rotatingTrail.visible) this.moonOverlay.updateRotatingTrail(options.trails, trail => this.satelliteColors.get(trail.satelliteId) ?? new Color(trail.color));
     this.ecefTrail.visible = options.showEcefTrail === true;
     this.trailGroundTrack.visible = options.showTrailGroundTrack === true;
     const sensorsVisible = options.showSensors === true;
@@ -2029,6 +2074,9 @@ export class OrbitViewer {
             destination = new ThreeVector3(this.camera.position.x, 0, this.camera.position.z);
             if (destination.lengthSq() < 1e-12) destination.set(1, 0, 0);
             destination.normalize().multiplyScalar(animation.distance);
+          } else if (animation.kind === "moon") {
+            // Look at the Moon from the Earth side, so its near side and the Earth line up.
+            destination = target.clone().addScaledVector(target.clone().normalize(), -animation.distance);
           } else {
             destination = target.clone().addScaledVector(target.clone().normalize(), animation.distance);
           }
@@ -2052,7 +2100,7 @@ export class OrbitViewer {
     }
     this.keepCameraAboveEarth();
     this.cameraForward.copy(this.controls.target).sub(this.camera.position).normalize();
-    const sceneRadius = Math.max(2.5, this.missionExtent * 2);
+    const sceneRadius = Math.max(2.5, this.missionExtent * 2, moonScene ? MOON_SCENE_RADIUS : 0);
     const originDistance = Math.max(1e-4, this.camera.position.length());
     // The near plane must sit just inside the nearest geometry, not the far edge of the
     // bounding sphere — otherwise it collapses to a tiny value and depth precision at the
@@ -2073,16 +2121,21 @@ export class OrbitViewer {
       const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (distance < nearest) nearest = distance;
     }
+    if (options.showMoon !== false) {
+      const moonCenter = this.moonOverlay.moonRenderPosition(snapshot.timeUnixS).applyQuaternion(this.world.quaternion);
+      nearest = Math.min(nearest, this.camera.position.distanceTo(moonCenter) - this.moonOverlay.moonRadiusRender);
+    }
+    const worldQuaternion = this.world.quaternion;
     const nearResolveTarget = sensorsVisible ? snapshotTargetResolver(snapshot) : undefined;
     for (const satellite of snapshot.satellites) {
-      const apex = nearApex.set(...toRenderCoordinates(satellite.eci.positionM)).applyAxisAngle(nearAxis, frameRotation);
+      const apex = nearApex.set(...toRenderCoordinates(satellite.eci.positionM)).applyAxisAngle(nearAxis, frameRotation).applyQuaternion(worldQuaternion);
       nearest = Math.min(nearest, this.camera.position.distanceTo(apex) - (satellite.id === this.spacecraft.satelliteId ? this.spacecraft.worldRadius : 0));
       const asset = this.satelliteAssets.get(satellite.id);
       for (const sensor of sensorsVisible && asset ? this.sensorsOf(asset) : []) {
         const basis = sensorBasis(sensor, satellite.eci, nearResolveTarget);
         const hit = intersectEarthRay(satellite.eci.positionM, basis.z);
         const centerM = hit ?? add(satellite.eci.positionM, scale(basis.z, WGS84_SEMI_MAJOR_AXIS_M * 0.4));
-        const center = nearBase.set(...toRenderCoordinates(centerM)).applyAxisAngle(nearAxis, frameRotation);
+        const center = nearBase.set(...toRenderCoordinates(centerM)).applyAxisAngle(nearAxis, frameRotation).applyQuaternion(worldQuaternion);
         const axis = nearSeg.subVectors(center, apex);
         const lengthSq = axis.lengthSq();
         const t = lengthSq > 1e-12 ? Math.max(0, Math.min(1, nearToCam.subVectors(this.camera.position, apex).dot(axis) / lengthSq)) : 0;
@@ -2114,6 +2167,7 @@ export class OrbitViewer {
     }
     this.updateNames(snapshot, frame, options);
     this.updatePassOverlay(snapshot);
+    this.moonOverlay.placeLabels(this.camera, this.width, this.height);
     for (const label of this.axisLabels) {
       this.projected.copy(label.position).applyMatrix4(label.parent.matrixWorld).project(this.camera);
       label.element.hidden = !label.parent.visible || !(this.projected.z >= -1 && this.projected.z <= 1 && Math.abs(this.projected.x) < 0.94 && Math.abs(this.projected.y) < 0.9);
@@ -2130,6 +2184,7 @@ export class OrbitViewer {
     this.controls.dispose();
     this.chain.dispose();
     this.maneuverOverlay?.dispose();
+    this.moonOverlay.dispose();
     this.pointerDown = null;
     const geometries = new Set<BufferGeometry>();
     const materials = new Set<Material>();

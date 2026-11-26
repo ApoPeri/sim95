@@ -3,8 +3,11 @@ import { startOfDayUnixS } from "../core/clock.ts";
 import { DEG_TO_RAD } from "../core/constants.ts";
 import { generateWalker } from "../core/constellations.ts";
 import { DEFAULT_NUMERICAL_FORCE_MODEL } from "../core/numerical-propagator.ts";
+import { cr3bpToEci, lagrangePoints, type LagrangePointName } from "../core/cr3bp.ts";
+import { MOON_RADIUS_M } from "../core/moon.ts";
+import { elementsFromState } from "../core/orbit.ts";
 import { createDefaultConstellationNetwork, createDefaultSensorAdvanced, validateMission } from "../core/mission.ts";
-import type { LightingRequirement, SensorConstraints, ConstellationGroup, GainPattern, ConstellationNetwork, Mission, MoverAsset, MoverWaypoint, NumericalForceModel, OrbitPropagator, SatelliteAsset, Sensor, SensorAdvanced, SensorGeometry, SensorPointing, SlewStep } from "../core/types.ts";
+import type { CentralBody, LightingRequirement, SensorConstraints, ConstellationGroup, GainPattern, ConstellationNetwork, Mission, MoverAsset, MoverWaypoint, NumericalForceModel, OrbitPropagator, SatelliteAsset, Sensor, SensorAdvanced, SensorGeometry, SensorPointing, SlewStep } from "../core/types.ts";
 import type { ClassicContext } from "./classic-context.ts";
 import { download, element, errorText, format, input, options, readNumber, readUtc, select, text, utc } from "./dom.ts";
 import { COLOR_SCALES, gainPatternCsvTemplate, parseGainPatternCsv } from "../core/rf.ts";
@@ -499,6 +502,7 @@ export function initClassicDesign(context: ClassicContext): void {
       set("prop-epoch", utc(orbit.epochUnixS).slice(0, 23));
       input("prop-epoch").title = "UTC epoch (not browser local time)";
       select("prop-propagator").value = asset.propagator ?? "j2";
+      select("prop-central-body").value = asset.centralBody ?? "earth";
       showForceModel(asset.forceModel ?? DEFAULT_NUMERICAL_FORCE_MODEL, asset.propagator === "numerical");
     } else if (selected?.type === "target") {
       const asset = mission.stations.find(asset => asset.id === selected?.id)!;
@@ -628,14 +632,36 @@ export function initClassicDesign(context: ClassicContext): void {
 
   const applySatellite = (): void => {
     if (selected?.type !== "satellite") throw new RangeError("Select a satellite first");
-    const { tle: _tle, ...asset } = satellite();
+    const { tle: _tle, centralBody: previousBody, ...asset } = satellite();
+    const centralBody = select("prop-central-body").value as CentralBody;
+    if (centralBody !== (previousBody ?? "earth")) {
+      // A new central body gets a sensible starting orbit: 100 km lunar or 500 km Earth circular.
+      set("prop-sma", centralBody === "moon" ? (MOON_RADIUS_M + 100e3) / 1000 : 6878.137);
+      set("prop-ecc", 0);
+    }
+    if (centralBody === "moon") {
+      select("prop-propagator").value = "numerical";
+      input("prop-fm-moon").checked = true;
+    }
     const propagator = select("prop-propagator").value as OrbitPropagator;
     const forceModel = propagator === "numerical" ? readForceModel() : asset.forceModel;
     visible("prop-force-model", propagator === "numerical");
-    replaceSatellite({ ...asset, propagator, ...(forceModel ? { forceModel } : {}), orbit: { semiMajorAxisM: readNumber("prop-sma") * 1000, eccentricity: readNumber("prop-ecc"), inclinationRad: readNumber("prop-inc") * DEG_TO_RAD, raanRad: readNumber("prop-raan") * DEG_TO_RAD, argumentOfPeriapsisRad: readNumber("prop-argp") * DEG_TO_RAD, meanAnomalyRad: readNumber("prop-ma") * DEG_TO_RAD, epochUnixS: readUtc("prop-epoch") } }, "Satellite orbital elements updated (UTC epoch)");
+    replaceSatellite({ ...asset, ...(centralBody === "moon" ? { centralBody } : {}), propagator, ...(forceModel ? { forceModel } : {}), orbit: { semiMajorAxisM: readNumber("prop-sma") * 1000, eccentricity: readNumber("prop-ecc"), inclinationRad: readNumber("prop-inc") * DEG_TO_RAD, raanRad: readNumber("prop-raan") * DEG_TO_RAD, argumentOfPeriapsisRad: readNumber("prop-argp") * DEG_TO_RAD, meanAnomalyRad: readNumber("prop-ma") * DEG_TO_RAD, epochUnixS: readUtc("prop-epoch") } }, "Satellite orbital elements updated (UTC epoch)");
   };
   bind("btn-apply-sat", applySatellite);
-  live(applySatellite, ["prop-sma", "prop-ecc", "prop-inc", "prop-raan", "prop-argp", "prop-ma", "prop-epoch", "prop-propagator", ...FORCE_MODEL_FIELDS]);
+  // Earth-centred elements of a point at rest in the Earth–Moon rotating frame. The
+  // numerical propagator then flies it with the full Earth, Moon and Sun forces.
+  bind("btn-place-lagrange", () => {
+    if (selected?.type !== "satellite") throw new RangeError("Select a satellite first");
+    const { tle: _tle, centralBody: _body, ...asset } = satellite();
+    const name = select("prop-lagrange-point").value as LagrangePointName;
+    const epochUnixS = context.getTimeUnixS();
+    const point = lagrangePoints()[name];
+    const orbit = elementsFromState(cr3bpToEci([point[0], point[1], point[2], 0, 0, 0], epochUnixS));
+    const forceModel = { ...(asset.forceModel ?? DEFAULT_NUMERICAL_FORCE_MODEL), moonGravity: true };
+    replaceSatellite({ ...asset, propagator: "numerical", forceModel, orbit }, `${asset.name} placed at Earth–Moon ${name} (numerical propagator; collinear points are unstable and drift within weeks)`);
+  });
+  live(applySatellite, ["prop-central-body", "prop-sma", "prop-ecc", "prop-inc", "prop-raan", "prop-argp", "prop-ma", "prop-epoch", "prop-propagator", ...FORCE_MODEL_FIELDS]);
   const applyTarget = (): void => {
     const mission = context.getMission();
     const asset = mission.stations.find(asset => selected?.type === "target" && asset.id === selected.id);

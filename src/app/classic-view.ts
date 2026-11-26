@@ -34,6 +34,9 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   const reportError = (error: unknown): void => context.report(error instanceof Error ? error.message : String(error));
   let showEciAxes = false;
   let showEcefAxes = false;
+  let showMoon = true;
+  let showLagrangePoints = false;
+  let earthMoonRotating = false;
   let trails: readonly SatelliteTrail[] = [];
   let trailMission: Mission | undefined;
   // Trails follow the selected satellite only: drawing every satellite's history is
@@ -208,6 +211,22 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     menuCheck("view-ecef", "ECEF Axes", showEcefAxes);
     context.requestDraw();
   });
+  register("view-moon", () => {
+    showMoon = !showMoon;
+    menuCheck("view-moon", "Moon", showMoon);
+    context.requestDraw();
+  });
+  register("view-lagrange", () => {
+    showLagrangePoints = !showLagrangePoints;
+    menuCheck("view-lagrange", "Earth–Moon Lagrange Points", showLagrangePoints);
+    context.requestDraw();
+  });
+  register("view-em-rotating", () => {
+    earthMoonRotating = !earthMoonRotating;
+    menuCheck("view-em-rotating", "Earth–Moon Rotating View", earthMoonRotating);
+    context.report(earthMoonRotating ? "Earth–Moon rotating view: Earth at the centre, the Moon fixed on the +x axis; ECI trails are drawn in the rotating frame" : "Inertial (ECI) view");
+    context.requestDraw();
+  });
   register("view-trails", () => {
     const toolbar = input("show-trails");
     if (toolbar) toolbar.checked = !toolbar.checked;
@@ -367,6 +386,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   bind("camera-drawer-close", "click", () => document.getElementById("camera-drawer")?.classList.remove("open"));
   register("view-reset", () => { stopCamera(); requireViewer()?.resetView(); context.requestDraw(); });
   register("view-earth", () => { stopCamera(); requireViewer()?.focusEarth(); context.requestDraw(); });
+  register("view-focus-moon", () => { stopCamera(); requireViewer()?.focusOn("moon", null); context.requestDraw(); });
   bind("btn-camera-fullscreen", "click", () => {
     const pane = document.getElementById("viewport-pane");
     if (!pane?.requestFullscreen) { context.report("Fullscreen is unavailable in this browser."); return; }
@@ -396,6 +416,9 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   };
   menuCheck("view-eci", "ECI Axes", showEciAxes);
   menuCheck("view-ecef", "ECEF Axes", showEcefAxes);
+  menuCheck("view-moon", "Moon", showMoon);
+  menuCheck("view-lagrange", "Earth–Moon Lagrange Points", showLagrangePoints);
+  menuCheck("view-em-rotating", "Earth–Moon Rotating View", earthMoonRotating);
   renderFrames();
   refresh();
   return {
@@ -412,6 +435,9 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       showFootprints: checked("show-sensors", true),
       showEciAxes,
       showEcefAxes,
+      showMoon,
+      showLagrangePoints,
+      earthMoonRotating,
       showEciTrail: checked("coord-show-eci-trail"),
       showEcefTrail: checked("coord-show-ecef-trail"),
       showTrailGroundTrack: checked("coord-show-ground-track"),

@@ -1,6 +1,6 @@
 # SpaceSim95
 
-Browser-based satellite and space-domain simulator: orbit propagation (two-body, J2, SGP4/TLE), ground stations and passes, sensor coverage, constellations, RF/networking, RPO, and scripted cinematic camera paths, rendered with Three.js. The physics core is pure TypeScript with no DOM dependencies, plus an AssemblyScript WebAssembly kernel for coverage visibility.
+Browser-based satellite and space-domain simulator: orbit propagation (two-body, J2, SGP4/TLE, numerical with Earth–Moon–Sun forces), Moon-centred orbits and Earth–Moon three-body (CR3BP) tools, ground stations and passes, sensor coverage, constellations, RF/networking, RPO, and scripted cinematic camera paths, rendered with Three.js. The physics core is pure TypeScript with no DOM dependencies, plus an AssemblyScript WebAssembly kernel for coverage visibility.
 
 ## Quick start
 

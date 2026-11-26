@@ -134,17 +134,20 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
 
   // The propagator the mission uses now: one value, "mixed", or null with no orbit-propagated satellites.
   const missionPropagator = (): OrbitPropagator | "mixed" | null => {
-    const kinds = new Set(context.getMission().satellites.filter(satellite => !satellite.tle).map(satellite => satellite.propagator ?? "j2"));
+    const kinds = new Set(context.getMission().satellites.filter(satellite => !satellite.tle && satellite.centralBody !== "moon").map(satellite => satellite.propagator ?? "j2"));
     return kinds.size === 0 ? null : kinds.size === 1 ? [...kinds][0]! : "mixed";
   };
   const syncPropagator = (): void => {
     const current = missionPropagator();
     const satellites = context.getMission().satellites;
     const tleCount = satellites.filter(satellite => satellite.tle).length;
+    const lunarCount = satellites.filter(satellite => !satellite.tle && satellite.centralBody === "moon").length;
     propagatorSelect.disabled = current === null;
     propagatorSelect.value = current ?? "j2";
-    const parts = [`${satellites.length - tleCount} satellite${satellites.length - tleCount === 1 ? "" : "s"}`];
+    const free = satellites.length - tleCount - lunarCount;
+    const parts = [`${free} satellite${free === 1 ? "" : "s"}`];
     if (tleCount) parts.push(`${tleCount} TLE on SGP4`);
+    if (lunarCount) parts.push(`${lunarCount} Moon-centred on numerical`);
     propagatorNote.textContent = parts.join(" · ");
   };
   // One short line on what the selected options cost.
@@ -166,11 +169,12 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
     const mission = context.getMission();
     context.commitMission({
       ...mission,
-      satellites: mission.satellites.map(satellite => satellite.tle ? satellite : {
+      // TLE satellites stay on SGP4 and Moon-centred satellites need the numerical propagator.
+      satellites: mission.satellites.map(satellite => satellite.tle || satellite.centralBody === "moon" ? satellite : {
         ...satellite, propagator: choice,
         ...(choice === "numerical" ? { forceModel: satellite.forceModel ?? DEFAULT_NUMERICAL_FORCE_MODEL } : {}),
       }),
-    }, `Propagator set to ${propagatorSelect.selectedOptions[0]?.textContent?.split(" · ")[0] ?? choice} for all non-TLE satellites.`);
+    }, `Propagator set to ${propagatorSelect.selectedOptions[0]?.textContent?.split(" · ")[0] ?? choice} for all Earth-centred, non-TLE satellites.`);
     return true;
   };
   propagatorSelect.addEventListener("change", updateWarning, { signal: context.signal });
