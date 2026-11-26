@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { classicTemplate } from "../../src/app/classic-template.ts";
 
-const original = readFileSync(new URL("../../app/layout.html", import.meta.url), "utf8");
+const original = readFileSync(new URL("../../web/layout.html", import.meta.url), "utf8");
 
 test("classic shell retains the original stylesheet, control IDs and labels", () => {
   const result = classicTemplate(original);

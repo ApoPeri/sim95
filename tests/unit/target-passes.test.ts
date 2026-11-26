@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { predictContacts } from "../../src/core/contacts.ts";
-import { eciToEcef } from "../../src/core/frames.ts";
-import { ecefToGeodetic, geodeticToEcef } from "../../src/core/geodesy.ts";
-import { observeGroundStation } from "../../src/core/observation.ts";
-import { propagateSatellite } from "../../src/core/orbit.ts";
-import { analyzeTargetPasses, activeTargetPasses, PASS_TRACK_KINDS, PASS_TRACK_SAMPLES, targetVisibilityFootprint } from "../../src/core/target-passes.ts";
+import { predictContacts } from "../../src/core/access/contacts.ts";
+import { eciToEcef } from "../../src/core/frames/frames.ts";
+import { ecefToGeodetic, geodeticToEcef } from "../../src/core/frames/geodesy.ts";
+import { observeGroundStation } from "../../src/core/environment/observation.ts";
+import { propagateSatellite } from "../../src/core/propagation/orbit.ts";
+import { analyzeTargetPasses, activeTargetPasses, PASS_TRACK_KINDS, PASS_TRACK_SAMPLES, targetVisibilityFootprint } from "../../src/core/access/target-passes.ts";
 import type { GroundStation, Mission, Vector3 } from "../../src/core/types.ts";
 import { dot, magnitude, scale, subtract } from "../../src/core/vector.ts";
 
@@ -179,7 +179,7 @@ test("an oversized request is rejected before any sampling work starts", () => {
 
 test("the bundled imaging scenario is a 20-satellite constellation with passes over its targets", async () => {
   const { readFile } = await import("node:fs/promises");
-  const { parseMission } = await import("../../src/core/mission.ts");
+  const { parseMission } = await import("../../src/core/scenario/mission.ts");
   const scenario = parseMission(await readFile(new URL("../../examples/leo-imaging-passes.json", import.meta.url), "utf8"));
   assert.equal(scenario.satellites.length, 20);
   assert.equal(new Set(scenario.satellites.map(satellite => satellite.orbit.raanRad)).size, 4);

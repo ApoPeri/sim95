@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { executeReplCommand } from "../../src/core/commands.ts";
-import { ecefToEci } from "../../src/core/frames.ts";
-import { geodeticToEcef } from "../../src/core/geodesy.ts";
-import { createDefaultMission } from "../../src/core/mission.ts";
-import { moverPosition } from "../../src/core/movers.ts";
+import { executeReplCommand } from "../../src/core/scenario/commands.ts";
+import { ecefToEci } from "../../src/core/frames/frames.ts";
+import { geodeticToEcef } from "../../src/core/frames/geodesy.ts";
+import { createDefaultMission } from "../../src/core/scenario/mission.ts";
+import { moverPosition } from "../../src/core/propagation/movers.ts";
 
 const epoch = 946728000;
 const mission = createDefaultMission(epoch);

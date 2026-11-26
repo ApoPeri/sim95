@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseEmbedOptions, readEmbedCommand } from "../../src/app/embed-options.ts";
+import { parseEmbedOptions, readEmbedCommand } from "../../src/app/embed/embed-options.ts";
 
 test("embed options default to the full app with nothing to open", () => {
   assert.deepEqual(parseEmbedOptions(""), { options: { embed: false, showTitle: true, showControls: true }, problems: [] });

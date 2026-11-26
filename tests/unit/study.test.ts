@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { computeLinkBudget, linkBudget } from "../../src/core/link-budget.ts";
-import { createDefaultMission, parseMission, serializeMission } from "../../src/core/mission.ts";
-import { applyStudyCase, getStudyPath, parseStudyPath, resolveStudyCases, setStudyPath, studyBase, studyCaseBaseline } from "../../src/core/study.ts";
-import { runStudyToCompletion, studyReportCsv, studyReportText } from "../../src/core/study-runner.ts";
+import { computeLinkBudget, linkBudget } from "../../src/core/network/link-budget.ts";
+import { createDefaultMission, parseMission, serializeMission } from "../../src/core/scenario/mission.ts";
+import { applyStudyCase, getStudyPath, parseStudyPath, resolveStudyCases, setStudyPath, studyBase, studyCaseBaseline } from "../../src/core/study/study.ts";
+import { runStudyToCompletion, studyReportCsv, studyReportText } from "../../src/core/study/study-runner.ts";
 import type { Mission } from "../../src/core/types.ts";
 
 const epoch = 946728000;

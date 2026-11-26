@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { missionTargetResolver, snapshotTargetResolver } from "../../src/core/mission.ts";
-import { resolveSlewPointing, sensorBasis } from "../../src/core/sensors.ts";
+import { missionTargetResolver, snapshotTargetResolver } from "../../src/core/scenario/mission.ts";
+import { resolveSlewPointing, sensorBasis } from "../../src/core/sensors/sensors.ts";
 import type { CartesianState, Mission, MissionSnapshot, Sensor, SensorPointing, Vector3 } from "../../src/core/types.ts";
 
 const radiusM = WGS84_SEMI_MAJOR_AXIS_M + 500000;

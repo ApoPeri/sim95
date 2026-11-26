@@ -4,6 +4,6 @@ lib/
 .DS_Store
 test-results/
 playwright-report/
-wasm/build/
+src/wasm/build/
 .claude/
 .windsurf/

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TrailCache, trailGridS, trailPoint } from "../../src/core/trail-cache.ts";
-import { createDefaultMission } from "../../src/core/mission.ts";
+import { TrailCache, trailGridS, trailPoint } from "../../src/core/view/trail-cache.ts";
+import { createDefaultMission } from "../../src/core/scenario/mission.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 
 const mission = createDefaultMission();

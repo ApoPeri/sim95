@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDefaultBus } from "../../src/core/bus.ts";
-import { createDefaultMission, parseMission, serializeMission } from "../../src/core/mission.ts";
+import { createDefaultBus } from "../../src/core/spacecraft/bus.ts";
+import { createDefaultMission, parseMission, serializeMission } from "../../src/core/scenario/mission.ts";
 
 test("satellites are low complexity by default: no bus unless the constellation enables it", () => {
   const mission = createDefaultMission(1.7e9);

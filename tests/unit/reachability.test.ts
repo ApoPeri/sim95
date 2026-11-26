@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EARTH_MU_M3_S2 as MU } from "../../src/core/constants.ts";
-import { propagateTwoBody } from "../../src/core/orbit.ts";
+import { propagateTwoBody } from "../../src/core/propagation/orbit.ts";
 import {
   edelbaumDeltaV, impulsiveReachableDomain, lowThrustReachableDomain, reachableSurfaceTriangles, singleImpulseRadiusRange,
-} from "../../src/core/reachability.ts";
+} from "../../src/core/maneuvers/reachability.ts";
 import type { OrbitalElements, Vector3 } from "../../src/core/types.ts";
 
 const d = (deg: number): number => deg * Math.PI / 180;

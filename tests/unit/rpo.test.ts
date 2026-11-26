@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { propagateSatellite } from "../../src/core/orbit.ts";
-import { computeRpoTrail, rpoFrameBasis, rpoRelativePosition, rpoState } from "../../src/core/rpo.ts";
+import { propagateSatellite } from "../../src/core/propagation/orbit.ts";
+import { computeRpoTrail, rpoFrameBasis, rpoRelativePosition, rpoState } from "../../src/core/maneuvers/rpo.ts";
 import type { OrbitalElements, SatelliteAsset, Vector3 } from "../../src/core/types.ts";
 import { magnitude, subtract } from "../../src/core/vector.ts";
 

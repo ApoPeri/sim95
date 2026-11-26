@@ -1,6 +1,6 @@
-import type { PassOverlay } from "./viewer.ts";
+import type { PassOverlay } from "./viewer/viewer.ts";
 import type { WorkbenchContext } from "./context.ts";
-import type { StudyView } from "../core/study.ts";
+import type { StudyView } from "../core/study/study.ts";
 import type { Mission } from "../core/types.ts";
 
 export interface ClassicContext extends WorkbenchContext {

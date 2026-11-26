@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SimulationClock } from "../../src/core/clock.ts";
+import { SimulationClock } from "../../src/core/frames/clock.ts";
 
 test("clock starts paused, advances only when running and resets to its epoch", () => {
   const clock = new SimulationClock(1000);

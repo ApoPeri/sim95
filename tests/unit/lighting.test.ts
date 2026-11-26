@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEG_TO_RAD, ROTATION_REFERENCE_UNIX_S } from "../../src/core/constants.ts";
-import { stationLighting } from "../../src/core/lighting.ts";
-import { subsolarPoint, sunDirectionEcef, sunDirectionEci } from "../../src/core/sun.ts";
+import { stationLighting } from "../../src/core/environment/lighting.ts";
+import { subsolarPoint, sunDirectionEcef, sunDirectionEci } from "../../src/core/environment/sun.ts";
 import type { GeodeticPosition } from "../../src/core/types.ts";
 
 const dayS = 86400;

@@ -794,5 +794,5 @@
     }
   ],
   "activeCase": "near",
-  "x-generatedBy": "tools/make-sounding-rocket.ts"
+  "x-generatedBy": "tools/generate/make-sounding-rocket.ts"
 }

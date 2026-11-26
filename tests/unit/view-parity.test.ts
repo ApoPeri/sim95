@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cameraPathDuration, interpolateCamera, sampleCameraPath, type CameraKeyframe } from "../../src/app/camera-path.ts";
+import { cameraPathDuration, interpolateCamera, sampleCameraPath, type CameraKeyframe } from "../../src/app/viewer/camera-path.ts";
 import { EARTH_MU_M3_S2, EARTH_ROTATION_RAD_S, ROTATION_REFERENCE_ANGLE_RAD, ROTATION_REFERENCE_UNIX_S, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
-import { sampleMissionTrails, trailSampleTimes } from "../../src/core/view-trails.ts";
+import { sampleMissionTrails, trailSampleTimes } from "../../src/core/view/view-trails.ts";
 import type { Mission, Vector3 } from "../../src/core/types.ts";
 
 function near(actual: number, expected: number, tolerance = 1e-9): void {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { earthLimbOffNadirRad, sensorBasis, validateSensor } from "../../src/core/sensors.ts";
+import { earthLimbOffNadirRad, sensorBasis, validateSensor } from "../../src/core/sensors/sensors.ts";
 import type { CartesianState, Sensor, Vector3 } from "../../src/core/types.ts";
 
 const deg = Math.PI / 180;

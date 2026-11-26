@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EARTH_MU_M3_S2 as MU, WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { propagateSatellite } from "../../src/core/orbit.ts";
-import { parseTleText, propagateSgp4, tleToOrbitalElements } from "../../src/core/sgp4.ts";
+import { propagateSatellite } from "../../src/core/propagation/orbit.ts";
+import { parseTleText, propagateSgp4, tleToOrbitalElements } from "../../src/core/propagation/sgp4.ts";
 import { dot, magnitude } from "../../src/core/vector.ts";
 
 // ISS (ZARYA) — a well-known near-circular LEO orbit.
@@ -75,7 +75,7 @@ test("SGP4 altitude stays above the ellipsoid for a valid LEO TLE", () => {
 });
 
 test("formatTle writes 69-column lines with valid checksums that round-trip through SGP4 parsing", async () => {
-  const { formatTle, tleToOrbitalElements } = await import("../../src/core/sgp4.ts");
+  const { formatTle, tleToOrbitalElements } = await import("../../src/core/propagation/sgp4.ts");
   const elements = { semiMajorAxisM: 6878137, eccentricity: 0.0012345, inclinationRad: 0.9, raanRad: 1, argumentOfPeriapsisRad: 2, meanAnomalyRad: 3, epochUnixS: 1700000000 };
   const tle = formatTle(elements, 12345);
   for (const line of [tle.line1, tle.line2]) {

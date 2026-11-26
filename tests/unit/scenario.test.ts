@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EARTH_MU_M3_S2, EARTH_ROTATION_RAD_S, TAU, WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { createDefaultScenario, simulate, validateScenario } from "../../src/core/scenario.ts";
+import { createDefaultScenario, simulate, validateScenario } from "../../src/core/scenario/scenario.ts";
 import { magnitude, subtract } from "../../src/core/vector.ts";
 
 test("default scenario is valid and the same timestamp produces the same independent snapshot", () => {

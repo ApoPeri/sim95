@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEG_TO_RAD, EARTH_MU_M3_S2, EARTH_ROTATION_RAD_S, ROTATION_REFERENCE_ANGLE_RAD, ROTATION_REFERENCE_UNIX_S, WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { findSensorContacts, type ContactTargetRef, type SensorContactOptions, type SensorContactsResult } from "../../src/core/sensor-contacts.ts";
+import { findSensorContacts, type ContactTargetRef, type SensorContactOptions, type SensorContactsResult } from "../../src/core/access/sensor-contacts.ts";
 import type { Mission } from "../../src/core/types.ts";
 
 const epoch = ROTATION_REFERENCE_UNIX_S;

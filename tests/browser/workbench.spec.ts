@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { EARTH_MU_M3_S2, EARTH_ROTATION_RAD_S } from "../../src/core/constants.ts";
-import { createDefaultMission, simulateMission } from "../../src/core/mission.ts";
-import { observeGroundStation } from "../../src/core/observation.ts";
+import { createDefaultMission, simulateMission } from "../../src/core/scenario/mission.ts";
+import { observeGroundStation } from "../../src/core/environment/observation.ts";
 import { PINNED_EPOCH_ISO, pauseAtStart, pinWallClock } from "./fixtures.ts";
 
 async function openSatellite(page: Page): Promise<void> {

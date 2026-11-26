@@ -47,13 +47,13 @@ track. It declares three analyses:
 Open it and press **Run Analyses** on the **Report** tab. Or from the command line:
 
 ```bash
-node tools/run-study.ts examples/leo-imaging-passes.json
+node src/cli/sim95.ts run examples/leo-imaging-passes.json
 ```
 
 Over one day the baseline never images Evanston. The 600 km orbit brings Evanston's longest gap
 down to about 5 h, and the wider imager brings Sydney's down to about 7 h.
 
-Regenerate the file after changing the generator with `node tools/make-imaging-scenario.mjs`.
+Regenerate the file after changing the generator with `node tools/generate/make-imaging-scenario.mjs`.
 
 ## `sounding-rocket-tracking.json`
 
@@ -75,7 +75,7 @@ downrange. It is the worked example of the data layer (see [docs/authoring.md](.
 At 80 km the ship comes within 23 km of the rocket near splashdown. At 200 km it never gets closer
 than 97 km. Either way, one of the two trackers sees the rocket for about 99% of the flight.
 
-Regenerate with `node tools/make-sounding-rocket.ts`.
+Regenerate with `node tools/generate/make-sounding-rocket.ts`.
 
 ## `multi-source-comms.json`
 
@@ -108,6 +108,6 @@ are connected at once 0.1% of the day on the mesh, and 21.4% with GEO and the lo
 The Pacific UAV and the balloon, each served about 40–46% of the day, become the limit: that is
 the next thing to fix.
 
-Regenerate with `node tools/make-comms-scenario.ts`. `--pairs` writes the same study as one
+Regenerate with `node tools/generate/make-comms-scenario.ts`. `--pairs` writes the same study as one
 `network` analysis per source–sink pair instead, which is what the file format could express
 before route quantities existed.

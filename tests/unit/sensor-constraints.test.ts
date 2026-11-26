@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { ecefToEci, eciToEcef } from "../../src/core/frames.ts";
-import { ecefToGeodetic, geodeticToEcef } from "../../src/core/geodesy.ts";
-import { createDefaultSensorAdvanced } from "../../src/core/mission.ts";
-import { compileSensorExpression, evaluateSensorExpression, SENSOR_EXPRESSION_EXAMPLES } from "../../src/core/sensor-expression.ts";
-import { earthFixedVelocityEci, hasExtendedConstraints, sensorBasis, sensorCoversTarget, validateSensor } from "../../src/core/sensors.ts";
-import { sunPositionEciM } from "../../src/core/sun.ts";
+import { ecefToEci, eciToEcef } from "../../src/core/frames/frames.ts";
+import { ecefToGeodetic, geodeticToEcef } from "../../src/core/frames/geodesy.ts";
+import { createDefaultSensorAdvanced } from "../../src/core/scenario/mission.ts";
+import { compileSensorExpression, evaluateSensorExpression, SENSOR_EXPRESSION_EXAMPLES } from "../../src/core/sensors/sensor-expression.ts";
+import { earthFixedVelocityEci, hasExtendedConstraints, sensorBasis, sensorCoversTarget, validateSensor } from "../../src/core/sensors/sensors.ts";
+import { sunPositionEciM } from "../../src/core/environment/sun.ts";
 import type { CartesianState, Sensor, SensorConstraints, Vector3 } from "../../src/core/types.ts";
 import { magnitude, scale } from "../../src/core/vector.ts";
 
@@ -115,8 +115,8 @@ test("starter examples compile", () => {
 });
 
 test("attitude-ring offsets turn body-mounted sensors by the same angle", async () => {
-  const { mountedSensors } = await import("../../src/core/sensors.ts");
-  const { satelliteBodyAxes, bodyAxesEci } = await import("../../src/core/attitude.ts");
+  const { mountedSensors } = await import("../../src/core/sensors/sensors.ts");
+  const { satelliteBodyAxes, bodyAxesEci } = await import("../../src/core/spacecraft/attitude.ts");
   const day = sunlitState();
   const attitude = { mode: "alignConstrain", primaryBody: [0, 0, 1], primaryTarget: "nadir", secondaryBody: [1, 0, 0], secondaryTarget: "velocity" } as const;
   const base = sensor({});

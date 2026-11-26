@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EARTH_MU_M3_S2 as MU, TAU } from "../../src/core/constants.ts";
-import { orbitalPeriod, propagateJ2, propagateTwoBody, solveKepler, validateOrbitalElements } from "../../src/core/orbit.ts";
+import { orbitalPeriod, propagateJ2, propagateTwoBody, solveKepler, validateOrbitalElements } from "../../src/core/propagation/orbit.ts";
 import type { OrbitalElements, Vector3 } from "../../src/core/types.ts";
 import { cross, dot, magnitude, scale, subtract } from "../../src/core/vector.ts";
 

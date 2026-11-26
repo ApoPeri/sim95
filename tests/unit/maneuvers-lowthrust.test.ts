@@ -4,8 +4,8 @@ import { EARTH_MU_M3_S2 as MU } from "../../src/core/constants.ts";
 import {
   hyp2f1, lawADeltaV, lawBDeltaV, lowThrustAccelerationRtn, propagateLowThrustTransfer,
   propagateMeanElementsJ2, solveLowThrustTransfer,
-} from "../../src/core/maneuvers-lowthrust.ts";
-import { propagateJ2 } from "../../src/core/orbit.ts";
+} from "../../src/core/maneuvers/maneuvers-lowthrust.ts";
+import { propagateJ2 } from "../../src/core/propagation/orbit.ts";
 import type { OrbitalElements } from "../../src/core/types.ts";
 
 const d = (deg: number): number => deg * Math.PI / 180;

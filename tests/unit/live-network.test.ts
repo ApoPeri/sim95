@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { liveNetworkEdges, type LiveTopologyCache } from "../../src/core/live-network.ts";
-import { createDefaultConstellationNetwork, createDefaultMission, simulateMission } from "../../src/core/mission.ts";
-import { hasEarthLineOfSight } from "../../src/core/observation.ts";
+import { liveNetworkEdges, type LiveTopologyCache } from "../../src/core/network/live-network.ts";
+import { createDefaultConstellationNetwork, createDefaultMission, simulateMission } from "../../src/core/scenario/mission.ts";
+import { hasEarthLineOfSight } from "../../src/core/environment/observation.ts";
 import type { Mission } from "../../src/core/types.ts";
 
 const epoch = 946728000;
@@ -69,8 +69,8 @@ test("a constellation with downlinks off draws no ground links", () => {
 });
 
 test("links that pass through the Moon are not drawn", async () => {
-  const { eciVectorToEcef } = await import("../../src/core/frames.ts");
-  const { MOON_RADIUS_M, moonPositionEciM } = await import("../../src/core/moon.ts");
+  const { eciVectorToEcef } = await import("../../src/core/frames/frames.ts");
+  const { MOON_RADIUS_M, moonPositionEciM } = await import("../../src/core/environment/moon.ts");
   const mission = fixture();
   const snapshot = simulateMission(mission, epoch);
   const moonEci = moonPositionEciM(epoch);

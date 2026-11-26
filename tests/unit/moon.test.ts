@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEG_TO_RAD } from "../../src/core/constants.ts";
-import { solarIlluminationFractionEarthMoon } from "../../src/core/eclipse.ts";
-import { EGM96 } from "../../src/core/egm96.ts";
-import { createRkf78Workspace, rkf78Step } from "../../src/core/integrator.ts";
-import { parseMission, serializeMission } from "../../src/core/mission.ts";
-import { MOON_GM_M3_S2, MOON_RADIUS_M, moonPositionEciM, moonStateEci } from "../../src/core/moon.ts";
-import { DEFAULT_NUMERICAL_FORCE_MODEL, NumericalEphemeris, numericalEphemeris } from "../../src/core/numerical-propagator.ts";
-import { propagateSatellite, propagateTwoBody } from "../../src/core/orbit.ts";
-import { sunPositionEciM } from "../../src/core/sun.ts";
+import { solarIlluminationFractionEarthMoon } from "../../src/core/environment/eclipse.ts";
+import { EGM96 } from "../../src/core/environment/egm96.ts";
+import { createRkf78Workspace, rkf78Step } from "../../src/core/propagation/integrator.ts";
+import { parseMission, serializeMission } from "../../src/core/scenario/mission.ts";
+import { MOON_GM_M3_S2, MOON_RADIUS_M, moonPositionEciM, moonStateEci } from "../../src/core/environment/moon.ts";
+import { DEFAULT_NUMERICAL_FORCE_MODEL, NumericalEphemeris, numericalEphemeris } from "../../src/core/propagation/numerical-propagator.ts";
+import { propagateSatellite, propagateTwoBody } from "../../src/core/propagation/orbit.ts";
+import { sunPositionEciM } from "../../src/core/environment/sun.ts";
 import type { Mission, NumericalForceModel, OrbitalElements, Vector3 } from "../../src/core/types.ts";
 
 const J2000_UNIX_S = 946728000;

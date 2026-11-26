@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { EARTH_ROTATION_RAD_S, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
-import { ecefToEci, eciToEcef, earthRotationAngle } from "../../src/core/frames.ts";
-import { ecefToGeodetic, geodeticToEcef } from "../../src/core/geodesy.ts";
-import { observeGroundStation } from "../../src/core/observation.ts";
-import { intersectEarthRay, sensorAzimuthCovered, sensorBasis, sensorCoversTarget, sensorFootprint, validateSensor } from "../../src/core/sensors.ts";
+import { ecefToEci, eciToEcef, earthRotationAngle } from "../../src/core/frames/frames.ts";
+import { ecefToGeodetic, geodeticToEcef } from "../../src/core/frames/geodesy.ts";
+import { observeGroundStation } from "../../src/core/environment/observation.ts";
+import { intersectEarthRay, sensorAzimuthCovered, sensorBasis, sensorCoversTarget, sensorFootprint, validateSensor } from "../../src/core/sensors/sensors.ts";
 import type { CartesianState, Sensor, SensorPointing, Vector3 } from "../../src/core/types.ts";
 import { add, cross, dot, magnitude, scale, subtract } from "../../src/core/vector.ts";
 

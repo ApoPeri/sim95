@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { DEG_TO_RAD } from "../core/constants.ts";
-import { serializeMission } from "../core/mission.ts";
+import { serializeMission } from "../core/scenario/mission.ts";
 import type { Mission } from "../core/types.ts";
 import { examplesDir, schemaPath } from "./paths.ts";
 

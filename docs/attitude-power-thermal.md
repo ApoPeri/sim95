@@ -4,7 +4,7 @@ A satellite may carry an optional `bus` (`SatelliteBus` in `src/core/types.ts`):
 
 Satellites are low complexity by default: no bus, just an orbit and sensors. Bus modelling is switched on per constellation: set `busModel: true` on the group in the scenario file, or tick **Bus model** in the constellation's properties. Ticking it gives every member the default bus (keeping any bus a member already has) and gives new members one too; unticking removes every member's bus. Scenario files written before `busModel` existed, where satellites carry a bus, open with `busModel` enabled on those satellites' constellations.
 
-## Attitude (`src/core/attitude.ts`)
+## Attitude (`src/core/spacecraft/attitude.ts`)
 
 Attitude is kinematic: a function of the ECI state and time, with no actuators, rate limits or slews.
 
@@ -23,7 +23,7 @@ The UI presets are:
 
 LVLH matches the sensor nadir frame (+X along-track, +Y = −orbit normal, +Z nadir). Sensor pointing is still defined independently of the bus attitude: sensors behave as if gimballed.
 
-## Power and thermal (`src/core/bus.ts`)
+## Power and thermal (`src/core/spacecraft/bus.ts`)
 
 - **Shadow:** conical umbra/penumbra (Montenbruck & Gill, *Satellite Orbits*, §3.4.2), via `eclipse.ts`.
 - **Flux:** 1361 W/m² scaled by the almanac Earth–Sun distance. Earth IR is 237 W/m² and albedo is 0.30, both through the plate view factor `(Re/r)²·max(0, n·nadir)`. That factor is exact only while the whole Earth disk sits above the plate's horizon. Albedo also scales with the cosine of the solar zenith angle at the sub-satellite point.

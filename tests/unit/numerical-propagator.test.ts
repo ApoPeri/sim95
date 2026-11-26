@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { harrisPriesterDensity, harrisPriesterTable } from "../../src/core/atmosphere.ts";
+import { harrisPriesterDensity, harrisPriesterTable } from "../../src/core/environment/atmosphere.ts";
 import { DEG_TO_RAD, EARTH_J2, EARTH_ROTATION_RAD_S, WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { solarIlluminationFraction } from "../../src/core/eclipse.ts";
-import { EGM96 } from "../../src/core/egm96.ts";
-import { earthRotationAngle } from "../../src/core/frames.ts";
-import { gravityAccelerationEcef, normalizationFactor, prepareGravityField } from "../../src/core/gravity-field.ts";
-import { createRkf78Workspace, rkf78Step, RKF78_A, RKF78_B7, RKF78_B8, RKF78_C } from "../../src/core/integrator.ts";
-import { moonPositionEciM } from "../../src/core/moon.ts";
+import { solarIlluminationFraction } from "../../src/core/environment/eclipse.ts";
+import { EGM96 } from "../../src/core/environment/egm96.ts";
+import { earthRotationAngle } from "../../src/core/frames/frames.ts";
+import { gravityAccelerationEcef, normalizationFactor, prepareGravityField } from "../../src/core/environment/gravity-field.ts";
+import { createRkf78Workspace, rkf78Step, RKF78_A, RKF78_B7, RKF78_B8, RKF78_C } from "../../src/core/propagation/integrator.ts";
+import { moonPositionEciM } from "../../src/core/environment/moon.ts";
 import {
   createForceContext, DEFAULT_NUMERICAL_FORCE_MODEL, NUMERICAL_SPAN_LIMIT_S, NumericalEphemeris,
   numericalAccelerationEci, numericalEphemeris, SOLAR_PRESSURE_AT_1AU_N_M2,
-} from "../../src/core/numerical-propagator.ts";
-import { parseMission, serializeMission } from "../../src/core/mission.ts";
-import { propagateSatellite, propagateTwoBody } from "../../src/core/orbit.ts";
-import { sunPositionEciM } from "../../src/core/sun.ts";
+} from "../../src/core/propagation/numerical-propagator.ts";
+import { parseMission, serializeMission } from "../../src/core/scenario/mission.ts";
+import { propagateSatellite, propagateTwoBody } from "../../src/core/propagation/orbit.ts";
+import { sunPositionEciM } from "../../src/core/environment/sun.ts";
 import type { Mission, NumericalForceModel, OrbitalElements, Vector3 } from "../../src/core/types.ts";
 
 const J2000_UNIX_S = 946728000;

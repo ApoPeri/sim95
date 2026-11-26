@@ -4,9 +4,9 @@ import { DEG_TO_RAD, EARTH_MU_M3_S2, WGS84_SEMI_MAJOR_AXIS_M } from "../../src/c
 import {
   compileFootprintExpression, computeCustomFootprint, computeGsdFootprint, dipoleFieldMagnitudeNt, footprintExpressionVariables,
   groundSampleDistanceM, gsdAngularResolutionRad, quantizeUnit, sampleSensorFootprint, scalarToColor,
-} from "../../src/core/footprint-fields.ts";
-import { createDefaultSensorAdvanced } from "../../src/core/mission.ts";
-import { gainPatternCsvTemplate, lookupGainPattern, parseGainPatternCsv, requiredEirp } from "../../src/core/rf.ts";
+} from "../../src/core/sensors/footprint-fields.ts";
+import { createDefaultSensorAdvanced } from "../../src/core/scenario/mission.ts";
+import { gainPatternCsvTemplate, lookupGainPattern, parseGainPatternCsv, requiredEirp } from "../../src/core/network/rf.ts";
 import { magnitude } from "../../src/core/vector.ts";
 import type { CartesianState, Sensor } from "../../src/core/types.ts";
 

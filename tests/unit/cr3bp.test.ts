@@ -3,8 +3,8 @@ import { test } from "node:test";
 import {
   cr3bpDerivative, cr3bpToEci, EARTH_MOON_MU, earthMoonFrame, earthMoonRotatingToEci, eciToCr3bp, eciToEarthMoonRotating,
   jacobiConstant, LAGRANGE_POINT_NAMES, lagrangePoints, lagrangePointsEci, propagateCr3bp, type Cr3bpState,
-} from "../../src/core/cr3bp.ts";
-import { moonStateEci } from "../../src/core/moon.ts";
+} from "../../src/core/environment/cr3bp.ts";
+import { moonStateEci } from "../../src/core/environment/moon.ts";
 import type { CartesianState, Vector3 } from "../../src/core/types.ts";
 
 const EPOCH = 946728000 + 9000 * 86400;

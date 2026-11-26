@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { eciToEcef } from "../../src/core/frames.ts";
-import { ecefToGeodetic } from "../../src/core/geodesy.ts";
-import { createDefaultConstellationNetwork } from "../../src/core/mission.ts";
-import { propagateTwoBody } from "../../src/core/orbit.ts";
-import { buildStoreForwardGraph, routeStoreForward } from "../../src/core/store-forward.ts";
+import { eciToEcef } from "../../src/core/frames/frames.ts";
+import { ecefToGeodetic } from "../../src/core/frames/geodesy.ts";
+import { createDefaultConstellationNetwork } from "../../src/core/scenario/mission.ts";
+import { propagateTwoBody } from "../../src/core/propagation/orbit.ts";
+import { buildStoreForwardGraph, routeStoreForward } from "../../src/core/network/store-forward.ts";
 import type { ConstellationNetwork, Mission } from "../../src/core/types.ts";
 
 const epoch = 946728000;

@@ -24,8 +24,8 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/src/app/classic-main.ts", route => route.fulfill({ contentType: "text/javascript", body: "" }));
   await page.goto(url);
   await page.evaluate(async () => {
-    const designPath = "/src/app/classic-design.ts";
-    const missionPath = "/src/core/mission.ts";
+    const designPath = "/src/app/panels/classic-design.ts";
+    const missionPath = "/src/core/scenario/mission.ts";
     const storePath = "/src/app/mission-store.ts";
     const { initClassicDesign } = await import(designPath);
     const { createDefaultMission } = await import(missionPath);

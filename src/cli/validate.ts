@@ -9,10 +9,10 @@
 // Returns 0 when every file is valid (unknown fields are warnings), 1 otherwise. With --json it
 // prints one JSON object per file, for tools and models that read the result.
 import { readFileSync } from "node:fs";
-import { parseMission, simulateMission } from "../core/mission.ts";
-import { checkSchema } from "../core/schema-check.ts";
-import { resolveStudyCases } from "../core/study.ts";
-import { DEFAULT_STUDY_DURATION_S } from "../core/study-runner.ts";
+import { parseMission, simulateMission } from "../core/scenario/mission.ts";
+import { checkSchema } from "../core/scenario/schema-check.ts";
+import { resolveStudyCases } from "../core/study/study.ts";
+import { DEFAULT_STUDY_DURATION_S } from "../core/study/study-runner.ts";
 import { schemaPath } from "./paths.ts";
 
 export interface ValidationReport { file: string; valid: boolean; errors: string[]; warnings: string[]; summary?: string }

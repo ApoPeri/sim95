@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { buildCinematicMission, prepareCinematic } from "../../src/core/cinematic-scenario.ts";
-import { CinematicScriptError, parseCinematicScript } from "../../src/core/cinematic-script.ts";
-import { DEFAULT_CINEMATIC_RATE, evaluateCinematic, MINIMUM_CAMERA_ALTITUDE_M, resolveCameraShot } from "../../src/core/cinematic-timeline.ts";
+import { buildCinematicMission, prepareCinematic } from "../../src/core/view/cinematic-scenario.ts";
+import { CinematicScriptError, parseCinematicScript } from "../../src/core/view/cinematic-script.ts";
+import { DEFAULT_CINEMATIC_RATE, evaluateCinematic, MINIMUM_CAMERA_ALTITUDE_M, resolveCameraShot } from "../../src/core/view/cinematic-timeline.ts";
 import { WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
-import { ecefToGeodetic } from "../../src/core/geodesy.ts";
-import { createDefaultMission, simulateMission } from "../../src/core/mission.ts";
-import { observeGroundStation } from "../../src/core/observation.ts";
+import { ecefToGeodetic } from "../../src/core/frames/geodesy.ts";
+import { createDefaultMission, simulateMission } from "../../src/core/scenario/mission.ts";
+import { observeGroundStation } from "../../src/core/environment/observation.ts";
 import { dot, magnitude, subtract } from "../../src/core/vector.ts";
 
 const guide = readFile(new URL("../../docs/cinematic-scripts.md", import.meta.url), "utf8");

@@ -2,25 +2,25 @@
 
 ## Supported application
 
-The supported application is the deliberately reduced TypeScript implementation. The original layout `app/layout.html` is kept as the layout template the classic UI is built from; its legacy script tags are stripped at build time. The legacy engine it used to load (`spacesim95-*.js`, the `assembly/` WebAssembly sources and their `asconfig.json`) has been moved out of this repository to the sibling directory `../archive_sim95/` as reference only. It is not imported, compiled, or deployed, contains unvalidated physics, and remains in this repository's Git history.
+The supported application is the deliberately reduced TypeScript implementation. The original layout `web/layout.html` is kept as the layout template the classic UI is built from; its legacy script tags are stripped at build time. The legacy engine it used to load (`spacesim95-*.js`, the `assembly/` WebAssembly sources and their `asconfig.json`) has been moved out of this repository to the sibling directory `../archive_sim95/` as reference only. It is not imported, compiled, or deployed, contains unvalidated physics, and remains in this repository's Git history.
 
 ```text
-app/index.html
-  └─ src/app/main.ts                 DOM controller and animation lifecycle
-       ├─ src/app/viewer.ts          Three.js renderer, camera, drawable resources
-       │    └─ render-frame.ts       physical-to-render coordinate conversion
-       └─ src/core/scenario.ts       pure scenario validation and snapshots
-            ├─ orbit.ts             two-body elements → ECI state
-            ├─ frames.ts            uniform Earth rotation and state transforms
-            ├─ geodesy.ts           WGS84 geodetic ↔ Earth-fixed position
-            └─ observation.ts       ENU look angles, range rate, occultation
+web/index.html
+  └─ src/app/classic-main.ts               DOM controller and animation lifecycle
+       ├─ src/app/viewer/viewer.ts          Three.js renderer, camera, drawable resources
+       │    └─ render-frame.ts              physical-to-render coordinate conversion
+       └─ src/core/scenario/mission.ts      scenario validation and snapshots
+            ├─ propagation/orbit.ts         two-body elements → ECI state
+            ├─ frames/frames.ts             Earth rotation and state transforms
+            ├─ frames/geodesy.ts            WGS84 geodetic ↔ Earth-fixed position
+            └─ environment/observation.ts   ENU look angles, range rate, occultation
 
-src/core/clock.ts                    explicitly driven simulation clock
-src/core/types.ts                    frame-tagged state and SI/radian inputs
-src/core/constants.ts                physical/model constants
-src/core/vector.ts                   immutable vector operations
-src/core/validation.ts               numerical boundary validation
-src/core/index.ts                    headless public exports
+src/core/frames/clock.ts               explicitly driven simulation clock
+src/core/types.ts                      frame-tagged state and SI/radian inputs
+src/core/constants.ts                  physical/model constants
+src/core/vector.ts                     immutable vector operations
+src/core/validation.ts                 numerical boundary validation
+src/core/index.ts                      headless public exports
 ```
 
 The data flow is one-way: inputs → validated scenario → timestamped physical snapshot → readouts and rendering. No physics function reads a scene object, DOM node, browser global, or system clock. No mutable state is exposed on `window`. Numerical results own their arrays; there are no shared WASM result buffers.
@@ -47,7 +47,7 @@ The browser converts displayed km/degrees into metres/radians once, before scena
 - `npm run build:core`: ES modules plus declarations in `lib/`, compiled without DOM/Node types.
 - `npm run build`: typecheck, headless library, and static browser bundle in `dist/`.
 - `npm run test:browser`: production-browser integration tests using Playwright Chromium.
-- `npm run dev`: Vite with `app/` as root; not the legacy root HTML.
+- `npm run dev`: Vite with `web/` as root; not the legacy root HTML.
 
 The runtime core has no dependencies. Three.js is a locally pinned browser dependency, replacing the legacy CDN/import-map approach. Vite uses relative asset URLs for static subpath hosting. Existing output files are not deleted automatically by the configured build.
 
@@ -57,14 +57,13 @@ Before restoring a legacy feature, define its inputs, frames, units, time scale,
 
 ## WebAssembly acceleration
 
-Coverage analysis evaluates grid-point visibility through `CoverageVisibilityKernel` (`src/core/coverage-kernel.ts`). The core defines only the interface and the flat `Float64Array` layouts (grid points, satellite Earth-fixed positions, sensor axes rotated into ECEF, geometry and constraints); it has no WebAssembly dependency, and `analyzeCoverage` without a kernel is the TypeScript reference.
+Coverage analysis evaluates grid-point visibility through `CoverageVisibilityKernel` (`src/core/access/coverage-kernel.ts`). The core defines only the interface and the flat `Float64Array` layouts (grid points, satellite Earth-fixed positions, sensor axes rotated into ECEF, geometry and constraints); it has no WebAssembly dependency, and `analyzeCoverage` without a kernel is the TypeScript reference.
 
 ```text
-wasm/coverage-visibility.ts          AssemblyScript kernel (stub runtime, no imports)
-wasm/asconfig.json                   → wasm/build/coverage-visibility.wasm (generated, gitignored)
-src/wasm/coverage-visibility-kernel.ts
-                                     instantiates the module and implements the interface
-src/app/analysis-worker.ts           loads the kernel once; falls back to TypeScript on failure
+src/wasm/assembly/coverage-visibility.ts  AssemblyScript kernel (stub runtime, no imports)
+src/wasm/asconfig.json                    → src/wasm/build/coverage-visibility.wasm (generated, gitignored)
+src/wasm/coverage-visibility-kernel.ts    instantiates the module and implements the interface
+src/app/analysis/analysis-worker.ts       loads the kernel once; falls back to TypeScript on failure
 ```
 
 The kernel performs only the per-sample visibility test; propagation, sensor pointing, and statistics stay in TypeScript. Inputs are copied into module memory and results are copied into caller-owned arrays, so no WASM buffer escapes. Sensor tests run in ECEF, which is equivalent to the reference ECI test because both vectors rotate together. `tests/unit/coverage-kernel.test.ts` requires identical coverage results to the reference across every sensor shape, pointing mode, and constraint; `npm run build:wasm` runs automatically before `dev`, `test`, and `build`.
@@ -141,11 +140,11 @@ which passes are drawn, highlighted and annotated.
 `docs/cinematic-scripts.md` defines a versioned JSON format for directed playback, written to be authored by a language model. The core splits the feature into three pure stages:
 
 ```text
-src/core/cinematic-script.ts     strict parser; errors carry the JSON path ($.timeline.keyframes[3].camera.target)
-src/core/cinematic-scenario.ts   friendly units → validated Mission; cross-reference checks
-src/core/cinematic-timeline.ts   script seconds → sim time, camera blend, layers, selection, caption;
+src/core/view/cinematic-script.ts     strict parser; errors carry the JSON path ($.timeline.keyframes[3].camera.target)
+src/core/view/cinematic-scenario.ts   friendly units → validated Mission; cross-reference checks
+src/core/view/cinematic-timeline.ts   script seconds → sim time, camera blend, layers, selection, caption;
                                  camera shots → ECI poses from a snapshot
-src/app/classic-cinematic.ts     player: drives the clock, camera, toolbar layers and caption overlay
+src/app/panels/classic-cinematic.ts     player: drives the clock, camera, toolbar layers and caption overlay
 ```
 
 `geodesy.liftAboveEllipsoid` keeps every resolved shot outside the Earth, and `render-frame.liftRenderPointAboveEarth` (applied in `viewer.applyCamera` and once per rendered frame) does the same for blends, follow mode and user drags, so no camera path passes through the globe.

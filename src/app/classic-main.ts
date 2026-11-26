@@ -1,37 +1,37 @@
 import "./classic.css";
-import { SimulationClock, startOfCurrentDayUnixS } from "../core/clock.ts";
+import { SimulationClock, startOfCurrentDayUnixS } from "../core/frames/clock.ts";
 import { DEG_TO_RAD } from "../core/constants.ts";
-import { earthOrientationVersion } from "../core/frames.ts";
-import type { CoverageResult } from "../core/coverage.ts";
+import { earthOrientationVersion } from "../core/frames/frames.ts";
+import type { CoverageResult } from "../core/access/coverage.ts";
 import { SCENARIO_LIBRARY } from "./scenario-library.ts";
-import { createDefaultMission, MAX_MISSION_JSON_LENGTH, parseMission, serializeMission, simulateMission, validateMission } from "../core/mission.ts";
-import type { NetworkEdge } from "../core/network.ts";
-import { observeGroundStation } from "../core/observation.ts";
-import { formatTle } from "../core/sgp4.ts";
+import { createDefaultMission, MAX_MISSION_JSON_LENGTH, parseMission, serializeMission, simulateMission, validateMission } from "../core/scenario/mission.ts";
+import type { NetworkEdge } from "../core/network/network.ts";
+import { observeGroundStation } from "../core/environment/observation.ts";
+import { formatTle } from "../core/propagation/sgp4.ts";
 import type { Mission, MissionSnapshot } from "../core/types.ts";
-import { applyStudyCase, resolveStudyCases, STUDY_DISPLAY_KEYS, studyBase, studyCaseBaseline, type StudyDisplayKey, type StudyView } from "../core/study.ts";
-import { initClassicAnalysis } from "./classic-analysis.ts";
-import { initClassicBus } from "./classic-bus.ts";
-import { initClassicManeuvers } from "./classic-maneuvers.ts";
-import { initManeuverTimeline } from "./maneuver-timeline-view.ts";
+import { applyStudyCase, resolveStudyCases, STUDY_DISPLAY_KEYS, studyBase, studyCaseBaseline, type StudyDisplayKey, type StudyView } from "../core/study/study.ts";
+import { initClassicAnalysis } from "./panels/classic-analysis.ts";
+import { initClassicBus } from "./panels/classic-bus.ts";
+import { initClassicManeuvers } from "./panels/classic-maneuvers.ts";
+import { initManeuverTimeline } from "./panels/maneuver-timeline-view.ts";
 import type { ClassicContext } from "./classic-context.ts";
-import { initClassicCinematic } from "./classic-cinematic.ts";
-import { initClassicFrames } from "./classic-frames.ts";
-import { initClassicPasses } from "./classic-passes.ts";
-import { initClassicDesign } from "./classic-design.ts";
+import { initClassicCinematic } from "./panels/classic-cinematic.ts";
+import { initClassicFrames } from "./panels/classic-frames.ts";
+import { initClassicPasses } from "./panels/classic-passes.ts";
+import { initClassicDesign } from "./panels/classic-design.ts";
 import { createClassicShell } from "./classic-shell.ts";
-import { initClassicRepl } from "./classic-repl.ts";
-import { initClassicReport } from "./classic-report.ts";
-import { initClassicTle } from "./classic-tle.ts";
-import { initClassicView } from "./classic-view.ts";
-import { parseEmbedOptions, type EmbedOptions } from "./embed-options.ts";
-import { checkSchema } from "../core/schema-check.ts";
+import { initClassicRepl } from "./panels/classic-repl.ts";
+import { initClassicReport } from "./panels/classic-report.ts";
+import { initClassicTle } from "./panels/classic-tle.ts";
+import { initClassicView } from "./panels/classic-view.ts";
+import { parseEmbedOptions, type EmbedOptions } from "./embed/embed-options.ts";
+import { checkSchema } from "../core/scenario/schema-check.ts";
 import scenarioSchemaText from "../../schema/scenario.schema.json?raw";
-import { enterEmbedLayout, initEmbed, postEmbedError, showEmbedError } from "./embed.ts";
+import { enterEmbedLayout, initEmbed, postEmbedError, showEmbedError } from "./embed/embed.ts";
 import type { CoverageMetric, CoverageScaleStop, Selection, WorkbenchEvent } from "./context.ts";
 import { download, element, errorText, input, readNumber, utc } from "./dom.ts";
 import { MissionStore } from "./mission-store.ts";
-import type { OrbitViewer } from "./viewer.ts";
+import type { OrbitViewer } from "./viewer/viewer.ts";
 
 const events = new AbortController();
 const shell = createClassicShell(events.signal);
@@ -560,7 +560,7 @@ shell.showTab("properties");
 try { draw(performance.now()); } catch (error) { failSimulation(error); }
 animationId = requestAnimationFrame(animate);
 try {
-  const { OrbitViewer } = await import("./viewer.ts");
+  const { OrbitViewer } = await import("./viewer/viewer.ts");
   if (!disposed) {
     viewer = new OrbitViewer(element("canvas-container"), failViewer, id => { context.selectAsset("satellite", id); context.focusAsset("satellite", id); }, (id, offset) => {
       try {

@@ -20,7 +20,7 @@ In this repository the same steps are:
 2. Validate it:
 
    ```bash
-   node tools/validate-scenario.ts my-scenario.json
+   node src/cli/sim95.ts validate my-scenario.json
    ```
 
    It checks every field's shape against [`schema/scenario.schema.json`](../schema/scenario.schema.json),
@@ -29,7 +29,7 @@ In this repository the same steps are:
    `satellites[sat-2].orbit.eccentricity: must be a number`. It also flags misspelled fields,
    which would otherwise be ignored: `propogator: is not a known field (did you mean "propagator"?)`.
    Add `--json` for output a script or a model can read.
-3. Run its analyses: `node tools/run-study.ts my-scenario.json`.
+3. Run its analyses: `node src/cli/sim95.ts run my-scenario.json`.
 4. Look at it: put the file in `examples/` and open it from the **Scenarios** menu, or serve it
    and open `/?scenario=<url>`. Then embed it in a page (see [embedding.md](embedding.md)).
 
@@ -107,7 +107,7 @@ satellite does: drawing, follow camera, sensors, contacts, networks, and every a
 - An ephemeris satellite cannot also have `tle`, `propagator`, `centralBody`, `forceModel` or
   `maneuvers`.
 
-`tools/make-sounding-rocket.ts` builds such a table from a few lines of physics. Any tool that
+`tools/generate/make-sounding-rocket.ts` builds such a table from a few lines of physics. Any tool that
 writes JSON can do the same.
 
 ## Close-ups: `shape`
@@ -217,7 +217,7 @@ Point the assistant at this page and the schema, and ask for a scenario. For exa
 
 > Using docs/authoring.md and schema/scenario.schema.json, write examples/relay-handover.json: two
 > relay satellites at GEO, a lunar lander given as a MOON-frame ephemeris, and a metric analysis
-> of when the lander can see at least one relay. Validate it with tools/validate-scenario.ts and
+> of when the lander can see at least one relay. Validate it with `sim95 validate` and
 > fix whatever it reports.
 
 The validator's paths and "did you mean" hints are written so that a model can fix its own output

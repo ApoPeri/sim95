@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   applyMatrix, createIau76Fk5Model, interpolateEop, parseCelestrakEopCsv, SIMPLIFIED_EARTH_ORIENTATION, transpose, uniformRotationAngle,
-} from "../../src/core/earth-orientation.ts";
-import { ecefToEci, eciToEcef, earthOrientationVersion, earthRotationAngle, setEarthOrientationModel } from "../../src/core/frames.ts";
-import { DEFAULT_NUMERICAL_FORCE_MODEL, numericalEphemeris } from "../../src/core/numerical-propagator.ts";
-import { subsolarPoint, sunDirectionEci } from "../../src/core/sun.ts";
+} from "../../src/core/frames/earth-orientation.ts";
+import { ecefToEci, eciToEcef, earthOrientationVersion, earthRotationAngle, setEarthOrientationModel } from "../../src/core/frames/frames.ts";
+import { DEFAULT_NUMERICAL_FORCE_MODEL, numericalEphemeris } from "../../src/core/propagation/numerical-propagator.ts";
+import { subsolarPoint, sunDirectionEci } from "../../src/core/environment/sun.ts";
 import type { OrbitalElements, Vector3 } from "../../src/core/types.ts";
 
 const distance = (a: Vector3, b: Vector3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);

@@ -2726,5 +2726,5 @@
     }
   ],
   "activeCase": "mesh",
-  "x-generatedBy": "tools/make-comms-scenario.ts"
+  "x-generatedBy": "tools/generate/make-comms-scenario.ts"
 }

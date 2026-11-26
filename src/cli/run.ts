@@ -1,9 +1,9 @@
 // sim95 run <scenario.json> [--case id[,id]] [--csv results.csv]
 // Runs a scenario file's declared analyses for every case and prints the study report.
 import { readFileSync, writeFileSync } from "node:fs";
-import { parseMission } from "../core/mission.ts";
-import { runStudy, studyReportCsv, studyReportText } from "../core/study-runner.ts";
-import { studyBase } from "../core/study.ts";
+import { parseMission } from "../core/scenario/mission.ts";
+import { runStudy, studyReportCsv, studyReportText } from "../core/study/study-runner.ts";
+import { studyBase } from "../core/study/study.ts";
 
 export function runCommand(args: readonly string[]): number {
   const option = (name: string): string | undefined => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; };

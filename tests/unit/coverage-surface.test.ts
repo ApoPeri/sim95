@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
-import type { CoverageResult } from "../../src/core/coverage.ts";
-import { buildCoverageSurface } from "../../src/core/coverage-surface.ts";
+import type { CoverageResult } from "../../src/core/access/coverage.ts";
+import { buildCoverageSurface } from "../../src/core/access/coverage-surface.ts";
 import { magnitude } from "../../src/core/vector.ts";
 
 function result(cells: { latitudeDeg: number; longitudeDeg: number }[], bounds = [-90, 90, -180, 180]): CoverageResult {

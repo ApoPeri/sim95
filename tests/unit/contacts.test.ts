@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { EARTH_MU_M3_S2, EARTH_ROTATION_RAD_S, ROTATION_REFERENCE_ANGLE_RAD, ROTATION_REFERENCE_UNIX_S, WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { predictContacts, type ContactOptions } from "../../src/core/contacts.ts";
+import { predictContacts, type ContactOptions } from "../../src/core/access/contacts.ts";
 import type { Mission, OrbitalElements } from "../../src/core/types.ts";
 
 const epoch = ROTATION_REFERENCE_UNIX_S;

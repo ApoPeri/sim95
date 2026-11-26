@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDefaultMission } from "../../src/core/mission.ts";
+import { createDefaultMission } from "../../src/core/scenario/mission.ts";
 import { MissionStore } from "../../src/app/mission-store.ts";
 import { toCsv } from "../../src/core/export.ts";
 

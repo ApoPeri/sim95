@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEG_TO_RAD, TAU, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
-import { ecefToGeodetic, geodeticToEcef, liftAboveEllipsoid } from "../../src/core/geodesy.ts";
+import { ecefToGeodetic, geodeticToEcef, liftAboveEllipsoid } from "../../src/core/frames/geodesy.ts";
 import type { GeodeticPosition, Vector3 } from "../../src/core/types.ts";
 import { magnitude } from "../../src/core/vector.ts";
 

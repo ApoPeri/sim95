@@ -1,5 +1,5 @@
-import type { CoverageResult } from "../core/coverage.ts";
-import type { NetworkEdge } from "../core/network.ts";
+import type { CoverageResult } from "../core/access/coverage.ts";
+import type { NetworkEdge } from "../core/network/network.ts";
 import type { Mission, MissionSnapshot } from "../core/types.ts";
 
 export type Workspace = "design" | "coverage" | "network" | "engineering";

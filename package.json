@@ -43,7 +43,7 @@
   ],
   "scripts": {
     "dev": "npm run build:wasm && vite --host 127.0.0.1",
-    "build:wasm": "asc --config wasm/asconfig.json",
+    "build:wasm": "asc --config src/wasm/asconfig.json",
     "typecheck": "tsc --noEmit",
     "test": "npm run build:wasm && node --test tests/unit/*.test.ts",
     "test:coverage": "npm run build:wasm && node --test --experimental-test-coverage --test-coverage-include=\"src/core/**\" tests/unit/*.test.ts",
@@ -52,8 +52,8 @@
     "build": "npm run build:wasm && npm run typecheck && npm run build:core && vite build && npm run build:lib",
     "preview": "vite preview --host 127.0.0.1",
     "check": "npm run test && npm run build",
-    "validate": "node tools/validate-scenario.ts",
-    "schema": "node tools/make-schema.ts",
+    "validate": "node src/cli/sim95.ts validate",
+    "schema": "node tools/generate/make-schema.ts",
     "build:lib": "node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\" && tsc -p tsconfig.package.json",
     "prepack": "node tools/check-package.ts --before && npm run build && node tools/check-package.ts"
   },

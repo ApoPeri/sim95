@@ -3,8 +3,8 @@
 // Three command paths: each follower decides for itself, the relay decides, or the ground decides
 // through the relay.
 import { DEG_TO_RAD } from "../../src/core/constants.ts";
-import type { ControlLoopConfig } from "../../src/core/control-loop.ts";
-import { parseMission, serializeMission } from "../../src/core/mission.ts";
+import type { ControlLoopConfig } from "../../src/core/maneuvers/control-loop.ts";
+import { parseMission, serializeMission } from "../../src/core/scenario/mission.ts";
 import type { GroundAsset, Mission, NumericalForceModel, OrbitalElements, SatelliteAsset } from "../../src/core/types.ts";
 
 const deg = DEG_TO_RAD;

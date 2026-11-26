@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EARTH_MU_M3_S2 } from "../../src/core/constants.ts";
-import { compareControlLoop, simulateControlLoop, SPEED_OF_LIGHT_MPS, type ControlLoopConfig } from "../../src/core/control-loop.ts";
-import { parseMission, serializeMission } from "../../src/core/mission.ts";
-import { MOON_RADIUS_M, moonPositionEciM } from "../../src/core/moon.ts";
-import { clearOfSphere, earthMoonLineOfSight, stationReaches } from "../../src/core/occultation.ts";
-import { pointMassAccelerationEci } from "../../src/core/point-mass.ts";
+import { compareControlLoop, simulateControlLoop, SPEED_OF_LIGHT_MPS, type ControlLoopConfig } from "../../src/core/maneuvers/control-loop.ts";
+import { parseMission, serializeMission } from "../../src/core/scenario/mission.ts";
+import { MOON_RADIUS_M, moonPositionEciM } from "../../src/core/environment/moon.ts";
+import { clearOfSphere, earthMoonLineOfSight, stationReaches } from "../../src/core/environment/occultation.ts";
+import { pointMassAccelerationEci } from "../../src/core/environment/point-mass.ts";
 import type { GroundStation, Vector3 } from "../../src/core/types.ts";
 import { epochUnixS, loop, loopScenario } from "./control-loop-fixture.ts";
 
@@ -117,7 +117,7 @@ test("target burns open the range; a slow path recovers worse than a fast one", 
 });
 
 test("a study runs the control loop for each case's path", async () => {
-  const { runStudyToCompletion } = await import("../../src/core/study-runner.ts");
+  const { runStudyToCompletion } = await import("../../src/core/study/study-runner.ts");
   const study = parseMission(serializeMission({
     ...mission,
     cases: [{ id: "relay", name: "Relay" }, { id: "self", name: "Self", set: { "controlLoop.pathId": "self" } }],

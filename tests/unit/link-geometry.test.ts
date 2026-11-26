@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { geodeticToEcef } from "../../src/core/geodesy.ts";
-import { groundSite, maybeVisibleFromSite, packedLineOfSight, packPositions, rangeNeighbors } from "../../src/core/link-geometry.ts";
-import { routeNetwork, type NetworkEdge } from "../../src/core/network.ts";
-import { hasEarthLineOfSight, observeGroundStation } from "../../src/core/observation.ts";
+import { geodeticToEcef } from "../../src/core/frames/geodesy.ts";
+import { groundSite, maybeVisibleFromSite, packedLineOfSight, packPositions, rangeNeighbors } from "../../src/core/network/link-geometry.ts";
+import { routeNetwork, type NetworkEdge } from "../../src/core/network/network.ts";
+import { hasEarthLineOfSight, observeGroundStation } from "../../src/core/environment/observation.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 import { magnitude, subtract } from "../../src/core/vector.ts";
 

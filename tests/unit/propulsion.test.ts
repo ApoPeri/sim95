@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BusPropagator, createDefaultBus } from "../../src/core/bus.ts";
-import { validateMission } from "../../src/core/mission.ts";
-import { propagateJ2, propagateSatellite } from "../../src/core/orbit.ts";
-import { createDefaultPropulsion, ManeuverTimeline, STANDARD_GRAVITY_MPS2 } from "../../src/core/propulsion.ts";
+import { BusPropagator, createDefaultBus } from "../../src/core/spacecraft/bus.ts";
+import { validateMission } from "../../src/core/scenario/mission.ts";
+import { propagateJ2, propagateSatellite } from "../../src/core/propagation/orbit.ts";
+import { createDefaultPropulsion, ManeuverTimeline, STANDARD_GRAVITY_MPS2 } from "../../src/core/maneuvers/propulsion.ts";
 import type { Maneuver, OrbitalElements, SatelliteAsset, SatelliteBus } from "../../src/core/types.ts";
 
 const d = (deg: number): number => deg * Math.PI / 180;

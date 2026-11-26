@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { earthRotationAngle } from "../../src/core/frames.ts";
-import { geodeticToEcef } from "../../src/core/geodesy.ts";
-import { createDefaultMission, parseMission, serializeMission, simulateMission } from "../../src/core/mission.ts";
-import { moverPosition, validateMover, wrapLongitudeRad } from "../../src/core/movers.ts";
-import { buildNetwork } from "../../src/core/network.ts";
+import { earthRotationAngle } from "../../src/core/frames/frames.ts";
+import { geodeticToEcef } from "../../src/core/frames/geodesy.ts";
+import { createDefaultMission, parseMission, serializeMission, simulateMission } from "../../src/core/scenario/mission.ts";
+import { moverPosition, validateMover, wrapLongitudeRad } from "../../src/core/propagation/movers.ts";
+import { buildNetwork } from "../../src/core/network/network.ts";
 import type { Mission, MoverAsset } from "../../src/core/types.ts";
 
 const degrees = Math.PI / 180;

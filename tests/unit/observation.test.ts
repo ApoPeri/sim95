@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
-import { geodeticToEcef } from "../../src/core/geodesy.ts";
-import { hasEarthLineOfSight, observeGroundStation } from "../../src/core/observation.ts";
+import { geodeticToEcef } from "../../src/core/frames/geodesy.ts";
+import { hasEarthLineOfSight, observeGroundStation } from "../../src/core/environment/observation.ts";
 import type { CartesianState, GroundStation, Vector3 } from "../../src/core/types.ts";
 
 const a = WGS84_SEMI_MAJOR_AXIS_M;

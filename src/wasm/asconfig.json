@@ -1,0 +1,12 @@
+{
+  "entries": ["./assembly/coverage-visibility.ts"],
+  "options": {
+    "outFile": "./build/coverage-visibility.wasm",
+    "runtime": "stub",
+    "optimizeLevel": 3,
+    "shrinkLevel": 0,
+    "noAssert": true,
+    "initialMemory": 1,
+    "exportRuntime": false
+  }
+}

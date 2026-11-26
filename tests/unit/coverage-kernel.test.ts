@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { DEG_TO_RAD } from "../../src/core/constants.ts";
-import { analyzeCoverage, type CoverageOptions, type CoverageResult } from "../../src/core/coverage.ts";
-import { GRID_POINT_STRIDE, packCoverageGrid, type CoverageVisibilityKernel } from "../../src/core/coverage-kernel.ts";
-import { createDefaultMission } from "../../src/core/mission.ts";
+import { analyzeCoverage, type CoverageOptions, type CoverageResult } from "../../src/core/access/coverage.ts";
+import { GRID_POINT_STRIDE, packCoverageGrid, type CoverageVisibilityKernel } from "../../src/core/access/coverage-kernel.ts";
+import { createDefaultMission } from "../../src/core/scenario/mission.ts";
 import type { Mission } from "../../src/core/types.ts";
 import { instantiateCoverageVisibilityKernel } from "../../src/wasm/coverage-visibility-kernel.ts";
 
 const epoch = 946728000;
-const kernelBytes = readFile(new URL("../../wasm/build/coverage-visibility.wasm", import.meta.url)).then(bytes => new Uint8Array(bytes));
+const kernelBytes = readFile(new URL("../../src/wasm/build/coverage-visibility.wasm", import.meta.url)).then(bytes => new Uint8Array(bytes));
 
 function run(mission: Mission, options: CoverageOptions, kernel?: CoverageVisibilityKernel): CoverageResult {
   const analysis = analyzeCoverage(mission, options, kernel);

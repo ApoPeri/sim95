@@ -1,4 +1,4 @@
-import { cloneMission, validateMission } from "../core/mission.ts";
+import { cloneMission, validateMission } from "../core/scenario/mission.ts";
 import type { Mission } from "../core/types.ts";
 
 function freeze(value: unknown): void {

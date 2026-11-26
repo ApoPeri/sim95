@@ -6,7 +6,7 @@ import {
   ROTATION_REFERENCE_UNIX_S,
   TAU,
 } from "../../src/core/constants.ts";
-import { earthRotationAngle, ecefToEci, eciToEcef } from "../../src/core/frames.ts";
+import { earthRotationAngle, ecefToEci, eciToEcef } from "../../src/core/frames/frames.ts";
 import type { CartesianState, Vector3 } from "../../src/core/types.ts";
 
 function near(actual: number, expected: number, tolerance = 1e-8): void {

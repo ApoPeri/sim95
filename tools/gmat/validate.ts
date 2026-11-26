@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DEG_TO_RAD } from "../../src/core/constants.ts";
-import { DEFAULT_NUMERICAL_FORCE_MODEL, NumericalEphemeris } from "../../src/core/numerical-propagator.ts";
+import { DEFAULT_NUMERICAL_FORCE_MODEL, NumericalEphemeris } from "../../src/core/propagation/numerical-propagator.ts";
 import type { NumericalForceModel, OrbitalElements, Vector3 } from "../../src/core/types.ts";
 
 const J2000_UNIX_S = 946728000;

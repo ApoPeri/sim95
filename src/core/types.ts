@@ -1,8 +1,8 @@
-import type { ControlLoopConfig } from "./control-loop.ts";
-import type { SatelliteEphemeris } from "./ephemeris.ts";
-import type { VehicleShape } from "./vehicle-shape.ts";
-import type { ExtensionFields } from "./extension-fields.ts";
-import type { AssetDescription, StudyAnalysis, StudyCase, StudyEvent, StudyInfo, StudyView } from "./study.ts";
+import type { ControlLoopConfig } from "./maneuvers/control-loop.ts";
+import type { SatelliteEphemeris } from "./propagation/ephemeris.ts";
+import type { VehicleShape } from "./spacecraft/vehicle-shape.ts";
+import type { ExtensionFields } from "./scenario/extension-fields.ts";
+import type { AssetDescription, StudyAnalysis, StudyCase, StudyEvent, StudyInfo, StudyView } from "./study/study.ts";
 export type Vector3 = readonly [number, number, number];
 export type Frame = "ECI" | "ECEF";
 
@@ -288,7 +288,7 @@ export interface SatelliteAsset extends AssetDescription {
   readonly shape?: VehicleShape;
   readonly bus?: SatelliteBus;
   readonly propulsion?: PropulsionSystem;
-  /** Planned maneuvers; applied in time order by src/core/propulsion.ts. */
+  /** Planned maneuvers; applied in time order by src/core/maneuvers/propulsion.ts. */
   readonly maneuvers?: readonly Maneuver[];
 }
 
@@ -362,11 +362,11 @@ export interface ConstellationNetwork {
   readonly downlinkMinimumElevationRad: number;
   readonly storeForward: StoreForwardConfig;
   readonly interConstellationLinks: readonly InterConstellationLink[];
-  /** Members' radio, for a free-space link budget on their links (src/core/link-budget.ts). */
+  /** Members' radio, for a free-space link budget on their links (src/core/network/link-budget.ts). */
   readonly rf?: LinkRf;
 }
 
-/** A satellite constellation's radio: transmitter and receiver (src/core/link-budget.ts). */
+/** A satellite constellation's radio: transmitter and receiver (src/core/network/link-budget.ts). */
 export interface LinkRf extends GroundRadio {
   readonly frequencyHz: number;
   readonly transmitPowerW: number;
@@ -419,9 +419,9 @@ export interface Mission extends ExtensionFields {
   readonly stations: readonly GroundAsset[];
   readonly groups: readonly ConstellationGroup[];
   readonly movers: readonly MoverAsset[];
-  /** Optional closed control loop: followers holding a standoff on a manoeuvring target (src/core/control-loop.ts). */
+  /** Optional closed control loop: followers holding a standoff on a manoeuvring target (src/core/maneuvers/control-loop.ts). */
   readonly controlLoop?: ControlLoopConfig;
-  /** What the study is for: prose shown in the Report tab and written into reports (src/core/study.ts). */
+  /** What the study is for: prose shown in the Report tab and written into reports (src/core/study/study.ts). */
   readonly study?: StudyInfo;
   /** Notable moments on the study timeline. */
   readonly events?: readonly StudyEvent[];

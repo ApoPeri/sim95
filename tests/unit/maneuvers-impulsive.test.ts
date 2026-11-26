@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { EARTH_MU_M3_S2 as MU, TAU } from "../../src/core/constants.ts";
 import {
   applyImpulse, coplanarApsisTransfer, lambertTransfer, planeChangeManeuver, searchLambertTransfer, solveLambert,
-} from "../../src/core/maneuvers-impulsive.ts";
-import { elementsFromState, propagateJ2, propagateTwoBody } from "../../src/core/orbit.ts";
+} from "../../src/core/maneuvers/maneuvers-impulsive.ts";
+import { elementsFromState, propagateJ2, propagateTwoBody } from "../../src/core/propagation/orbit.ts";
 import type { OrbitalElements, Vector3 } from "../../src/core/types.ts";
 
 const d = (deg: number): number => deg * Math.PI / 180;

@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { ephemerisDisplayOrbit, propagateEphemeris, type SatelliteEphemeris } from "../../src/core/ephemeris.ts";
-import { eciToEcef } from "../../src/core/frames.ts";
-import { createDefaultMission, parseMission, serializeMission, simulateMission } from "../../src/core/mission.ts";
-import { moonStateEci } from "../../src/core/moon.ts";
-import { propagateTwoBody } from "../../src/core/orbit.ts";
-import { checkSchema } from "../../src/core/schema-check.ts";
-import { runStudyToCompletion } from "../../src/core/study-runner.ts";
+import { ephemerisDisplayOrbit, propagateEphemeris, type SatelliteEphemeris } from "../../src/core/propagation/ephemeris.ts";
+import { eciToEcef } from "../../src/core/frames/frames.ts";
+import { createDefaultMission, parseMission, serializeMission, simulateMission } from "../../src/core/scenario/mission.ts";
+import { moonStateEci } from "../../src/core/environment/moon.ts";
+import { propagateTwoBody } from "../../src/core/propagation/orbit.ts";
+import { checkSchema } from "../../src/core/scenario/schema-check.ts";
+import { runStudyToCompletion } from "../../src/core/study/study-runner.ts";
 import type { Mission } from "../../src/core/types.ts";
 
 const schema = JSON.parse(readFileSync(new URL("../../schema/scenario.schema.json", import.meta.url), "utf8")) as Record<string, unknown>;
@@ -105,7 +105,7 @@ test("the schema accepts every example and names each mistake with its path", ()
 });
 
 test("the committed schema matches the types", () => {
-  execFileSync(process.execPath, [new URL("../../tools/make-schema.ts", import.meta.url).pathname, "--check"], { stdio: "pipe" });
+  execFileSync(process.execPath, [new URL("../../tools/generate/make-schema.ts", import.meta.url).pathname, "--check"], { stdio: "pipe" });
 });
 
 test("metric analyses evaluate formulas over named quantities", () => {

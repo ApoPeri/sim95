@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bodyAxesEci, bodyToEci, attitudeTargetDirection } from "../../src/core/attitude.ts";
-import { BusPropagator, busEnvironment, createDefaultBus, STEFAN_BOLTZMANN, validateBus } from "../../src/core/bus.ts";
+import { bodyAxesEci, bodyToEci, attitudeTargetDirection } from "../../src/core/spacecraft/attitude.ts";
+import { BusPropagator, busEnvironment, createDefaultBus, STEFAN_BOLTZMANN, validateBus } from "../../src/core/spacecraft/bus.ts";
 import { DEG_TO_RAD } from "../../src/core/constants.ts";
-import { createDefaultMission, parseMission, serializeMission } from "../../src/core/mission.ts";
-import { orbitalPeriod, propagateTwoBody } from "../../src/core/orbit.ts";
+import { createDefaultMission, parseMission, serializeMission } from "../../src/core/scenario/mission.ts";
+import { orbitalPeriod, propagateTwoBody } from "../../src/core/propagation/orbit.ts";
 import type { AttitudeProfile, OrbitalElements, SatelliteBus, Vector3 } from "../../src/core/types.ts";
 import { dot, magnitude } from "../../src/core/vector.ts";
 
@@ -108,7 +108,7 @@ test("bus survives mission JSON round trip and validation rejects bad input", ()
 });
 
 test("az/el offset yaws about +Z then pitches about the rotated +Y", async () => {
-  const { satelliteBodyAxes } = await import("../../src/core/attitude.ts");
+  const { satelliteBodyAxes } = await import("../../src/core/spacecraft/attitude.ts");
   const attitude: AttitudeProfile = { mode: "inertial", quaternion: [0, 0, 0, 1] };
   const state = propagateTwoBody(leo, epoch);
   const axes = satelliteBodyAxes({ attitude, attitudeOffset: { azimuthRad: Math.PI / 2, elevationRad: Math.PI / 6 } }, state);

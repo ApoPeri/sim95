@@ -1,4 +1,4 @@
-import type { CoverageSampleBuffers, CoverageVisibilityKernel } from "../core/coverage-kernel.ts";
+import type { CoverageSampleBuffers, CoverageVisibilityKernel } from "../core/access/coverage-kernel.ts";
 
 interface CoverageVisibilityExports {
   readonly memory: WebAssembly.Memory;

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ecefToEci, earthRotationAngle } from "../../src/core/frames.ts";
-import { ecefToGeodetic, geodeticToEcef } from "../../src/core/geodesy.ts";
-import { buildNetwork, routeNetwork } from "../../src/core/network.ts";
-import type { NetworkEdge, NetworkOptions } from "../../src/core/network.ts";
+import { ecefToEci, earthRotationAngle } from "../../src/core/frames/frames.ts";
+import { ecefToGeodetic, geodeticToEcef } from "../../src/core/frames/geodesy.ts";
+import { buildNetwork, routeNetwork } from "../../src/core/network/network.ts";
+import type { NetworkEdge, NetworkOptions } from "../../src/core/network/network.ts";
 import type { CartesianState, GroundAsset, Mission, MissionSnapshot, Vector3 } from "../../src/core/types.ts";
 
 const a = 6378137;

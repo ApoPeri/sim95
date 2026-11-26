@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dilutionOfPrecision, nadirGsd, rfLinkBudget } from "../../src/core/engineering.ts";
+import { dilutionOfPrecision, nadirGsd, rfLinkBudget } from "../../src/core/network/engineering.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 
 function near(actual: number, expected: number, tolerance = 1e-12): void {

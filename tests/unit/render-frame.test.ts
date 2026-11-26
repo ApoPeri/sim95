@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
 import type { Vector3 } from "../../src/core/types.ts";
-import { fromRenderCoordinates, liftRenderPointAboveEarth, toRenderCoordinates } from "../../src/app/render-frame.ts";
+import { fromRenderCoordinates, liftRenderPointAboveEarth, toRenderCoordinates } from "../../src/app/viewer/render-frame.ts";
 
 function closeVector(actual: Vector3, expected: Vector3, tolerance = 1e-14): void {
   for (const index of [0, 1, 2] as const) {

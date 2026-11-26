@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { classicTemplate } from "./src/app/classic-template.ts";
 
-const originalLayout = fileURLToPath(new URL("./app/layout.html", import.meta.url));
-const tutorialIcon = fileURLToPath(new URL("./app/public/textures/earthy.png", import.meta.url));
+const originalLayout = fileURLToPath(new URL("./web/layout.html", import.meta.url));
+const tutorialIcon = fileURLToPath(new URL("./web/public/textures/earthy.png", import.meta.url));
 const examplesDir = fileURLToPath(new URL("./examples/", import.meta.url));
 
 /** Private study files: listed while developing, never written into a build unless SIM95_PRIVATE=1. */
@@ -63,7 +63,7 @@ export default defineConfig({
       }
     },
   }, scenarioFiles()],
-  root: fileURLToPath(new URL("./app", import.meta.url)),
+  root: fileURLToPath(new URL("./web", import.meta.url)),
   base: "./",
   server: process.env.PORT ? { port: Number(process.env.PORT), strictPort: true } : {},
   resolve: {

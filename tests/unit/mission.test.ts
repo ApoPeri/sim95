@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cloneMission, createDefaultMission, parseMission, serializeMission, simulateMission, validateMission } from "../../src/core/mission.ts";
-import { generateWalker, sampleGroundTrack } from "../../src/core/constellations.ts";
+import { cloneMission, createDefaultMission, parseMission, serializeMission, simulateMission, validateMission } from "../../src/core/scenario/mission.ts";
+import { generateWalker, sampleGroundTrack } from "../../src/core/propagation/constellations.ts";
 import { TAU, WGS84_SEMI_MAJOR_AXIS_M as R } from "../../src/core/constants.ts";
-import { ecefToGeodetic } from "../../src/core/geodesy.ts";
+import { ecefToGeodetic } from "../../src/core/frames/geodesy.ts";
 import type { Mission } from "../../src/core/types.ts";
 
 const walker = { id: "walker", name: "Test Walker", color: "#884455", pattern: "delta" as const, total: 24, planes: 6, phasing: 1, altitudeM: 550000, inclinationRad: 0.9, raanRad: 0, epochUnixS: 946728000 };
