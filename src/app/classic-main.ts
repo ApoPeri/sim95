@@ -16,6 +16,7 @@ import { initClassicManeuvers } from "./panels/classic-maneuvers.ts";
 import { initManeuverTimeline } from "./panels/maneuver-timeline-view.ts";
 import type { ClassicContext } from "./classic-context.ts";
 import { initClassicCinematic } from "./panels/classic-cinematic.ts";
+import { CINEMATIC_FORMAT } from "../core/view/cinematic-script.ts";
 import { initClassicFrames } from "./panels/classic-frames.ts";
 import { initClassicPasses } from "./panels/classic-passes.ts";
 import { initClassicDesign } from "./panels/classic-design.ts";
@@ -369,7 +370,10 @@ initClassicAnalysis(context);
 initClassicRepl(context);
 initClassicReport(context);
 view = initClassicView(context, () => viewer);
-cinematic = initClassicCinematic(context, () => viewer);
+cinematic = initClassicCinematic(context, () => viewer, async path => {
+  const { url, text, mission } = await fetchScenario(new URL(path, location.href));
+  if (!disposed) openScenario(mission, `${url.pathname.slice(url.pathname.lastIndexOf("/") + 1)} opened`, store.revision, text);
+});
 initClassicPasses(context);
 initClassicFrames(context, message => {
   // Every Earth-fixed result depends on the frames: rebuild the snapshot, trails and overlays.
@@ -500,6 +504,12 @@ fileInput.addEventListener("change", async () => {
   try {
     if (file.size > MAX_MISSION_JSON_LENGTH) throw new RangeError("Scenario file exceeds the 50 MB limit");
     const text = await file.text();
+    // A cinematic script opened as a file plays, opening the scenario it directs.
+    if (isCinematicText(text)) {
+      if (disposed || generation !== importGeneration) return;
+      await cinematic?.play(text, file.name).catch(error => { throw new Error(`Cinematic not loaded: ${errorText(error)}`); });
+      return;
+    }
     const next = parseMission(text);
     if (disposed || generation !== importGeneration) return;
     openScenario(next, "Scenario opened", revision, text);
@@ -576,17 +586,20 @@ try {
     forceTelemetry = true;
   }
 } catch (error) { if (!disposed) failViewer(error); }
+function isCinematicText(text: string): boolean {
+  try { const value: unknown = JSON.parse(text); return typeof value === "object" && value !== null && (value as { format?: unknown }).format === CINEMATIC_FORMAT; } catch { return false; }
+}
 /** Plays a cinematic script from a URL (resolved against this page) or given whole. */
 async function playCinematic(source: { readonly url: string } | { readonly script: unknown }): Promise<void> {
   if (!cinematic) throw new Error("Cinematics are unavailable");
-  if ("script" in source) { cinematic.play(source.script, "the host page"); return; }
+  if ("script" in source) { await cinematic.play(source.script, "the host page"); return; }
   const url = new URL(source.url, location.href);
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Cinematic not loaded: ${url.href} answered ${response.status}`);
   const text = await response.text();
   if (text.length > 2_000_000) throw new RangeError("Cinematic not loaded: script files are limited to 2 MB");
   if (disposed) return;
-  try { cinematic.play(text, url.pathname.slice(url.pathname.lastIndexOf("/") + 1)); } catch (error) { throw new Error(`Cinematic not loaded from ${url.href}: ${errorText(error)}`); }
+  try { await cinematic.play(text, url.pathname.slice(url.pathname.lastIndexOf("/") + 1)); } catch (error) { throw new Error(`Cinematic not loaded from ${url.href}: ${errorText(error)}`); }
 }
 /** Opens the scenario a link names and applies its options; in an embed, hands control to the host page. */
 async function startFromUrl(options: EmbedOptions): Promise<void> {

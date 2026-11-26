@@ -98,3 +98,24 @@ test("a cinematic link option plays a script in the full app, and a bad script i
   await expect(page.locator(".embed-error")).toContainText("Cinematic not loaded", { timeout: 20_000 });
   await expect(page.locator(".embed-title")).toHaveText("LEO imaging passes");
 });
+
+test("a cinematic loaded over another scenario opens the scenario file it directs", async ({ page, request }) => {
+  await page.goto("/");
+  await expect(page.locator(".orbit-canvas")).toBeVisible({ timeout: 20_000 });
+  const script = await (await request.get("/cinematics/evening-pass-evanston.json")).text();
+  await page.evaluate(source => {
+    (document.getElementById("cinematic-source") as HTMLTextAreaElement).value = source;
+    document.getElementById("btn-cinematic-run")!.click();
+  }, script);
+  await expect(page.locator("#cinematic-status")).toContainText('Playing "An evening pass over Evanston"', { timeout: 20_000 });
+  await expect(page).toHaveTitle("Old Reliable - [LEO imaging passes]");
+});
+
+test("File > Open plays a cinematic script instead of rejecting it as a scenario", async ({ page, request }) => {
+  await page.goto("/");
+  await expect(page.locator(".orbit-canvas")).toBeVisible({ timeout: 20_000 });
+  const script = await (await request.get("/cinematics/evening-pass-evanston.json")).body();
+  await page.locator("#scenario-file").setInputFiles({ name: "evening-pass-evanston.json", mimeType: "application/json", buffer: script });
+  await expect(page.locator("#cinematic-status")).toContainText('Playing "An evening pass over Evanston" from evening-pass-evanston.json', { timeout: 20_000 });
+  await expect(page).toHaveTitle("Old Reliable - [LEO imaging passes]");
+});

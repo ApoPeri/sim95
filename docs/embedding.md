@@ -58,7 +58,8 @@ Commands sent before the frame is ready are queued. `state` holds `name`, `epoch
 A frame can play a [cinematic script](cinematic-scripts.md): a directed camera tour with captions,
 including ground views looking up at a satellite pass. Name the script on the element, alone or
 together with a scenario. A script with its own `scenario` needs no scenario file. A script without
-one directs the scenario file, using its ids.
+one directs the scenario file, using its ids; if it names a `scenarioFile` and no scenario is given,
+that file is opened first.
 
 ```html
 <div data-sim95-scenario="studies/leo-imaging-passes.json"

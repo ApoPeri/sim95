@@ -1,4 +1,5 @@
-import { prepareCinematic, type PreparedCinematic } from "../../core/view/cinematic-scenario.ts";
+import { needsScenarioFile, prepareParsedCinematic, type PreparedCinematic } from "../../core/view/cinematic-scenario.ts";
+import { parseCinematicScript } from "../../core/view/cinematic-script.ts";
 import type { LayerSpec } from "../../core/view/cinematic-script.ts";
 import { evaluateCinematic, resolveCameraShot, type CameraPose } from "../../core/view/cinematic-timeline.ts";
 import type { MissionSnapshot, Vector3 } from "../../core/types.ts";
@@ -43,8 +44,11 @@ export interface CinematicState {
 
 export interface CinematicPlayer {
   tick(wallMs: number): void;
-  /** Plays a script (JSON text or a parsed object); throws with the script error when it cannot. */
-  play(source: string | unknown, origin: string): void;
+  /**
+   * Plays a script (JSON text or a parsed object), first opening the scenario file it names when
+   * the open scenario is not the one it directs; rejects with the script error when it cannot.
+   */
+  play(source: string | unknown, origin: string): Promise<void>;
   stop(message?: string): void;
   pause(): void;
   resume(): void;
@@ -60,7 +64,10 @@ function setCheckbox(id: string, value: boolean): void {
   box.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-export function initClassicCinematic(context: ClassicContext, getViewer: () => OrbitViewer | undefined): CinematicPlayer {
+/** Opens a scenario file by URL relative to the simulator page, as the scenario= link option does. */
+export type OpenScenarioFile = (path: string) => Promise<void>;
+
+export function initClassicCinematic(context: ClassicContext, getViewer: () => OrbitViewer | undefined, openScenarioFile: OpenScenarioFile): CinematicPlayer {
   const eventOptions = { signal: context.signal };
   const caption = element("cinematic-caption");
   const stopButton = element<HTMLButtonElement>("btn-cinematic-stop");
@@ -104,8 +111,17 @@ export function initClassicCinematic(context: ClassicContext, getViewer: () => O
     context.selectAsset(kind, id);
   };
 
-  const play = (source: string | unknown, origin: string): void => {
-    const prepared = prepareCinematic(source, context.getMission());
+  let loading = 0;
+  const play = async (source: string | unknown, origin: string): Promise<void> => {
+    const script = parseCinematicScript(source);
+    if (needsScenarioFile(script, context.getMission())) {
+      const generation = ++loading;
+      status(`Opening ${script.scenarioFile} for "${script.title}"...`);
+      await openScenarioFile(script.scenarioFile!);
+      // A newer script started while this one's scenario was loading.
+      if (generation !== loading) return;
+    }
+    const prepared = prepareParsedCinematic(script, context.getMission());
     if (active) stop();
     if (prepared.replacesScenario) context.commitMission(prepared.mission, `Loaded scenario for "${prepared.script.title}"`, { resetTime: true });
     const viewer = getViewer();
@@ -123,11 +139,11 @@ export function initClassicCinematic(context: ClassicContext, getViewer: () => O
     changed();
   };
   const start = (source: string, origin: string): void => {
-    try { play(source, origin); } catch (error) {
+    play(source, origin).catch(error => {
       const message = `Cinematic not loaded: ${errorText(error)}`;
       status(message);
       context.report(message);
-    }
+    });
   };
 
   const fileInput = input("cinematic-file");

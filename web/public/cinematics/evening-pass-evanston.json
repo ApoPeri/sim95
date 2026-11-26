@@ -2,6 +2,7 @@
   "format": "sim95-cinematic",
   "version": 1,
   "title": "An evening pass over Evanston",
+  "scenarioFile": "scenarios/leo-imaging-passes.json",
   "timeline": {
     "durationS": 56,
     "keyframes": [

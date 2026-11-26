@@ -141,6 +141,11 @@ export interface CinematicScript {
   readonly version: typeof CINEMATIC_VERSION;
   readonly title: string;
   readonly scenario?: ScenarioSpec;
+  /**
+   * A scenario file the script directs, by URL relative to the simulator page: opened before
+   * playing unless the scenario already open has every id the script uses.
+   */
+  readonly scenarioFile?: string;
   readonly timeline: { readonly durationS: number; readonly loop: boolean; readonly keyframes: readonly Keyframe[] };
 }
 
@@ -422,7 +427,8 @@ export function parseCinematicScript(source: string | unknown): CinematicScript 
   if (typeof source === "string") {
     try { value = JSON.parse(source); } catch (error) { fail("$", `is not valid JSON (${error instanceof Error ? error.message : String(error)})`); }
   }
-  const json = record(value, "$", ["$schema", "format", "version", "title", "scenario", "timeline"]);
+  const json = record(value, "$", ["$schema", "format", "version", "title", "scenario", "scenarioFile", "timeline"]);
+  if (json.scenario !== undefined && json.scenarioFile !== undefined) fail("$.scenarioFile", 'use either "scenario" or "scenarioFile", not both');
   if (json.format !== CINEMATIC_FORMAT) fail("$.format", `must be "${CINEMATIC_FORMAT}"`);
   if (json.version !== CINEMATIC_VERSION) fail("$.version", `must be ${CINEMATIC_VERSION}`);
   const timeline = record(json.timeline, "$.timeline", ["durationS", "loop", "keyframes"]);
@@ -436,6 +442,7 @@ export function parseCinematicScript(source: string | unknown): CinematicScript 
     format: CINEMATIC_FORMAT, version: CINEMATIC_VERSION,
     title: optionalText(json.title, "$.title", 120) ?? "Untitled cinematic",
     ...(json.scenario !== undefined ? { scenario: parseScenario(json.scenario, "$.scenario") } : {}),
+    ...(json.scenarioFile !== undefined ? { scenarioFile: text(json.scenarioFile, "$.scenarioFile", 2000) } : {}),
     timeline: { durationS, loop: boolean(timeline.loop, "$.timeline.loop", false), keyframes },
   };
 }

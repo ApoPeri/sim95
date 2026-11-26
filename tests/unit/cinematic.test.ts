@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { buildCinematicMission, prepareCinematic } from "../../src/core/view/cinematic-scenario.ts";
+import { buildCinematicMission, needsScenarioFile, prepareCinematic, prepareParsedCinematic } from "../../src/core/view/cinematic-scenario.ts";
 import { CinematicScriptError, parseCinematicScript, type CameraShot } from "../../src/core/view/cinematic-script.ts";
 import { DEFAULT_CINEMATIC_RATE, evaluateCinematic, MINIMUM_CAMERA_ALTITUDE_M, resolveCameraShot } from "../../src/core/view/cinematic-timeline.ts";
 import { WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
@@ -248,4 +248,16 @@ test("the shipped evening-pass cinematic directs the imaging example and catches
   }
   // The caption promises a 75° pass.
   assert.ok(highest > 74 && highest < 76, `peak ${highest}`);
+});
+
+test("a script that names its scenario file opens it only when the open scenario lacks the script's ids", async () => {
+  const imaging = parseMission(await readFile(new URL("../../examples/leo-imaging-passes.json", import.meta.url), "utf8"));
+  const script = parseCinematicScript(await readFile(new URL("../../web/public/cinematics/evening-pass-evanston.json", import.meta.url), "utf8"));
+  assert.equal(script.scenarioFile, "scenarios/leo-imaging-passes.json");
+  assert.equal(needsScenarioFile(script, demo), true);
+  assert.equal(needsScenarioFile(script, imaging), false);
+  assert.equal(needsScenarioFile({ ...script, scenarioFile: undefined } as never, demo), false);
+  // Without its file, the error says what to open.
+  assert.match(String((() => { try { prepareParsedCinematic(script, demo); } catch (error) { return error; } })()), /open scenarios\/leo-imaging-passes\.json first/);
+  assert.equal(errorPath(() => parseCinematicScript(minimal({ scenarioFile: "a.json", scenario: { epoch: "2026-01-01T00:00:00Z" } }))), "$.scenarioFile");
 });

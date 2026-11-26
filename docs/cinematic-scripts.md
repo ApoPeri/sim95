@@ -19,6 +19,7 @@ The format is designed to be written by a language model. Paste this whole docum
 | `version` | `1` | yes | |
 | `title` | string | no | Shown while playing. |
 | `scenario` | object | no | Replaces the current scenario. Omit to direct the scenario that is already loaded, using its object ids. |
+| `scenarioFile` | string | no | The scenario file the script directs, as a URL relative to the simulator page (the built-in examples are at `scenarios/<file>.json`). The file is opened before playing unless the scenario already open has every id the script uses. Use either `scenario` or `scenarioFile`, not both. |
 | `timeline` | object | yes | |
 
 ## Scenario
@@ -262,7 +263,7 @@ A grid marks the horizon, the 30° and 60° elevation rings, azimuth lines every
 
 ## Example: directing the loaded scenario
 
-Omit `scenario` to direct whatever is loaded. This script uses the demo scenario's ids.
+Omit `scenario` to direct whatever is loaded. This script uses the demo scenario's ids. To direct a particular scenario file whatever is open, name it in `scenarioFile`, for example `"scenarioFile": "scenarios/leo-imaging-passes.json"`.
 
 ```json
 {

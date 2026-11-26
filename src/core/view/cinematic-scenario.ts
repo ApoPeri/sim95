@@ -119,8 +119,27 @@ export interface PreparedCinematic {
 }
 
 export function prepareCinematic(source: string | unknown, currentMission: Mission): PreparedCinematic {
-  const script = parseCinematicScript(source);
-  const mission = script.scenario ? buildCinematicMission(script.scenario) : currentMission;
-  validateCinematicReferences(script, mission);
-  return { script, mission, replacesScenario: script.scenario !== undefined };
+  return prepareParsedCinematic(parseCinematicScript(source), currentMission);
+}
+
+/**
+ * Whether playing `script` needs its `scenarioFile` opened first: it names one, and the scenario
+ * already open is missing an id the script uses.
+ */
+export function needsScenarioFile(script: CinematicScript, currentMission: Mission): boolean {
+  if (script.scenarioFile === undefined || script.scenario) return false;
+  try { validateCinematicReferences(script, currentMission); return false; } catch { return true; }
+}
+
+/** Prepares a parsed script; `fileMission` is its `scenarioFile`, when that had to be opened. */
+export function prepareParsedCinematic(script: CinematicScript, currentMission: Mission, fileMission?: Mission): PreparedCinematic {
+  const mission = script.scenario ? buildCinematicMission(script.scenario) : fileMission ?? currentMission;
+  try { validateCinematicReferences(script, mission); } catch (error) {
+    // Directing the open scenario: say which file the script was written for.
+    if (error instanceof CinematicScriptError && !script.scenario && !fileMission) {
+      throw new CinematicScriptError(error.path, `${error.message.slice(error.path.length + 2)}. The script directs the scenario that is open; ${script.scenarioFile ? `open ${script.scenarioFile} first` : "open the scenario it was written for first, or name it in \"scenarioFile\""}`);
+    }
+    throw error;
+  }
+  return { script, mission, replacesScenario: script.scenario !== undefined || fileMission !== undefined };
 }
