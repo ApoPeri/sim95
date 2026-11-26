@@ -96,6 +96,8 @@
         display: block;
       }
       .menu-dropdown-item {
+        display: flex;
+        align-items: baseline;
         padding: 4px 24px 4px 24px;
         cursor: pointer;
         white-space: nowrap;
@@ -118,10 +120,11 @@
         border-bottom: 1px solid var(--win95-light);
         margin: 2px 0;
       }
+      /* Shortcuts share the label's row, right-aligned in a common column. */
       .menu-dropdown-item .shortcut {
-        float: right;
+        margin-left: auto;
+        padding-left: 24px;
         color: var(--win95-dark);
-        margin-left: 24px;
       }
       .menu-dropdown-item:hover .shortcut {
         color: white;
