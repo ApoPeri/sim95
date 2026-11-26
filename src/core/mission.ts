@@ -1,4 +1,5 @@
 import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "./constants.ts";
+import { MOON_RADIUS_M } from "./moon.ts";
 import { ecefToEci, eciToEcef, earthRotationAngle } from "./frames.ts";
 import { ecefToGeodetic, geodeticToEcef } from "./geodesy.ts";
 import { moverPosition, validateMover } from "./movers.ts";
@@ -172,7 +173,13 @@ export function validateMission(mission: Mission): void {
     validateOrbitalElements(satellite.orbit);
     if (satellite.propagator !== undefined && !["twoBody", "j2", "numerical"].includes(satellite.propagator)) throw new RangeError("Satellite propagator must be twoBody, j2 or numerical");
     if (satellite.forceModel !== undefined) validateNumericalForceModel(satellite.forceModel);
-    if (satellite.tle === undefined && satellite.orbit.semiMajorAxisM * (1 - satellite.orbit.eccentricity) <= WGS84_SEMI_MAJOR_AXIS_M) {
+    if (satellite.centralBody !== undefined && satellite.centralBody !== "earth" && satellite.centralBody !== "moon") throw new RangeError("Satellite centralBody must be earth or moon");
+    const periapsisM = satellite.orbit.semiMajorAxisM * (1 - satellite.orbit.eccentricity);
+    if (satellite.centralBody === "moon") {
+      if (satellite.tle !== undefined || satellite.propagator !== "numerical") throw new RangeError("Moon-centred satellites need the numerical propagator");
+      if (satellite.forceModel !== undefined && !satellite.forceModel.moonGravity) throw new RangeError("Moon-centred satellites need Moon gravity in the force model");
+      if (periapsisM <= MOON_RADIUS_M) throw new RangeError("Orbit periapsis must be above the Moon's mean radius");
+    } else if (satellite.tle === undefined && periapsisM <= WGS84_SEMI_MAJOR_AXIS_M) {
       throw new RangeError("Orbit periapsis must be above Earth's WGS84 equatorial radius");
     }
     if (!Array.isArray(satellite.sensors) || satellite.sensors.length > 16) throw new RangeError("Satellite sensors must be an array with at most 16 payloads");
@@ -203,6 +210,7 @@ export function cloneMission(mission: Mission): Mission {
       id: satellite.id, name: satellite.name, color: satellite.color, groupId: satellite.groupId,
       orbit: { ...satellite.orbit },
       ...(satellite.propagator ? { propagator: satellite.propagator } : {}),
+      ...(satellite.centralBody === "moon" ? { centralBody: satellite.centralBody } : {}),
       ...(satellite.forceModel ? { forceModel: { ...satellite.forceModel } } : {}),
       ...(satellite.tle ? { tle: { ...satellite.tle } } : {}),
       sensors: satellite.sensors.map(sensor => ({ id: sensor.id, name: sensor.name, geometry: { ...sensor.geometry }, pointing: { ...sensor.pointing }, ...(sensor.slew ? { slew: sensor.slew.map(step => ({ ...step, pointing: { ...step.pointing } })) } : {}), ...(sensor.constraints ? { constraints: { ...sensor.constraints, ...(sensor.constraints.expressionGate ? { expressionGate: { ...sensor.constraints.expressionGate } } : {}) } } : {}), ...(sensor.advanced ? { advanced: { ...sensor.advanced, gsd: { ...sensor.advanced.gsd }, rf: { ...sensor.advanced.rf }, custom: { ...sensor.advanced.custom } } } : {}) })),

@@ -1,4 +1,5 @@
 import { WGS84_SEMI_MAJOR_AXIS_M } from "./constants.ts";
+import { MOON_RADIUS_M } from "./moon.ts";
 import type { Vector3 } from "./types.ts";
 
 export const SUN_RADIUS_M = 6.96e8;
@@ -30,4 +31,21 @@ export function solarIlluminationFraction(satelliteM: Vector3, sunM: Vector3, oc
     + b * b * Math.acos(Math.max(-1, Math.min(1, (c - x) / b)))
     - c * y;
   return Math.max(0, Math.min(1, 1 - area / (Math.PI * a * a)));
+}
+
+/**
+ * Illuminated fraction with both Earth and the Moon as occulting spheres.
+ * Each body's conical shadow is evaluated on its own and the smaller fraction
+ * is kept; simultaneous partial occultation by both is not combined, which
+ * only matters in rare alignments. Positions are geocentric ECI (m).
+ */
+export function solarIlluminationFractionEarthMoon(satelliteM: Vector3, sunM: Vector3, moonM: Vector3): number {
+  const earth = solarIlluminationFraction(satelliteM, sunM);
+  if (earth === 0) return 0;
+  const moon = solarIlluminationFraction(
+    [satelliteM[0] - moonM[0], satelliteM[1] - moonM[1], satelliteM[2] - moonM[2]],
+    [sunM[0] - moonM[0], sunM[1] - moonM[1], sunM[2] - moonM[2]],
+    MOON_RADIUS_M,
+  );
+  return Math.min(earth, moon);
 }

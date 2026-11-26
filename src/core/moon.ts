@@ -1,9 +1,16 @@
 import { DEG_TO_RAD, ROTATION_REFERENCE_UNIX_S } from "./constants.ts";
 import { meanOfDateVectorToEci } from "./frames.ts";
-import type { Vector3 } from "./types.ts";
+import type { CartesianState, Vector3 } from "./types.ts";
 import { finite } from "./validation.ts";
 
 const arcsecToDeg = 1 / 3600;
+
+/** Lunar gravitational parameter (DE430 value, rounded as in Montenbruck & Gill). */
+export const MOON_GM_M3_S2 = 4.9028e12;
+/** IAU mean lunar radius. */
+export const MOON_RADIUS_M = 1737400;
+/** Half-width of the central difference used for the Moon's velocity. */
+const VELOCITY_DIFFERENCE_S = 30;
 
 /**
  * Geocentric Moon position (m) in the core ECI frame (equator and equinox of
@@ -49,4 +56,20 @@ export function moonPositionEciM(timeUnixS: number): Vector3 {
   const ce = Math.cos(obliquityRad);
   const se = Math.sin(obliquityRad);
   return meanOfDateVectorToEci([xe, ce * ye - se * ze, se * ye + ce * ze], timeUnixS);
+}
+
+/**
+ * Geocentric Moon state in the core ECI frame. The velocity is the central
+ * difference of moonPositionEciM over ±30 s, so it is consistent with the
+ * modelled Moon (truncation error ~1e-6 m/s) rather than with the real one.
+ */
+export function moonStateEci(timeUnixS: number): CartesianState<"ECI"> {
+  const positionM = moonPositionEciM(timeUnixS);
+  const after = moonPositionEciM(timeUnixS + VELOCITY_DIFFERENCE_S);
+  const before = moonPositionEciM(timeUnixS - VELOCITY_DIFFERENCE_S);
+  const scale = 1 / (2 * VELOCITY_DIFFERENCE_S);
+  return {
+    frame: "ECI", timeUnixS, positionM,
+    velocityMps: [(after[0] - before[0]) * scale, (after[1] - before[1]) * scale, (after[2] - before[2]) * scale],
+  };
 }

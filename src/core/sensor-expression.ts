@@ -2,7 +2,7 @@
 // satellite/sensor looking at one target point (a ground grid cell or an asset).
 import { harrisPriesterDensity } from "./atmosphere.ts";
 import { DEG_TO_RAD, EARTH_MU_M3_S2, WGS84_SEMI_MAJOR_AXIS_M } from "./constants.ts";
-import { solarIlluminationFraction } from "./eclipse.ts";
+import { solarIlluminationFraction, solarIlluminationFractionEarthMoon } from "./eclipse.ts";
 import { compileExpression, type CompiledExpression } from "./expression.ts";
 import { ecefVectorToEci, earthAngularVelocityRadS } from "./frames.ts";
 import { moonPositionEciM } from "./moon.ts";
@@ -233,7 +233,7 @@ export function sensorExpressionValues(sensor: Sensor, stateECI: CartesianState<
   set("glintAngleDeg", angleDeg(mirror, targetToSat));
   set("sunLosDeg", angleDeg(lineOfSight, satToSun));
   set("sunBoresightDeg", angleDeg(basis.z, satToSun));
-  set("satIllumination", solarIlluminationFraction(satR, epoch.sunM));
+  set("satIllumination", solarIlluminationFractionEarthMoon(satR, epoch.sunM, epoch.moonM));
   set("targetIllumination", targetIllumination);
   set("moonElevationDeg", Math.asin(clampUnit(dot(targetToMoon, targetUp) / magnitude(targetToMoon))) / DEG_TO_RAD);
   set("moonIllumination", epoch.moonIllumination);

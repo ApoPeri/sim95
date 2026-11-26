@@ -22,7 +22,8 @@
 // - Integration: fixed steps on a grid anchored at the start time, Heun's method for
 //   temperatures, so a state at time t does not depend on how it was reached.
 import { bodyToEci, eciToBody, satelliteBodyAxes, validateAttitude, validateAttitudeOffset, type BodyAxes } from "./attitude.ts";
-import { solarIlluminationFraction } from "./eclipse.ts";
+import { solarIlluminationFractionEarthMoon } from "./eclipse.ts";
+import { moonPositionEciM } from "./moon.ts";
 import { propagateSatellite } from "./orbit.ts";
 import { maneuverTimeline } from "./propulsion.ts";
 import { sunPositionEciM } from "./sun.ts";
@@ -169,7 +170,7 @@ export function busEnvironment(bus: SatelliteBus, state: CartesianState<"ECI">):
   const radius = magnitude(state.positionM);
   const nadirEci = scale(state.positionM, -1 / radius);
   const nadirBody = eciToBody(axes, nadirEci);
-  const illumination = solarIlluminationFraction(state.positionM, sunEci);
+  const illumination = solarIlluminationFractionEarthMoon(state.positionM, sunEci, moonPositionEciM(state.timeUnixS));
   const solarFluxWm2 = SOLAR_CONSTANT_W_M2 * (astronomicalUnitM / sunDistance) ** 2;
   const earthView = Math.min(1, (EARTH_MEAN_RADIUS_M / radius) ** 2);
   const subSatelliteSunCos = Math.max(0, -dot(nadirEci, unit(sunEci)));

@@ -1,15 +1,15 @@
 import { HARRIS_PRIESTER_MAX_HEIGHT_M, harrisPriesterDensity } from "./atmosphere.ts";
-import { solarIlluminationFraction } from "./eclipse.ts";
+import { solarIlluminationFractionEarthMoon } from "./eclipse.ts";
 import { EGM96 } from "./egm96.ts";
 import { applyMatrix, transpose } from "./earth-orientation.ts";
 import { earthAngularVelocityRadS, earthOrientationVersion, eciToEcefMatrix } from "./frames.ts";
 import { ecefToGeodetic } from "./geodesy.ts";
 import { gravityAccelerationEcef, prepareGravityField, type PreparedGravityField } from "./gravity-field.ts";
 import { createRkf78Workspace, rkf78Step, type Derivative } from "./integrator.ts";
-import { moonPositionEciM } from "./moon.ts";
+import { MOON_GM_M3_S2, MOON_RADIUS_M, moonPositionEciM, moonStateEci } from "./moon.ts";
 import { orbitalPeriod, propagateTwoBody, validateOrbitalElements } from "./orbit.ts";
 import { ASTRONOMICAL_UNIT_M, sunPositionEciM } from "./sun.ts";
-import type { CartesianState, NumericalForceModel, OrbitalElements, Vector3 } from "./types.ts";
+import type { CartesianState, CentralBody, NumericalForceModel, OrbitalElements, Vector3 } from "./types.ts";
 import { finite, inRange, positive } from "./validation.ts";
 
 /**
@@ -40,7 +40,7 @@ export const DEFAULT_NUMERICAL_FORCE_MODEL: NumericalForceModel = Object.freeze(
 });
 
 export const SUN_GM_M3_S2 = 1.32712440018e20;
-export const MOON_GM_M3_S2 = 4.9028e12;
+export { MOON_GM_M3_S2 };
 /** Solar radiation pressure at 1 AU: 1367 W/m² / c. */
 export const SOLAR_PRESSURE_AT_1AU_N_M2 = 4.56e-6;
 /** Furthest the ephemeris is integrated from the orbit epoch, either direction. */
@@ -95,7 +95,8 @@ export function numericalAccelerationEci(context: ForceContext, timeUnixS: numbe
   const needSun = model.sunGravity || model.solarRadiationPressure || model.drag;
   const sun = needSun ? sunPositionEciM(timeUnixS) : null;
   if (model.sunGravity && sun) [ax, ay, az] = addThirdBody(ax, ay, az, r, sun, SUN_GM_M3_S2);
-  if (model.moonGravity) [ax, ay, az] = addThirdBody(ax, ay, az, r, moonPositionEciM(timeUnixS), MOON_GM_M3_S2);
+  const moon = model.moonGravity || (model.solarRadiationPressure && model.srpAreaM2 > 0) ? moonPositionEciM(timeUnixS) : null;
+  if (model.moonGravity && moon) [ax, ay, az] = addThirdBody(ax, ay, az, r, moon, MOON_GM_M3_S2);
 
   if (model.drag && model.dragAreaM2 > 0 && sun) {
     const heightM = ecefToGeodetic(rEcef).heightM;
@@ -117,12 +118,12 @@ export function numericalAccelerationEci(context: ForceContext, timeUnixS: numbe
     }
   }
 
-  if (model.solarRadiationPressure && model.srpAreaM2 > 0 && sun) {
+  if (model.solarRadiationPressure && model.srpAreaM2 > 0 && sun && moon) {
     const dx = r[0] - sun[0];
     const dy = r[1] - sun[1];
     const dz = r[2] - sun[2];
     const distance = Math.hypot(dx, dy, dz);
-    const illumination = solarIlluminationFraction(r, sun);
+    const illumination = solarIlluminationFractionEarthMoon(r, sun, moon);
     if (illumination > 0) {
       const ratio = ASTRONOMICAL_UNIT_M / distance;
       const factor = illumination * SOLAR_PRESSURE_AT_1AU_N_M2 * model.reflectivityCoefficient * (model.srpAreaM2 / model.massKg) * ratio * ratio / distance;
@@ -157,8 +158,24 @@ function isoTime(timeUnixS: number): string {
   return new Date(timeUnixS * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+/** Two-body initial state of the orbit at its epoch, relative to Earth, in ECI. */
+export function initialStateEci(orbit: OrbitalElements, centralBody: CentralBody, earthGmM3S2: number): CartesianState<"ECI"> {
+  if (centralBody === "earth") return propagateTwoBody(orbit, orbit.epochUnixS, earthGmM3S2);
+  const relative = propagateTwoBody(orbit, orbit.epochUnixS, MOON_GM_M3_S2);
+  const moon = moonStateEci(orbit.epochUnixS);
+  return {
+    frame: "ECI", timeUnixS: orbit.epochUnixS,
+    positionM: [relative.positionM[0] + moon.positionM[0], relative.positionM[1] + moon.positionM[1], relative.positionM[2] + moon.positionM[2]],
+    velocityMps: [relative.velocityMps[0] + moon.velocityMps[0], relative.velocityMps[1] + moon.velocityMps[1], relative.velocityMps[2] + moon.velocityMps[2]],
+  };
+}
+
+/** Distances beyond which the lunar-impact test is worth evaluating (perigee minus radius, with margin). */
+const LUNAR_IMPACT_CHECK_RADIUS_M = 3.4e8;
+
 export class NumericalEphemeris {
   readonly epochUnixS: number;
+  readonly centralBody: CentralBody;
   readonly context: ForceContext;
   readonly maxStepS: number;
   /** earthOrientationVersion() at construction; the Earth-fixed gravity field depends on it. */
@@ -168,18 +185,22 @@ export class NumericalEphemeris {
   private readonly derivative: Derivative;
   private readonly work = createRkf78Workspace(6);
 
-  constructor(orbit: OrbitalElements, model: NumericalForceModel) {
+  constructor(orbit: OrbitalElements, model: NumericalForceModel, centralBody: CentralBody = "earth") {
     validateOrbitalElements(orbit);
+    if (centralBody !== "earth" && centralBody !== "moon") throw new RangeError("Central body must be earth or moon");
+    if (centralBody === "moon" && !model.moonGravity) throw new RangeError("Moon-centred orbits need Moon gravity in the force model");
     this.context = createForceContext(model, orbit.inclinationRad);
     this.epochUnixS = orbit.epochUnixS;
-    const gm = this.context.field.gmM3S2;
-    this.maxStepS = Math.min(orbitalPeriod(orbit.semiMajorAxisM, gm) / 40, 600);
+    this.centralBody = centralBody;
+    const earthGm = this.context.field.gmM3S2;
+    const centralGm = centralBody === "moon" ? MOON_GM_M3_S2 : earthGm;
+    this.maxStepS = Math.min(orbitalPeriod(orbit.semiMajorAxisM, centralGm) / 40, 600);
     this.derivative = (t, y, out) => {
       const a = numericalAccelerationEci(this.context, t, [y[0]!, y[1]!, y[2]!], [y[3]!, y[4]!, y[5]!]);
       out[0] = y[3]!; out[1] = y[4]!; out[2] = y[5]!;
       out[3] = a[0]; out[4] = a[1]; out[5] = a[2];
     };
-    const initial = propagateTwoBody(orbit, orbit.epochUnixS, gm);
+    const initial = initialStateEci(orbit, centralBody, earthGm);
     const acceleration = numericalAccelerationEci(this.context, orbit.epochUnixS, initial.positionM, initial.velocityMps);
     const node = new Float64Array(NODE_SIZE * 64);
     node.set([orbit.epochUnixS, ...initial.positionM, ...initial.velocityMps, ...acceleration]);
@@ -248,6 +269,10 @@ export class NumericalEphemeris {
         branch.stopReason = `Satellite re-entered (height below ${REENTRY_HEIGHT_M / 1000} km) at ${isoTime(t)}; numerical propagation stops there`;
         break;
       }
+      if (this.lunarImpact(t, y)) {
+        branch.stopReason = `Satellite impacted the Moon at ${isoTime(t)}; numerical propagation stops there`;
+        break;
+      }
     }
     branch.stepS = h;
     if (branch.stopReason && (timeUnixS - this.nodeTime(branch, branch.count - 1)) * dir > 0) throw new RangeError(branch.stopReason);
@@ -257,6 +282,12 @@ export class NumericalEphemeris {
     const radius = Math.hypot(y[0]!, y[1]!, y[2]!);
     if (radius < 1e6) return -Infinity;
     return ecefToGeodetic(applyMatrix(eciToEcefMatrix(timeUnixS), [y[0]!, y[1]!, y[2]!])).heightM;
+  }
+
+  private lunarImpact(timeUnixS: number, y: Float64Array): boolean {
+    if (Math.hypot(y[0]!, y[1]!, y[2]!) < LUNAR_IMPACT_CHECK_RADIUS_M) return false;
+    const moon = moonPositionEciM(timeUnixS);
+    return Math.hypot(y[0]! - moon[0], y[1]! - moon[1], y[2]! - moon[2]) < MOON_RADIUS_M;
   }
 
   private push(branch: Branch, t: number, y: Float64Array, k: Float64Array): void {
@@ -327,21 +358,21 @@ let byIdentity = new WeakMap<OrbitalElements, WeakMap<NumericalForceModel, Numer
 const byValue = new Map<string, NumericalEphemeris>();
 const VALUE_CACHE_LIMIT = 256;
 
-function valueKey(orbit: OrbitalElements, model: NumericalForceModel): string {
-  return JSON.stringify([orbit.semiMajorAxisM, orbit.eccentricity, orbit.inclinationRad, orbit.raanRad, orbit.argumentOfPeriapsisRad, orbit.meanAnomalyRad, orbit.epochUnixS,
+function valueKey(orbit: OrbitalElements, model: NumericalForceModel, centralBody: CentralBody): string {
+  return JSON.stringify([centralBody, orbit.semiMajorAxisM, orbit.eccentricity, orbit.inclinationRad, orbit.raanRad, orbit.argumentOfPeriapsisRad, orbit.meanAnomalyRad, orbit.epochUnixS,
     model.gravityDegree, model.gravityOrder, model.sunGravity, model.moonGravity, model.drag, model.solarRadiationPressure, model.massKg, model.dragAreaM2, model.dragCoefficient, model.srpAreaM2, model.reflectivityCoefficient]);
 }
 
-export function numericalEphemeris(orbit: OrbitalElements, model: NumericalForceModel = DEFAULT_NUMERICAL_FORCE_MODEL): NumericalEphemeris {
+export function numericalEphemeris(orbit: OrbitalElements, model: NumericalForceModel = DEFAULT_NUMERICAL_FORCE_MODEL, centralBody: CentralBody = "earth"): NumericalEphemeris {
   let models = byIdentity.get(orbit);
   const cached = models?.get(model);
-  if (cached && cached.frameVersion === earthOrientationVersion()) return cached;
-  const key = `${earthOrientationVersion()}|${valueKey(orbit, model)}`;
+  if (cached && cached.frameVersion === earthOrientationVersion() && cached.centralBody === centralBody) return cached;
+  const key = `${earthOrientationVersion()}|${valueKey(orbit, model, centralBody)}`;
   let ephemeris = byValue.get(key);
   if (ephemeris) {
     byValue.delete(key);
   } else {
-    ephemeris = new NumericalEphemeris(orbit, model);
+    ephemeris = new NumericalEphemeris(orbit, model, centralBody);
   }
   byValue.set(key, ephemeris);
   if (byValue.size > VALUE_CACHE_LIMIT) byValue.delete(byValue.keys().next().value!);
@@ -355,6 +386,6 @@ export function clearNumericalEphemerisCache(): void {
   byValue.clear();
 }
 
-export function propagateNumerical(satellite: { orbit: OrbitalElements; forceModel?: NumericalForceModel }, timeUnixS: number): CartesianState<"ECI"> {
-  return numericalEphemeris(satellite.orbit, satellite.forceModel ?? DEFAULT_NUMERICAL_FORCE_MODEL).state(timeUnixS);
+export function propagateNumerical(satellite: { orbit: OrbitalElements; forceModel?: NumericalForceModel; centralBody?: CentralBody }, timeUnixS: number): CartesianState<"ECI"> {
+  return numericalEphemeris(satellite.orbit, satellite.forceModel ?? DEFAULT_NUMERICAL_FORCE_MODEL, satellite.centralBody ?? "earth").state(timeUnixS);
 }

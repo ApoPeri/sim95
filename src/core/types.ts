@@ -233,6 +233,12 @@ export interface SatelliteBus {
 export type OrbitPropagator = "twoBody" | "j2" | "numerical";
 
 /**
+ * Body the satellite's orbital elements are referred to. "moon" elements are
+ * Moon-centred with axes parallel to ECI, and need the numerical propagator.
+ */
+export type CentralBody = "earth" | "moon";
+
+/**
  * Force model and spacecraft properties for the numerical propagator.
  * Units: kg, m², dimensionless coefficients. Gravity uses EGM96.
  */
@@ -257,6 +263,8 @@ export interface SatelliteAsset {
   readonly groupId: string | null;
   readonly orbit: OrbitalElements;
   readonly propagator?: OrbitPropagator;
+  /** Defaults to "earth". "moon" requires the numerical propagator with Moon gravity. */
+  readonly centralBody?: CentralBody;
   /** Used only when propagator is "numerical"; defaults to DEFAULT_NUMERICAL_FORCE_MODEL. */
   readonly forceModel?: NumericalForceModel;
   readonly tle?: TleElements;
