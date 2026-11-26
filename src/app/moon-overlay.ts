@@ -1,5 +1,5 @@
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, type PerspectiveCamera,
+  BufferAttribute, BufferGeometry, CanvasTexture, DataTexture, Group, NoColorSpace, RepeatWrapping, type Texture, TextureLoader, LineBasicMaterial, LineSegments, Matrix4, Mesh, type PerspectiveCamera,
   Points, PointsMaterial, Quaternion, ShaderMaterial, SphereGeometry, SRGBColorSpace, Vector3 as ThreeVector3,
 } from "three";
 import { earthMoonFrame, LAGRANGE_POINT_NAMES, lagrangePointsEci } from "../core/cr3bp.ts";
@@ -31,17 +31,49 @@ void main() {
 }`;
 const moonFragmentShader = /* glsl */ `
 uniform sampler2D map;
+uniform sampler2D normalMap;
+uniform float normalStrength;
 uniform vec3 sunLocal;
 varying vec3 vNormalLocal;
 varying vec2 vUv;
 void main() {
   vec3 base = texture2D(map, vUv).rgb;
-  float light = max(dot(normalize(vNormalLocal), sunLocal), 0.0);
-  gl_FragColor = vec4(base * (0.025 + 0.975 * light), 1.0);
+  vec3 up = normalize(vNormalLocal);
+  // Tangent-space relief (R east, G north; tools/make-moon-normal-map.mjs). Local +y is lunar north.
+  vec3 east = normalize(cross(vec3(0.0, 1.0, 0.0), up) + vec3(1e-6, 0.0, 0.0));
+  vec3 north = cross(up, east);
+  vec3 relief = texture2D(normalMap, vUv).xyz * 2.0 - 1.0;
+  vec3 shading = normalize(up + normalStrength * (relief.x * east + relief.y * north));
+  // No atmosphere: a hard terminator from the geometric normal, crater walls lit by the relief normal.
+  float facing = dot(up, sunLocal);
+  float light = max(dot(shading, sunLocal), 0.0) * smoothstep(-0.02, 0.04, facing);
+  gl_FragColor = vec4(base * (0.02 + 1.05 * light), 1.0);
   #include <colorspace_fragment>
 }`;
 
-/** Deterministic grey Moon map: highland base, near-side maria, scattered craters. u = 0.5 faces Earth. */
+/** Flat normal (no relief) until the LOLA normal map loads. */
+function flatNormalTexture(): DataTexture {
+  const texture = new DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * NASA SVS CGI Moon Kit maps (app/public/textures/CREDITS.md): LROC colour and a LOLA-derived
+ * normal map, both equirectangular with longitude 0 (the near side) at u = 0.5.
+ */
+function loadMoonMaps(onLoad: (color: Texture, normal: Texture) => void): void {
+  if (typeof document === "undefined") return;
+  const load = (path: string): Promise<Texture> => new Promise((resolve, reject) => new TextureLoader().load(path, resolve, undefined, reject));
+  Promise.all([load("/textures/moon-color.jpg"), load("/textures/moon-normal.jpg")]).then(([color, normal]) => {
+    color.colorSpace = SRGBColorSpace;
+    normal.colorSpace = NoColorSpace;
+    for (const texture of [color, normal]) { texture.wrapS = RepeatWrapping; texture.anisotropy = 8; }
+    onLoad(color, normal);
+  }).catch(() => { /* keep the procedural placeholder */ });
+}
+
+/** Placeholder grey Moon map (and fallback when the real maps cannot load): highland base, near-side maria, scattered craters. u = 0.5 faces Earth. */
 function createMoonTexture(): CanvasTexture | null {
   if (typeof document === "undefined") return null;
   const canvas = document.createElement("canvas");
@@ -114,16 +146,27 @@ export class MoonOverlay {
   private readonly yAxis = new ThreeVector3();
   private readonly zAxis = new ThreeVector3();
   private lastTimeUnixS = Number.NaN;
+  private disposed = false;
   private trailKey: readonly SatelliteTrail[] | undefined | null = null;
 
   constructor(container: HTMLElement) {
     const texture = createMoonTexture();
     this.moon = new Mesh(new SphereGeometry(this.moonRadiusRender, 96, 48), new ShaderMaterial({
-      uniforms: { map: { value: texture }, sunLocal: { value: new ThreeVector3(1, 0, 0) } },
+      uniforms: { map: { value: texture }, normalMap: { value: flatNormalTexture() }, normalStrength: { value: 0 }, sunLocal: { value: new ThreeVector3(1, 0, 0) } },
       vertexShader: moonVertexShader,
       fragmentShader: moonFragmentShader,
     }));
     this.moon.name = "moon";
+    loadMoonMaps((color, normal) => {
+      const uniforms = this.moon.material.uniforms;
+      if (this.disposed) { color.dispose(); normal.dispose(); return; }
+      (uniforms.map!.value as Texture | null)?.dispose();
+      (uniforms.normalMap!.value as Texture).dispose();
+      uniforms.map!.value = color;
+      uniforms.normalMap!.value = normal;
+      // True slopes at ~2.7 km per texel are gentle; exaggerate so relief reads at globe scale.
+      uniforms.normalStrength!.value = 3;
+    });
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(new Float32Array(LAGRANGE_POINT_NAMES.length * 3), 3));
     this.lagrange = new Points(geometry, new PointsMaterial({ color: "#ffd166", size: 7, sizeAttenuation: false, depthWrite: false }));
@@ -250,7 +293,9 @@ export class MoonOverlay {
   dispose(): void {
     for (const label of this.labels.values()) label.remove();
     this.labels.clear();
+    this.disposed = true;
     this.moon.material.uniforms.map?.value?.dispose();
+    this.moon.material.uniforms.normalMap?.value?.dispose();
     for (const object of [this.moon, this.lagrange, this.rotatingTrail]) {
       object.geometry.dispose();
       (object.material as { dispose(): void }).dispose();

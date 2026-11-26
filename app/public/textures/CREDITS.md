@@ -1,4 +1,4 @@
-# Earth texture credits
+# Texture credits
 
 `earth-day.jpg` is the cloudless 8K (8192 x 4096) **Natural Earth III** colour texture
 (`2_no_clouds_8k.jpg`) by **Tom Patterson**, www.shadedrelief.com
@@ -21,3 +21,19 @@ high-quality JPEG conversion (`sips -s format jpeg`), resized to 4K. The night
 and cloud maps are the published JPEGs, unmodified, as is the Natural Earth III day map.
 
 `earthy.png` is unrelated original artwork for the tutorial toolbar button.
+
+## Moon
+
+`moon-color.jpg` and `moon-normal.jpg` come from the **CGI Moon Kit** by **NASA's Scientific
+Visualization Studio** (<https://svs.gsfc.nasa.gov/4720>), built from Lunar Reconnaissance Orbiter
+data: the LROC WAC colour mosaic (Arizona State University) and LOLA gridded elevation (PDS
+Geosciences Node). NASA imagery is not copyrighted; the credit is requested and given here.
+
+- `moon-color.jpg` — `lroc_color_poles_8k.tif` (8192 x 4096, 24-bit TIFF), converted to JPEG
+  quality 90 with `sips -s format jpeg -s formatOptions 90`. It matches the 8K Earth day map.
+- `moon-normal.jpg` — a tangent-space normal map (R east, G north, B up), 4096 x 2048 to match
+  the Earth normal map. It is computed from `ldem_16_uint.tif` (5760 x 2880, 16-bit
+  half-metres) with `node tools/make-moon-normal-map.mjs ldem_16_uint.tif`, then
+  `sips -s format jpeg -s formatOptions 92`.
+
+Both maps are equirectangular, north up, with longitude 0° (the sub-Earth point) at the centre.
