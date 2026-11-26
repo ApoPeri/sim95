@@ -3,6 +3,7 @@
  *
  *   <script src="https://your-sim-host/sim95-embed.js" defer></script>
  *   <div data-sim95-scenario="studies/my-study.json" data-case="baseline" data-height="480"></div>
+ *   <div data-sim95-cinematic="films/pass.json" data-height="480"></div>
  *
  * Each such element gets an iframe running the simulator on that scenario, and a controller at
  * element.sim95 (also returned by Sim95.embed). See docs/embedding.md.
@@ -17,12 +18,13 @@
     var element = typeof target === "string" ? document.querySelector(target) : target;
     if (!element) throw new Error("Sim95.embed: no element " + target);
     options = options || {};
-    if (!options.scenario) throw new Error("Sim95.embed: a scenario URL is required");
+    if (!options.scenario && !options.cinematic) throw new Error("Sim95.embed: a scenario or cinematic URL is required");
 
     var src = new URL(simulatorUrl.href);
     src.searchParams.set("embed", "1");
-    // Resolve against this page, so a host page can point at its own scenario files.
-    src.searchParams.set("scenario", new URL(options.scenario, location.href).href);
+    // Resolve against this page, so a host page can point at its own scenario and script files.
+    if (options.scenario) src.searchParams.set("scenario", new URL(options.scenario, location.href).href);
+    if (options.cinematic) src.searchParams.set("cinematic", new URL(options.cinematic, location.href).href);
     // The frame then accepts commands only from this page's origin (a file:// page has none to name).
     if (location.origin !== "null") src.searchParams.set("origin", location.origin);
     Object.keys(OPTIONS).forEach(function (key) {
@@ -58,7 +60,7 @@
 
     var controller = {
       iframe: frame,
-      /** The latest state the simulator reported: name, t, playing, activeCase, cases, events. */
+      /** The latest state the simulator reported: name, t, playing, activeCase, cases, events, cinematic. */
       get state() { return state; },
       play: function () { send({ sim95: "play" }); },
       pause: function () { send({ sim95: "pause" }); },
@@ -69,6 +71,11 @@
       setCase: function (id) { send({ sim95: "case", id: id }); },
       follow: function (id) { send({ sim95: "follow", id: id }); },
       select: function (id) { send({ sim95: "select", id: id }); },
+      /** Plays a cinematic: a script URL (resolved against this page) or the script object itself. */
+      playCinematic: function (script) {
+        send(typeof script === "string" ? { sim95: "cinematic", url: new URL(script, location.href).href } : { sim95: "cinematic", script: script });
+      },
+      stopCinematic: function () { send({ sim95: "stopCinematic" }); },
       /** on("ready" | "state" | "error", fn); returns a function that removes the listener. */
       on: function (kind, fn) {
         (listeners[kind] = listeners[kind] || []).push(fn);
@@ -82,7 +89,7 @@
 
   function fromAttributes(element) {
     if (Object.prototype.hasOwnProperty.call(element, "sim95")) return element.sim95;
-    var options = { scenario: element.getAttribute("data-sim95-scenario") };
+    var options = { scenario: element.getAttribute("data-sim95-scenario"), cinematic: element.getAttribute("data-sim95-cinematic") };
     Object.keys(OPTIONS).forEach(function (key) {
       var value = element.getAttribute("data-" + key);
       if (value !== null) options[key] = value;
@@ -94,7 +101,8 @@
     return embed(element, options);
   }
 
-  function scan() { document.querySelectorAll("[data-sim95-scenario]").forEach(fromAttributes); }
+  var SELECTOR = "[data-sim95-scenario],[data-sim95-cinematic]";
+  function scan() { document.querySelectorAll(SELECTOR).forEach(fromAttributes); }
 
   window.Sim95 = { embed: embed, scan: scan, simulatorUrl: simulatorUrl.href };
   // element.sim95 works wherever the page's own script sits: reading it on an element with
@@ -102,7 +110,7 @@
   if (!("sim95" in HTMLElement.prototype)) {
     Object.defineProperty(HTMLElement.prototype, "sim95", {
       configurable: true,
-      get: function () { return this.hasAttribute("data-sim95-scenario") ? fromAttributes(this) : undefined; },
+      get: function () { return this.matches(SELECTOR) ? fromAttributes(this) : undefined; },
     });
   }
   // Elements above this script get their frame now; any further down, once the page has parsed.

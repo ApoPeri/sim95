@@ -122,6 +122,8 @@ The camera always looks at its target and moves with it. It is never placed insi
 
 Defaults: `latDeg` `20`, `lonDeg` `0`, `altitudeKm` `20000`.
 
+Every shot takes `fovDeg`, the vertical field of view in degrees (`1` … `120`). It defaults to `42` for earth and orbit shots and `60` for ground shots. A narrow field of view (`10` … `30`) works like a telephoto lens. A transition blends the field of view along with the camera.
+
 **Orbit view** circles a satellite, ground station, or mover. Azimuth is measured in the target's local horizontal plane from its direction of travel (`0` in front, `90` to the right, `180` behind); elevation is above that plane. `spinDegPerS` rotates the camera around the target.
 
 ```json
@@ -130,11 +132,28 @@ Defaults: `latDeg` `20`, `lonDeg` `0`, `altitudeKm` `20000`.
 
 Defaults: `rangeKm` `2000`, `azimuthDeg` `180`, `elevationDeg` `20`, `spinDegPerS` `0`. For a ground station or mover, `0` azimuth is north.
 
-**Ground view** stands at a ground station and looks at an object. Only use it while the object is above the station's horizon; for satellites that means timing the shot to a pass.
+**Ground view** looks up at the sky from a ground station or mover, 200 m above it, with the horizon kept level. It works in one of two ways:
+
+- **Tracking.** With `target`, the camera follows that object across the sky. While the object is below the horizon, the camera waits 2° above the horizon at the object's compass bearing, so a shot that starts a little before a pass shows it rising into view.
+- **Fixed direction.** Without `target`, the camera looks at `azimuthDeg` (degrees from north through east) and `elevationDeg` (`0` is the horizon, `90` is straight overhead), turning by `panDegPerS`. Use this to watch satellites cross a patch of sky.
+
+A grid marks the horizon, the 30° and 60° elevation rings, azimuth lines every 30° and the compass points. Set `skyGrid` to `false` to hide it.
 
 ```json
 { "type": "ground", "from": "djibouti", "target": "iss" }
+{ "type": "ground", "from": "djibouti", "target": "iss", "fovDeg": 25 }
+{ "type": "ground", "from": "ship-1", "azimuthDeg": 180, "elevationDeg": 40, "panDegPerS": 2, "skyGrid": false }
 ```
+
+| Field | Default | Notes |
+|---|---|---|
+| `from` | required | A ground station or mover id. |
+| `target` | none | The object to track. If you give it, leave out `azimuthDeg`, `elevationDeg` and `panDegPerS`. |
+| `azimuthDeg` | `0` | Fixed-direction shots only. |
+| `elevationDeg` | `45` | Fixed-direction shots only, `0` … `90`. |
+| `panDegPerS` | `0` | Fixed-direction shots only. Positive values turn east. |
+| `fovDeg` | `60` | |
+| `skyGrid` | `true` | |
 
 ## Direction tips
 
@@ -143,6 +162,7 @@ Defaults: `rangeKm` `2000`, `azimuthDeg` `180`, `elevationDeg` `20`, `spinDegPer
 - Cut (`transitionS` `0`) when you also jump `simTime`; blending across a time jump looks like a teleport.
 - Use `caption` for one short sentence at a time, and give each 3–6 seconds.
 - Turn on `folds` to show how many sensors cover each point on Earth, and `links` to show the network.
+- For a ground view of a pass, cut to a tracking `ground` shot (with a `simTime` jump) a minute or two before the satellite rises, and use `rate` `10`–`30`. A low-orbit pass then lasts 20–60 seconds of playback. Turn `sensors` off for the ground shot: from inside a sensor's footprint, the cone fills the view.
 
 ## Example: ISS pass over a ground station
 
@@ -175,6 +195,33 @@ Defaults: `rangeKm` `2000`, `azimuthDeg` `180`, `elevationDeg` `20`, `spinDegPer
       { "at": 15, "rate": 20, "camera": { "type": "orbit", "target": "iss", "rangeKm": 400, "azimuthDeg": 160, "elevationDeg": 10, "spinDegPerS": 4 }, "transitionS": 4, "caption": { "text": "Its sensor footprint sweeps across East Africa", "durationS": 6 } },
       { "at": 28, "camera": { "type": "ground", "from": "djibouti", "target": "iss" }, "caption": "Seen from the Djibouti ground station" },
       { "at": 34, "camera": { "type": "earth", "latDeg": 15, "lonDeg": 45, "altitudeKm": 25000 }, "transitionS": 5, "caption": null }
+    ]
+  }
+}
+```
+
+## Example: watching the sky from a ship
+
+```json
+{
+  "format": "sim95-cinematic",
+  "version": 1,
+  "title": "Night watch from the Indian Ocean",
+  "scenario": {
+    "epoch": "2026-06-01T18:00:00Z",
+    "constellations": [
+      { "id": "leo", "color": "#ffd166", "walker": { "total": 24, "planes": 6, "phasing": 1, "altitudeKm": 550, "inclinationDeg": 53 }, "links": { "enabled": false } }
+    ],
+    "movers": [
+      { "id": "ship", "name": "Research vessel", "type": "ship", "waypoints": [{ "atS": 0, "latDeg": -20, "lonDeg": 70 }, { "atS": 86400, "latDeg": -22, "lonDeg": 75 }] }
+    ]
+  },
+  "timeline": {
+    "durationS": 30,
+    "keyframes": [
+      { "at": 0, "rate": 60, "camera": { "type": "orbit", "target": "ship", "rangeKm": 4000, "elevationDeg": 50 }, "layers": { "names": false, "trails": true }, "caption": "A research vessel in the Indian Ocean" },
+      { "at": 6, "camera": { "type": "ground", "from": "ship", "azimuthDeg": 0, "elevationDeg": 35, "panDegPerS": 6 }, "layers": { "trails": false }, "caption": { "text": "From the deck, satellites cross the sky every few minutes", "durationS": 6 } },
+      { "at": 20, "camera": { "type": "ground", "from": "ship", "elevationDeg": 90, "fovDeg": 100 }, "transitionS": 3, "caption": "Straight up, north at the top" }
     ]
   }
 }

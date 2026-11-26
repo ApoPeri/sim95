@@ -576,6 +576,18 @@ try {
     forceTelemetry = true;
   }
 } catch (error) { if (!disposed) failViewer(error); }
+/** Plays a cinematic script from a URL (resolved against this page) or given whole. */
+async function playCinematic(source: { readonly url: string } | { readonly script: unknown }): Promise<void> {
+  if (!cinematic) throw new Error("Cinematics are unavailable");
+  if ("script" in source) { cinematic.play(source.script, "the host page"); return; }
+  const url = new URL(source.url, location.href);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Cinematic not loaded: ${url.href} answered ${response.status}`);
+  const text = await response.text();
+  if (text.length > 2_000_000) throw new RangeError("Cinematic not loaded: script files are limited to 2 MB");
+  if (disposed) return;
+  try { cinematic.play(text, url.pathname.slice(url.pathname.lastIndexOf("/") + 1)); } catch (error) { throw new Error(`Cinematic not loaded from ${url.href}: ${errorText(error)}`); }
+}
 /** Opens the scenario a link names and applies its options; in an embed, hands control to the host page. */
 async function startFromUrl(options: EmbedOptions): Promise<void> {
   if (urlProblems.length > 0) shell.report(`Link options ignored: ${urlProblems.join("; ")}`);
@@ -598,18 +610,33 @@ async function startFromUrl(options: EmbedOptions): Promise<void> {
     ...(options.selectedId !== undefined ? { selectedId: options.selectedId } : {}),
   };
   if (Object.keys(overrides).length > 0) context.applyStudyView(overrides);
+  if (options.cinematic !== undefined) {
+    try { await playCinematic({ url: options.cinematic }); } catch (error) {
+      const message = errorText(error);
+      shell.report(message);
+      if (options.embed) { showEmbedError(message); postEmbedError(options, message); }
+    }
+  }
   if (!options.embed) return;
   initEmbed({
     mission: () => store.mission,
     timeOffsetS: () => clock.timeUnixS - store.mission.epochUnixS,
-    playing: () => clock.running,
-    play: () => clockAction(() => play()),
-    pause: () => clockAction(() => clock.pause()),
+    // While a cinematic plays it owns the clock, so play and pause act on it instead.
+    playing: () => { const playing = cinematic?.state(); return playing ? !playing.paused : clock.running; },
+    play: () => { if (cinematic?.state()) cinematic.resume(); else clockAction(() => play()); },
+    pause: () => { if (cinematic?.state()) cinematic.pause(); clockAction(() => clock.pause()); },
     seek: offsetS => clockAction(() => clock.step(store.mission.epochUnixS + offsetS - clock.timeUnixS)),
     setRate: next => clockAction(() => { rate = next; clock.rate = Math.abs(rate); }),
     selectCase: caseId => context.selectStudyCase(caseId),
     applyView: next => context.applyStudyView(next),
-    subscribe: listener => context.subscribe(event => { if (event === "mission") listener(); }),
+    subscribe: listener => {
+      const stopMission = context.subscribe(event => { if (event === "mission") listener(); });
+      const stopCinematic = cinematic?.subscribe(listener);
+      return () => { stopMission(); stopCinematic?.(); };
+    },
+    cinematic: () => cinematic?.state() ?? null,
+    playCinematic,
+    stopCinematic: () => cinematic?.stop(),
   }, options, events.signal);
 }
 if (!disposed && location.search.length > 1) {

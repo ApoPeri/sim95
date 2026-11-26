@@ -8,6 +8,7 @@ import type { ClassicContext } from "../classic-context.ts";
 import { element, errorText, input, text } from "../dom.ts";
 import { toRenderCoordinates } from "../viewer/render-frame.ts";
 import type { CameraView, OrbitViewer } from "../viewer/viewer.ts";
+import type { SkyGridFrame } from "../viewer/sky-grid.ts";
 
 const layerCheckboxes: Readonly<Record<Exclude<keyof LayerSpec, "links" | "folds">, readonly string[]>> = {
   names: ["show-names"],
@@ -17,9 +18,39 @@ const layerCheckboxes: Readonly<Record<Exclude<keyof LayerSpec, "links" | "folds
 };
 const linkCheckboxes = ["links-show-isl", "links-show-downlinks", "links-show-mover"];
 
+/** A direction from ECI into render axes: (x, y, z) → (x, z, −y). */
+function renderDirection(vector: Vector3): Vector3 {
+  return [vector[0], vector[2], -vector[1]];
+}
+
 function renderView(pose: CameraPose): CameraView {
-  const up: Vector3 = [pose.up[0], pose.up[2], -pose.up[1]];
-  return { position: toRenderCoordinates(pose.positionM), target: toRenderCoordinates(pose.targetM), up };
+  return { position: toRenderCoordinates(pose.positionM), target: toRenderCoordinates(pose.targetM), up: renderDirection(pose.up), fovDeg: pose.fovDeg };
+}
+
+function renderSkyGrid(pose: CameraPose): SkyGridFrame | null {
+  return pose.sky ? { origin: toRenderCoordinates(pose.sky.originM), east: renderDirection(pose.sky.east), north: renderDirection(pose.sky.north), up: renderDirection(pose.sky.up) } : null;
+}
+
+/** What is playing, for the embed's host page. */
+export interface CinematicState {
+  readonly title: string;
+  /** Playback position, seconds into the script. */
+  readonly t: number;
+  readonly durationS: number;
+  readonly loop: boolean;
+  readonly paused: boolean;
+}
+
+export interface CinematicPlayer {
+  tick(wallMs: number): void;
+  /** Plays a script (JSON text or a parsed object); throws with the script error when it cannot. */
+  play(source: string | unknown, origin: string): void;
+  stop(message?: string): void;
+  pause(): void;
+  resume(): void;
+  state(): CinematicState | null;
+  /** Called whenever a cinematic starts, pauses, resumes or ends. */
+  subscribe(listener: () => void): () => void;
 }
 
 function setCheckbox(id: string, value: boolean): void {
@@ -29,11 +60,17 @@ function setCheckbox(id: string, value: boolean): void {
   box.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-export function initClassicCinematic(context: ClassicContext, getViewer: () => OrbitViewer | undefined): { tick(wallMs: number): void } {
+export function initClassicCinematic(context: ClassicContext, getViewer: () => OrbitViewer | undefined): CinematicPlayer {
   const eventOptions = { signal: context.signal };
   const caption = element("cinematic-caption");
   const stopButton = element<HTMLButtonElement>("btn-cinematic-stop");
-  let active: { prepared: PreparedCinematic; startUnixS: number; startWallMs: number | null; appliedLayers: LayerSpec; appliedSelection: string | undefined } | null = null;
+  let active: {
+    prepared: PreparedCinematic; startUnixS: number; startWallMs: number | null; appliedLayers: LayerSpec; appliedSelection: string | undefined;
+    /** Wall time playback was paused at, or null while it runs. */
+    pausedAtMs: number | null; pauseRequested: boolean; scriptTimeS: number;
+  } | null = null;
+  const listeners = new Set<() => void>();
+  const changed = (): void => { for (const listener of [...listeners]) listener(); };
 
   const status = (message: string): void => text("cinematic-status", message);
 
@@ -46,6 +83,7 @@ export function initClassicCinematic(context: ClassicContext, getViewer: () => O
     status(message);
     context.report(message);
     context.requestDraw();
+    changed();
   };
 
   const applyLayers = (layers: LayerSpec, applied: LayerSpec): LayerSpec => {
@@ -66,21 +104,26 @@ export function initClassicCinematic(context: ClassicContext, getViewer: () => O
     context.selectAsset(kind, id);
   };
 
+  const play = (source: string | unknown, origin: string): void => {
+    const prepared = prepareCinematic(source, context.getMission());
+    if (active) stop();
+    if (prepared.replacesScenario) context.commitMission(prepared.mission, `Loaded scenario for "${prepared.script.title}"`, { resetTime: true });
+    const viewer = getViewer();
+    if (!viewer) throw new Error("The 3D view is unavailable, so the cinematic cannot drive the camera.");
+    viewer.setCameraPlayback(true);
+    active = {
+      prepared, startUnixS: prepared.replacesScenario ? prepared.mission.epochUnixS : context.getTimeUnixS(), startWallMs: null,
+      appliedLayers: {}, appliedSelection: undefined, pausedAtMs: null, pauseRequested: false, scriptTimeS: 0,
+    };
+    stopButton.disabled = false;
+    const message = `Playing "${prepared.script.title}" from ${origin} (${prepared.script.timeline.durationS} s${prepared.script.timeline.loop ? ", looping" : ""}).`;
+    status(message);
+    context.report(message);
+    context.requestDraw();
+    changed();
+  };
   const start = (source: string, origin: string): void => {
-    try {
-      const prepared = prepareCinematic(source, context.getMission());
-      if (active) stop();
-      if (prepared.replacesScenario) context.commitMission(prepared.mission, `Loaded scenario for "${prepared.script.title}"`, { resetTime: true });
-      const viewer = getViewer();
-      if (!viewer) throw new Error("The 3D view is unavailable, so the cinematic cannot drive the camera.");
-      viewer.setCameraPlayback(true);
-      active = { prepared, startUnixS: prepared.replacesScenario ? prepared.mission.epochUnixS : context.getTimeUnixS(), startWallMs: null, appliedLayers: {}, appliedSelection: undefined };
-      stopButton.disabled = false;
-      const message = `Playing "${prepared.script.title}" from ${origin} (${prepared.script.timeline.durationS} s${prepared.script.timeline.loop ? ", looping" : ""}).`;
-      status(message);
-      context.report(message);
-      context.requestDraw();
-    } catch (error) {
+    try { play(source, origin); } catch (error) {
       const message = `Cinematic not loaded: ${errorText(error)}`;
       status(message);
       context.report(message);
@@ -114,15 +157,42 @@ export function initClassicCinematic(context: ClassicContext, getViewer: () => O
   context.signal.addEventListener("abort", () => stop(), { once: true });
 
   return {
+    play,
+    stop: message => stop(message),
+    pause(): void {
+      if (!active || active.pausedAtMs !== null) return;
+      active.pauseRequested = true;
+      changed();
+    },
+    resume(): void {
+      if (!active) return;
+      if (active.pausedAtMs !== null && active.startWallMs !== null) active.startWallMs += performance.now() - active.pausedAtMs;
+      active.pausedAtMs = null;
+      active.pauseRequested = false;
+      context.requestDraw();
+      changed();
+    },
+    state(): CinematicState | null {
+      if (!active) return null;
+      const { title, timeline } = active.prepared.script;
+      return { title, t: Math.round(active.scriptTimeS * 1000) / 1000, durationS: timeline.durationS, loop: timeline.loop, paused: active.pausedAtMs !== null || active.pauseRequested };
+    },
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     tick(wallMs: number): void {
       if (!active || context.signal.aborted) return;
       const viewer = getViewer();
       if (!viewer?.captureCamera()) { stop("Cinematic stopped: the 3D view is unavailable."); return; }
       active.startWallMs ??= wallMs;
+      if (active.pauseRequested) { active.pauseRequested = false; active.pausedAtMs = wallMs; }
+      if (active.pausedAtMs !== null) return;
       const { script } = active.prepared;
       const mission = context.getMission();
       try {
         const frame = evaluateCinematic(script, active.startUnixS, (wallMs - active.startWallMs) / 1000);
+        active.scriptTimeS = frame.scriptTimeS;
         context.setSimulationTime(frame.simTimeUnixS);
         const snapshot = context.getSnapshot();
         active.appliedLayers = applyLayers(frame.layers, active.appliedLayers);
@@ -130,9 +200,12 @@ export function initClassicCinematic(context: ClassicContext, getViewer: () => O
           selectObject(frame.selection, snapshot);
           active.appliedSelection = frame.selection;
         }
-        const to = renderView(resolveCameraShot(frame.camera.to.shot, frame.camera.to.elapsedS, mission, snapshot));
+        const toPose = resolveCameraShot(frame.camera.to.shot, frame.camera.to.elapsedS, mission, snapshot);
+        const to = renderView(toPose);
         const view = frame.camera.from ? interpolateCamera(renderView(resolveCameraShot(frame.camera.from.shot, frame.camera.from.elapsedS, mission, snapshot)), to, frame.camera.fraction) : to;
         viewer.applyCamera(view);
+        // The sky grid belongs to the observer, so it appears once the camera has arrived there.
+        viewer.setSkyGrid(frame.camera.from ? null : renderSkyGrid(toPose));
         caption.hidden = frame.caption === null;
         caption.textContent = frame.caption ?? "";
         context.requestDraw();

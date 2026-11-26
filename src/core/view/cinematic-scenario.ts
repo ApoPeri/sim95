@@ -96,7 +96,7 @@ export function buildCinematicMission(scenario: ScenarioSpec): Mission {
 
 export function validateCinematicReferences(script: CinematicScript, mission: Mission): void {
   const positioned = new Set([...mission.satellites.map(asset => asset.id), ...mission.stations.map(asset => asset.id), ...(mission.movers ?? []).map(asset => asset.id)]);
-  const stationIds = new Set(mission.stations.map(asset => asset.id));
+  const groundIds = new Set([...mission.stations.map(asset => asset.id), ...(mission.movers ?? []).map(asset => asset.id)]);
   const require = (id: string, path: string, allowed: ReadonlySet<string> = positioned, kind = "satellite, ground station or mover"): void => {
     if (!allowed.has(id)) throw new CinematicScriptError(path, `unknown ${kind} "${id}"; known ids include ${[...allowed].slice(0, 12).join(", ") || "(none)"}`);
   };
@@ -105,8 +105,8 @@ export function validateCinematicReferences(script: CinematicScript, mission: Mi
     const camera = keyframe.camera;
     if (camera?.type === "orbit") require(camera.target, `${path}.camera.target`);
     if (camera?.type === "ground") {
-      require(camera.from, `${path}.camera.from`, stationIds, "ground station");
-      require(camera.target, `${path}.camera.target`);
+      require(camera.from, `${path}.camera.from`, groundIds, "ground station or mover");
+      if (camera.target !== undefined) require(camera.target, `${path}.camera.target`);
     }
     if (typeof keyframe.select === "string") require(keyframe.select, `${path}.select`);
   });

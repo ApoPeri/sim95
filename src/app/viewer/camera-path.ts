@@ -40,7 +40,9 @@ export function interpolateCamera(a: CameraView, b: CameraView, fraction: number
   const radius = magnitude(aOffset) * (1 - fraction) + magnitude(bOffset) * fraction;
   const up = directionBetween(unit(a.up), unit(b.up), fraction);
   const perpendicularUp = subtract(up, scale(direction, dot(up, direction)));
+  const fovDeg = a.fovDeg !== undefined && b.fovDeg !== undefined ? a.fovDeg * (1 - fraction) + b.fovDeg * fraction : b.fovDeg;
   return {
+    ...(fovDeg !== undefined ? { fovDeg } : {}),
     position: add(target, scale(direction, radius)),
     target,
     up: magnitude(perpendicularUp) > 1e-8 ? unit(perpendicularUp) : unit(cross(direction, Math.abs(direction[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])),

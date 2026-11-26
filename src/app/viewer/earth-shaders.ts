@@ -54,6 +54,9 @@ uniform sampler2D dayTexture, nightTexture, normalMap;
 uniform vec2 sunPosition;
 uniform float earthRotation;
 uniform float normalStrength;
+// City lights, 1 from orbit; dimmed near the ground, where one texel of the night map would
+// otherwise light the whole landscape.
+uniform float nightLights;
 varying vec3 vModelNormal;
 ${glslConstants}
 ${equirectangularUv}
@@ -77,7 +80,7 @@ void main() {
     // light and are blended there. The Natural Earth III basemap is already the colour it
     // should render as (its deep ocean is (0, 95, 153)), so only a slight lift is applied.
     vec4 day = surfaceTexture(dayTexture, uv) * 1.05 * relief;
-    vec4 night = surfaceTexture(nightTexture, uv) * 0.72;
+    vec4 night = surfaceTexture(nightTexture, uv) * 0.72 * nightLights;
     vec4 base = mix(night, day, smoothstep(-0.15, 0.2, intensity));
     // A ShaderMaterial is not encoded to the output colour space for free: without this the
     // linear values were written straight to the sRGB canvas, and the ocean rendered as

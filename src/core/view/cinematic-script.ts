@@ -84,10 +84,33 @@ export interface ScenarioSpec {
   readonly movers: readonly MoverSpec[];
 }
 
+/** Field of view of the earth and orbit shots, the viewer's own default (degrees, vertical). */
+export const DEFAULT_SHOT_FOV_DEG = 42;
+/** Ground shots default wider: a sky view reads better with more of the sky in frame. */
+export const DEFAULT_GROUND_FOV_DEG = 60;
+
 export type CameraShot =
-  | { readonly type: "earth"; readonly latDeg: number; readonly lonDeg: number; readonly altitudeKm: number }
-  | { readonly type: "orbit"; readonly target: ObjectId; readonly rangeKm: number; readonly azimuthDeg: number; readonly elevationDeg: number; readonly spinDegPerS: number }
-  | { readonly type: "ground"; readonly from: ObjectId; readonly target: ObjectId };
+  | { readonly type: "earth"; readonly latDeg: number; readonly lonDeg: number; readonly altitudeKm: number; readonly fovDeg: number }
+  | { readonly type: "orbit"; readonly target: ObjectId; readonly rangeKm: number; readonly azimuthDeg: number; readonly elevationDeg: number; readonly spinDegPerS: number; readonly fovDeg: number }
+  | GroundShot;
+
+/**
+ * Ground-to-space view: stands at a ground station or mover and looks up. With `target` it
+ * tracks that object, waiting on the horizon below it while it is not yet up; without, it looks
+ * at a fixed direction in the sky (`azimuthDeg` from north through east, `elevationDeg` above
+ * the horizon), turning the camera slowly by `panDegPerS`.
+ */
+export interface GroundShot {
+  readonly type: "ground";
+  readonly from: ObjectId;
+  readonly target?: ObjectId;
+  readonly azimuthDeg: number;
+  readonly elevationDeg: number;
+  readonly panDegPerS: number;
+  readonly fovDeg: number;
+  /** Draw the horizon, elevation rings and compass points around the observer. */
+  readonly skyGrid: boolean;
+}
 
 export type Easing = "linear" | "easeIn" | "easeOut" | "easeInOut";
 
@@ -336,21 +359,33 @@ function parseScenario(value: unknown, path: string): ScenarioSpec {
 }
 
 function parseCamera(value: unknown, path: string): CameraShot {
-  const type = choice(record(value, path, ["type", "latDeg", "lonDeg", "altitudeKm", "target", "rangeKm", "azimuthDeg", "elevationDeg", "spinDegPerS", "from"]).type, `${path}.type`, ["earth", "orbit", "ground"]);
+  const type = choice(record(value, path, ["type", "latDeg", "lonDeg", "altitudeKm", "target", "rangeKm", "azimuthDeg", "elevationDeg", "spinDegPerS", "from", "panDegPerS", "fovDeg", "skyGrid"]).type, `${path}.type`, ["earth", "orbit", "ground"]);
   if (type === "earth") {
-    const json = record(value, path, ["type", "latDeg", "lonDeg", "altitudeKm"]);
-    return { type, latDeg: number(json.latDeg, `${path}.latDeg`, -90, 90, 20), lonDeg: number(json.lonDeg, `${path}.lonDeg`, -180, 180, 0), altitudeKm: number(json.altitudeKm, `${path}.altitudeKm`, 500, 1000000, 20000) };
+    const json = record(value, path, ["type", "latDeg", "lonDeg", "altitudeKm", "fovDeg"]);
+    return {
+      type, latDeg: number(json.latDeg, `${path}.latDeg`, -90, 90, 20), lonDeg: number(json.lonDeg, `${path}.lonDeg`, -180, 180, 0), altitudeKm: number(json.altitudeKm, `${path}.altitudeKm`, 500, 1000000, 20000),
+      fovDeg: number(json.fovDeg, `${path}.fovDeg`, 1, 120, DEFAULT_SHOT_FOV_DEG),
+    };
   }
   if (type === "orbit") {
-    const json = record(value, path, ["type", "target", "rangeKm", "azimuthDeg", "elevationDeg", "spinDegPerS"]);
+    const json = record(value, path, ["type", "target", "rangeKm", "azimuthDeg", "elevationDeg", "spinDegPerS", "fovDeg"]);
     return {
       type, target: identifier(json.target, `${path}.target`), rangeKm: number(json.rangeKm, `${path}.rangeKm`, 0.1, 1000000, 2000),
       azimuthDeg: number(json.azimuthDeg, `${path}.azimuthDeg`, -360, 360, 180), elevationDeg: number(json.elevationDeg, `${path}.elevationDeg`, -89, 89, 20),
-      spinDegPerS: number(json.spinDegPerS, `${path}.spinDegPerS`, -360, 360, 0),
+      spinDegPerS: number(json.spinDegPerS, `${path}.spinDegPerS`, -360, 360, 0), fovDeg: number(json.fovDeg, `${path}.fovDeg`, 1, 120, DEFAULT_SHOT_FOV_DEG),
     };
   }
-  const json = record(value, path, ["type", "from", "target"]);
-  return { type, from: identifier(json.from, `${path}.from`), target: identifier(json.target, `${path}.target`) };
+  const json = record(value, path, ["type", "from", "target", "azimuthDeg", "elevationDeg", "panDegPerS", "fovDeg", "skyGrid"]);
+  const target = json.target === undefined ? undefined : identifier(json.target, `${path}.target`);
+  if (target !== undefined) {
+    for (const key of ["azimuthDeg", "elevationDeg", "panDegPerS"]) if (json[key] !== undefined) fail(`${path}.${key}`, 'a ground shot with a "target" tracks it; leave out the fixed sky direction');
+  }
+  return {
+    type, from: identifier(json.from, `${path}.from`), ...(target !== undefined ? { target } : {}),
+    azimuthDeg: number(json.azimuthDeg, `${path}.azimuthDeg`, -360, 360, 0), elevationDeg: number(json.elevationDeg, `${path}.elevationDeg`, 0, 90, 45),
+    panDegPerS: number(json.panDegPerS, `${path}.panDegPerS`, -90, 90, 0), fovDeg: number(json.fovDeg, `${path}.fovDeg`, 1, 120, DEFAULT_GROUND_FOV_DEG),
+    skyGrid: boolean(json.skyGrid, `${path}.skyGrid`, true),
+  };
 }
 
 function parseKeyframe(value: unknown, path: string, durationS: number): Keyframe {

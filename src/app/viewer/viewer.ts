@@ -59,6 +59,7 @@ import { fromRenderCoordinates, liftRenderPointAboveEarth, toRenderCoordinates }
 import type { SatelliteTrail } from "../../core/view/view-trails.ts";
 import { atmosphereShader, cloudShader, dayNightShader } from "./earth-shaders.ts";
 import { loadEarthTextures } from "./earth-textures.ts";
+import { SkyGrid, type SkyGridFrame } from "./sky-grid.ts";
 import { subsolarPoint } from "../../core/environment/sun.ts";
 
 export interface ReachabilitySurface {
@@ -103,7 +104,12 @@ export interface CameraView {
   readonly position: Vector3;
   readonly target: Vector3;
   readonly up: Vector3;
+  /** Vertical field of view, degrees; the current one when left out. */
+  readonly fovDeg?: number;
 }
+
+/** The viewer's own field of view, degrees (vertical). */
+export const DEFAULT_FOV_DEG = 42;
 
 export interface ViewerOptions {
   readonly selectedSatelliteId: string | null;
@@ -446,7 +452,7 @@ export class OrbitViewer {
   private readonly container: HTMLElement;
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
-  private readonly camera = new PerspectiveCamera(42, 1, 0.01, 1000);
+  private readonly camera = new PerspectiveCamera(DEFAULT_FOV_DEG, 1, 0.01, 1000);
   private readonly controls: OrbitControls;
   private readonly earth = new Group();
   private readonly inertial = new Group();
@@ -458,7 +464,7 @@ export class OrbitViewer {
   private readonly frameRotation = new Matrix4();
   private readonly globe: Mesh<SphereGeometry, Material>;
   private readonly atmosphereMesh: Mesh<SphereGeometry, ShaderMaterial>;
-  private earthUniforms: { dayTexture: { value: Texture | null }; nightTexture: { value: Texture | null }; normalMap: { value: Texture }; normalStrength: { value: number }; sunPosition: { value: Vector2 }; earthRotation: { value: number } } | null = null;
+  private earthUniforms: { dayTexture: { value: Texture | null }; nightTexture: { value: Texture | null }; normalMap: { value: Texture }; normalStrength: { value: number }; nightLights: { value: number }; sunPosition: { value: Vector2 }; earthRotation: { value: number } } | null = null;
   private atmosphereUniforms: { sunPosition: { value: Vector2 }; earthRotation: { value: number }; atmosphereColor: { value: Color }; atmospherePower: { value: number }; atmosphereCoefficient: { value: number } } | null = null;
   private cloudsUniforms: { cloudTexture: { value: Texture }; sunPosition: { value: Vector2 }; earthRotation: { value: number } } | null = null;
   private satellites: MarkerMesh;
@@ -533,6 +539,7 @@ export class OrbitViewer {
   private readonly satelliteAssets = new Map<string, SatelliteAsset>();
   private readonly vehicleShapes = new VehicleShapes();
   private groundPatch: GroundPatch | null = null;
+  private readonly skyGrid: SkyGrid;
   /** Satellites whose true-scale shape is big enough on screen to stand in for the marker. */
   private shapesShown = new Set<string>();
   private readonly shapePoint = new ThreeVector3();
@@ -658,6 +665,8 @@ export class OrbitViewer {
     this.moonOverlay = new MoonOverlay(this.container);
     this.world.add(this.moonOverlay.group);
     this.scene.add(this.world, this.moonOverlay.rotatingTrail, this.moonOverlay.rotatingTrailEnds);
+    this.skyGrid = new SkyGrid(container);
+    this.scene.add(this.skyGrid.object);
     const radius = WGS84_SEMI_MAJOR_AXIS_M * 1.18;
     const axes: ReadonlyArray<readonly [string, Vector3]> = [
       ["+X", [radius, 0, 0]],
@@ -714,6 +723,7 @@ export class OrbitViewer {
       nightTexture: { value: night },
       normalMap: { value: normal ?? flatNormal },
       normalStrength: { value: normal ? 0.6 : 0 },
+      nightLights: { value: 1 },
       sunPosition: { value: new Vector2() },
       earthRotation: { value: 0.0 },
     };
@@ -1667,6 +1677,7 @@ export class OrbitViewer {
     this.cameraPlayback = active;
     if (active) { this.follow = null; this.focusAnimation = null; }
     this.controls.enabled = !active;
+    if (!active) { this.skyGrid.set(null); this.setFov(DEFAULT_FOV_DEG); }
     const damping = this.controls.enableDamping;
     this.controls.enableDamping = false;
     this.controls.update();
@@ -1686,6 +1697,19 @@ export class OrbitViewer {
     this.camera.up.set(...view.up).normalize();
     this.camera.lookAt(this.controls.target);
     this.camera.updateMatrixWorld();
+    if (view.fovDeg !== undefined) this.setFov(view.fovDeg);
+  }
+
+  private setFov(fovDeg: number): void {
+    if (!Number.isFinite(fovDeg) || fovDeg <= 0 || fovDeg >= 180 || fovDeg === this.camera.fov) return;
+    this.camera.fov = fovDeg;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Draws a ground observer's horizon, elevation rings and compass points (render coordinates); null hides them. */
+  setSkyGrid(frame: SkyGridFrame | null): void {
+    if (this.disposed) return;
+    this.skyGrid.set(frame);
   }
 
   resetView(): void {
@@ -2177,6 +2201,10 @@ export class OrbitViewer {
     if (this.earthUniforms) {
       this.earthUniforms.sunPosition.value.set(sunLng, sunLat);
       this.earthUniforms.earthRotation.value = 0.0;
+      // City lights fade out below about 60 km, to a tenth at ground level.
+      const heightM = (cameraRadius - 1) * WGS84_SEMI_MAJOR_AXIS_M;
+      const fade = Math.min(1, Math.max(0, (heightM - 2_000) / 58_000));
+      this.earthUniforms.nightLights.value = 0.1 + 0.9 * fade * fade * (3 - 2 * fade);
     }
     if (this.atmosphereUniforms) {
       this.atmosphereUniforms.sunPosition.value.set(sunLng, sunLat);
@@ -2343,6 +2371,7 @@ export class OrbitViewer {
     this.updateNames(snapshot, frame, options);
     this.updatePassOverlay(snapshot);
     this.moonOverlay.placeLabels(this.camera, this.width, this.height);
+    this.skyGrid.placeLabels(this.camera, this.width, this.height);
     for (const label of this.axisLabels) {
       this.projected.copy(label.position).applyMatrix4(label.parent.matrixWorld).project(this.camera);
       label.element.hidden = !label.parent.visible || !(this.projected.z >= -1 && this.projected.z <= 1 && Math.abs(this.projected.x) < 0.94 && Math.abs(this.projected.y) < 0.9);
@@ -2362,6 +2391,7 @@ export class OrbitViewer {
     this.moonOverlay.dispose();
     this.vehicleShapes.dispose();
     this.groundPatch?.dispose();
+    this.skyGrid.dispose();
     this.pointerDown = null;
     const geometries = new Set<BufferGeometry>();
     const materials = new Set<Material>();

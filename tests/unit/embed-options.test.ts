@@ -39,3 +39,14 @@ test("host commands are checked before they reach the simulator", () => {
     assert.equal(readEmbedCommand(bad), null, JSON.stringify(bad));
   }
 });
+
+test("an embed can name a cinematic, and the host can start and stop one", () => {
+  assert.equal(parseEmbedOptions("?embed=1&cinematic=films/pass.json").options.cinematic, "films/pass.json");
+  assert.deepEqual(readEmbedCommand({ sim95: "cinematic", url: "films/pass.json" }), { sim95: "cinematic", url: "films/pass.json" });
+  const script = { format: "sim95-cinematic" };
+  assert.deepEqual(readEmbedCommand({ sim95: "cinematic", script }), { sim95: "cinematic", script });
+  assert.deepEqual(readEmbedCommand({ sim95: "stopCinematic" }), { sim95: "stopCinematic" });
+  for (const bad of [{ sim95: "cinematic" }, { sim95: "cinematic", url: "" }, { sim95: "cinematic", url: "x".repeat(2001) }, { sim95: "cinematic", script: "text" }, { sim95: "cinematic", script: null }]) {
+    assert.equal(readEmbedCommand(bad), null, JSON.stringify(bad).slice(0, 80));
+  }
+});

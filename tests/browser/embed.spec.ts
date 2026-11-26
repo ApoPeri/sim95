@@ -62,3 +62,39 @@ test("a page script can use element.sim95 straight after the element, below the 
   // One frame, not one from the getter and another from the scan when parsing finished.
   await expect(page.locator("#sim iframe")).toHaveCount(1);
 });
+
+test("an embed plays a ground-to-space cinematic that the host page can pause, stop and replay", async ({ page }) => {
+  await page.goto("/embed-demo/");
+  await page.locator("#film").scrollIntoViewIfNeeded();
+  const frame = page.frameLocator("#film iframe");
+  const status = page.locator("#film-status");
+  await expect(status).toContainText("An evening pass over Evanston", { timeout: 30_000 });
+  // The ground shot starts 13 s in: the sky grid's compass points appear, and the caption with them.
+  await expect(frame.locator(".sky-grid-label", { hasText: "S" })).toBeVisible({ timeout: 30_000 });
+  await expect(frame.locator("#cinematic-caption")).toContainText("Seen from Evanston");
+
+  // Pause holds the script time; play resumes it.
+  await page.evaluate(() => (document.getElementById("film") as unknown as { sim95: { pause(): void } }).sim95.pause());
+  await expect(status).toContainText("(paused)");
+  const held = await status.textContent();
+  await page.waitForTimeout(1500);
+  await expect(status).toHaveText(held!);
+  await expect(frame.locator("#embed-play")).toHaveAttribute("aria-pressed", "false");
+  await frame.locator("#embed-play").click();
+  await expect(status).not.toContainText("(paused)");
+
+  // Stopping hands the camera back and hides the grid; Replay starts again from the top.
+  await page.evaluate(() => (document.getElementById("film") as unknown as { sim95: { stopCinematic(): void } }).sim95.stopCinematic());
+  await expect(status).toContainText("Finished");
+  await expect(frame.locator(".sky-grid-label").first()).toBeHidden();
+  await page.locator("#film-replay").click();
+  await expect(status).toContainText(/An evening pass over Evanston: [0-4] of 56 s/);
+});
+
+test("a cinematic link option plays a script in the full app, and a bad script is reported", async ({ page }) => {
+  await page.goto("/?scenario=scenarios/leo-imaging-passes.json&cinematic=cinematics/evening-pass-evanston.json");
+  await expect(page.locator("#cinematic-status")).toContainText('Playing "An evening pass over Evanston"', { timeout: 20_000 });
+  await page.goto("/?embed=1&scenario=scenarios/leo-imaging-passes.json&cinematic=scenarios/leo-imaging-passes.json");
+  await expect(page.locator(".embed-error")).toContainText("Cinematic not loaded", { timeout: 20_000 });
+  await expect(page.locator(".embed-title")).toHaveText("LEO imaging passes");
+});

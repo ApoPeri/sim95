@@ -2,16 +2,23 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { buildCinematicMission, prepareCinematic } from "../../src/core/view/cinematic-scenario.ts";
-import { CinematicScriptError, parseCinematicScript } from "../../src/core/view/cinematic-script.ts";
+import { CinematicScriptError, parseCinematicScript, type CameraShot } from "../../src/core/view/cinematic-script.ts";
 import { DEFAULT_CINEMATIC_RATE, evaluateCinematic, MINIMUM_CAMERA_ALTITUDE_M, resolveCameraShot } from "../../src/core/view/cinematic-timeline.ts";
 import { WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
 import { ecefToGeodetic } from "../../src/core/frames/geodesy.ts";
 import { createDefaultMission, simulateMission } from "../../src/core/scenario/mission.ts";
+import { parseMission } from "../../src/core/index.ts";
 import { observeGroundStation } from "../../src/core/environment/observation.ts";
-import { dot, magnitude, subtract } from "../../src/core/vector.ts";
+import { cross, dot, magnitude, scale, subtract } from "../../src/core/vector.ts";
+import type { Vector3 } from "../../src/core/types.ts";
 
 const guide = readFile(new URL("../../docs/cinematic-scripts.md", import.meta.url), "utf8");
 const demo = createDefaultMission(946728000);
+
+/** A camera shot as the parser fills it in, defaults and all. */
+function shotOf(camera: Record<string, unknown>): CameraShot {
+  return parseCinematicScript(minimal({}, [{ at: 0, camera }])).timeline.keyframes[0]!.camera!;
+}
 
 function minimal(overrides: Record<string, unknown> = {}, keyframes: unknown[] = [{ at: 0, camera: { type: "earth" } }]): Record<string, unknown> {
   return { format: "sim95-cinematic", version: 1, timeline: { durationS: 30, keyframes }, ...overrides };
@@ -31,7 +38,7 @@ function errorPath(action: () => unknown): string {
 
 test("every JSON example in the format guide parses, builds its scenario and resolves every camera shot", async () => {
   const examples = [...(await guide).matchAll(/```json\n([\s\S]*?)\n```/g)].map(match => match[1]!).filter(block => block.includes('"sim95-cinematic"'));
-  assert.equal(examples.length, 3);
+  assert.equal(examples.length, 4);
   for (const example of examples) {
     const { script, mission } = prepareCinematic(example, demo);
     for (let t = 0; t <= script.timeline.durationS; t += 0.5) {
@@ -45,9 +52,9 @@ test("every JSON example in the format guide parses, builds its scenario and res
       }
       const shot = frame.camera.to.shot;
       if (shot.type === "ground" && frame.camera.fraction === 1) {
-        const station = mission.stations.find(item => item.id === shot.from)!;
+        const station = mission.stations.find(item => item.id === shot.from);
         const target = snapshot.satellites.find(item => item.id === shot.target);
-        if (target) assert.ok(observeGroundStation(station.position, target.ecef).visible, `${script.title}: ${shot.target} is below ${shot.from}'s horizon at ${t}s`);
+        if (station && target) assert.ok(observeGroundStation(station.position, target.ecef).visible, `${script.title}: ${shot.target} is below ${shot.from}'s horizon at ${t}s`);
       }
     }
   }
@@ -121,19 +128,18 @@ test("camera shots place the camera at the requested range, altitude and viewpoi
   } })).scenario!);
   const snapshot = simulateMission(mission, mission.epochUnixS + 300);
   const satellite = snapshot.satellites[0]!;
-  const orbit = resolveCameraShot({ type: "orbit", target: "sat", rangeKm: 250, azimuthDeg: 180, elevationDeg: 0, spinDegPerS: 0 }, 0, mission, snapshot);
+  const orbit = resolveCameraShot(shotOf({ type: "orbit", target: "sat", rangeKm: 250, azimuthDeg: 180, elevationDeg: 0, spinDegPerS: 0 }), 0, mission, snapshot);
   assert.ok(Math.abs(magnitude(subtract(orbit.positionM, satellite.eci.positionM)) - 250_000) < 1e-6);
   assert.deepEqual(orbit.targetM, satellite.eci.positionM);
   assert.ok(dot(subtract(orbit.positionM, satellite.eci.positionM), satellite.eci.velocityMps) < 0);
-  const earth = resolveCameraShot({ type: "earth", latDeg: 0, lonDeg: 0, altitudeKm: 10000 }, 0, mission, snapshot);
+  const earth = resolveCameraShot(shotOf({ type: "earth", latDeg: 0, lonDeg: 0, altitudeKm: 10000 }), 0, mission, snapshot);
   assert.ok(Math.abs(magnitude(earth.positionM) - (WGS84_SEMI_MAJOR_AXIS_M + 10_000_000)) < 1e-6);
   assert.deepEqual(earth.targetM, [0, 0, 0]);
-  const ground = resolveCameraShot({ type: "ground", from: "gs", target: "sat" }, 0, mission, snapshot);
+  const ground = resolveCameraShot(shotOf({ type: "ground", from: "gs", target: "sat" }), 0, mission, snapshot);
   const station = snapshot.stations[0]!.eciPositionM;
   assert.ok(Math.abs(magnitude(subtract(ground.positionM, station)) - 200) < 1e-3);
-  assert.deepEqual(ground.targetM, satellite.eci.positionM);
   assert.ok(Math.abs(dot(ground.up, subtract(ground.targetM, ground.positionM))) < 1e-3 * magnitude(subtract(ground.targetM, ground.positionM)));
-  const spun = resolveCameraShot({ type: "orbit", target: "sat", rangeKm: 250, azimuthDeg: 180, elevationDeg: 0, spinDegPerS: 90 }, 1, mission, snapshot);
+  const spun = resolveCameraShot(shotOf({ type: "orbit", target: "sat", rangeKm: 250, azimuthDeg: 180, elevationDeg: 0, spinDegPerS: 90 }), 1, mission, snapshot);
   assert.ok(Math.abs(dot(subtract(spun.positionM, satellite.eci.positionM), subtract(orbit.positionM, satellite.eci.positionM))) < 1);
 });
 
@@ -150,12 +156,96 @@ test("shots aimed below the surface skim the Earth instead of passing through it
     { type: "orbit", target: "sat", rangeKm: 600, azimuthDeg: 0, elevationDeg: -89, spinDegPerS: 0 },
   ] as const;
   for (const shot of underground) {
-    const pose = resolveCameraShot(shot, 0, mission, snapshot);
+    const pose = resolveCameraShot(shotOf(shot), 0, mission, snapshot);
     const height = ecefToGeodetic(pose.positionM).heightM;
     assert.ok(height > 0, `height ${height}`);
     assert.ok(height >= MINIMUM_CAMERA_ALTITUDE_M * WGS84_SEMI_MINOR_AXIS_M / WGS84_SEMI_MAJOR_AXIS_M - 1e-6, `height ${height}`);
     assert.ok(Math.abs(magnitude(pose.up) - 1) < 1e-9);
   }
-  const ground = resolveCameraShot({ type: "ground", from: "gs", target: "sat" }, 0, mission, snapshot);
+  const ground = resolveCameraShot(shotOf({ type: "ground", from: "gs", target: "sat" }), 0, mission, snapshot);
   assert.ok(Math.abs(ecefToGeodetic(ground.positionM).heightM - 200) < 1e-6);
+});
+
+test("ground shots look up from the observer: tracking, waiting on the horizon, fixed sky directions", () => {
+  const mission = buildCinematicMission(parseCinematicScript(minimal({ scenario: {
+    epoch: "2026-01-01T00:00:00Z",
+    satellites: [{ id: "sat", orbit: { altitudeKm: 500, inclinationDeg: 50 } }],
+    groundStations: [{ id: "gs", latDeg: 40, lonDeg: 10 }],
+    movers: [{ id: "ship", type: "ship", waypoints: [{ atS: 0, latDeg: -20, lonDeg: 60 }, { atS: 86400, latDeg: -21, lonDeg: 62 }] }],
+  } })).scenario!);
+  const station = mission.stations[0]!;
+  const elevationAt = (t: number): number => observeGroundStation(station.position, simulateMission(mission, t).satellites[0]!.ecef).elevationRad * 180 / Math.PI;
+  let up = mission.epochUnixS, down = mission.epochUnixS;
+  for (let t = mission.epochUnixS; t < mission.epochUnixS + 86400; t += 30) if (elevationAt(t) > 20) { up = t; break; }
+  for (let t = mission.epochUnixS; t < mission.epochUnixS + 86400; t += 30) if (elevationAt(t) < -20) { down = t; break; }
+  assert.ok(elevationAt(up) > 20 && elevationAt(down) < -20);
+  const look = (pose: { positionM: Vector3; targetM: Vector3 }): Vector3 => {
+    const d = subtract(pose.targetM, pose.positionM);
+    return scale(d, 1 / magnitude(d));
+  };
+
+  // Overhead: aims straight at the satellite, horizon level, sky frame orthonormal.
+  const visibleSnapshot = simulateMission(mission, up);
+  const tracking = resolveCameraShot(shotOf({ type: "ground", from: "gs", target: "sat" }), 0, mission, visibleSnapshot);
+  assert.deepEqual(tracking.targetM, visibleSnapshot.satellites[0]!.eci.positionM);
+  assert.equal(tracking.fovDeg, 60);
+  const sky = tracking.sky!;
+  for (const [a, b] of [[sky.east, sky.north], [sky.north, sky.up], [sky.up, sky.east]] as const) assert.ok(Math.abs(dot(a, b)) < 1e-9);
+  assert.ok(Math.abs(Math.asin(dot(look(tracking), sky.up)) * 180 / Math.PI - elevationAt(up)) < 0.05);
+  // The camera's right-hand axis stays in the horizon plane: no roll.
+  assert.ok(Math.abs(dot(cross(look(tracking), tracking.up), sky.up)) < 1e-9);
+
+  // Below the horizon: waits 2 degrees up at the satellite's azimuth.
+  const hiddenSnapshot = simulateMission(mission, down);
+  const waiting = resolveCameraShot(shotOf({ type: "ground", from: "gs", target: "sat" }), 0, mission, hiddenSnapshot);
+  const w = waiting.sky!;
+  assert.ok(Math.abs(Math.asin(dot(look(waiting), w.up)) * 180 / Math.PI - 2) < 1e-6);
+  const azimuth = observeGroundStation(station.position, hiddenSnapshot.satellites[0]!.ecef).azimuthRad!;
+  assert.ok(Math.abs(Math.atan2(dot(look(waiting), w.east), dot(look(waiting), w.north)) - (azimuth > Math.PI ? azimuth - 2 * Math.PI : azimuth)) < 1e-3);
+
+  // A fixed direction, panning: 90 degrees (east) at 30 degrees up, then south after 9 s at 10 deg/s.
+  const fixed = shotOf({ type: "ground", from: "gs", azimuthDeg: 90, elevationDeg: 30, panDegPerS: 10, fovDeg: 20, skyGrid: false });
+  const east = resolveCameraShot(fixed, 0, mission, visibleSnapshot);
+  assert.equal(east.fovDeg, 20);
+  assert.equal(east.sky, undefined);
+  const frame = resolveCameraShot(shotOf({ type: "ground", from: "gs", azimuthDeg: 90, elevationDeg: 30 }), 0, mission, visibleSnapshot).sky!;
+  assert.ok(Math.abs(dot(look(east), frame.east) - Math.cos(Math.PI / 6)) < 1e-9);
+  assert.ok(Math.abs(dot(look(east), frame.up) - 0.5) < 1e-9);
+  const south = resolveCameraShot(fixed, 9, mission, visibleSnapshot);
+  assert.ok(Math.abs(dot(look(south), frame.north) + Math.cos(Math.PI / 6)) < 1e-9);
+  // Straight up: north at the top of the frame.
+  const zenith = resolveCameraShot(shotOf({ type: "ground", from: "gs", elevationDeg: 90 }), 0, mission, visibleSnapshot);
+  assert.ok(dot(zenith.up, frame.north) > 0.9999);
+
+  // From a mover: the eye rides 200 m above it.
+  const ship = resolveCameraShot(shotOf({ type: "ground", from: "ship", elevationDeg: 60 }), 0, mission, visibleSnapshot);
+  assert.ok(Math.abs(ecefToGeodetic(ship.positionM).heightM - 200) < 1);
+  assert.ok(Math.abs(magnitude(subtract(ship.positionM, visibleSnapshot.movers[0]!.eciPositionM)) - 200) < 1);
+});
+
+test("ground shot fields are checked", () => {
+  assert.equal(errorPath(() => parseCinematicScript(minimal({}, [{ at: 0, camera: { type: "ground", from: "gs", target: "sat", azimuthDeg: 10 } }]))), "$.timeline.keyframes[0].camera.azimuthDeg");
+  assert.equal(errorPath(() => parseCinematicScript(minimal({}, [{ at: 0, camera: { type: "ground", from: "gs", elevationDeg: -5 } }]))), "$.timeline.keyframes[0].camera.elevationDeg");
+  assert.equal(errorPath(() => parseCinematicScript(minimal({}, [{ at: 0, camera: { type: "ground", from: "gs", fovDeg: 170 } }]))), "$.timeline.keyframes[0].camera.fovDeg");
+  assert.equal(errorPath(() => parseCinematicScript(minimal({}, [{ at: 0, camera: { type: "earth", skyGrid: true } }]))), "$.timeline.keyframes[0].camera.skyGrid");
+  assert.equal(shotOf({ type: "orbit", target: "x" }).fovDeg, 42);
+});
+
+test("the shipped evening-pass cinematic directs the imaging example and catches its pass from the ground", async () => {
+  const mission = parseMission(await readFile(new URL("../../examples/leo-imaging-passes.json", import.meta.url), "utf8"));
+  const { script } = prepareCinematic(await readFile(new URL("../../web/public/cinematics/evening-pass-evanston.json", import.meta.url), "utf8"), mission);
+  const station = mission.stations.find(item => item.id === "evanston")!;
+  let highest = -90;
+  for (let t = 0; t <= script.timeline.durationS; t += 0.5) {
+    const frame = evaluateCinematic(script, mission.epochUnixS, t);
+    const shot = frame.camera.to.shot;
+    if (shot.type !== "ground" || !shot.target) continue;
+    const snapshot = simulateMission(mission, frame.simTimeUnixS);
+    const target = snapshot.satellites.find(item => item.id === shot.target)!;
+    highest = Math.max(highest, observeGroundStation(station.position, target.ecef).elevationRad * 180 / Math.PI);
+    const pose = resolveCameraShot(shot, frame.camera.to.elapsedS, mission, snapshot);
+    assert.ok(pose.sky && dot(subtract(pose.targetM, pose.positionM), pose.sky.up) > 0, `looks below the horizon at ${t}s`);
+  }
+  // The caption promises a 75° pass.
+  assert.ok(highest > 74 && highest < 76, `peak ${highest}`);
 });

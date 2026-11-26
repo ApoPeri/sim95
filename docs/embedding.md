@@ -24,7 +24,7 @@ that file. The scenario URL is resolved against the host page, so a site can kee
 files next to its articles. If the simulator is on a different origin from the scenario file, the
 file's server must allow cross-origin reads (CORS).
 
-Attributes: `data-case`, `data-t`, `data-rate`, `data-play`, `data-follow`, `data-select`,
+Attributes: `data-sim95-cinematic` (a cinematic script to play, below), `data-case`, `data-t`, `data-rate`, `data-play`, `data-follow`, `data-select`,
 `data-title`, `data-controls` (the URL options below), plus `data-height` (pixels or any CSS
 length; default 480px) and `data-label` (the iframe's accessible name). Frames load lazily as they
 scroll into view.
@@ -42,14 +42,37 @@ sim.setRate(5);
 sim.follow("imaging-20-sat-9");   // an asset id, "earth" or "moon"
 sim.select("imaging-20-sat-9");
 sim.play(); sim.pause();
+sim.playCinematic("films/pass.json");  // a script URL (resolved against this page), or the script object
+sim.stopCinematic();
 sim.on("ready", state => {});     // once the scenario has opened
 sim.on("state", state => {});     // after every command, and as the clock runs (up to 4 times a second)
 sim.on("error", error => console.log(error.message));
 ```
 
 Commands sent before the frame is ready are queued. `state` holds `name`, `epochUnixS`, `t`
-(seconds after the epoch), `playing`, `activeCase`, `cases` (`{ id, name }`) and the file's
-`events`. A page can build its own timeline or case picker from these.
+(seconds after the epoch), `playing`, `activeCase`, `cases` (`{ id, name }`), the file's
+`events` and `cinematic` (below). A page can build its own timeline or case picker from these.
+
+### Cinematics
+
+A frame can play a [cinematic script](cinematic-scripts.md): a directed camera tour with captions,
+including ground views looking up at a satellite pass. Name the script on the element, alone or
+together with a scenario. A script with its own `scenario` needs no scenario file. A script without
+one directs the scenario file, using its ids.
+
+```html
+<div data-sim95-scenario="studies/leo-imaging-passes.json"
+     data-sim95-cinematic="films/evening-pass.json" data-height="420"></div>
+```
+
+The script plays once the scenario has opened, and loops if the script says so. While it plays,
+`state.cinematic` is `{ title, t, durationS, loop, paused }`, where `t` is seconds into the
+script. When nothing is playing, `state.cinematic` is `null`. `play()` and `pause()`, and the
+frame's own play button, resume and pause the cinematic rather than the clock. When the script
+ends, the camera is handed back to the viewer.
+
+`dist/cinematics/evening-pass-evanston.json` is a worked example, shown on the embed demo page. It
+directs the imaging example and follows an evening pass over Evanston from the ground.
 
 ## Without the script: a plain iframe
 
@@ -64,6 +87,7 @@ Commands sent before the frame is ready are queued. `state` holds `name`, `epoch
 | --- | --- |
 | `embed=1` | Show only the 3D view and a compact clock bar (play, time, rate, case, "Open ↗") |
 | `scenario=` | Scenario file URL, relative to the simulator page. The build's own examples are at `scenarios/<file>.json` |
+| `cinematic=` | Cinematic script URL, relative to the simulator page; plays once the scenario is open |
 | `case=` | Study case to show instead of the file's `activeCase`; `case=base` shows the base scenario |
 | `t=` | Start time, seconds after the scenario epoch |
 | `rate=` | Time acceleration (negative runs backwards) |
@@ -90,7 +114,8 @@ frame.contentWindow.postMessage({ sim95: "seek", t: 3600 }, "https://sim.example
 ```
 
 The commands are `play`, `pause`, `seek` (`t`), `rate` (`rate`), `case` (`id`, or `null` for the
-base), `follow` (`id`), `select` (`id`) and `getState`. The frame posts back `{ sim95: "ready" | "state", ...state }`,
+base), `follow` (`id`), `select` (`id`), `cinematic` (`url`, or `script` with the script object),
+`stopCinematic` and `getState`. The frame posts back `{ sim95: "ready" | "state", ...state }`,
 and `{ sim95: "error", message }` when a command or the scenario load fails.
 
 An embedded view is for watching. Editing shortcuts are off and the first-launch frames prompt is

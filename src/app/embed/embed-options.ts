@@ -6,6 +6,8 @@ export interface EmbedOptions {
   readonly embed: boolean;
   /** `scenario=`: a scenario file URL, resolved against the simulator page. */
   readonly scenario?: string;
+  /** `cinematic=`: a cinematic script URL to play once the scenario is open (see docs/cinematic-scripts.md). */
+  readonly cinematic?: string;
   /** `case=`: the study case to show instead of the file's `activeCase`; `case=base` shows the base. */
   readonly caseId?: string | null;
   /** `t=`: seconds after the scenario epoch to start at. */
@@ -78,6 +80,7 @@ export function parseEmbedOptions(search: string): { readonly options: EmbedOpti
   });
   const caseParam = read(() => id("case", params.get("case")));
   const scenario = read(() => id("scenario", params.get("scenario")));
+  const cinematic = read(() => id("cinematic", params.get("cinematic")));
   const follow = read(() => id("follow", params.get("follow")));
   const selectedId = read(() => id("select", params.get("select")));
   const playing = read(() => flag(params.get("play")));
@@ -86,6 +89,7 @@ export function parseEmbedOptions(search: string): { readonly options: EmbedOpti
     showTitle: read(() => flag(params.get("title"))) ?? true,
     showControls: read(() => flag(params.get("controls"))) ?? true,
     ...(scenario !== undefined ? { scenario } : {}),
+    ...(cinematic !== undefined ? { cinematic } : {}),
     ...(caseParam !== undefined ? { caseId: caseParam === "base" ? null : caseParam } : {}),
     ...(startOffsetS !== undefined ? { startOffsetS } : {}),
     ...(timeRate !== undefined ? { timeRate } : {}),
@@ -106,14 +110,21 @@ export type EmbedCommand =
   | { readonly sim95: "case"; readonly id: string | null }
   | { readonly sim95: "follow"; readonly id: string }
   | { readonly sim95: "select"; readonly id: string }
-  | { readonly sim95: "getState" };
+  | { readonly sim95: "getState" }
+  /** Plays a cinematic script: `url` to fetch, or the `script` itself. */
+  | { readonly sim95: "cinematic"; readonly url: string }
+  | { readonly sim95: "cinematic"; readonly script: unknown }
+  | { readonly sim95: "stopCinematic" };
 
 /** Checks a received message; returns null for anything that is not a well-formed command. */
 export function readEmbedCommand(data: unknown): EmbedCommand | null {
   if (typeof data !== "object" || data === null) return null;
   const message = data as Record<string, unknown>;
   switch (message.sim95) {
-    case "play": case "pause": case "getState": return { sim95: message.sim95 };
+    case "play": case "pause": case "getState": case "stopCinematic": return { sim95: message.sim95 };
+    case "cinematic":
+      if (typeof message.url === "string" && message.url !== "" && message.url.length <= 2000) return { sim95: "cinematic", url: message.url };
+      return typeof message.script === "object" && message.script !== null ? { sim95: "cinematic", script: message.script } : null;
     case "seek": return typeof message.t === "number" && Number.isFinite(message.t) ? { sim95: "seek", t: message.t } : null;
     case "rate": return typeof message.rate === "number" && Number.isFinite(message.rate) && message.rate !== 0 && Math.abs(message.rate) <= MAX_TIME_RATE ? { sim95: "rate", rate: message.rate } : null;
     case "case": return message.id === null || typeof message.id === "string" ? { sim95: "case", id: message.id } : null;

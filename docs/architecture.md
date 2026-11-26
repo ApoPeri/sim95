@@ -149,4 +149,4 @@ src/app/panels/classic-cinematic.ts     player: drives the clock, camera, toolba
 
 `geodesy.liftAboveEllipsoid` keeps every resolved shot outside the Earth, and `render-frame.liftRenderPointAboveEarth` (applied in `viewer.applyCamera` and once per rendered frame) does the same for blends, follow mode and user drags, so no camera path passes through the globe.
 
-The evaluator is a function of elapsed playback time only, so playback is deterministic and seekable. `tests/unit/cinematic.test.ts` parses and plays every example in the guide, including a check that ground shots only point at objects above the station's horizon.
+The evaluator is a function of elapsed playback time only, so playback is deterministic and seekable. `tests/unit/cinematic.test.ts` parses and plays every example in the guide, including a check that tracking ground shots of stations only point at objects above the horizon. Ground shots resolve the observer's local east-north-up frame (`groundSkyFrame`), and the viewer draws it as the sky grid (`src/app/viewer/sky-grid.ts`).

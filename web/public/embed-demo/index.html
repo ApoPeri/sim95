@@ -85,6 +85,13 @@
       <li><button class="chip" data-moment='{"case":"wide","t":32027,"follow":"imaging-20-sat-20"}'>Watch</button><p><strong>Wider imager, 8 h 55 min:</strong> one of four Sydney images, double the baseline.</p></li>
     </ul>
 
+    <h2>From the ground</h2>
+    <p>An imaging satellite seen from Evanston on the evening of 1 March. The frame below plays a cinematic script over the same scenario file: it rises in the south, passes 75° overhead and sets in the north twelve minutes later. The grid marks the horizon, 30° and 60° of elevation and the compass points.</p>
+    <div class="figure">
+      <div class="sim" id="film" data-sim95-scenario="../scenarios/leo-imaging-passes.json" data-sim95-cinematic="../cinematics/evening-pass-evanston.json" data-title="0" data-height="420" data-label="Cinematic: an imaging satellite passing over Evanston, seen from the ground"></div>
+      <div class="sim-bar"><button class="chip" id="film-replay">Replay</button><span class="status" id="film-status" aria-live="polite"></span></div>
+    </div>
+
     <h2>Results</h2>
     <p>Each analysis in the scenario file was run on every case over the full day (10 s steps for imaging, 30 s for downlink contact).</p>
     <div class="table-wrap">
@@ -120,11 +127,27 @@ sim.seek(2656);               // seconds after the scenario epoch
 sim.follow("imaging-20-sat-9");
 sim.play();
 sim.on("state", s =&gt; console.log(s.t, s.activeCase));</code></pre>
+    <p>The pass above is a cinematic script (see the cinematic script guide) named on the element. A page can also start or stop one itself:</p>
+<pre><code>&lt;div data-sim95-scenario="studies/leo-imaging-passes.json"
+     data-sim95-cinematic="films/evening-pass.json"&gt;&lt;/div&gt;
+
+film.sim95.playCinematic("films/evening-pass.json");   // or the script object itself
+film.sim95.stopCinematic();</code></pre>
   </main>
 
   <footer>Results computed with <code>node src/cli/sim95.ts run examples/leo-imaging-passes.json</code>. Scenario epoch 1 March 2026, 00:00 UTC.</footer>
 
   <script src="../sim95-embed.js"></script>
+  <script>
+    const film = document.getElementById("film").sim95;
+    const filmStatus = document.getElementById("film-status");
+    film.on("state", state => {
+      const c = state.cinematic;
+      filmStatus.textContent = c ? `${c.title}: ${Math.floor(c.t)} of ${c.durationS} s${c.paused ? " (paused)" : ""}` : "Finished. Drag to look around, or replay.";
+    });
+    film.on("error", error => { filmStatus.textContent = error.message; });
+    document.getElementById("film-replay").addEventListener("click", () => film.playCinematic("../cinematics/evening-pass-evanston.json"));
+  </script>
   <script>
     const host = document.getElementById("sim");
     const sim = host.sim95;

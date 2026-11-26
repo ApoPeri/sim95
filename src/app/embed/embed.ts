@@ -3,6 +3,7 @@
 import type { Mission } from "../../core/types.ts";
 import { resolveStudyCases, type StudyView } from "../../core/study/study.ts";
 import { readEmbedCommand, type EmbedOptions } from "./embed-options.ts";
+import type { CinematicState } from "../panels/classic-cinematic.ts";
 
 export interface EmbedHost {
   mission(): Mission;
@@ -15,6 +16,11 @@ export interface EmbedHost {
   selectCase(caseId: string | null): void;
   applyView(view: StudyView): void;
   subscribe(listener: () => void): () => void;
+  /** The cinematic playing, if any; while one plays, play and pause act on it. */
+  cinematic(): CinematicState | null;
+  /** Fetches (a URL, resolved against the frame) or takes a script, and plays it. */
+  playCinematic(source: { readonly url: string } | { readonly script: unknown }): Promise<void>;
+  stopCinematic(): void;
 }
 
 /** What the frame tells its host page: sent as `{ sim95: "ready" | "state" | "error", ... }`. */
@@ -28,6 +34,7 @@ export function embedState(host: EmbedHost): Record<string, unknown> {
     activeCase: mission.activeCase ?? null,
     cases: resolveStudyCases(mission.cases).map(item => ({ id: item.id, name: item.name })),
     events: mission.events ?? [],
+    cinematic: host.cinematic(),
   };
 }
 
@@ -66,7 +73,7 @@ export function initEmbed(host: EmbedHost, options: EmbedOptions, signal: AbortS
 
   const playButton = button("▶", "Play");
   playButton.id = "embed-play";
-  playButton.addEventListener("click", () => { if (host.playing()) host.pause(); else host.play(); post("state"); }, { signal });
+  playButton.addEventListener("click", () => { if (host.playing()) host.pause(); else host.play(); syncPlay(); post("state"); }, { signal });
   controls.prepend(playButton);
 
   const caseSelect = document.createElement("select");
@@ -122,7 +129,13 @@ export function initEmbed(host: EmbedHost, options: EmbedOptions, signal: AbortS
     const command = readEmbedCommand(event.data);
     if (!command) return;
     try {
+      if (command.sim95 === "cinematic") {
+        host.playCinematic("url" in command ? { url: command.url } : { script: command.script })
+          .then(() => { syncPlay(); post("state"); }, error => post("error", { message: error instanceof Error ? error.message : String(error) }));
+        return;
+      }
       switch (command.sim95) {
+        case "stopCinematic": host.stopCinematic(); break;
         case "play": host.play(); break;
         case "pause": host.pause(); break;
         case "seek": host.seek(command.t); break;
@@ -141,7 +154,8 @@ export function initEmbed(host: EmbedHost, options: EmbedOptions, signal: AbortS
   let last = "";
   const timer = setInterval(() => {
     syncPlay();
-    const key = `${Math.round(host.timeOffsetS())}|${host.playing()}`;
+    const cinematic = host.cinematic();
+    const key = `${Math.round(host.timeOffsetS())}|${host.playing()}|${cinematic ? `${cinematic.title}|${Math.round(cinematic.t)}|${cinematic.paused}` : ""}`;
     if (key !== last) { last = key; post("state"); }
   }, 250);
   signal.addEventListener("abort", () => clearInterval(timer));
