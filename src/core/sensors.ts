@@ -71,6 +71,10 @@ function validatePointing(pointing: Sensor["pointing"]): void {
       inRange(pointing.offNadirRad, 0, Math.PI, "offNadirRad");
       finite(pointing.azimuthRad, "azimuthRad");
       break;
+    case "limb":
+      inRange(pointing.aboveLimbRad, -Math.PI / 2, Math.PI / 2, "aboveLimbRad");
+      finite(pointing.azimuthRad, "azimuthRad");
+      break;
     case "circularSweep":
       finite(pointing.referenceUnixS, "pointing.referenceUnixS");
       inRange(pointing.rateRadS, 0, TAU, "pointing.rateRadS");
@@ -92,8 +96,13 @@ function validatePointing(pointing: Sensor["pointing"]): void {
       validateLabel(pointing.targetId, 128, "pointing.targetId");
       break;
     default:
-      throw new RangeError("sensor pointing mode must be nadir, zenith, velocity, fixed, target, custom, circularSweep, radar, rasterSpace, rasterGround or track");
+      throw new RangeError("sensor pointing mode must be nadir, zenith, velocity, fixed, target, custom, limb, circularSweep, radar, rasterSpace, rasterGround or track");
   }
+}
+
+/** Off-nadir angle of the Earth's limb seen from a point (equatorial radius; 90° at or below the surface). */
+export function earthLimbOffNadirRad(positionM: Vector3): number {
+  return Math.asin(Math.min(1, WGS84_SEMI_MAJOR_AXIS_M / magnitude(positionM)));
 }
 
 export function validateSensor(sensor: Sensor): void {
@@ -245,10 +254,12 @@ function pointingBasis(sensor: Sensor, state: CartesianState<"ECI">, resolveTarg
       const alongTrack = unit(subtract(reference, scale(boresight, dot(reference, boresight))), "track reference axis");
       return { x: alongTrack, y: unit(cross(boresight, alongTrack), "track cross axis"), z: boresight };
     }
-    case "custom": {
+    case "custom":
+    case "limb": {
       const azimuth = pointing.azimuthRad % TAU;
       const axis = unit(subtract(scale(y, Math.cos(azimuth)), scale(x, Math.sin(azimuth))), "pointing rotation axis");
-      const angle = pointing.offNadirRad;
+      const angle = pointing.mode === "custom" ? pointing.offNadirRad
+        : Math.min(Math.PI, Math.max(0, earthLimbOffNadirRad(state.positionM) + pointing.aboveLimbRad));
       const sine = angle === Math.PI ? 0 : Math.sin(angle);
       const cosine = Math.cos(angle);
       return { x: rotate(x, axis, sine, cosine), y: rotate(y, axis, sine, cosine), z: rotate(z, axis, sine, cosine) };

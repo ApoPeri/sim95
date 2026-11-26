@@ -41,6 +41,11 @@ export type SensorGeometry =
 export type SensorPointing =
   | { readonly mode: "nadir" | "zenith" | "velocity" | "fixed" | "target" }
   | { readonly mode: "custom"; readonly offNadirRad: number; readonly azimuthRad: number }
+  // Off-limb, e.g. non-Earth imaging (NEI): the boresight sits aboveLimbRad above the Earth's
+  // limb as seen from the satellite (negative dips below it), at azimuthRad (same convention as
+  // custom: 0 = along track). The limb angle follows the altitude, so the view stays the same
+  // height above the Earth's edge around an eccentric orbit.
+  | { readonly mode: "limb"; readonly aboveLimbRad: number; readonly azimuthRad: number }
   | { readonly mode: "circularSweep"; readonly referenceUnixS: number; readonly rateRadS: number; readonly radiusRad: number; readonly direction: "cw" | "ccw"; readonly phaseRad: number }
   | { readonly mode: "rasterSpace"; readonly referenceUnixS: number; readonly azimuthStepRad: number; readonly elevationStepRad: number; readonly azimuthCount: number; readonly elevationCount: number; readonly dwellS: number }
   | { readonly mode: "radar"; readonly referenceUnixS: number; readonly rateRadS: number; readonly direction: "cw" | "ccw"; readonly phaseRad: number; readonly tiltRad: number }

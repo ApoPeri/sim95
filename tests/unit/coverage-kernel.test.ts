@@ -29,6 +29,8 @@ function mixedSensorMission(): Mission {
       if (index === 4) return { ...satellite, sensors: [{ ...satellite.sensors[0]!, pointing: { mode: "custom", offNadirRad: 25 * deg, azimuthRad: 90 * deg } }] };
       if (index === 5) return { ...satellite, sensors: [{ ...satellite.sensors[0]!, pointing: { mode: "track", targetId: "station-1" } }] };
       if (index === 6) return { ...satellite, sensors: [] };
+      // Off-limb, dipped 3° below the limb so the footprint grazes the Earth's edge.
+      if (index === 7) return { ...satellite, sensors: [{ ...satellite.sensors[0]!, pointing: { mode: "limb", aboveLimbRad: -3 * deg, azimuthRad: 0 } }] };
       return satellite;
     }),
   };

@@ -2270,6 +2270,7 @@
                       <option value="rasterSpace">Raster (Space)</option>
                       <option value="fixed">Fixed (Body)</option>
                       <option value="custom">Custom Angles</option>
+                      <option value="limb" title="Boresight held a set angle above the Earth's limb, e.g. for non-Earth imaging">Off-limb (NEI)</option>
                       <option value="target">Target Slew</option>
                     </select>
                   </div>
@@ -2284,7 +2285,11 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Elevation (deg):</label
+                      <label
+                        for="prop-sensor-el"
+                        id="prop-sensor-el-label"
+                        title="Angle above the local horizontal; −90 is nadir"
+                        >Elevation (deg):</label
                       ><input
                         type="number"
                         id="prop-sensor-el"

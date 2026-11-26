@@ -67,6 +67,8 @@ function geometry(shape: string, along: number, cross: number, bladeDeg = 120, c
 function pointing(mode: string, elevation = -90, azimuth = 0, referenceUnixS = 0): SensorPointing {
   if (mode === "nadir" || mode === "zenith" || mode === "velocity" || mode === "fixed" || mode === "target") return { mode };
   if (mode === "custom") return { mode, offNadirRad: (90 + elevation) * DEG_TO_RAD, azimuthRad: azimuth * DEG_TO_RAD };
+  // For off-limb pointing the elevation field is the angle above the Earth's limb.
+  if (mode === "limb") return { mode, aboveLimbRad: elevation * DEG_TO_RAD, azimuthRad: azimuth * DEG_TO_RAD };
   if (mode === "circularSweep") return { mode, referenceUnixS, rateRadS: readNumber("prop-sensor-sweeprate"), radiusRad: readNumber("prop-sensor-sweepradius") * DEG_TO_RAD, direction: select("prop-sensor-sweepdirection").value === "ccw" ? "ccw" : "cw", phaseRad: readNumber("prop-sensor-sweepphase") * DEG_TO_RAD };
   if (mode === "rasterSpace" || mode === "raster") return { mode: "rasterSpace", referenceUnixS, azimuthStepRad: readNumber("prop-sensor-raster-az-step") * DEG_TO_RAD, elevationStepRad: readNumber("prop-sensor-raster-el-step") * DEG_TO_RAD, azimuthCount: Math.round(readNumber("prop-sensor-raster-az-count")), elevationCount: Math.round(readNumber("prop-sensor-raster-el-count")), dwellS: readNumber("prop-sensor-raster-dwell") };
   const scanElevationRad = (input("prop-sensor-minelev").value.trim() && readNumber("prop-sensor-minelev") > 0 ? readNumber("prop-sensor-minelev") : 5) * DEG_TO_RAD;
@@ -471,7 +473,11 @@ export function initClassicDesign(context: ClassicContext): void {
   function sensorFields(): void {
     visible("sensor-rect-group", select("prop-sensor-shape").value === "rect");
     visible("sensor-axe-group", select("prop-sensor-shape").value === "axeBlade");
-    visible("sensor-custom-angles", select("prop-sensor-pointing").value === "custom");
+    const anglesMode = select("prop-sensor-pointing").value;
+    visible("sensor-custom-angles", anglesMode === "custom" || anglesMode === "limb");
+    const elevationLabel = element("prop-sensor-el-label");
+    elevationLabel.textContent = anglesMode === "limb" ? "Above limb (deg):" : "Elevation (deg):";
+    elevationLabel.title = anglesMode === "limb" ? "Angle above the Earth's limb seen from the satellite; negative dips below it" : "Angle above the local horizontal; −90 is nadir";
     visible("sensor-sweep-control", ["circularSweep", "radar"].includes(select("prop-sensor-pointing").value));
     visible("sensor-raster-control", ["rasterSpace", "rasterGround", "raster"].includes(select("prop-sensor-pointing").value));
     visible("const-sensor-rect-group", select("prop-const-sensor-shape").value === "rect");
@@ -516,8 +522,8 @@ export function initClassicDesign(context: ClassicContext): void {
       set("prop-sensor-blade", (payload.geometry.shape === "axeBlade" ? payload.geometry.bladeAngleRad : 120 * DEG_TO_RAD) / DEG_TO_RAD);
       set("prop-sensor-cutout", (payload.geometry.shape === "axeBlade" ? payload.geometry.cutoutHalfAngleRad * 2 : 40 * DEG_TO_RAD) / DEG_TO_RAD);
       select("prop-sensor-pointing").value = payload.pointing.mode === "track" ? "target" : payload.pointing.mode;
-      set("prop-sensor-az", payload.pointing.mode === "custom" ? payload.pointing.azimuthRad / DEG_TO_RAD : 0);
-      set("prop-sensor-el", payload.pointing.mode === "custom" ? payload.pointing.offNadirRad / DEG_TO_RAD - 90 : -90);
+      set("prop-sensor-az", payload.pointing.mode === "custom" || payload.pointing.mode === "limb" ? payload.pointing.azimuthRad / DEG_TO_RAD : 0);
+      set("prop-sensor-el", payload.pointing.mode === "custom" ? payload.pointing.offNadirRad / DEG_TO_RAD - 90 : payload.pointing.mode === "limb" ? payload.pointing.aboveLimbRad / DEG_TO_RAD : -90);
       const aim = payload.pointing;
       set("prop-sensor-sweeprate", aim.mode === "circularSweep" || aim.mode === "radar" ? aim.rateRadS : 0.02);
       set("prop-sensor-sweepradius", (aim.mode === "circularSweep" ? aim.radiusRad : 5 * DEG_TO_RAD) / DEG_TO_RAD);
@@ -623,6 +629,16 @@ export function initClassicDesign(context: ClassicContext): void {
     }
   }, events);
   for (const name of ["prop-sensor-shape", "prop-sensor-pointing", "prop-const-sensor-shape"]) element(name).addEventListener("change", sensorFields, events);
+  // Entering off-limb pointing from a nadir-style elevation starts 5° above the limb.
+  // (Registered before the live apply below, so the new value is what gets applied.)
+  let previousPointingMode = select("prop-sensor-pointing").value;
+  select("prop-sensor-pointing").addEventListener("focus", () => { previousPointingMode = select("prop-sensor-pointing").value; }, events);
+  select("prop-sensor-pointing").addEventListener("change", () => {
+    const mode = select("prop-sensor-pointing").value;
+    if (mode === "limb" && previousPointingMode !== "limb") set("prop-sensor-el", 5);
+    else if (mode === "custom" && previousPointingMode === "limb") set("prop-sensor-el", -90);
+    previousPointingMode = mode;
+  }, events);
   input("prop-sensor-el").title = "Elevation from the orbital horizontal: −90° is nadir, +90° is zenith";
   input("prop-sensor-az").title = "Azimuth from along-track toward the validated nadir-frame cross-track axis";
   input("prop-sensor-minrange").title = "Minimum slant range in km; 0 disables";
@@ -684,7 +700,7 @@ export function initClassicDesign(context: ClassicContext): void {
       innerCutoutHalfAngleRad: readNumber("prop-sensor-inner-cutout") * DEG_TO_RAD,
       ...readExtendedConstraints(),
     };
-    const updated: Sensor = { ...payload, geometry: geometry(shape, readNumber("prop-sensor-halfangle"), shape === "rect" ? readNumber("prop-sensor-crossangle") : 0, shape === "axeBlade" ? readNumber("prop-sensor-blade") : 120, shape === "axeBlade" ? readNumber("prop-sensor-cutout") : 40), pointing: mode === "target" && payload.pointing.mode === "track" ? payload.pointing : pointing(mode, mode === "custom" ? readNumber("prop-sensor-el") : -90, mode === "custom" ? readNumber("prop-sensor-az") : 0, context.getMission().epochUnixS), constraints, advanced: withGainPattern(readSensorAdvanced(), payload.advanced?.rf.gainPattern) };
+    const updated: Sensor = { ...payload, geometry: geometry(shape, readNumber("prop-sensor-halfangle"), shape === "rect" ? readNumber("prop-sensor-crossangle") : 0, shape === "axeBlade" ? readNumber("prop-sensor-blade") : 120, shape === "axeBlade" ? readNumber("prop-sensor-cutout") : 40), pointing: mode === "target" && payload.pointing.mode === "track" ? payload.pointing : pointing(mode, mode === "custom" || mode === "limb" ? readNumber("prop-sensor-el") : -90, mode === "custom" || mode === "limb" ? readNumber("prop-sensor-az") : 0, context.getMission().epochUnixS), constraints, advanced: withGainPattern(readSensorAdvanced(), payload.advanced?.rf.gainPattern) };
     replaceSatellite({ ...asset, sensors: asset.sensors.map(item => item.id === payload.id ? updated : item) }, "Sensor updated (angles are half-FOV degrees; ranges in km; 0 disables a constraint). Constraints affect coverage checks, not the drawn footprint outline.");
   };
   bind("btn-apply-sensor", applySensor);
