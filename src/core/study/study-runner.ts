@@ -4,7 +4,8 @@
 import { compareControlLoop } from "../maneuvers/control-loop.ts";
 const RAD_TO_DEG = 180 / Math.PI;
 import { predictContacts } from "../access/contacts.ts";
-import { analyzeCoverage, type AnalysisProgress } from "../access/coverage.ts";
+import { analyzeCoverage, type AnalysisProgress, type CoverageOptions } from "../access/coverage.ts";
+import type { CoverageVisibilityKernel } from "../access/coverage-kernel.ts";
 import { stationLighting } from "../environment/lighting.ts";
 import { liveNetworkEdges, type LiveTopologyCache } from "../network/live-network.ts";
 import { simulateMission } from "../scenario/mission.ts";
@@ -81,7 +82,13 @@ export function studyRunPlan(mission: Mission, caseIds?: readonly string[]): rea
  * Yields progress after each analysis-case pair; an analysis that fails reports its error
  * and the run continues.
  */
-export function* runStudy(base: Mission, options: { readonly caseIds?: readonly string[] } = {}): Generator<StudyProgress, StudyRun, void> {
+export interface StudyRunOptions {
+  readonly caseIds?: readonly string[];
+  /** Faster visibility for coverage analyses (the WASM kernel); the TypeScript reference without. */
+  readonly coverageKernel?: CoverageVisibilityKernel;
+}
+
+export function* runStudy(base: Mission, options: StudyRunOptions = {}): Generator<StudyProgress, StudyRun, void> {
   const plan = studyRunPlan(base, options.caseIds);
   const results: StudyAnalysisResult[] = [];
   for (const [index, { analysis, item }] of plan.entries()) {
@@ -90,7 +97,7 @@ export function* runStudy(base: Mission, options: { readonly caseIds?: readonly 
     yield { completed: index, total: plan.length, label: `${title} — ${caseName}` };
     try {
       const variant = item ? applyStudyCase(base, item) : base;
-      results.push({ analysisId: analysis.id, kind: analysis.kind, title, caseId: item?.id ?? null, caseName, ...runAnalysis(variant, analysis) });
+      results.push({ analysisId: analysis.id, kind: analysis.kind, title, caseId: item?.id ?? null, caseName, ...runAnalysis(variant, analysis, options.coverageKernel) });
     } catch (error) {
       results.push({ analysisId: analysis.id, kind: analysis.kind, title, caseId: item?.id ?? null, caseName, summary: [], table: { headers: [], rows: [] }, error: error instanceof Error ? error.message : String(error) });
     }
@@ -99,7 +106,7 @@ export function* runStudy(base: Mission, options: { readonly caseIds?: readonly 
   return { missionName: base.name, results };
 }
 
-export function runStudyToCompletion(base: Mission, options: { readonly caseIds?: readonly string[] } = {}): StudyRun {
+export function runStudyToCompletion(base: Mission, options: StudyRunOptions = {}): StudyRun {
   const run = runStudy(base, options);
   for (;;) {
     const next = run.next();
@@ -110,6 +117,17 @@ export function runStudyToCompletion(base: Mission, options: { readonly caseIds?
 function window(mission: Mission, analysis: StudyAnalysis): { startUnixS: number; durationS: number; stepS: number } {
   const durationS = analysis.durationS ?? mission.study?.durationS ?? DEFAULT_STUDY_DURATION_S;
   return { startUnixS: mission.epochUnixS + (analysis.startOffsetS ?? 0), durationS, stepS: analysis.stepS ?? DEFAULT_STEP_S[analysis.kind] };
+}
+
+/** The coverage options a `coverage` analysis runs with, defaults filled in. */
+function coverageAnalysisOptions(mission: Mission, analysis: Extract<StudyAnalysis, { kind: "coverage" }>): CoverageOptions {
+  return {
+    ...window(mission, analysis),
+    latitudeMinRad: analysis.latitudeMinRad ?? -Math.PI / 2 + 0.01, latitudeMaxRad: analysis.latitudeMaxRad ?? Math.PI / 2 - 0.01,
+    longitudeMinRad: analysis.longitudeMinRad ?? -Math.PI, longitudeMaxRad: analysis.longitudeMaxRad ?? Math.PI - 1e-6,
+    gridStepRad: analysis.gridStepRad ?? 5 / RAD_TO_DEG, minimumElevationRad: analysis.minimumElevationRad ?? 10 / RAD_TO_DEG,
+    useSensors: analysis.useSensors ?? false,
+  };
 }
 
 function name(mission: Mission, id: string): string {
@@ -126,7 +144,7 @@ function longestGapS(startUnixS: number, endUnixS: number, intervals: readonly {
   return Math.max(longest, endUnixS - cursor);
 }
 
-function runAnalysis(mission: Mission, analysis: StudyAnalysis): Pick<StudyAnalysisResult, "summary" | "table"> {
+function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?: CoverageVisibilityKernel): Pick<StudyAnalysisResult, "summary" | "table"> {
   const span = window(mission, analysis);
   const endUnixS = span.startUnixS + span.durationS;
   switch (analysis.kind) {
@@ -154,13 +172,7 @@ function runAnalysis(mission: Mission, analysis: StudyAnalysis): Pick<StudyAnaly
       };
     }
     case "coverage": {
-      const run = analyzeCoverage(mission, {
-        ...span,
-        latitudeMinRad: analysis.latitudeMinRad ?? -Math.PI / 2 + 0.01, latitudeMaxRad: analysis.latitudeMaxRad ?? Math.PI / 2 - 0.01,
-        longitudeMinRad: analysis.longitudeMinRad ?? -Math.PI, longitudeMaxRad: analysis.longitudeMaxRad ?? Math.PI - 1e-6,
-        gridStepRad: analysis.gridStepRad ?? 5 / RAD_TO_DEG, minimumElevationRad: analysis.minimumElevationRad ?? 10 / RAD_TO_DEG,
-        useSensors: analysis.useSensors ?? false,
-      });
+      const run = analyzeCoverage(mission, coverageAnalysisOptions(mission, analysis), coverageKernel);
       let next = run.next();
       while (!next.done) next = run.next();
       const cells = next.value.cells;

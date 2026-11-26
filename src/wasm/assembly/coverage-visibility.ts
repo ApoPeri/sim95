@@ -61,6 +61,10 @@ function clearsElevationMask(grid: usize, point: i32, sx: f64, sy: f64, sz: f64,
   const dx = sx - px;
   const dy = sy - py;
   const dz = sz - pz;
+  // Below the point's horizon plane by more than a metre: the elevation is negative, and masks are
+  // never below zero, so the full test (and its line-of-sight check) can be skipped. Round-off in
+  // the full test is far below a metre, so this changes no result.
+  if (dx * readF64(grid, base + 3) + dy * readF64(grid, base + 4) + dz * readF64(grid, base + 5) < -1.0) return false;
   const rangeM = Math.sqrt(dx * dx + dy * dy + dz * dz);
   if (!(rangeM > 0.0)) return false;
   const nx = dx / rangeM;

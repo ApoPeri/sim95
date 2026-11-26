@@ -69,6 +69,9 @@ const roundoffFactor = 32 * Number.EPSILON;
 
 function clearsElevationMask(point: GridPoint, satelliteEcefM: Vector3, minimumElevationRad: number): boolean {
   const displacementM = subtract(satelliteEcefM, point.positionEcefM);
+  // More than a metre below the point's horizon plane: below any mask (masks are never negative),
+  // whatever the round-off. Skips the full test for most of the planet.
+  if (dot(displacementM, point.up) < -1) return false;
   const rangeM = magnitude(displacementM);
   positive(rangeM, "coverage observer-target rangeM");
   const direction: Vector3 = [displacementM[0] / rangeM, displacementM[1] / rangeM, displacementM[2] / rangeM];

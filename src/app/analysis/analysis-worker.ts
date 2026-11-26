@@ -65,7 +65,7 @@ async function run(request: AnalysisRequest): Promise<void> {
     }
     if (request.kind === "study") {
       // Every step is a whole analysis, so report each one.
-      const study = runStudy(request.mission);
+      const study = runStudy(request.mission, { ...(await loadCoverageKernel().then(kernel => kernel ? { coverageKernel: kernel } : {})) });
       for (;;) {
         const next = study.next();
         if (next.done) { send({ type: "result", jobId, kind: "study", result: next.value }); return; }
