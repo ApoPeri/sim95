@@ -4,7 +4,7 @@ import type { LayerSpec } from "../../core/view/cinematic-script.ts";
 import { evaluateCinematic, resolveCameraShot, type CameraPose } from "../../core/view/cinematic-timeline.ts";
 import type { MissionSnapshot, Vector3 } from "../../core/types.ts";
 import cinematicGuide from "../../../docs/cinematic-scripts.md?raw";
-import { interpolateCamera } from "../viewer/camera-path.ts";
+import { interpolateCamera, turnCamera } from "../viewer/camera-path.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { element, errorText, input, text } from "../dom.ts";
 import { toRenderCoordinates } from "../viewer/render-frame.ts";
@@ -218,10 +218,14 @@ export function initClassicCinematic(context: ClassicContext, getViewer: () => O
         }
         const toPose = resolveCameraShot(frame.camera.to.shot, frame.camera.to.elapsedS, mission, snapshot);
         const to = renderView(toPose);
-        const view = frame.camera.from ? interpolateCamera(renderView(resolveCameraShot(frame.camera.from.shot, frame.camera.from.elapsedS, mission, snapshot)), to, frame.camera.fraction) : to;
+        const fromShot = frame.camera.from?.shot;
+        // Two ground shots from one observer: turn and zoom in place rather than fly between them.
+        const inPlace = fromShot?.type === "ground" && frame.camera.to.shot.type === "ground" && fromShot.from === frame.camera.to.shot.from;
+        const from = frame.camera.from ? renderView(resolveCameraShot(frame.camera.from.shot, frame.camera.from.elapsedS, mission, snapshot)) : null;
+        const view = from ? (inPlace ? turnCamera(from, to, frame.camera.fraction) : interpolateCamera(from, to, frame.camera.fraction)) : to;
         viewer.applyCamera(view);
-        // The sky grid belongs to the observer, so it appears once the camera has arrived there.
-        viewer.setSkyGrid(frame.camera.from ? null : renderSkyGrid(toPose));
+        // The sky grid belongs to the observer: shown while the camera is there, not while it flies in.
+        viewer.setSkyGrid(!from || inPlace ? renderSkyGrid(toPose) : null);
         caption.hidden = frame.caption === null;
         caption.textContent = frame.caption ?? "";
         context.requestDraw();

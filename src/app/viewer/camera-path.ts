@@ -49,6 +49,30 @@ export function interpolateCamera(a: CameraView, b: CameraView, fraction: number
   };
 }
 
+/**
+ * Blends two views that share an eye: the camera stays at `b`'s position and turns its look
+ * direction, up and field of view from `a`'s to `b`'s. For moves between ground shots from
+ * one observer, which orbiting the target (interpolateCamera) would carry off the ground.
+ */
+export function turnCamera(a: CameraView, b: CameraView, fraction: number): CameraView {
+  if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) throw new RangeError("Camera interpolation fraction must be between zero and one.");
+  if (fraction === 0) return { ...a, position: b.position, target: add(b.position, subtract(a.target, a.position)) };
+  if (fraction === 1) return b;
+  const aLook = subtract(a.target, a.position);
+  const bLook = subtract(b.target, b.position);
+  const direction = directionBetween(unit(aLook), unit(bLook), fraction);
+  const distance = magnitude(aLook) * (1 - fraction) + magnitude(bLook) * fraction;
+  const up = directionBetween(unit(a.up), unit(b.up), fraction);
+  const perpendicularUp = subtract(up, scale(direction, dot(up, direction)));
+  const fovDeg = a.fovDeg !== undefined && b.fovDeg !== undefined ? a.fovDeg * (1 - fraction) + b.fovDeg * fraction : b.fovDeg;
+  return {
+    ...(fovDeg !== undefined ? { fovDeg } : {}),
+    position: b.position,
+    target: add(b.position, scale(direction, distance)),
+    up: magnitude(perpendicularUp) > 1e-8 ? unit(perpendicularUp) : unit(cross(direction, Math.abs(direction[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])),
+  };
+}
+
 export function cameraPathDuration(frames: readonly CameraKeyframe[], loop: boolean): number {
   if (frames.length === 0 || frames.length > 100) throw new RangeError("Capture between one and 100 camera keyframes.");
   for (const frame of frames) {

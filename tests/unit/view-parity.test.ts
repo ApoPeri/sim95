@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cameraPathDuration, interpolateCamera, sampleCameraPath, type CameraKeyframe } from "../../src/app/viewer/camera-path.ts";
+import { cameraPathDuration, interpolateCamera, sampleCameraPath, type CameraKeyframe, turnCamera } from "../../src/app/viewer/camera-path.ts";
 import { EARTH_MU_M3_S2, EARTH_ROTATION_RAD_S, ROTATION_REFERENCE_ANGLE_RAD, ROTATION_REFERENCE_UNIX_S, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
 import { sampleMissionTrails, trailSampleTimes } from "../../src/core/view/view-trails.ts";
 import type { Mission, Vector3 } from "../../src/core/types.ts";
@@ -113,4 +113,19 @@ test("camera quotas reject missing frames, invalid coordinates, speed, durations
   assert.throws(() => sampleCameraPath([a], -1, false), /nonnegative/);
   assert.throws(() => sampleCameraPath([a], Infinity, false), /nonnegative/);
   assert.throws(() => interpolateCamera(a, b, 2), /between zero and one/);
+});
+
+test("turning between two views from one eye keeps the camera there and blends look, up and field of view", () => {
+  const eye: [number, number, number] = [1.0001, 0, 0];
+  const a = { position: eye, target: [1.0001, 0.1, 0] as [number, number, number], up: [1, 0, 0] as [number, number, number], fovDeg: 60 };
+  const b = { position: eye, target: [1.1001, 0, 0] as [number, number, number], up: [0, 1, 0] as [number, number, number], fovDeg: 20 };
+  const half = turnCamera(a, b, 0.5);
+  assert.deepEqual(half.position, eye);
+  assert.equal(half.fovDeg, 40);
+  const look = [half.target[0] - eye[0], half.target[1] - eye[1], half.target[2] - eye[2]];
+  const length = Math.hypot(...look);
+  // Halfway between looking along +y and along +x: 45° from each.
+  assert.ok(Math.abs(look[0]! / length - Math.SQRT1_2) < 1e-9 && Math.abs(look[1]! / length - Math.SQRT1_2) < 1e-9);
+  assert.ok(Math.abs(half.up[0] * look[0]! + half.up[1] * look[1]! + half.up[2] * look[2]!) < 1e-9);
+  assert.deepEqual(turnCamera(a, b, 1), b);
 });
