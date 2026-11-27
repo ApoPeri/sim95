@@ -217,6 +217,11 @@ function writeRenderPoint(attribute: BufferAttribute, index: number, positionM: 
 // latitude/longitude grid. They are drawn as a filled contour: neighbouring samples are
 // joined into triangles whose vertex colours blend across each cell, so the field reads
 // as a continuous surface rather than a cloud of dots.
+// Contour fields sit this far above the ellipsoid. Their triangles are flat chords between
+// surface points (a 2° cell's chord sags about 1 km), so on the ground they would dip under the
+// Earth's own mesh and vanish at grazing angles near the footprint's rim.
+const FIELD_LIFT_M = 2000;
+
 function fieldContourMaterial(): MeshBasicMaterial {
   return new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, side: DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 }
@@ -247,7 +252,7 @@ export function fieldContourGeometry(samples: readonly FieldSample[]): BufferGeo
     const row = Math.round((sample.latitudeRad - lat0) / latStep);
     const column = Math.round((sample.longitudeRad - lon0) / lonStep);
     slots.set(row * stride + column, index);
-    const [x, y, z] = toRenderCoordinates(geodeticToEcef({ latitudeRad: sample.latitudeRad, longitudeRad: sample.longitudeRad, heightM: 0 }));
+    const [x, y, z] = toRenderCoordinates(geodeticToEcef({ latitudeRad: sample.latitudeRad, longitudeRad: sample.longitudeRad, heightM: FIELD_LIFT_M }));
     positions[index * 3] = x; positions[index * 3 + 1] = y; positions[index * 3 + 2] = z;
     colors[index * 3] = sample.color.r; colors[index * 3 + 1] = sample.color.g; colors[index * 3 + 2] = sample.color.b;
   });
@@ -265,6 +270,23 @@ export function fieldContourGeometry(samples: readonly FieldSample[]): BufferGeo
   geometry.setAttribute("position", new BufferAttribute(positions, 3));
   geometry.setAttribute("color", new BufferAttribute(colors, 3));
   geometry.setIndex(indices);
+  return geometry;
+}
+
+/** A field already meshed up to its footprint's edge (see core/sensors/footprint-grid.ts). */
+export function fieldMeshGeometry(vertices: readonly FieldSample[], triangles: readonly number[]): BufferGeometry {
+  const geometry = new BufferGeometry();
+  if (vertices.length < 3 || triangles.length < 3) return geometry;
+  const positions = new Float32Array(vertices.length * 3);
+  const colors = new Float32Array(vertices.length * 3);
+  vertices.forEach((vertex, index) => {
+    const [x, y, z] = toRenderCoordinates(geodeticToEcef({ latitudeRad: vertex.latitudeRad, longitudeRad: vertex.longitudeRad, heightM: FIELD_LIFT_M }));
+    positions[index * 3] = x; positions[index * 3 + 1] = y; positions[index * 3 + 2] = z;
+    colors[index * 3] = vertex.color.r; colors[index * 3 + 1] = vertex.color.g; colors[index * 3 + 2] = vertex.color.b;
+  });
+  geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new BufferAttribute(colors, 3));
+  geometry.setIndex([...triangles]);
   return geometry;
 }
 
@@ -1205,7 +1227,8 @@ export class OrbitViewer {
       this.rfFootprint.visible = false;
       return;
     }
-    const geometry = fieldContourGeometry(result.points.map(point => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, color: scalarToColor(point.requiredEirpDbm, minDbm, maxDbm, colorScale, steps) })));
+    const sample = (point: RequiredEirpFootprint["points"][number]) => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, color: scalarToColor(point.requiredEirpDbm, minDbm, maxDbm, colorScale, steps) });
+    const geometry = result.mesh ? fieldMeshGeometry(result.mesh.vertices.map(sample), result.mesh.triangles) : fieldContourGeometry(result.points.map(sample));
     this.rfFootprint.geometry.dispose();
     this.rfFootprint.geometry = geometry;
     this.rfFootprint.visible = true;
@@ -1221,7 +1244,8 @@ export class OrbitViewer {
       layer.userData = {};
       return;
     }
-    layer.geometry = fieldContourGeometry(result.points.map(point => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, color: colorAt(point.value) })));
+    const sample = (point: { latitudeRad: number; longitudeRad: number; value: number }) => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, color: colorAt(point.value) });
+    layer.geometry = result.mesh ? fieldMeshGeometry(result.mesh.vertices.map(sample), result.mesh.triangles) : fieldContourGeometry(result.points.map(sample));
     layer.visible = true;
     layer.userData = { minValue: result.minValue, maxValue: result.maxValue, samples: result.points.length };
   }

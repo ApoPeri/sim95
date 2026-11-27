@@ -97,11 +97,15 @@ satellite does: drawing, follow camera, sensors, contacts, networks, and every a
   - `ECI` (default): Earth-centred inertial.
   - `ECEF`: Earth-fixed, for anything tied to the ground.
   - `MOON`: Moon-centred with ECI axes.
+  - `MOON_FIXED`: Moon-centred and turning with the Moon (selenographic axes: x through 0° N 0° E,
+    z through the north pole), for landers, rovers and anything else on the lunar surface. The
+    Moon's orientation is the IAU model. A lander needs only two rows at the same position.
 - Between rows the default is Lagrange interpolation of degree 7 (`degree`: 1–15). It is accurate
   to centimetres with a minute between LEO rows, and to tens of metres with five minutes. Set
   `interpolation` to `hermite` (needs velocities) or `linear` when it suits the data better.
 - Outside the table, an `ECI` or `MOON` trajectory coasts on a two-body orbit from its end state,
-  and an `ECEF` one stays where it is (a rocket sits on its pad, then at its impact point).
+  and an `ECEF` or `MOON_FIXED` one stays where it is on its body (a rocket sits on its pad, then
+  at its impact point; a lander stays on the Moon).
 - `orbit` may be left out. The app derives the osculating orbit at the first row for its panels,
   and the Properties panel shows it read-only.
 - An ephemeris satellite cannot also have `tle`, `propagator`, `centralBody`, `forceModel` or
@@ -216,7 +220,7 @@ Any other unknown field is a mistake: the validator and the app both name it, an
 Point the assistant at this page and the schema, and ask for a scenario. For example:
 
 > Using docs/authoring.md and schema/scenario.schema.json, write examples/relay-handover.json: two
-> relay satellites at GEO, a lunar lander given as a MOON-frame ephemeris, and a metric analysis
+> relay satellites at GEO, a lunar lander given as a MOON_FIXED ephemeris, and a metric analysis
 > of when the lander can see at least one relay. Validate it with `sim95 validate` and
 > fix whatever it reports.
 

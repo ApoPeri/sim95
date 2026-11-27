@@ -1,0 +1,808 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "version": 1,
+  "name": "Lunar eclipse relay",
+  "epochUnixS": 1772496000,
+  "groups": [
+    {
+      "id": "surface",
+      "name": "Lunar surface",
+      "color": "#ffd166",
+      "network": {
+        "linksEnabled": true,
+        "linkColor": "#ffd166",
+        "downlinkColor": "#ffd166",
+        "minimumRangeM": 0,
+        "maximumRangeM": 15000000,
+        "topology": "greedy",
+        "maxIslPerSatellite": 0,
+        "linkCapacityGbps": 0.002,
+        "linkType": "rf",
+        "updateRateS": 30,
+        "role": "Surface terminals: X-band direct to Earth, S-band to the relays",
+        "maxCrossLinks": 0,
+        "maxDownlinks": 1,
+        "downlinkMinimumElevationRad": 0.17453292519943295,
+        "storeForward": {
+          "enabled": false,
+          "windowS": 3600,
+          "stepS": 60,
+          "objective": "latency"
+        },
+        "interConstellationLinks": [
+          {
+            "targetGroupId": "relays",
+            "maxLinks": 4,
+            "capacityGbps": 0.01,
+            "maximumRangeM": 15000000
+          }
+        ]
+      },
+      "role": "Landers"
+    },
+    {
+      "id": "relays",
+      "name": "Lunar relays",
+      "color": "#7fdbff",
+      "network": {
+        "linksEnabled": true,
+        "linkColor": "#7fdbff",
+        "downlinkColor": "#4ec9ff",
+        "minimumRangeM": 0,
+        "maximumRangeM": 25000000,
+        "topology": "greedy",
+        "maxIslPerSatellite": 1,
+        "linkCapacityGbps": 0.05,
+        "linkType": "rf",
+        "updateRateS": 30,
+        "role": "Relay: Ka-band trunk to the DSN",
+        "maxCrossLinks": 1,
+        "maxDownlinks": 1,
+        "downlinkMinimumElevationRad": 0.17453292519943295,
+        "storeForward": {
+          "enabled": false,
+          "windowS": 3600,
+          "stepS": 60,
+          "objective": "latency"
+        },
+        "interConstellationLinks": []
+      },
+      "role": "Relay pair"
+    }
+  ],
+  "satellites": [
+    {
+      "id": "shackleton",
+      "name": "Shackleton lander",
+      "color": "#ffd166",
+      "groupId": "surface",
+      "orbit": {
+        "semiMajorAxisM": 393549238.7474561,
+        "eccentricity": 0.05258031089717669,
+        "inclinationRad": 0.49450988334782287,
+        "raanRad": 6.204891764684116,
+        "argumentOfPeriapsisRad": 1.8416108007063396,
+        "meanAnomalyRad": 0.8749857570966864,
+        "epochUnixS": 1772496000
+      },
+      "ephemeris": {
+        "frame": "MOON_FIXED",
+        "epochUnixS": 1772496000,
+        "points": [
+          [
+            0,
+            -6410.9,
+            7694.6,
+            -1738871.2
+          ],
+          [
+            60,
+            -6410.9,
+            7694.6,
+            -1738871.2
+          ]
+        ]
+      },
+      "sensors": [],
+      "shape": {
+        "kind": "box",
+        "lengthM": 4,
+        "diameterM": 3,
+        "axis": "radial"
+      },
+      "role": "Near-pole lander",
+      "notes": "On the rim of Shackleton crater (89.67°S, 129.8°E), 1.5 km above the mean radius, held there by a Moon-fixed ephemeris (frame MOON_FIXED) that turns with the Moon. Earth stays just above its horizon this week.",
+      "x-site": {
+        "name": "Shackleton crater rim",
+        "selenographicLatDeg": -89.67,
+        "selenographicLonDeg": 129.8,
+        "heightAboveMeanRadiusM": 1500
+      }
+    },
+    {
+      "id": "schrodinger",
+      "name": "Schrödinger lander",
+      "color": "#ff9f43",
+      "groupId": "surface",
+      "orbit": {
+        "semiMajorAxisM": 394733638.57061476,
+        "eccentricity": 0.053909301737560214,
+        "inclinationRad": 0.49445155534567303,
+        "raanRad": 6.205046295337603,
+        "argumentOfPeriapsisRad": 1.8740361647457533,
+        "meanAnomalyRad": 0.8415855404053412,
+        "epochUnixS": 1772496000
+      },
+      "ephemeris": {
+        "frame": "MOON_FIXED",
+        "epochUnixS": 1772496000,
+        "points": [
+          [
+            0,
+            -303232.5,
+            332082,
+            -1678296.1
+          ],
+          [
+            60,
+            -303232.5,
+            332082,
+            -1678296.1
+          ]
+        ]
+      },
+      "sensors": [],
+      "shape": {
+        "kind": "box",
+        "lengthM": 4,
+        "diameterM": 3,
+        "axis": "radial"
+      },
+      "role": "Far-side lander",
+      "notes": "On the floor of Schrödinger basin (75°S, 132.4°E) on the far side, 100 m above the mean radius. Earth never rises here, and at full Moon it is the middle of the lunar night.",
+      "x-site": {
+        "name": "Schrödinger basin",
+        "selenographicLatDeg": -75,
+        "selenographicLonDeg": 132.4,
+        "heightAboveMeanRadiusM": 100
+      }
+    },
+    {
+      "id": "relay-a",
+      "name": "Relay A",
+      "color": "#7fdbff",
+      "groupId": "relays",
+      "orbit": {
+        "semiMajorAxisM": 6542400.000000003,
+        "eccentricity": 0.5999327463927607,
+        "inclinationRad": 1.7299053532553048,
+        "raanRad": 1.189844780876503,
+        "argumentOfPeriapsisRad": 1.9221255483500705,
+        "meanAnomalyRad": 3.141592653589793,
+        "epochUnixS": 1772496000
+      },
+      "propagator": "numerical",
+      "centralBody": "moon",
+      "forceModel": {
+        "gravityDegree": 0,
+        "gravityOrder": 0,
+        "sunGravity": true,
+        "moonGravity": true,
+        "drag": false,
+        "solarRadiationPressure": true,
+        "massKg": 650,
+        "dragAreaM2": 0,
+        "dragCoefficient": 2.2,
+        "srpAreaM2": 8,
+        "reflectivityCoefficient": 1.4
+      },
+      "sensors": [
+        {
+          "id": "relay-a-antenna",
+          "name": "Proximity link antenna",
+          "geometry": {
+            "shape": "cone",
+            "halfAngleRad": 0.026179938779914945
+          },
+          "pointing": {
+            "mode": "track",
+            "targetId": "schrodinger"
+          },
+          "constraints": {
+            "minimumRangeM": 0,
+            "maximumRangeM": 15000000,
+            "minimumElevationRad": 0,
+            "innerCutoutHalfAngleRad": 0
+          }
+        }
+      ],
+      "shape": {
+        "kind": "cylinder",
+        "lengthM": 3,
+        "diameterM": 2.2
+      },
+      "role": "Relay, at apolune over the south pole at the epoch"
+    },
+    {
+      "id": "relay-b",
+      "name": "Relay B",
+      "color": "#b39ddb",
+      "groupId": "relays",
+      "orbit": {
+        "semiMajorAxisM": 6542400.000000003,
+        "eccentricity": 0.5999327463927607,
+        "inclinationRad": 1.7299053532553048,
+        "raanRad": 1.189844780876503,
+        "argumentOfPeriapsisRad": 1.9221255483500705,
+        "meanAnomalyRad": 0,
+        "epochUnixS": 1772496000
+      },
+      "propagator": "numerical",
+      "centralBody": "moon",
+      "forceModel": {
+        "gravityDegree": 0,
+        "gravityOrder": 0,
+        "sunGravity": true,
+        "moonGravity": true,
+        "drag": false,
+        "solarRadiationPressure": true,
+        "massKg": 650,
+        "dragAreaM2": 0,
+        "dragCoefficient": 2.2,
+        "srpAreaM2": 8,
+        "reflectivityCoefficient": 1.4
+      },
+      "sensors": [
+        {
+          "id": "relay-b-antenna",
+          "name": "Proximity link antenna",
+          "geometry": {
+            "shape": "cone",
+            "halfAngleRad": 0.026179938779914945
+          },
+          "pointing": {
+            "mode": "track",
+            "targetId": "schrodinger"
+          },
+          "constraints": {
+            "minimumRangeM": 0,
+            "maximumRangeM": 15000000,
+            "minimumElevationRad": 0,
+            "innerCutoutHalfAngleRad": 0
+          }
+        }
+      ],
+      "shape": {
+        "kind": "cylinder",
+        "lengthM": 3,
+        "diameterM": 2.2
+      },
+      "role": "Relay, half an orbit behind"
+    },
+    {
+      "id": "lantern",
+      "name": "Lantern night imager",
+      "color": "#ff79c6",
+      "groupId": null,
+      "orbit": {
+        "semiMajorAxisM": 7208137,
+        "eccentricity": 0.0001,
+        "inclinationRad": 1.7231739429938489,
+        "raanRad": 3.251333200443895,
+        "argumentOfPeriapsisRad": 0,
+        "meanAnomalyRad": 0,
+        "epochUnixS": 1772496000
+      },
+      "propagator": "j2",
+      "sensors": [
+        {
+          "id": "lantern-dnb",
+          "name": "Day–night band",
+          "geometry": {
+            "shape": "cone",
+            "halfAngleRad": 0.9075712110370514
+          },
+          "pointing": {
+            "mode": "nadir"
+          },
+          "constraints": {
+            "minimumRangeM": 0,
+            "maximumRangeM": 0,
+            "minimumElevationRad": 0.2617993877991494,
+            "innerCutoutHalfAngleRad": 0,
+            "expressionGate": {
+              "minValue": 50,
+              "maxValue": 100
+            }
+          },
+          "advanced": {
+            "maskByPointing": true,
+            "renderMode": "mesh",
+            "gsd": {
+              "enabled": false,
+              "usePixelParams": false,
+              "wavelengthNm": 700,
+              "focalLengthMm": 0,
+              "mirrorDiameterMm": 0,
+              "sensorWidthMm": 0,
+              "pixelCountX": 0,
+              "resolutionDeg": 1,
+              "colorScale": "viridis",
+              "minGsd": 0,
+              "maxGsd": 1000,
+              "steps": 8
+            },
+            "rf": {
+              "enabled": false,
+              "frequencyMHz": 8400,
+              "targetSnrDb": 10,
+              "rxGainDbi": 0,
+              "noiseFigureDb": 2,
+              "bandwidthMHz": 10,
+              "dataRateMbps": 10,
+              "totalLossesDb": 2,
+              "atmospheric": false,
+              "rain": false,
+              "ionospheric": false,
+              "resolutionDeg": 1,
+              "colorScale": "rdylgn",
+              "minEirpDbm": 0,
+              "maxEirpDbm": 0,
+              "steps": 8
+            },
+            "custom": {
+              "enabled": true,
+              "expression": "sunElevationDeg < -12 && moonElevationDeg > 0 ? 100 * moonIllumination * sind(moonElevationDeg) : 0",
+              "example": "Moonlight on the ground, % of an overhead full Moon (0 in daylight and twilight)",
+              "resolutionDeg": 0.75,
+              "colorScale": "plasma",
+              "minValue": 0,
+              "maxValue": 100,
+              "steps": 10
+            }
+          },
+          "x-instrument": "VIIRS-class day–night band: images by moonlight"
+        }
+      ],
+      "role": "Earth night imager",
+      "notes": "Sun-synchronous, 830 km, ascending node at 01:30 local time. Select it to see the moonlight contour under its sensor."
+    }
+  ],
+  "stations": [
+    {
+      "id": "goldstone",
+      "name": "Goldstone DSCC",
+      "position": {
+        "latitudeRad": 0.6183125581162751,
+        "longitudeRad": -2.040115362656172,
+        "heightM": 1000,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Deep Space Network"
+    },
+    {
+      "id": "madrid",
+      "name": "Madrid DSCC",
+      "position": {
+        "latitudeRad": 0.7056610511908353,
+        "longitudeRad": -0.07414333195397112,
+        "heightM": 830,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Deep Space Network"
+    },
+    {
+      "id": "canberra",
+      "name": "Canberra DSCC",
+      "position": {
+        "latitudeRad": -0.6178709898155206,
+        "longitudeRad": 2.600221190218436,
+        "heightM": 690,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Deep Space Network"
+    }
+  ],
+  "movers": [
+    {
+      "id": "squid-fleet",
+      "name": "Squid fleet, Sea of Japan",
+      "type": "ship",
+      "color": "#ffe28a",
+      "loop": false,
+      "startUnixS": 1772496000,
+      "role": "Night imaging target",
+      "waypoints": [
+        {
+          "timeS": 0,
+          "latitudeRad": 0.6876597252857658,
+          "longitudeRad": 2.331759880664424,
+          "heightM": 0
+        },
+        {
+          "timeS": 86400,
+          "latitudeRad": 0.6963863715457375,
+          "longitudeRad": 2.3474678439323733,
+          "heightM": 0
+        }
+      ]
+    },
+    {
+      "id": "crab-fleet",
+      "name": "Crab fleet, Bering Sea",
+      "type": "ship",
+      "color": "#ffe28a",
+      "loop": false,
+      "startUnixS": 1772496000,
+      "role": "Night imaging target",
+      "waypoints": [
+        {
+          "timeS": 0,
+          "latitudeRad": 0.9948376736367679,
+          "longitudeRad": -2.9740410453983377,
+          "heightM": 0
+        },
+        {
+          "timeS": 86400,
+          "latitudeRad": 1.0018189906447452,
+          "longitudeRad": -2.9530970943744053,
+          "heightM": 0
+        }
+      ]
+    },
+    {
+      "id": "trawlers",
+      "name": "Trawlers, Barents Sea",
+      "type": "ship",
+      "color": "#ffe28a",
+      "loop": false,
+      "startUnixS": 1772496000,
+      "role": "Night imaging target",
+      "waypoints": [
+        {
+          "timeS": 0,
+          "latitudeRad": 1.2426744274199626,
+          "longitudeRad": 0.4188790204786391,
+          "heightM": 0
+        },
+        {
+          "timeS": 86400,
+          "latitudeRad": 1.24965574442794,
+          "longitudeRad": 0.4625122517784973,
+          "heightM": 0
+        }
+      ]
+    }
+  ],
+  "study": {
+    "summary": "On 3 March 2026 the full Moon passes through Earth's shadow. A lander on the rim of Shackleton crater, near the lunar south pole, loses the Sun for nearly three hours. A second lander, in Schrödinger basin on the far side, is deep in its two-week night and never sees Earth at all: everything it sends goes through one of two relays on elliptical orbits that hang over the lunar south, then on to whichever Deep Space Network complex has the Moon up. On Earth, a night imager uses the same full Moon as its light source. Its sensor draws a custom contour of moonlight on the ground and only images where there is enough of it.",
+    "objective": "Show how long the eclipse darkens the near-side lander and the relays, how much of the day the relays connect the far-side lander to Earth, and where full moonlight lets a day–night band image the night side.",
+    "questions": [
+      "How long is the Shackleton lander in Earth's shadow, and when?",
+      "What fraction of the day can each lander reach a DSN complex, with and without the relays?",
+      "How many relays can the far-side lander see at once?",
+      "How often can the night imager see three fishing fleets by moonlight, and how much does the moonlight threshold matter?"
+    ],
+    "assumptions": [
+      "Landers are fixed to the Moon (frame MOON_FIXED), which turns by the IAU orientation model. The Moon is a sphere of mean radius.",
+      "Relays fly a numerical orbit about the Moon with Earth and Sun gravity and solar radiation pressure. The Moon itself is a point mass.",
+      "DSN complexes see a lander or relay above 10° elevation. Links are geometric: line of sight past Earth and Moon, with no link budget.",
+      "Moonlight on the ground is the Moon's lit fraction times the sine of its elevation, as a share of an overhead full Moon, and only counts once the Sun is 12° below the horizon."
+    ],
+    "limitations": [
+      "The moonlight formula reads the Moon's phase, not Earth's shadow on it: during totality it still reports a full Moon's light, where the real scene goes dark.",
+      "No lunar terrain: crater rims and Schrödinger's 2.5 km ring of peaks would block some of the low views counted here.",
+      "Without the Moon's own gravity field the relay orbits are not truly frozen; over one day the drift is small."
+    ],
+    "references": [
+      {
+        "title": "NASA eclipse bulletin: total lunar eclipse of 2026 March 03",
+        "url": "https://eclipse.gsfc.nasa.gov/LEplot/LEplot2001/LE2026Mar03T.pdf"
+      },
+      {
+        "title": "IAU WGCCRE report on cartographic coordinates and rotational elements (2015)",
+        "url": "https://doi.org/10.1007/s10569-017-9805-5"
+      }
+    ],
+    "tags": [
+      "cislunar",
+      "Moon",
+      "eclipse",
+      "relay",
+      "custom sensor",
+      "network"
+    ],
+    "durationS": 86400
+  },
+  "events": [
+    {
+      "timeOffsetS": 31440,
+      "label": "Penumbral eclipse begins"
+    },
+    {
+      "timeOffsetS": 35400,
+      "label": "Partial eclipse begins",
+      "notes": "The Moon enters the umbra"
+    },
+    {
+      "timeOffsetS": 39840,
+      "label": "Totality begins",
+      "assetId": "shackleton"
+    },
+    {
+      "timeOffsetS": 41580,
+      "label": "Greatest eclipse",
+      "assetId": "shackleton"
+    },
+    {
+      "timeOffsetS": 43380,
+      "label": "Totality ends",
+      "assetId": "shackleton"
+    },
+    {
+      "timeOffsetS": 47820,
+      "label": "Partial eclipse ends"
+    },
+    {
+      "timeOffsetS": 51780,
+      "label": "Penumbral eclipse ends"
+    }
+  ],
+  "view": {
+    "startOffsetS": 41760,
+    "timeRate": 60,
+    "playing": false,
+    "selectedId": "lantern",
+    "follow": "lantern",
+    "display": {
+      "moon": true,
+      "names": true,
+      "sensors": true,
+      "trails": true,
+      "isl": true,
+      "downlinks": true,
+      "route": true
+    }
+  },
+  "cases": [
+    {
+      "id": "relays",
+      "name": "With relays",
+      "description": "Both landers can link through either relay; Shackleton can also go straight to Earth."
+    },
+    {
+      "id": "direct",
+      "name": "No relays",
+      "description": "The relays are switched off: each lander has only its own direct-to-Earth link.",
+      "set": {
+        "groups[relays].network.linksEnabled": false,
+        "groups[surface].network.interConstellationLinks": []
+      }
+    },
+    {
+      "id": "gate",
+      "name": "Imager moonlight threshold",
+      "description": "The night imager's access gate at 25%, 50% and 75% of an overhead full Moon's light.",
+      "sweep": {
+        "path": "satellites[lantern].sensors[lantern-dnb].constraints.expressionGate.minValue",
+        "values": [
+          25,
+          50,
+          75
+        ]
+      }
+    }
+  ],
+  "analyses": [
+    {
+      "id": "shackleton-sunlight",
+      "kind": "metric",
+      "name": "Sunlight on the Shackleton lander",
+      "cases": [
+        "relays"
+      ],
+      "stepS": 60,
+      "notes": "Lit fraction of the solar disc at the lander, counting Earth's and the Moon's shadows. The condition is less than half the disc.",
+      "quantities": {
+        "lit": {
+          "of": "sunlit",
+          "asset": "shackleton"
+        }
+      },
+      "expression": "lit * 100",
+      "unit": "%",
+      "condition": "lit < 0.5"
+    },
+    {
+      "id": "relay-sunlight",
+      "kind": "metric",
+      "name": "Both relays in sunlight",
+      "cases": [
+        "relays"
+      ],
+      "stepS": 60,
+      "notes": "The smaller of the two relays' lit fractions: the eclipse darkens both, a little after the Moon's surface.",
+      "quantities": {
+        "a": {
+          "of": "sunlit",
+          "asset": "relay-a"
+        },
+        "b": {
+          "of": "sunlit",
+          "asset": "relay-b"
+        }
+      },
+      "expression": "min(a, b) * 100",
+      "unit": "%",
+      "condition": "min(a, b) > 0.99"
+    },
+    {
+      "id": "shackleton-link",
+      "kind": "metric",
+      "name": "Shackleton reaches the DSN",
+      "cases": [
+        "relays",
+        "direct"
+      ],
+      "stepS": 120,
+      "notes": "Fastest route through the live network to any DSN complex, Earth and Moon blocking included. The value is the one-way latency.",
+      "quantities": {
+        "goldstone": {
+          "of": "routeLatency",
+          "from": "shackleton",
+          "to": "goldstone"
+        },
+        "madrid": {
+          "of": "routeLatency",
+          "from": "shackleton",
+          "to": "madrid"
+        },
+        "canberra": {
+          "of": "routeLatency",
+          "from": "shackleton",
+          "to": "canberra"
+        }
+      },
+      "expression": "min(goldstone, madrid, canberra) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(goldstone, madrid, canberra))"
+    },
+    {
+      "id": "schrodinger-link",
+      "kind": "metric",
+      "name": "Schrödinger reaches the DSN",
+      "cases": [
+        "relays",
+        "direct"
+      ],
+      "stepS": 120,
+      "notes": "As above, for the far-side lander: without the relays it has no route at all.",
+      "quantities": {
+        "goldstone": {
+          "of": "routeLatency",
+          "from": "schrodinger",
+          "to": "goldstone"
+        },
+        "madrid": {
+          "of": "routeLatency",
+          "from": "schrodinger",
+          "to": "madrid"
+        },
+        "canberra": {
+          "of": "routeLatency",
+          "from": "schrodinger",
+          "to": "canberra"
+        }
+      },
+      "expression": "min(goldstone, madrid, canberra) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(goldstone, madrid, canberra))"
+    },
+    {
+      "id": "relays-in-view",
+      "kind": "metric",
+      "name": "Relays in view of Schrödinger",
+      "cases": [
+        "relays"
+      ],
+      "stepS": 120,
+      "notes": "How many of the two relays have a clear line of sight to the far-side lander. The condition is both at once.",
+      "quantities": {
+        "a": {
+          "of": "lineOfSight",
+          "from": "schrodinger",
+          "to": "relay-a"
+        },
+        "b": {
+          "of": "lineOfSight",
+          "from": "schrodinger",
+          "to": "relay-b"
+        }
+      },
+      "expression": "a + b",
+      "unit": "relays",
+      "condition": "a + b > 1.5"
+    },
+    {
+      "id": "earth-above-landers",
+      "kind": "metric",
+      "name": "Earth above each lander's horizon",
+      "cases": [
+        "relays"
+      ],
+      "stepS": 300,
+      "notes": "The value is 1 for Shackleton and 2 for Schrödinger, summed, when each has a line of sight to Earth's centre. Expect 1 all day: Earth hangs just above Shackleton's horizon this week and never rises at Schrödinger.",
+      "quantities": {
+        "near": {
+          "of": "lineOfSight",
+          "from": "shackleton",
+          "to": "earth"
+        },
+        "far": {
+          "of": "lineOfSight",
+          "from": "schrodinger",
+          "to": "earth"
+        }
+      },
+      "expression": "near + 2 * far",
+      "unit": "",
+      "condition": "far > 0.5"
+    },
+    {
+      "id": "relay-altitude",
+      "kind": "metric",
+      "name": "Relay A height above the Moon",
+      "cases": [
+        "relays"
+      ],
+      "stepS": 300,
+      "quantities": {
+        "r": {
+          "of": "moonRange",
+          "asset": "relay-a"
+        }
+      },
+      "expression": "(r - 1737.4e3) / 1000",
+      "unit": "km"
+    },
+    {
+      "id": "moonlit-imaging",
+      "kind": "sensorContacts",
+      "name": "Moonlit imaging of the targets",
+      "cases": [
+        "gate.1",
+        "gate.2",
+        "gate.3"
+      ],
+      "stepS": 30,
+      "notes": "Windows in which the day–night band sees each target with enough moonlight: the custom expression is the sensor's access gate.",
+      "observerIds": [
+        "lantern"
+      ],
+      "targetIds": [
+        "squid-fleet",
+        "crab-fleet",
+        "trawlers"
+      ]
+    },
+    {
+      "id": "moonlit-coverage",
+      "kind": "coverage",
+      "name": "Moonlit coverage, 30°N–75°N",
+      "cases": [
+        "relays"
+      ],
+      "stepS": 60,
+      "latitudeMinRad": 0.5235987755982988,
+      "latitudeMaxRad": 1.3089969389957472,
+      "longitudeMinRad": -3.141592653589793,
+      "longitudeMaxRad": 3.141592653589793,
+      "gridStepRad": 0.05235987755982989,
+      "useSensors": true,
+      "sweep": true,
+      "notes": "Northern mid and high latitudes imaged by moonlight over the day, sweeping the footprint between steps."
+    }
+  ],
+  "activeCase": "relays",
+  "x-generatedBy": "tools/generate/make-lunar-scenario.ts"
+}

@@ -4,6 +4,7 @@ import { geodeticToEcef } from "../frames/geodesy.ts";
 import { observeGroundStation } from "../environment/observation.ts";
 import { COLOR_SCALES, type RgbColor } from "../network/rf.ts";
 import { sensorBasis, sensorCoversTarget, type SensorTargetResolver } from "./sensors.ts";
+import { sampleGridField, type GridFieldMesh } from "./footprint-grid.ts";
 import { sunDirectionEcef, subsolarPoint } from "../environment/sun.ts";
 import { cross, dot, magnitude, scale, subtract } from "../vector.ts";
 import { compileSensorExpression, evaluateSensorExpression, SENSOR_EXPRESSION_VARIABLE_NAMES } from "./sensor-expression.ts";
@@ -16,7 +17,10 @@ export interface FootprintFieldPoint {
 }
 
 export interface FootprintField {
+  /** Grid nodes inside the footprint (the statistics come from these). */
   readonly points: readonly FootprintFieldPoint[];
+  /** The field meshed up to the footprint's true edge, for drawing. */
+  readonly mesh?: GridFieldMesh<number>;
   readonly minValue: number;
   readonly maxValue: number;
 }
@@ -52,28 +56,35 @@ export function sampleSensorFootprint(sensor: Sensor, stateECI: CartesianState<"
   const nadirLonDeg = nadirLongitudeRad / DEG_TO_RAD;
   const latMin = Math.max(-90, nadirLatDeg - radiusDeg);
   const latMax = Math.min(90, nadirLatDeg + radiusDeg);
-  const lonSpread = Math.min(180, radiusDeg / Math.max(Math.cos(nadirLatitudeRad), 0.05));
+  // The footprint is widest in longitude at its poleward edge; past a pole it wraps all the way round.
+  const polewardDeg = Math.abs(nadirLatDeg) + radiusDeg;
+  const lonSpread = polewardDeg >= 89 ? 180 : Math.min(180, radiusDeg / Math.cos(polewardDeg * DEG_TO_RAD));
   const { constraints: _constraints, ...fovSensor } = sensor;
-  const points: FootprintFieldPoint[] = [];
+  const satellite = { frame: "ECEF" as const, timeUnixS: stateECI.timeUnixS, positionM: satEcefM, velocityMps: [0, 0, 0] as Vector3 };
+  const ground = (latitudeRad: number, longitudeRad: number) => {
+    const groundEcefM = geodeticToEcef({ latitudeRad, longitudeRad, heightM: 0 });
+    const groundEci = ecefToEci({ frame: "ECEF", timeUnixS: stateECI.timeUnixS, positionM: groundEcefM, velocityMps: [0, 0, 0] });
+    return { groundEcefM, groundEci };
+  };
+  const grid = sampleGridField<number>({
+    latMinDeg: latMin, latMaxDeg: latMax, lonMinDeg: nadirLonDeg - lonSpread, lonMaxDeg: nadirLonDeg + lonSpread, stepDeg: step,
+    inside: (latitudeRad, longitudeRad) => sensorCoversTarget(fovSensor, stateECI, ground(latitudeRad, longitudeRad).groundEci.positionM, resolveTarget)
+      && observeGroundStation({ latitudeRad, longitudeRad, heightM: 0, minimumElevationRad: 0 }, satellite).visible,
+    value: (latitudeRad, longitudeRad) => {
+      const { groundEcefM, groundEci } = ground(latitudeRad, longitudeRad);
+      const observation = observeGroundStation({ latitudeRad, longitudeRad, heightM: 0, minimumElevationRad: 0 }, satellite);
+      const value = valueAt({ latitudeRad, longitudeRad, groundEcefM, groundEci, elevationRad: observation.elevationRad, rangeM: observation.rangeM });
+      return Number.isFinite(value) ? value : null;
+    },
+  });
+  const points: FootprintFieldPoint[] = grid.nodes.map(node => ({ latitudeRad: node.latitudeRad, longitudeRad: node.longitudeRad, value: node.value }));
   let minValue = Infinity;
   let maxValue = -Infinity;
-  for (let latDeg = latMin; latDeg <= latMax; latDeg += step) {
-    for (let lonDeg = nadirLonDeg - lonSpread; lonDeg <= nadirLonDeg + lonSpread; lonDeg += step) {
-      const latitudeRad = latDeg * DEG_TO_RAD;
-      const longitudeRad = lonDeg * DEG_TO_RAD;
-      const groundEcefM = geodeticToEcef({ latitudeRad, longitudeRad, heightM: 0 });
-      const groundEci = ecefToEci({ frame: "ECEF", timeUnixS: stateECI.timeUnixS, positionM: groundEcefM, velocityMps: [0, 0, 0] });
-      if (!sensorCoversTarget(fovSensor, stateECI, groundEci.positionM, resolveTarget)) continue;
-      const observation = observeGroundStation({ latitudeRad, longitudeRad, heightM: 0, minimumElevationRad: 0 }, { frame: "ECEF", timeUnixS: stateECI.timeUnixS, positionM: satEcefM, velocityMps: [0, 0, 0] });
-      if (!observation.visible) continue;
-      const value = valueAt({ latitudeRad, longitudeRad, groundEcefM, groundEci, elevationRad: observation.elevationRad, rangeM: observation.rangeM });
-      if (!Number.isFinite(value)) continue;
-      points.push({ latitudeRad, longitudeRad, value });
-      if (value < minValue) minValue = value;
-      if (value > maxValue) maxValue = value;
-    }
+  for (const point of points) {
+    if (point.value < minValue) minValue = point.value;
+    if (point.value > maxValue) maxValue = point.value;
   }
-  return { points, minValue, maxValue };
+  return { points, minValue, maxValue, mesh: grid.mesh };
 }
 
 export function gsdAngularResolutionRad(gsd: SensorGsdAdvanced): number {

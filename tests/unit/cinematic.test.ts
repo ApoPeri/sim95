@@ -3,12 +3,16 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { buildCinematicMission, needsScenarioFile, prepareCinematic, prepareParsedCinematic } from "../../src/core/view/cinematic-scenario.ts";
 import { CinematicScriptError, parseCinematicScript, type CameraShot } from "../../src/core/view/cinematic-script.ts";
-import { DEFAULT_CINEMATIC_RATE, evaluateCinematic, MINIMUM_CAMERA_ALTITUDE_M, resolveCameraShot } from "../../src/core/view/cinematic-timeline.ts";
+import { DEFAULT_CINEMATIC_RATE, evaluateCinematic, keepCameraClear, MINIMUM_CAMERA_ALTITUDE_M, resolveCameraShot } from "../../src/core/view/cinematic-timeline.ts";
 import { WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
 import { ecefToGeodetic } from "../../src/core/frames/geodesy.ts";
 import { createDefaultMission, simulateMission } from "../../src/core/scenario/mission.ts";
 import { parseMission } from "../../src/core/index.ts";
 import { observeGroundStation } from "../../src/core/environment/observation.ts";
+import { ecefVectorToEci } from "../../src/core/frames/frames.ts";
+import { sensorCoversTarget } from "../../src/core/sensors/sensors.ts";
+import { MOON_RADIUS_M, moonPositionEciM } from "../../src/core/environment/moon.ts";
+import { interpolateCamera, turnCamera } from "../../src/app/viewer/camera-path.ts";
 import { cross, dot, magnitude, scale, subtract } from "../../src/core/vector.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 
@@ -260,4 +264,84 @@ test("a script that names its scenario file opens it only when the open scenario
   // Without its file, the error says what to open.
   assert.match(String((() => { try { prepareParsedCinematic(script, demo); } catch (error) { return error; } })()), /open scenarios\/leo-imaging-passes\.json first/);
   assert.equal(errorPath(() => parseCinematicScript(minimal({ scenarioFile: "a.json", scenario: { epoch: "2026-01-01T00:00:00Z" } }))), "$.scenarioFile");
+});
+
+test("the shipped lunar eclipse cinematic looks up at the Moon from Goldstone and finds the crab fleet in Lantern's moonlit view", async () => {
+  const mission = parseMission(await readFile(new URL("../../examples/lunar-eclipse-relay.json", import.meta.url), "utf8"));
+  const { script } = prepareCinematic(await readFile(new URL("../../web/public/cinematics/lunar-eclipse-relay.json", import.meta.url), "utf8"), mission);
+  assert.equal(script.scenarioFile, "scenarios/lunar-eclipse-relay.json");
+  const goldstone = mission.stations.find(item => item.id === "goldstone")!;
+  const sensor = mission.satellites.find(item => item.id === "lantern")!.sensors[0]!;
+  let groundFrames = 0;
+  let fleetSeen = false;
+  for (let t = 0; t <= script.timeline.durationS; t += 0.5) {
+    const frame = evaluateCinematic(script, mission.epochUnixS, t);
+    const shot = frame.camera.to.shot;
+    const snapshot = simulateMission(mission, frame.simTimeUnixS);
+    if (shot.type === "ground" && shot.target) {
+      groundFrames += 1;
+      const lander = snapshot.satellites.find(item => item.id === shot.target)!;
+      assert.ok(observeGroundStation(goldstone.position, lander.ecef).elevationRad > 20 * Math.PI / 180, `Moon low from Goldstone at ${t}s`);
+      const pose = resolveCameraShot(shot, frame.camera.to.elapsedS, mission, snapshot);
+      assert.ok(pose.sky && dot(subtract(pose.targetM, pose.positionM), pose.sky.up) > 0, `looks below the horizon at ${t}s`);
+    }
+    if (shot.type === "orbit" && shot.target === "crab-fleet") {
+      const lantern = snapshot.satellites.find(item => item.id === "lantern")!;
+      const fleet = snapshot.movers.find(item => item.id === "crab-fleet")!;
+      const fleetEci = ecefVectorToEci(fleet.ecefPositionM, frame.simTimeUnixS);
+      fleetSeen ||= sensorCoversTarget(sensor, lantern.eci, fleetEci);
+    }
+  }
+  assert.ok(groundFrames > 10, "has a ground shot of the Moon");
+  // The captions promise the fleet is imaged by moonlight during its shots.
+  assert.ok(fleetSeen, "Lantern never images the crab fleet during its shots");
+});
+
+test("a camera inside the Moon or the Earth is moved out to just above the surface; a clear one is left alone", () => {
+  const t = demo.epochUnixS;
+  const moon = moonPositionEciM(t);
+  const inside = keepCameraClear([moon[0] + 1000e3, moon[1], moon[2]], t);
+  assert.ok(Math.abs(magnitude(subtract(inside, moon)) - (MOON_RADIUS_M + MINIMUM_CAMERA_ALTITUDE_M)) < 1e-3);
+  assert.ok(inside[0] > moon[0], "pushed out on its own side");
+  const centre = keepCameraClear(moon, t);
+  assert.ok(magnitude(subtract(centre, moon)) >= MOON_RADIUS_M + MINIMUM_CAMERA_ALTITUDE_M - 1e-3, "out from the very centre");
+  assert.ok(magnitude(centre) < magnitude(moon), "on the Earth-facing side");
+  assert.ok(scaledEllipsoidRadius(keepCameraClear([1e6, 0, 0], t)) > 1, "lifted out of the Earth");
+  const clear: Vector3 = [moon[0], moon[1], moon[2] + 3000e3];
+  assert.deepEqual(keepCameraClear(clear, t), clear);
+});
+
+test("orbit shots of lunar objects are framed on the Moon's horizon, and no shot or blend of the lunar cinematic enters the Moon or the Earth", async () => {
+  const mission = parseMission(await readFile(new URL("../../examples/lunar-eclipse-relay.json", import.meta.url), "utf8"));
+  const { script } = prepareCinematic(await readFile(new URL("../../web/public/cinematics/lunar-eclipse-relay.json", import.meta.url), "utf8"), mission);
+  const minimum = MOON_RADIUS_M + MINIMUM_CAMERA_ALTITUDE_M - 1e-3;
+
+  // A positive elevation over a lunar lander stays above the Moon's surface on its own (no
+  // push needed), and a steep negative one, which would go through the Moon, is pushed out.
+  const snapshot = simulateMission(mission, mission.epochUnixS + 10 * 3600);
+  const moon = moonPositionEciM(snapshot.timeUnixS);
+  const lander = snapshot.satellites.find(item => item.id === "shackleton")!.eci.positionM;
+  const above = resolveCameraShot(shotOf({ type: "orbit", target: "shackleton", rangeKm: 2500, azimuthDeg: 300, elevationDeg: 25 }), 0, mission, snapshot);
+  const height = (point: Vector3): number => magnitude(subtract(point, moon)) - MOON_RADIUS_M;
+  assert.ok(height(above.positionM) > height(lander) + 2500e3 * Math.sin(25 * Math.PI / 180) * 0.9, "elevation measured from the lunar horizon");
+  const below = resolveCameraShot(shotOf({ type: "orbit", target: "shackleton", rangeKm: 2500, elevationDeg: -60 }), 0, mission, snapshot);
+  assert.ok(magnitude(subtract(below.positionM, moon)) >= minimum, "steep shot pushed out of the Moon");
+
+  // The whole script, with blends computed as the player does.
+  for (let t = 0; t <= script.timeline.durationS; t += 0.25) {
+    const frame = evaluateCinematic(script, mission.epochUnixS, t);
+    const at = simulateMission(mission, frame.simTimeUnixS);
+    const view = (shot: CameraShot, elapsedS: number) => {
+      const pose = resolveCameraShot(shot, elapsedS, mission, at);
+      return { position: pose.positionM, target: pose.targetM, up: pose.up, fovDeg: pose.fovDeg };
+    };
+    const to = view(frame.camera.to.shot, frame.camera.to.elapsedS);
+    const fromShot = frame.camera.from?.shot;
+    const inPlace = fromShot?.type === "ground" && frame.camera.to.shot.type === "ground" && fromShot.from === frame.camera.to.shot.from;
+    const from = frame.camera.from ? view(frame.camera.from.shot, frame.camera.from.elapsedS) : null;
+    const blended = from ? (inPlace ? turnCamera(from, to, frame.camera.fraction) : interpolateCamera(from, to, frame.camera.fraction)) : to;
+    const eye = keepCameraClear(blended.position, at.timeUnixS);
+    assert.ok(magnitude(subtract(eye, moonPositionEciM(at.timeUnixS))) >= minimum, `inside the Moon at ${t}s`);
+    assert.ok(scaledEllipsoidRadius(eye) >= 1, `inside the Earth at ${t}s`);
+  }
 });

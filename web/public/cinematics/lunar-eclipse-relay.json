@@ -1,0 +1,21 @@
+{
+  "format": "sim95-cinematic",
+  "version": 1,
+  "title": "A far-side lander through the lunar eclipse",
+  "scenarioFile": "scenarios/lunar-eclipse-relay.json",
+  "timeline": {
+    "durationS": 72,
+    "keyframes": [
+      { "at": 0, "simTime": "2026-03-03T09:50:00Z", "rate": 90, "camera": { "type": "orbit", "target": "relay-a", "rangeKm": 22000, "azimuthDeg": 120, "elevationDeg": 25, "spinDegPerS": 2 }, "layers": { "names": true, "sensors": true, "trails": false, "links": true }, "caption": { "text": "3 March 2026: the full Moon moves into Earth's shadow", "durationS": 5 } },
+      { "at": 6, "camera": { "type": "orbit", "target": "schrodinger", "rangeKm": 6000, "azimuthDeg": 200, "elevationDeg": 35 }, "transitionS": 5, "select": "schrodinger", "caption": { "text": "Schrödinger basin, on the far side: Earth never rises here", "durationS": 5 } },
+      { "at": 12, "camera": { "type": "orbit", "target": "schrodinger", "rangeKm": 9000, "azimuthDeg": 240, "elevationDeg": 20, "spinDegPerS": 3 }, "transitionS": 3, "caption": { "text": "Two relays on 13-hour orbits hang over the south pole and pass its data to Earth", "durationS": 6 } },
+      { "at": 20, "camera": { "type": "orbit", "target": "shackleton", "rangeKm": 2500, "azimuthDeg": 300, "elevationDeg": 25 }, "transitionS": 4, "select": "shackleton", "caption": { "text": "On Shackleton's rim, near the pole, the Sun goes out by 10:55 UTC", "durationS": 6 } },
+      { "at": 28, "simTime": "2026-03-03T11:31:00Z", "rate": 20, "camera": { "type": "ground", "from": "goldstone", "target": "shackleton", "fovDeg": 1.6 }, "layers": { "sensors": false, "trails": false }, "caption": { "text": "Greatest eclipse, 11:33 UTC: Goldstone keeps the Moon in its dish", "durationS": 6 } },
+      { "at": 36, "simTime": "2026-03-03T11:36:00Z", "rate": 30, "camera": { "type": "orbit", "target": "lantern", "rangeKm": 4500, "azimuthDeg": 180, "elevationDeg": 55 }, "layers": { "sensors": true, "trails": true, "links": false }, "select": "lantern", "caption": { "text": "Back on Earth, the Lantern night imager crosses the Pacific", "durationS": 5 } },
+      { "at": 42, "camera": { "type": "orbit", "target": "lantern", "rangeKm": 5500, "azimuthDeg": 220, "elevationDeg": 65, "spinDegPerS": 2 }, "transitionS": 4, "caption": { "text": "Its sensor maps moonlight on the ground, and only images where there is half a full Moon's worth", "durationS": 7 } },
+      { "at": 51, "simTime": "2026-03-03T12:04:00Z", "rate": 20, "camera": { "type": "orbit", "target": "crab-fleet", "rangeKm": 5000, "azimuthDeg": 180, "elevationDeg": 60 }, "select": "lantern", "caption": { "text": "12:05 UTC: the Bering Sea crab fleet passes under it in bright moonlight", "durationS": 6 } },
+      { "at": 58, "camera": { "type": "orbit", "target": "crab-fleet", "rangeKm": 3500, "azimuthDeg": 150, "elevationDeg": 45 }, "transitionS": 4, "caption": { "text": "Six minutes over the fleet, as the Moon leaves totality", "durationS": 5 } },
+      { "at": 65, "camera": { "type": "earth", "latDeg": 45, "lonDeg": -165, "altitudeKm": 30000 }, "transitionS": 6, "caption": null }
+    ]
+  }
+}

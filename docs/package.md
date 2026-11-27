@@ -71,7 +71,7 @@ document every field.
 
 | Command | What it does |
 | --- | --- |
-| `sim95 new <file> [--from blank\|rocket\|comms\|imaging]` | Start a scenario: a small valid one, or a copy of a worked example |
+| `sim95 new <file> [--from blank\|rocket\|comms\|imaging\|lunar]` | Start a scenario: a small valid one, or a copy of a worked example |
 | `sim95 validate <file>... [--json]` | Shape, simulator rules and a dry run; exit code 1 on errors |
 | `sim95 run <file> [--case a,b] [--csv out.csv]` | Run the declared analyses; print the study report |
 | `sim95 serve [folder] [--port 4195] [--host 127.0.0.1]` | Preview a site folder, with the simulator at `/sim95/` |
@@ -103,5 +103,5 @@ lib/core/   the headless library (JS and .d.ts)
 lib/cli/    the sim95 command
 schema/     scenario.schema.json
 docs/       authoring.md, embedding.md, studies.md, package.md
-examples/   sounding-rocket-tracking, multi-source-comms, leo-imaging-passes
+examples/   sounding-rocket-tracking, multi-source-comms, leo-imaging-passes, lunar-eclipse-relay
 ```

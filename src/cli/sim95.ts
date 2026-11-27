@@ -11,7 +11,7 @@ import { validateCommand } from "./validate.ts";
 
 const HELP = `sim95: write, check, run and embed orbit scenarios
 
-  sim95 new <file.json> [--from blank|rocket|comms|imaging]
+  sim95 new <file.json> [--from blank|rocket|comms|imaging|lunar]
                                   start a scenario (small and valid, or a worked example)
   sim95 validate <file.json> ... [--json]
                                   check shape, simulator rules and a dry run; says what to fix

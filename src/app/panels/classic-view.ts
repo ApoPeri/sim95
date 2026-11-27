@@ -55,7 +55,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   const trailVisible = (): boolean => checked("coord-show-eci-trail") || checked("coord-show-ecef-trail") || checked("coord-show-ground-track");
   const syncTrails = (): void => {
     const toolbar = input("show-trails");
-    const active = checked("coord-show-eci-trail") || checked("coord-show-ground-track");
+    const active = trailVisible();
     if (toolbar) toolbar.checked = active;
     menuCheck("view-trails", "Show Trails", active);
   };
@@ -100,10 +100,14 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     rebuildTrails();
     context.requestDraw();
   };
+  // The toolbar, View menu, a scenario's saved view and cinematic layers all switch trails here:
+  // on means the Earth-fixed (ECEF) trail alone; ECI and the ground track are opt-in on the
+  // Trails tab. Off clears all three.
   const toolbarTrails = (): void => {
-    for (const id of ["coord-show-eci-trail", "coord-show-ground-track"]) {
+    const on = checked("show-trails");
+    for (const [id, value] of [["coord-show-ecef-trail", on], ["coord-show-eci-trail", false], ["coord-show-ground-track", false]] as const) {
       const control = input(id);
-      if (control) control.checked = checked("show-trails");
+      if (control) control.checked = value;
     }
     changeTrails();
   };

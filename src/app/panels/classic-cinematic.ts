@@ -1,7 +1,7 @@
 import { needsScenarioFile, prepareParsedCinematic, type PreparedCinematic } from "../../core/view/cinematic-scenario.ts";
 import { parseCinematicScript } from "../../core/view/cinematic-script.ts";
 import type { LayerSpec } from "../../core/view/cinematic-script.ts";
-import { evaluateCinematic, resolveCameraShot, type CameraPose } from "../../core/view/cinematic-timeline.ts";
+import { evaluateCinematic, keepCameraClear, resolveCameraShot, type CameraPose } from "../../core/view/cinematic-timeline.ts";
 import type { MissionSnapshot, Vector3 } from "../../core/types.ts";
 import cinematicGuide from "../../../docs/cinematic-scripts.md?raw";
 import { interpolateCamera, turnCamera } from "../viewer/camera-path.ts";
@@ -24,8 +24,13 @@ function renderDirection(vector: Vector3): Vector3 {
   return [vector[0], vector[2], -vector[1]];
 }
 
-function renderView(pose: CameraPose): CameraView {
-  return { position: toRenderCoordinates(pose.positionM), target: toRenderCoordinates(pose.targetM), up: renderDirection(pose.up), fovDeg: pose.fovDeg };
+/** A pose as a view still in ECI metres, for blending before it is cleared and rendered. */
+function metresView(pose: CameraPose): CameraView {
+  return { position: pose.positionM, target: pose.targetM, up: pose.up, fovDeg: pose.fovDeg };
+}
+
+function renderView(view: CameraView): CameraView {
+  return { ...view, position: toRenderCoordinates(view.position), target: toRenderCoordinates(view.target), up: renderDirection(view.up) };
 }
 
 function renderSkyGrid(pose: CameraPose): SkyGridFrame | null {
@@ -217,13 +222,14 @@ export function initClassicCinematic(context: ClassicContext, getViewer: () => O
           active.appliedSelection = frame.selection;
         }
         const toPose = resolveCameraShot(frame.camera.to.shot, frame.camera.to.elapsedS, mission, snapshot);
-        const to = renderView(toPose);
+        const to = metresView(toPose);
         const fromShot = frame.camera.from?.shot;
         // Two ground shots from one observer: turn and zoom in place rather than fly between them.
         const inPlace = fromShot?.type === "ground" && frame.camera.to.shot.type === "ground" && fromShot.from === frame.camera.to.shot.from;
-        const from = frame.camera.from ? renderView(resolveCameraShot(frame.camera.from.shot, frame.camera.from.elapsedS, mission, snapshot)) : null;
+        const from = frame.camera.from ? metresView(resolveCameraShot(frame.camera.from.shot, frame.camera.from.elapsedS, mission, snapshot)) : null;
         const view = from ? (inPlace ? turnCamera(from, to, frame.camera.fraction) : interpolateCamera(from, to, frame.camera.fraction)) : to;
-        viewer.applyCamera(view);
+        // Each shot is clear of the Earth and the Moon, but the arc between two may not be.
+        viewer.applyCamera(renderView({ ...view, position: keepCameraClear(view.position, snapshot.timeUnixS) }));
         // The sky grid belongs to the observer: shown while the camera is there, not while it flies in.
         viewer.setSkyGrid(!from || inPlace ? renderSkyGrid(toPose) : null);
         caption.hidden = frame.caption === null;

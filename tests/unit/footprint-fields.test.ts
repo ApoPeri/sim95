@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEG_TO_RAD, EARTH_MU_M3_S2, WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
+import { DEG_TO_RAD, EARTH_MU_M3_S2, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
 import {
   compileFootprintExpression, computeCustomFootprint, computeGsdFootprint, dipoleFieldMagnitudeNt, footprintExpressionVariables,
   groundSampleDistanceM, gsdAngularResolutionRad, quantizeUnit, sampleSensorFootprint, scalarToColor,
@@ -122,4 +122,28 @@ test("required EIRP with a flat gain pattern equals the constant-gain result", (
   const tapered = parseGainPatternCsv("0,0,30\n0,90,-60\n");
   const offAxis = requiredEirp(satEcef, 5 * DEG_TO_RAD, 0, { ...rf, gainPattern: tapered }, 0);
   close(offAxis.requiredEirpDbm, requiredEirp(satEcef, 5 * DEG_TO_RAD, 0, { ...rf, rxGainDbi: 30 - 90 * offAxis.offNadirAngleDeg / 90 }, 0).requiredEirpDbm, 1e-9);
+});
+
+test("a footprint field's mesh fills the footprint to its edge at any latitude, and its edge lies on the cone", () => {
+  const sensor = cone(40);
+  const areaKm2 = (latitudeDeg: number): number => {
+    const lat = latitudeDeg * DEG_TO_RAD;
+    // 500 km above the ellipsoid (geocentric radius of the surface at this latitude, plus altitude).
+    const a = WGS84_SEMI_MAJOR_AXIS_M, b = WGS84_SEMI_MINOR_AXIS_M;
+    const r = a * b / Math.hypot(b * Math.cos(lat), a * Math.sin(lat)) + altitudeM;
+    const polar: CartesianState<"ECI"> = { frame: "ECI", timeUnixS, positionM: [r * Math.cos(lat), 0, r * Math.sin(lat)], velocityMps: [0, Math.sqrt(EARTH_MU_M3_S2 / r), 0] };
+    const { vertices, triangles } = sampleSensorFootprint(sensor, polar, 0.5, () => 1).mesh!;
+    let area = 0;
+    const unit = (v: (typeof vertices)[number]) => [Math.cos(v.latitudeRad) * Math.cos(v.longitudeRad), Math.cos(v.latitudeRad) * Math.sin(v.longitudeRad), Math.sin(v.latitudeRad)];
+    for (let index = 0; index < triangles.length; index += 3) {
+      const [a, b, c] = [0, 1, 2].map(k => unit(vertices[triangles[index + k]!]!));
+      const u = b!.map((x, j) => x - a![j]!), w = c!.map((x, j) => x - a![j]!);
+      area += Math.hypot(u[1]! * w[2]! - u[2]! * w[1]!, u[2]! * w[0]! - u[0]! * w[2]!, u[0]! * w[1]! - u[1]! * w[0]!) / 2;
+    }
+    return area * (WGS84_SEMI_MAJOR_AXIS_M / 1000) ** 2;
+  };
+  // The same cone covers about the same ground at the equator, at 60° and near the pole (the box
+  // that bounds the sampling used to cut the footprint off in longitude at high latitudes).
+  const equator = areaKm2(0);
+  for (const latitude of [60, 80, 88]) close(areaKm2(latitude) / equator, 1, 0.02);
 });

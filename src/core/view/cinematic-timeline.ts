@@ -1,14 +1,35 @@
 import type { CameraShot, CinematicScript, Easing, GroundShot, Keyframe, LayerSpec, ObjectId } from "./cinematic-script.ts";
 import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "../constants.ts";
 import { ecefToEci } from "../frames/frames.ts";
+import { MOON_RADIUS_M, moonPositionEciM, moonStateEci } from "../environment/moon.ts";
 import { geodeticToEcef, liftAboveEllipsoid } from "../frames/geodesy.ts";
 import type { Mission, MissionSnapshot, Vector3 } from "../types.ts";
 import { add, cross, dot, magnitude, scale, subtract } from "../vector.ts";
 
 export const DEFAULT_CINEMATIC_RATE = 60;
-// Every resolved shot keeps this much clearance so a camera aimed below the horizon
-// skims the surface instead of passing through the Earth.
+// Every resolved shot, and every blend between shots, keeps this much clearance so a camera
+// aimed below the horizon skims the surface instead of passing through the Earth or the Moon.
 export const MINIMUM_CAMERA_ALTITUDE_M = 100;
+// Objects this close to the Moon's centre (about its sphere of influence) are framed against
+// the lunar horizon: an orbit shot's elevation is measured from the Moon, not the Earth.
+const LUNAR_FRAMING_RADIUS_M = 66_000e3;
+
+/**
+ * Moves a camera position out of the Earth and the Moon: above the Earth's ellipsoid, then
+ * radially out of the Moon's sphere, each by MINIMUM_CAMERA_ALTITUDE_M. Positions already
+ * clear are returned unchanged.
+ */
+export function keepCameraClear(positionM: Vector3, timeUnixS: number): Vector3 {
+  const aboveEarth = liftAboveEllipsoid(positionM, MINIMUM_CAMERA_ALTITUDE_M);
+  const moonM = moonPositionEciM(timeUnixS);
+  const fromMoon = subtract(aboveEarth, moonM);
+  const distance = magnitude(fromMoon);
+  const minimum = MOON_RADIUS_M + MINIMUM_CAMERA_ALTITUDE_M;
+  if (distance >= minimum) return aboveEarth;
+  // At the Moon's centre there is no radial direction: step out on the side facing the Earth.
+  const outward = distance > 0 ? scale(fromMoon, 1 / distance) : scale(moonM, -1 / magnitude(moonM));
+  return add(moonM, scale(outward, minimum));
+}
 
 export interface CameraBlend {
   readonly from: { readonly shot: CameraShot; readonly elapsedS: number } | null;
@@ -134,19 +155,24 @@ export function resolveCameraShot(shot: CameraShot, shotElapsedS: number, missio
   const pole: Vector3 = [0, 0, 1];
   if (shot.type === "earth") {
     const direction = unit(surfacePointEci(shot.latDeg * DEG_TO_RAD, shot.lonDeg * DEG_TO_RAD, 0, snapshot.timeUnixS));
-    const positionM = scale(direction, WGS84_SEMI_MAJOR_AXIS_M + shot.altitudeKm * 1000);
+    const positionM = keepCameraClear(scale(direction, WGS84_SEMI_MAJOR_AXIS_M + shot.altitudeKm * 1000), snapshot.timeUnixS);
     return { positionM, targetM: [0, 0, 0], up: perpendicularUp(scale(direction, -1), pole), fovDeg: shot.fovDeg };
   }
   if (shot.type === "orbit") {
-    const { positionM: targetM, forward: velocity } = objectState(shot.target, mission, snapshot);
-    const up = unit(targetM);
+    const { positionM: targetM, forward: inertialVelocity } = objectState(shot.target, mission, snapshot);
+    // Near the Moon, "up" and the direction of travel are lunar: the target's height above the
+    // Moon and its motion relative to it, so a positive elevation keeps the camera off the surface.
+    const moonM = moonPositionEciM(snapshot.timeUnixS);
+    const lunar = magnitude(subtract(targetM, moonM)) < LUNAR_FRAMING_RADIUS_M;
+    const up = unit(lunar ? subtract(targetM, moonM) : targetM);
+    const velocity = inertialVelocity && lunar ? subtract(inertialVelocity, moonStateEci(snapshot.timeUnixS).velocityMps) : inertialVelocity;
     const horizontalVelocity = velocity ? subtract(velocity, scale(up, dot(velocity, up))) : null;
     const forward = horizontalVelocity && magnitude(horizontalVelocity) > 1e-6 ? unit(horizontalVelocity) : perpendicularUp(up, pole);
     const right = unit(cross(forward, up));
     const azimuthRad = (shot.azimuthDeg + shot.spinDegPerS * shotElapsedS) * DEG_TO_RAD;
     const elevationRad = shot.elevationDeg * DEG_TO_RAD;
     const offsetDirection = add(scale(add(scale(forward, Math.cos(azimuthRad)), scale(right, Math.sin(azimuthRad))), Math.cos(elevationRad)), scale(up, Math.sin(elevationRad)));
-    const positionM = liftAboveEllipsoid(add(targetM, scale(offsetDirection, shot.rangeKm * 1000)), MINIMUM_CAMERA_ALTITUDE_M);
+    const positionM = keepCameraClear(add(targetM, scale(offsetDirection, shot.rangeKm * 1000)), snapshot.timeUnixS);
     return { positionM, targetM, up: perpendicularUp(unit(subtract(targetM, positionM)), up), fovDeg: shot.fovDeg };
   }
   return resolveGroundShot(shot, shotElapsedS, mission, snapshot);

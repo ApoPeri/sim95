@@ -5,11 +5,12 @@ import { test } from "node:test";
 import { ephemerisDisplayOrbit, propagateEphemeris, type SatelliteEphemeris } from "../../src/core/propagation/ephemeris.ts";
 import { eciToEcef } from "../../src/core/frames/frames.ts";
 import { createDefaultMission, parseMission, serializeMission, simulateMission } from "../../src/core/scenario/mission.ts";
-import { moonStateEci } from "../../src/core/environment/moon.ts";
+import { MOON_RADIUS_M, moonStateEci } from "../../src/core/environment/moon.ts";
+import { moonFixedVectorToEci, selenographicToMoonFixed } from "../../src/core/environment/moon-orientation.ts";
 import { propagateTwoBody } from "../../src/core/propagation/orbit.ts";
 import { checkSchema } from "../../src/core/scenario/schema-check.ts";
 import { runStudyToCompletion } from "../../src/core/study/study-runner.ts";
-import type { Mission } from "../../src/core/types.ts";
+import type { Mission, Vector3 } from "../../src/core/types.ts";
 
 const schema = JSON.parse(readFileSync(new URL("../../schema/scenario.schema.json", import.meta.url), "utf8")) as Record<string, unknown>;
 const epoch = 1_780_000_000;
@@ -45,6 +46,37 @@ test("Earth-fixed and Moon-centred tables convert to ECI", () => {
   const lunar: SatelliteEphemeris = { frame: "MOON", epochUnixS: epoch, points: [[0, 2e6, 0, 0], [60, 2e6, 0, 0]] };
   const moon = moonStateEci(epoch + 30);
   assert.ok(error(propagateEphemeris(lunar, epoch + 30).positionM, [moon.positionM[0] + 2e6, moon.positionM[1], moon.positionM[2]]) < 1e-3);
+});
+
+test("a Moon-fixed table stays on the lunar surface and turns with the Moon, inside and outside the table", () => {
+  // A lander 100 m up at 75°S 132.4°E, given as two identical rows.
+  const site = selenographicToMoonFixed(-75 * Math.PI / 180, 132.4 * Math.PI / 180, 100, MOON_RADIUS_M);
+  const lander: SatelliteEphemeris = { frame: "MOON_FIXED", epochUnixS: epoch, points: [[0, ...site], [60, ...site]] };
+  for (const days of [-40, -1, 0, 0.5, 3, 40]) {
+    const t = epoch + days * 86400;
+    const state = propagateEphemeris(lander, t);
+    const moon = moonStateEci(t);
+    const relative = state.positionM.map((value, index) => value - moon.positionM[index]!) as unknown as Vector3;
+    assert.ok(Math.abs(Math.hypot(...relative) - MOON_RADIUS_M - 100) < 1e-3, `on the surface at ${days} days`);
+    // At rest on the Moon: velocity relative to the Moon is the spin, about 1.2 m/s at 75°S.
+    const speed = Math.hypot(...state.velocityMps.map((value, index) => value - moon.velocityMps[index]!));
+    assert.ok(Math.abs(speed - 4.627 * Math.cos(75 * Math.PI / 180)) < 0.05, `spin speed ${speed} at ${days} days`);
+    // A far-side site never faces Earth.
+    assert.ok(relative[0] * -moon.positionM[0] + relative[1] * -moon.positionM[1] + relative[2] * -moon.positionM[2] < 0, `far side at ${days} days`);
+  }
+});
+
+test("the near side faces Earth to within the libration over a lunar month", () => {
+  let largest = 0;
+  for (let day = 0; day < 27.4; day += 0.5) {
+    const t = epoch + day * 86400;
+    const nearSide = moonFixedVectorToEci([1, 0, 0], t);
+    const towardEarth = moonStateEci(t).positionM.map(value => -value) as unknown as Vector3;
+    const cosine = (nearSide[0] * towardEarth[0] + nearSide[1] * towardEarth[1] + nearSide[2] * towardEarth[2]) / Math.hypot(...towardEarth);
+    largest = Math.max(largest, Math.acos(Math.min(1, cosine)) * 180 / Math.PI);
+  }
+  // Optical libration reaches about 7.9° in longitude and 6.9° in latitude, about 10° combined.
+  assert.ok(largest > 4 && largest < 11, `largest offset ${largest}°`);
 });
 
 test("an ephemeris satellite opens, saves and simulates without an orbit in the file", () => {
@@ -87,7 +119,7 @@ test("x- fields and $schema survive open and save on every kind of object", () =
 
 test("the schema accepts every example and names each mistake with its path", () => {
   assert.deepEqual(checkSchema(JSON.parse(serializeMission(createDefaultMission())), schema), []);
-  for (const name of ["leo-imaging-passes.json", "sounding-rocket-tracking.json"]) {
+  for (const name of ["leo-imaging-passes.json", "sounding-rocket-tracking.json", "multi-source-comms.json", "lunar-eclipse-relay.json"]) {
     assert.deepEqual(checkSchema(JSON.parse(readFileSync(new URL(`../../examples/${name}`, import.meta.url), "utf8")), schema), [], name);
   }
   const file = JSON.parse(readFileSync(new URL("../../examples/leo-imaging-passes.json", import.meta.url), "utf8"));

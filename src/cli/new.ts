@@ -1,4 +1,4 @@
-// sim95 new <file.json> [--from blank|rocket|comms|imaging]
+// sim95 new <file.json> [--from blank|rocket|comms|imaging|lunar]
 //
 // Starts a scenario: a small valid one to grow from, or a copy of one of the worked examples.
 // Its "$schema" points at the installed schema, so editors complete and document every field.
@@ -13,6 +13,7 @@ export const EXAMPLES: Record<string, string> = {
   rocket: "sounding-rocket-tracking.json",
   comms: "multi-source-comms.json",
   imaging: "leo-imaging-passes.json",
+  lunar: "lunar-eclipse-relay.json",
 };
 
 /** A small scenario that already works: one satellite, one ground station, one question. */

@@ -113,7 +113,7 @@ If no keyframe sets `simTime`, playback starts at the scenario epoch (or the cur
 
 ### Camera shots
 
-The camera always looks at its target and moves with it. It is never placed inside the Earth: a shot whose position would fall below the surface (a steep negative `elevationDeg`, or a range longer than the target's altitude) skims about 100 m above the ellipsoid instead.
+The camera always looks at its target and moves with it. It is never placed inside the Earth or the Moon: a shot whose position would fall below the surface (a steep negative `elevationDeg`, or a range longer than the target's altitude) skims about 100 m above it instead. Moves between shots are held clear in the same way.
 
 **Earth view** looks at the centre of the Earth from above a latitude and longitude (which turn with the Earth).
 
@@ -125,7 +125,7 @@ Defaults: `latDeg` `20`, `lonDeg` `0`, `altitudeKm` `20000`.
 
 Every shot takes `fovDeg`, the vertical field of view in degrees (`1` … `120`). It defaults to `42` for earth and orbit shots and `60` for ground shots. A narrow field of view (`10` … `30`) works like a telephoto lens. A transition blends the field of view along with the camera.
 
-**Orbit view** circles a satellite, ground station, or mover. Azimuth is measured in the target's local horizontal plane from its direction of travel (`0` in front, `90` to the right, `180` behind); elevation is above that plane. `spinDegPerS` rotates the camera around the target.
+**Orbit view** circles a satellite, ground station, or mover. Azimuth is measured in the target's local horizontal plane from its direction of travel (`0` in front, `90` to the right, `180` behind); elevation is above that plane. For an object near the Moon (a lander or a lunar orbiter), that plane is the lunar horizon and the direction of travel is relative to the Moon. `spinDegPerS` rotates the camera around the target.
 
 ```json
 { "type": "orbit", "target": "iss", "rangeKm": 300, "azimuthDeg": 180, "elevationDeg": 15, "spinDegPerS": 0 }

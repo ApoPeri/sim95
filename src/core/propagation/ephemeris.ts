@@ -6,17 +6,20 @@
 //   ECI   Earth-centred inertial (the simulator's own frame)
 //   ECEF  Earth-fixed (launch vehicles, aircraft, anything tied to the ground)
 //   MOON  Moon-centred, with ECI axes
+//   MOON_FIXED  Moon-centred and Moon-fixed (selenographic axes: landers, rovers, surface sites)
 // Between rows: Lagrange interpolation over the nearest degree+1 rows (the default; accurate
-// at minutes between rows), cubic Hermite on rows' positions and velocities, or linear. Outside the table an ECI or MOON trajectory coasts on a
-// two-body orbit from its end state and an ECEF one stays where it is.
+// at minutes between rows), cubic Hermite on rows' positions and velocities, or linear. Outside
+// the table an ECI or MOON trajectory coasts on a two-body orbit from its end state, and an
+// ECEF or MOON_FIXED one stays where it is on its body.
 import { EARTH_MU_M3_S2, WGS84_SEMI_MAJOR_AXIS_M } from "../constants.ts";
 import { ecefToEci } from "../frames/frames.ts";
 import { MOON_GM_M3_S2, moonStateEci } from "../environment/moon.ts";
+import { moonFixedStateToMoonCentredEci } from "../environment/moon-orientation.ts";
 import { elementsFromState, propagateTwoBody } from "./orbit.ts";
 import type { CartesianState, OrbitalElements, Vector3 } from "../types.ts";
 import { finite } from "../validation.ts";
 
-export const EPHEMERIS_FRAMES = ["ECI", "ECEF", "MOON"] as const;
+export const EPHEMERIS_FRAMES = ["ECI", "ECEF", "MOON", "MOON_FIXED"] as const;
 export type EphemerisFrame = typeof EPHEMERIS_FRAMES[number];
 export const EPHEMERIS_INTERPOLATIONS = ["lagrange", "hermite", "linear"] as const;
 export const MAX_EPHEMERIS_POINTS = 200_000;
@@ -125,11 +128,19 @@ export function propagateEphemeris(ephemeris: SatelliteEphemeris, timeUnixS: num
   const points = ephemeris.points;
   const t = timeUnixS - ephemeris.epochUnixS;
   const t0 = points[0]![0]!, t1 = points[points.length - 1]![0]!;
-  if (frame === "ECEF") {
+  if (frame === "ECEF" || frame === "MOON_FIXED") {
+    // Body-fixed tables hold their end rows outside the table: the object rests where it is.
     const local = t < t0 ? { positionM: points[0]!.slice(1, 4) as unknown as Vector3, velocityMps: [0, 0, 0] as Vector3 }
       : t > t1 ? { positionM: points[points.length - 1]!.slice(1, 4) as unknown as Vector3, velocityMps: [0, 0, 0] as Vector3 }
       : interpolate(ephemeris, t);
-    return ecefToEci({ frame: "ECEF", timeUnixS, ...local });
+    if (frame === "ECEF") return ecefToEci({ frame: "ECEF", timeUnixS, ...local });
+    const relative = moonFixedStateToMoonCentredEci(local.positionM, local.velocityMps, timeUnixS);
+    const moon = moonStateEci(timeUnixS);
+    return {
+      frame: "ECI", timeUnixS,
+      positionM: [relative.positionM[0] + moon.positionM[0], relative.positionM[1] + moon.positionM[1], relative.positionM[2] + moon.positionM[2]],
+      velocityMps: [relative.velocityMps[0] + moon.velocityMps[0], relative.velocityMps[1] + moon.velocityMps[1], relative.velocityMps[2] + moon.velocityMps[2]],
+    };
   }
   const mu = frame === "MOON" ? MOON_GM_M3_S2 : EARTH_MU_M3_S2;
   let local: { positionM: Vector3; velocityMps: Vector3 };

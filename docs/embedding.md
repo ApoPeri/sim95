@@ -74,6 +74,10 @@ ends, the camera is handed back to the viewer.
 
 `dist/cinematics/evening-pass-evanston.json` is a worked example, shown on the embed demo page. It
 directs the imaging example and follows an evening pass over Evanston from the ground.
+`dist/cinematics/lunar-eclipse-relay.json` directs the lunar example: the relays and landers
+during the 3 March 2026 eclipse, the Moon at greatest eclipse through a telephoto view from
+Goldstone, and the night imager's moonlight contour finding a fishing fleet. Open it on its own
+with `/?cinematic=cinematics/lunar-eclipse-relay.json`.
 
 ## Without the script: a plain iframe
 

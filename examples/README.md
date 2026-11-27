@@ -111,3 +111,52 @@ the next thing to fix.
 Regenerate with `node tools/generate/make-comms-scenario.ts`. `--pairs` writes the same study as one
 `network` analysis per source–sink pair instead, which is what the file format could express
 before route quantities existed.
+
+## `lunar-eclipse-relay.json`
+
+The showcase: two lunar landers, a relay pair on Moon-centred orbits, the Deep Space Network,
+and an Earth night imager that draws a custom sensor contour of moonlight, all on the total
+lunar eclipse of 3 March 2026 (totality 11:04–12:03 UTC).
+
+- **Landers on the Moon**, each pinned to its site by a two-row `MOON_FIXED` ephemeris, so they
+  turn with the Moon (IAU orientation model) and stay on the surface however far the clock runs:
+  - on the rim of Shackleton crater (89.67°S), where Earth stays just above the horizon this week;
+  - in Schrödinger basin (75°S, 132°E) on the far side, which never sees Earth.
+- **Two relays** on an elliptical lunar frozen orbit (880 × 8,730 km, 13.2 h), apolune over the
+  south pole, half an orbit apart: `centralBody: "moon"` with the numerical propagator, Earth and
+  Sun gravity and solar pressure. Each points an antenna (`pointing.mode: "track"`) at the far-side
+  lander.
+- **A live lunar network**: landers to relays (inter-constellation links), relay crosslink, and
+  links down to Goldstone, Madrid and Canberra, with Earth and the Moon blocking the view. `metric`
+  analyses route through it with `routeLatency`.
+- **A custom sensor contour**: the Lantern night imager (830 km, sun-synchronous, 01:30 ascending
+  node) carries a day–night band whose `advanced.custom.expression` maps moonlight on the ground,
+  as a share of an overhead full Moon:
+
+  ```text
+  sunElevationDeg < -12 && moonElevationDeg > 0 ? 100 * moonIllumination * sind(moonElevationDeg) : 0
+  ```
+
+  Select Lantern to see it drawn under the sensor. The same expression is the sensor's
+  `expressionGate`, so `sensorContacts` and `coverage` only count looks with enough moonlight.
+  Its targets are three fishing fleets (movers), whose deck lights are what such sensors pick out.
+- **Cases**: with and without the relays, and a sweep of the imager's moonlight threshold
+  (25%, 50%, 75%).
+
+Over the day:
+- Shackleton has under half the Sun's disc for 2.8 h (10:07–12:53 UTC) and is fully dark at
+  10:55. The relays, thousands of kilometres out, are eclipsed later, about 11:23–13:28.
+- Schrödinger reaches a DSN complex 100% of the day through the relays (about 1.27–1.34 s one
+  way) and 0% without them. Both relays are in its view 58% of the time.
+- Shackleton reaches the DSN directly 99.9% of the day; the relays only fill one four-minute gap.
+- At a 25% threshold the imager sees the three fleets in 6 windows (28 min). At 50% the Barents
+  Sea trawlers drop out, and at 75% only one window over the Sea of Japan is left. Over the day,
+  93% of 30°N–75°N is imaged by moonlight at least once.
+
+The moonlight formula reads the Moon's phase, not Earth's shadow on it, so during totality it
+still reports full moonlight. See the scenario's `limitations`.
+
+A cinematic tour of it is in `web/public/cinematics/lunar-eclipse-relay.json` (72 s): open
+`/?cinematic=cinematics/lunar-eclipse-relay.json`, or load it with **File → Open**.
+
+Regenerate with `node tools/generate/make-lunar-scenario.ts`.

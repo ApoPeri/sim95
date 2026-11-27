@@ -2,6 +2,7 @@ import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "../constants.ts";
 import { geodeticToEcef } from "../frames/geodesy.ts";
 import { observeGroundStation } from "../environment/observation.ts";
 import { sensorCoversTarget, type SensorTargetResolver } from "../sensors/sensors.ts";
+import { sampleGridField } from "../sensors/footprint-grid.ts";
 import { ecefToEci } from "../frames/frames.ts";
 import { dot, magnitude, subtract } from "../vector.ts";
 import type { CartesianState, GainPattern, Sensor, SensorGeometry, SensorRfAdvanced, Vector3 } from "../types.ts";
@@ -162,6 +163,8 @@ export interface RequiredEirpFootprintPoint {
 
 export interface RequiredEirpFootprint {
   readonly points: readonly RequiredEirpFootprintPoint[];
+  /** The field meshed up to the footprint's true edge, for drawing (vertices index `triangles`). */
+  readonly mesh?: { readonly vertices: readonly RequiredEirpFootprintPoint[]; readonly triangles: readonly number[] };
   readonly nadirLatitudeRad: number;
   readonly nadirLongitudeRad: number;
   readonly altitudeKm: number;
@@ -230,30 +233,34 @@ export function computeRequiredEirpFootprint(sensor: Sensor, stateECI: Cartesian
   const nadirLonDeg = nadirLongitudeRad / DEG_TO_RAD;
   const latMin = Math.max(-90, nadirLatDeg - footprintRadiusDeg);
   const latMax = Math.min(90, nadirLatDeg + footprintRadiusDeg);
-  const cosLat = Math.cos(nadirLatitudeRad);
-  const lonSpread = footprintRadiusDeg / Math.max(cosLat, 0.05);
+  // The footprint is widest in longitude at its poleward edge; past a pole it wraps all the way round.
+  const polewardDeg = Math.abs(nadirLatDeg) + footprintRadiusDeg;
+  const lonSpread = polewardDeg >= 89 ? 180 : Math.min(180, footprintRadiusDeg / Math.cos(polewardDeg * DEG_TO_RAD));
   const lonMin = nadirLonDeg - lonSpread;
   const lonMax = nadirLonDeg + lonSpread;
 
   // Test the geometric FOV + line-of-sight only (matching the drawn footprint boundary);
   // operational constraints are left out so the grid fills the same area as the outline.
   const { constraints: _constraints, ...fovSensor } = sensor;
-  const points: RequiredEirpFootprintPoint[] = [];
-  let minEirpDbm = Infinity;
-  let maxEirpDbm = -Infinity;
-  for (let latDeg = latMin; latDeg <= latMax; latDeg += gridResDeg) {
-    for (let lonDeg = lonMin; lonDeg <= lonMax; lonDeg += gridResDeg) {
-      const latitudeRad = latDeg * DEG_TO_RAD;
-      const longitudeRad = lonDeg * DEG_TO_RAD;
+  const grid = sampleGridField<RequiredEirpFootprintPoint>({
+    latMinDeg: latMin, latMaxDeg: latMax, lonMinDeg: lonMin, lonMaxDeg: lonMax, stepDeg: gridResDeg,
+    inside: (latitudeRad, longitudeRad) => {
       const groundEcefM = geodeticToEcef({ latitudeRad, longitudeRad, heightM: 0 });
       const groundEciM = ecefToEci({ frame: "ECEF", timeUnixS: stateECI.timeUnixS, positionM: groundEcefM, velocityMps: [0, 0, 0] }).positionM;
-      if (!sensorCoversTarget(fovSensor, stateECI, groundEciM, resolveTarget)) continue;
+      return sensorCoversTarget(fovSensor, stateECI, groundEciM, resolveTarget) && requiredEirp(satEcefM, latitudeRad, longitudeRad, rf, 0).visible;
+    },
+    value: (latitudeRad, longitudeRad) => {
       const link = requiredEirp(satEcefM, latitudeRad, longitudeRad, rf, 0);
-      if (!link.visible) continue;
-      points.push({ latitudeRad, longitudeRad, requiredEirpDbm: link.requiredEirpDbm, elevationDeg: link.elevationDeg, offNadirDeg: link.offNadirAngleDeg, rangeKm: link.distanceKm });
-      if (link.requiredEirpDbm < minEirpDbm) minEirpDbm = link.requiredEirpDbm;
-      if (link.requiredEirpDbm > maxEirpDbm) maxEirpDbm = link.requiredEirpDbm;
-    }
+      return link.visible ? { latitudeRad, longitudeRad, requiredEirpDbm: link.requiredEirpDbm, elevationDeg: link.elevationDeg, offNadirDeg: link.offNadirAngleDeg, rangeKm: link.distanceKm } : null;
+    },
+  });
+  const points = grid.nodes.map(node => node.value);
+  let minEirpDbm = Infinity;
+  let maxEirpDbm = -Infinity;
+  for (const point of points) {
+    if (point.requiredEirpDbm < minEirpDbm) minEirpDbm = point.requiredEirpDbm;
+    if (point.requiredEirpDbm > maxEirpDbm) maxEirpDbm = point.requiredEirpDbm;
   }
-  return { points, nadirLatitudeRad, nadirLongitudeRad, altitudeKm, minEirpDbm, maxEirpDbm, footprintRadiusDeg, fovHalfDeg };
+  const mesh = { vertices: grid.mesh.vertices.map(vertex => vertex.value), triangles: grid.mesh.triangles };
+  return { points, mesh, nadirLatitudeRad, nadirLongitudeRad, altitudeKm, minEirpDbm, maxEirpDbm, footprintRadiusDeg, fovHalfDeg };
 }

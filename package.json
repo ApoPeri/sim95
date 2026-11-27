@@ -38,6 +38,7 @@
     "examples/sounding-rocket-tracking.json",
     "examples/multi-source-comms.json",
     "examples/leo-imaging-passes.json",
+    "examples/lunar-eclipse-relay.json",
     "LICENSE",
     "README.md"
   ],
