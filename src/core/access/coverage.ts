@@ -1,12 +1,13 @@
-import { TAU } from "../constants.ts";
-import { packCoverageGrid, packCoverageSample, type CoverageVisibilityKernel } from "./coverage-kernel.ts";
+import { TAU, WGS84_SEMI_MAJOR_AXIS_M } from "../constants.ts";
+import { evaluateSweptCoverage } from "./coverage-sweep.ts";
+import { packCoverageGrid, packCoverageSample, type CoverageSampleBuffers, type CoverageVisibilityKernel } from "./coverage-kernel.ts";
 import { ecefToEci, eciToEcef } from "../frames/frames.ts";
 import { geodeticToEcef } from "../frames/geodesy.ts";
 import { missionTargetResolver, validateMission } from "../scenario/mission.ts";
 import { hasEarthLineOfSight } from "../environment/observation.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
 import { hasExtendedConstraints, mountedSensors, sensorCoversTarget } from "../sensors/sensors.ts";
-import type { Mission, Vector3 } from "../types.ts";
+import type { CartesianState, Mission, SatelliteAsset, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
 import { dot, magnitude, subtract } from "../vector.ts";
 
@@ -21,6 +22,18 @@ export interface CoverageOptions {
   readonly gridStepRad: number;
   readonly minimumElevationRad: number;
   readonly useSensors: boolean;
+  /**
+   * Sensor coverage only: count a look at any time during each step, not just at the sample
+   * instants, so a footprint narrower than the distance it moves in a step is never stepped
+   * over. Each sample then stands for the step that follows it.
+   */
+  readonly sweep?: boolean;
+  /**
+   * Sensor coverage only: a grid point stands for its whole cell (a square gridStepRad on a
+   * side) and counts as seen when any part of the cell is: every footprint is widened on the
+   * ground by half a cell. Smooths maps of sensors narrower than the grid spacing.
+   */
+  readonly wholeCell?: boolean;
 }
 
 export interface CoverageCell {
@@ -97,6 +110,11 @@ export function* analyzeCoverage(mission: Mission, options: CoverageOptions, ker
   inRange(longitudeMaxRad, -Math.PI, Math.PI, "longitudeMaxRad");
   inRange(minimumElevationRad, 0, Math.PI / 2, "minimumElevationRad");
   if (typeof useSensors !== "boolean") throw new RangeError("useSensors must be a boolean");
+  for (const key of ["sweep", "wholeCell"] as const) if (settings[key] !== undefined && typeof settings[key] !== "boolean") throw new RangeError(`${key} must be a boolean`);
+  // Both are sensor-footprint refinements; geometric visibility regions are wide enough not to alias.
+  const swept = useSensors && (settings.sweep === true || settings.wholeCell === true);
+  const sweepSteps = settings.sweep === true;
+  const marginM = settings.wholeCell === true ? WGS84_SEMI_MAJOR_AXIS_M * gridStepRad / 2 : 0;
   if (latitudeMinRad >= latitudeMaxRad) throw new RangeError("latitudeMaxRad must exceed latitudeMinRad");
   const longitudeSpanRad = longitudeMaxRad - longitudeMinRad + (longitudeMaxRad < longitudeMinRad ? TAU : 0);
   if (longitudeSpanRad <= 0) throw new RangeError("longitude bounds must enclose a nonzero range; use [-pi, pi] for the entire world");
@@ -141,15 +159,44 @@ export function* analyzeCoverage(mission: Mission, options: CoverageOptions, ker
   // The WASM kernel knows only range, elevation and cutout constraints; sensors using the
   // lighting, exclusion, rate or expression constraints take the scalar path.
   if (kernel && useSensors && mission.satellites.some(satellite => satellite.sensors.some(hasExtendedConstraints))) kernel = undefined;
+  const extended = mission.satellites.some(satellite => satellite.sensors.some(hasExtendedConstraints));
+  if (kernel && swept && !kernel.evaluateSwept) kernel = undefined;
+  const packedGrid = swept && !kernel ? packCoverageGrid(points) : null;
   if (kernel) kernel.prepareGrid(packCoverageGrid(points), points.length);
+  type SatelliteState = { satellite: SatelliteAsset; eci: CartesianState<"ECI">; ecef: CartesianState<"ECEF"> };
+  const stateAt = (timeUnixS: number): SatelliteState[] => mission.satellites.map(satellite => {
+    const eci = propagateSatellite(satellite, timeUnixS);
+    return { satellite, eci, ecef: eciToEcef(eci) };
+  });
+  const pack = (states: readonly SatelliteState[]): CoverageSampleBuffers => packCoverageSample(states.map(({ satellite, eci }) => ({ asset: satellite, eci })), resolveTarget);
+  let next: { timeUnixS: number; states: SatelliteState[]; packed: CoverageSampleBuffers } | null = null;
   for (let sampleIndex = 0; sampleIndex < sampleCount; sampleIndex += 1) {
     const offsetS = sampleIndex * stepS;
     const timeUnixS = startUnixS + offsetS;
-    const satelliteStates = mission.satellites.map(satellite => {
-      const eci = propagateSatellite(satellite, timeUnixS);
-      return { satellite, eci, ecef: eciToEcef(eci) };
-    });
-    if (kernel) {
+    const satelliteStates: SatelliteState[] = next && next.timeUnixS === timeUnixS ? next.states : stateAt(timeUnixS);
+    if (swept) {
+      // Sweep the step to the next sample (or, at the end of the window, to its end); without
+      // sweep, a zero-length step keeps the instant but still widens footprints to the cell.
+      const endS = sweepSteps ? Math.min(timeUnixS + stepS, endUnixS) : timeUnixS;
+      const sampleA: CoverageSampleBuffers = next && next.timeUnixS === timeUnixS ? next.packed : pack(satelliteStates);
+      const statesB = endS === timeUnixS ? satelliteStates : stateAt(endS);
+      const sampleB: CoverageSampleBuffers = endS === timeUnixS ? sampleA : pack(statesB);
+      next = { timeUnixS: endS, states: statesB, packed: sampleB };
+      if (kernel) kernel.evaluateSwept!(sampleA, sampleB, minimumElevationRad, marginM, covered);
+      else {
+        // Sensors with lighting, exclusion, rate or expression constraints: the geometry finds
+        // when the footprint crossed the point, and the full scalar test is applied at that time.
+        const confirm = extended ? (satellite: number, sensor: number, fraction: number, point: number): boolean => {
+          const asset = mission.satellites[satellite]!;
+          const mounted = mountedSensors(asset)[sensor]!;
+          if (!hasExtendedConstraints(mounted)) return true;
+          const atUnixS = timeUnixS + (endS - timeUnixS) * fraction;
+          const eci = propagateSatellite(asset, atUnixS);
+          return sensorCoversTarget(mounted, eci, ecefToEci({ frame: "ECEF", timeUnixS: atUnixS, positionM: points[point]!.positionEcefM, velocityMps: [0, 0, 0] }).positionM, resolveTarget);
+        } : undefined;
+        evaluateSweptCoverage(packedGrid!, points.length, sampleA.satellites, sampleB.satellites, sampleA.satelliteCount, sampleA.sensors, sampleB.sensors, covered, minimumElevationRad, marginM, confirm);
+      }
+    } else if (kernel) {
       kernel.evaluate(packCoverageSample(satelliteStates.map(({ satellite, eci }) => ({ asset: satellite, eci })), resolveTarget), minimumElevationRad, useSensors, covered);
     } else {
       points.forEach((point, index) => {

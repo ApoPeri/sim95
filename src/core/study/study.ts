@@ -93,6 +93,10 @@ export type StudyAnalysis =
     readonly latitudeMinRad?: number; readonly latitudeMaxRad?: number;
     readonly longitudeMinRad?: number; readonly longitudeMaxRad?: number;
     readonly gridStepRad?: number; readonly minimumElevationRad?: number; readonly useSensors?: boolean;
+    /** Sensor coverage: count a look at any time during each step, not only at sample times. */
+    readonly sweep?: boolean;
+    /** Sensor coverage: a grid point counts as seen when any part of its cell is. */
+    readonly wholeCell?: boolean;
   }
   | AnalysisBase & { readonly kind: "sensorContacts"; readonly observerIds: readonly string[]; readonly targetIds: readonly string[] }
   | AnalysisBase & { readonly kind: "network"; readonly fromId: string; readonly toId: string }
@@ -222,7 +226,7 @@ export function validateStudyAnalyses(analyses: readonly StudyAnalysis[], missio
         for (const key of ["longitudeMinRad", "longitudeMaxRad"] as const) if (analysis[key] !== undefined) inRange(analysis[key]!, -Math.PI, Math.PI, `${where} ${key}`);
         if (analysis.gridStepRad !== undefined) inRange(analysis.gridStepRad, 1e-3, 0.5, `${where} gridStepRad`);
         if (analysis.minimumElevationRad !== undefined) inRange(analysis.minimumElevationRad, 0, Math.PI / 2, `${where} minimumElevationRad`);
-        if (analysis.useSensors !== undefined && typeof analysis.useSensors !== "boolean") throw new RangeError(`${where} useSensors must be a boolean`);
+        for (const key of ["useSensors", "sweep", "wholeCell"] as const) if (analysis[key] !== undefined && typeof analysis[key] !== "boolean") throw new RangeError(`${where} ${key} must be a boolean`);
         break;
       case "sensorContacts":
         if (!Array.isArray(analysis.observerIds) || analysis.observerIds.length === 0) throw new RangeError(`${where} needs observerIds`);

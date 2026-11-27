@@ -28,6 +28,8 @@ export interface CoverageVisibilityKernel {
   readonly name: string;
   prepareGrid(points: Float64Array, pointCount: number): void;
   evaluate(sample: CoverageSampleBuffers, minimumElevationRad: number, useSensors: boolean, covered: Uint8Array): void;
+  /** Swept sensor coverage between two samples of the same satellites (see coverage-sweep.ts). */
+  evaluateSwept?(sampleA: CoverageSampleBuffers, sampleB: CoverageSampleBuffers, minimumElevationRad: number, marginM: number, covered: Uint8Array): void;
 }
 
 export function packCoverageGrid(points: readonly CoverageGridPoint[]): Float64Array {

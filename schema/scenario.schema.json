@@ -2397,6 +2397,14 @@
             },
             "useSensors": {
               "type": "boolean"
+            },
+            "sweep": {
+              "description": "Sensor coverage: count a look at any time during each step, not only at sample times.",
+              "type": "boolean"
+            },
+            "wholeCell": {
+              "description": "Sensor coverage: a grid point counts as seen when any part of its cell is.",
+              "type": "boolean"
             }
           },
           "required": [

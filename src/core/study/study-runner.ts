@@ -127,6 +127,8 @@ function coverageAnalysisOptions(mission: Mission, analysis: Extract<StudyAnalys
     longitudeMinRad: analysis.longitudeMinRad ?? -Math.PI, longitudeMaxRad: analysis.longitudeMaxRad ?? Math.PI - 1e-6,
     gridStepRad: analysis.gridStepRad ?? 5 / RAD_TO_DEG, minimumElevationRad: analysis.minimumElevationRad ?? 10 / RAD_TO_DEG,
     useSensors: analysis.useSensors ?? false,
+    ...(analysis.sweep !== undefined ? { sweep: analysis.sweep } : {}),
+    ...(analysis.wholeCell !== undefined ? { wholeCell: analysis.wholeCell } : {}),
   };
 }
 

@@ -108,11 +108,35 @@ no cases, each runs once on the base. Every kind accepts `id` (required, unique)
 | --- | --- | --- |
 | `contacts` | `satelliteIds`, `stationIds` (default all) | Passes, contact time and longest gap per satellite–station pair; worst gap with no station |
 | `sensorContacts` | `observerIds` (satellites), `targetIds` (satellites, stations or movers) | Per target: windows, time, mean revisit, longest gap |
-| `coverage` | `latitudeMinRad`, `latitudeMaxRad`, `longitudeMinRad`, `longitudeMaxRad`, `gridStepRad` (default 5°), `minimumElevationRad` (10°), `useSensors` | Area-weighted time covered, area seen, mean and worst revisit gap, by latitude band |
+| `coverage` | `latitudeMinRad`, `latitudeMaxRad`, `longitudeMinRad`, `longitudeMaxRad`, `gridStepRad` (default 5°), `minimumElevationRad` (10°), `useSensors`, `sweep`, `wholeCell` | Area-weighted time covered, area seen, mean and worst revisit gap, by latitude band |
 | `network` | `fromId`, `toId` (any satellite, station or mover) | Route availability, latency mean/p95/max, hops, outages, worst link margin |
 | `lighting` | `stationIds` | Daylight fraction and sunrises/sunsets per site |
 | `controlLoop` | — | Time each follower holds the target, path availability and latency for each command path |
 | `metric` | `quantities`, `expression`, `unit`, `condition` | A formula of your own over ranges, look angles, visibility, altitude and lighting: min/max/mean, and when the condition holds. See [authoring.md](authoring.md) |
+
+### Coverage of narrow sensors
+
+A sensor footprint much smaller than the distance a satellite travels in one step is easily
+stepped over. A 3° imager at 500 km is about 26 km long along track, and the satellite covers
+225 km in 30 s. Two options fix that, and both apply to sensor coverage only:
+
+- `sweep: true` counts a look at any time during each step, not only at the sample instants. For
+  each step and grid point, it finds when the footprint's outline passed over the point, then
+  checks the full sensor test at that time. Each sample then stands for the step after it, so
+  gaps are measured to the step. With `sweep`, a 30 s step finds every point that 1 s sampling
+  finds, about 20 times faster. At 60 s, a few points near the edge of a swath are missed.
+- `wholeCell: true` makes each grid point stand for its cell, a square `gridStepRad` on a side.
+  The cell counts as seen when any part of it is, because every footprint is widened on the
+  ground by half a cell.
+
+For an imager whose swath is narrower than the grid spacing, revisit at a point really is striped
+at the scale of the swath. Neighbouring points can differ by hours at any grid spacing, so lines
+of equal revisit form a patchwork. `wholeCell` gives the revisit of an area instead, and the grid
+spacing sets the size of that area. Choose the spacing to match the area you care about, for
+example a 1° cell for a city-sized region.
+
+The Analysis tab's coverage panel has the same two options, **Sweep Between Samples** (on by
+default) and **Whole Cells**.
 
 The `network` analysis uses the live network as drawn: each constellation's `network` settings,
 inter-constellation links, ground links, and Earth and Moon blocking.

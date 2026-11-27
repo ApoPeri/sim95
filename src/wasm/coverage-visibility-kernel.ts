@@ -4,6 +4,7 @@ interface CoverageVisibilityExports {
   readonly memory: WebAssembly.Memory;
   reserve(bytes: number): number;
   evaluate(grid: number, pointCount: number, satellites: number, satelliteCount: number, sensors: number, covered: number, minimumElevationRad: number, useSensors: boolean): void;
+  evaluateSwept?(grid: number, pointCount: number, satA: number, satB: number, satelliteCount: number, sensA: number, sensB: number, covered: number, minimumElevationRad: number, marginM: number): void;
 }
 
 function alignTo8(bytes: number): number {
@@ -48,6 +49,25 @@ class WasmCoverageVisibilityKernel implements CoverageVisibilityKernel {
     new Float64Array(buffer, satellitesOffset, sample.satellites.length).set(sample.satellites);
     new Float64Array(buffer, sensorsOffset, sample.sensors.length).set(sample.sensors);
     this.exports.evaluate(this.base, this.pointCount, satellitesOffset, sample.satelliteCount, sensorsOffset, coveredOffset, minimumElevationRad, useSensors);
+    covered.set(new Uint8Array(this.exports.memory.buffer, coveredOffset, this.pointCount));
+  }
+
+  evaluateSwept(sampleA: CoverageSampleBuffers, sampleB: CoverageSampleBuffers, minimumElevationRad: number, marginM: number, covered: Uint8Array): void {
+    if (!this.exports.evaluateSwept) throw new TypeError("coverage kernel module has no swept evaluation; rebuild it");
+    if (covered.length !== this.pointCount) throw new RangeError("covered buffer length must equal the prepared grid point count");
+    if (sampleA.satelliteCount !== sampleB.satelliteCount || sampleA.sensors.length !== sampleB.sensors.length) throw new RangeError("swept samples must hold the same satellites and sensors");
+    const satAOffset = this.base + this.gridBytes;
+    const satBOffset = satAOffset + alignTo8(sampleA.satellites.byteLength);
+    const sensAOffset = satBOffset + alignTo8(sampleB.satellites.byteLength);
+    const sensBOffset = sensAOffset + alignTo8(sampleA.sensors.byteLength);
+    const coveredOffset = sensBOffset + alignTo8(sampleB.sensors.byteLength);
+    this.reserve(coveredOffset - this.base + this.pointCount);
+    const buffer = this.exports.memory.buffer;
+    new Float64Array(buffer, satAOffset, sampleA.satellites.length).set(sampleA.satellites);
+    new Float64Array(buffer, satBOffset, sampleB.satellites.length).set(sampleB.satellites);
+    new Float64Array(buffer, sensAOffset, sampleA.sensors.length).set(sampleA.sensors);
+    new Float64Array(buffer, sensBOffset, sampleB.sensors.length).set(sampleB.sensors);
+    this.exports.evaluateSwept(this.base, this.pointCount, satAOffset, satBOffset, sampleA.satelliteCount, sensAOffset, sensBOffset, coveredOffset, minimumElevationRad, marginM);
     covered.set(new Uint8Array(this.exports.memory.buffer, coveredOffset, this.pointCount));
   }
 }

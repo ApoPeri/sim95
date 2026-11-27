@@ -4058,6 +4058,20 @@ radialAccelMps2</textarea
                   >
                 </div>
                 <div class="form-group">
+                  <label
+                    title="Count a sensor look at any time during each step, so narrow footprints are never stepped over. Lets the step be 30-60 s."
+                    ><input type="checkbox" id="coverage-sweep" checked />
+                    Sweep Between Samples</label
+                  >
+                </div>
+                <div class="form-group">
+                  <label
+                    title="Each grid point stands for its cell and counts as seen when any part of the cell is. Smooths maps of sensors narrower than the grid."
+                    ><input type="checkbox" id="coverage-whole-cell" />
+                    Whole Cells</label
+                  >
+                </div>
+                <div class="form-group">
                   <label>Metric:</label>
                   <select id="coverage-metric">
                     <option value="maxGap">Max Gap</option>

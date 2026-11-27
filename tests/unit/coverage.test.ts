@@ -265,3 +265,59 @@ test("global region with a grid step that does not divide 180° reaches the pole
   const threeDegree = run(mission(), { ...options, durationS: 60, stepS: 60, latitudeMinRad: -Math.PI / 2, latitudeMaxRad: Math.PI / 2, longitudeMinRad: -Math.PI, longitudeMaxRad: Math.PI, gridStepRad: 3 * Math.PI / 180 });
   assert.ok(threeDegree.result.cells.every(cell => Math.abs(cell.latitudeRad) <= Math.PI / 2));
 });
+
+// A sun-synchronous imager with a narrow pushbroom footprint: 26 km along track, so 30 s steps
+// (225 km of ground track) step straight over most points.
+function imagingMission(sensor: Partial<Sensor> = {}): Mission {
+  const deg = Math.PI / 180;
+  const imager: Sensor = { id: "imager", name: "Imager", geometry: { shape: "rectangular", alongTrackHalfAngleRad: 1.5 * deg, crossTrackHalfAngleRad: 12 * deg }, pointing: { mode: "nadir" }, ...sensor };
+  return {
+    ...mission({ semiMajorAxisM: WGS84_SEMI_MAJOR_AXIS_M + 500_000, inclinationRad: 97.4 * deg, raanRad: 0 }, [imager]),
+    satellites: [0, 1, 2].map(index => ({ ...mission().satellites[0]!, id: `sat-${index}`, propagator: "j2" as const, sensors: [{ ...imager, id: `imager-${index}` }], orbit: {
+      semiMajorAxisM: WGS84_SEMI_MAJOR_AXIS_M + 500_000, eccentricity: 0, inclinationRad: 97.4 * deg, raanRad: index * 60 * deg,
+      argumentOfPeriapsisRad: 0, meanAnomalyRad: index * 120 * deg, epochUnixS: epoch,
+    } })),
+  };
+}
+const imagingWindow: CoverageOptions = {
+  startUnixS: epoch, durationS: 3600, stepS: 30, latitudeMinRad: -1.2, latitudeMaxRad: 1.2,
+  longitudeMinRad: -Math.PI, longitudeMaxRad: Math.PI - 1e-6, gridStepRad: 0.06, minimumElevationRad: 0, useSensors: true,
+};
+const seen = (result: CoverageResult): boolean[] => result.cells.map(cell => cell.accessCount > 0);
+
+test("swept coverage at 30 s steps sees exactly the points 1 s sampling sees, which 30 s point sampling misses", () => {
+  const truth = seen(run(imagingMission(), { ...imagingWindow, stepS: 1 }).result);
+  const swept = run(imagingMission(), { ...imagingWindow, sweep: true }).result;
+  const sampled = seen(run(imagingMission(), imagingWindow).result);
+  assert.ok(truth.filter(Boolean).length > 50);
+  assert.deepEqual(seen(swept), truth);
+  assert.ok(sampled.filter(Boolean).length < truth.filter(Boolean).length / 3);
+  // Each sample stands for its step: 120 of them, the last ending at the window's end.
+  assert.equal(swept.sampleCount, 120);
+});
+
+test("swept coverage applies lighting constraints at the time the footprint crossed each point", () => {
+  // Daylight imaging only: the scalar path confirms each crossing with the full sensor test.
+  const daylight = imagingMission({ constraints: { minimumRangeM: 0, maximumRangeM: 0, minimumElevationRad: 0, innerCutoutHalfAngleRad: 0, sunElevationMinRad: 0.1 } });
+  const truth = seen(run(daylight, { ...imagingWindow, stepS: 1 }).result);
+  const swept = seen(run(daylight, { ...imagingWindow, sweep: true }).result);
+  const unlit = seen(run(imagingMission(), { ...imagingWindow, sweep: true }).result);
+  assert.ok(swept.filter(Boolean).length < unlit.filter(Boolean).length);
+  const mismatches = swept.filter((value, index) => value !== truth[index]).length;
+  assert.ok(mismatches <= 2, `mismatches ${mismatches}`);
+});
+
+test("whole-cell coverage counts a cell when any part of it is seen", () => {
+  const points = run(imagingMission(), { ...imagingWindow, sweep: true }).result;
+  const cells = run(imagingMission(), { ...imagingWindow, sweep: true, wholeCell: true }).result;
+  // Every point seen is in a cell seen, at least as often; and some cells are seen only in part.
+  points.cells.forEach((cell, index) => assert.ok(cells.cells[index]!.accessCount >= cell.accessCount));
+  assert.ok(cells.cells.filter(cell => cell.accessCount > 0).length > points.cells.filter(cell => cell.accessCount > 0).length);
+  // Without sweep the cell margin still applies, at the sample instants.
+  const instants = run(imagingMission(), { ...imagingWindow, wholeCell: true }).result;
+  const sampled = run(imagingMission(), imagingWindow).result;
+  instants.cells.forEach((cell, index) => assert.ok(cell.accessCount >= sampled.cells[index]!.accessCount));
+  // Geometric visibility ignores both.
+  assert.deepEqual(run(imagingMission(), { ...imagingWindow, useSensors: false, sweep: true, wholeCell: true }).result.cells, run(imagingMission(), { ...imagingWindow, useSensors: false }).result.cells);
+  assert.throws(() => run(imagingMission(), { ...imagingWindow, sweep: "yes" as unknown as boolean }), /sweep must be a boolean/);
+});

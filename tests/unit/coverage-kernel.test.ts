@@ -78,3 +78,14 @@ test("kernel rejects a covered buffer that does not match the prepared grid", as
   kernel.prepareGrid(grid, 1);
   assert.throws(() => kernel.evaluate({ satellites: new Float64Array(0), satelliteCount: 0, sensors: new Float64Array(0) }, 0, false, new Uint8Array(2)), /grid point count/);
 });
+
+test("swept and whole-cell coverage: WASM matches the TypeScript reference for every sensor shape, pointing mode and constraint", async () => {
+  const kernel = await instantiateCoverageVisibilityKernel(await kernelBytes);
+  const mission = mixedSensorMission();
+  for (const options of [{ ...global, sweep: true }, { ...global, wholeCell: true }, { ...global, sweep: true, wholeCell: true, stepS: 120 }]) {
+    const reference = run(mission, options);
+    const accelerated = run(mission, options, kernel);
+    assert.ok(reference.cells.some(cell => cell.accessCount > 0));
+    assert.deepEqual(accelerated, reference, JSON.stringify({ sweep: options.sweep, wholeCell: options.wholeCell }));
+  }
+});

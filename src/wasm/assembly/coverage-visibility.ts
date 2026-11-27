@@ -165,3 +165,220 @@ export function evaluate(grid: usize, pointCount: i32, satellites: usize, satell
     store<u8>(covered + <usize>point, visible ? 1 : 0);
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Swept sensor coverage between two samples. Mirrors src/core/access/coverage-sweep.ts line for
+// line (see there for the method); the two must agree exactly.
+
+const SWEEP_SENSOR_SHAPE_RECTANGULAR: f64 = 1.0;
+
+function sweptClearsMask(grid: usize, point: i32, sx: f64, sy: f64, sz: f64, minimumElevationRad: f64): bool {
+  const base = point * GRID_POINT_STRIDE;
+  const px = readF64(grid, base);
+  const py = readF64(grid, base + 1);
+  const pz = readF64(grid, base + 2);
+  const dx = sx - px;
+  const dy = sy - py;
+  const dz = sz - pz;
+  const rangeM = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (!(rangeM > 0.0)) return false;
+  const sineElevation = (dx * readF64(grid, base + 3) + dy * readF64(grid, base + 4) + dz * readF64(grid, base + 5)) / rangeM;
+  return sineElevation >= Math.sin(minimumElevationRad) - ROUNDOFF && hasEarthLineOfSight(px, py, pz, sx, sy, sz);
+}
+
+// Scratch for an interpolated, renormalised sensor axis.
+let axisX: f64 = 0.0;
+let axisY: f64 = 0.0;
+let axisZ: f64 = 0.0;
+
+function interpolatedAxis(sensA: usize, sensB: usize, k: i32, offset: i32, s: f64): void {
+  const a0 = readF64(sensA, k + offset);
+  const a1 = readF64(sensA, k + offset + 1);
+  const a2 = readF64(sensA, k + offset + 2);
+  const x = a0 + (readF64(sensB, k + offset) - a0) * s;
+  const y = a1 + (readF64(sensB, k + offset + 1) - a1) * s;
+  const z = a2 + (readF64(sensB, k + offset + 2) - a2) * s;
+  const length = Math.sqrt(x * x + y * y + z * z);
+  axisX = x / length;
+  axisY = y / length;
+  axisZ = z / length;
+}
+
+function coversAt(grid: usize, point: i32, satA: usize, satB: usize, satellite: i32, sensA: usize, sensB: usize, sensor: i32, s: f64, marginM: f64, minimumElevationRad: f64): bool {
+  const o = satellite * SATELLITE_STRIDE;
+  const sa0 = readF64(satA, o);
+  const sa1 = readF64(satA, o + 1);
+  const sa2 = readF64(satA, o + 2);
+  const sx = sa0 + (readF64(satB, o) - sa0) * s;
+  const sy = sa1 + (readF64(satB, o + 1) - sa1) * s;
+  const sz = sa2 + (readF64(satB, o + 2) - sa2) * s;
+  if (!sweptClearsMask(grid, point, sx, sy, sz, minimumElevationRad)) return false;
+  const base = point * GRID_POINT_STRIDE;
+  const px = readF64(grid, base);
+  const py = readF64(grid, base + 1);
+  const pz = readF64(grid, base + 2);
+  const dx = px - sx;
+  const dy = py - sy;
+  const dz = pz - sz;
+  const rangeM = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (!(rangeM > 0.0)) return false;
+  const k = sensor * SENSOR_STRIDE;
+  interpolatedAxis(sensA, sensB, k, 4, s);
+  const alongM = dx * axisX + dy * axisY + dz * axisZ;
+  interpolatedAxis(sensA, sensB, k, 7, s);
+  const acrossM = dx * axisX + dy * axisY + dz * axisZ;
+  interpolatedAxis(sensA, sensB, k, 10, s);
+  const forwardM = dx * axisX + dy * axisY + dz * axisZ;
+  if (forwardM <= 0.0) return false;
+  const tx = alongM / forwardM;
+  const ty = acrossM / forwardM;
+  const m = marginM / forwardM;
+  const rho = Math.sqrt(tx * tx + ty * ty);
+  const shape = readF64(sensA, k);
+  const p1 = readF64(sensA, k + 1);
+  const p2 = readF64(sensA, k + 2);
+  const p3 = readF64(sensA, k + 3);
+  let within: bool;
+  if (shape == SWEEP_SENSOR_SHAPE_RECTANGULAR) {
+    within = Math.abs(tx) <= Math.tan(p1 + ROUNDOFF) + m && Math.abs(ty) <= Math.tan(p2 + ROUNDOFF) + m;
+  } else if (shape == SENSOR_SHAPE_AXE_BLADE) {
+    const lobeDistance = Math.abs(Math.abs(Math.atan2(ty, tx)) - Math.PI / 2.0);
+    within = lobeDistance <= p2 / 2.0 + ROUNDOFF + Math.atan2(m, Math.max(rho, 1e-12))
+      && rho <= Math.tan(p1 + ROUNDOFF) + m
+      && rho >= Math.tan(Math.max(0.0, p3 - ROUNDOFF)) - m;
+  } else {
+    within = rho <= Math.tan(p1 + ROUNDOFF) + m;
+  }
+  if (!within || !hasEarthLineOfSight(sx, sy, sz, px, py, pz)) return false;
+  if (readF64(sensA, k + 13) == 0.0) return true;
+  const cutoutRad = readF64(sensA, k + 14);
+  if (cutoutRad > 0.0 && rho <= Math.tan(cutoutRad + ROUNDOFF) - m) return false;
+  const minimumRangeM = readF64(sensA, k + 15);
+  const maximumRangeM = readF64(sensA, k + 16);
+  if (minimumRangeM > 0.0 && rangeM < minimumRangeM - marginM) return false;
+  if (maximumRangeM > 0.0 && rangeM > maximumRangeM + marginM) return false;
+  const sensorMinimumElevationRad = readF64(sensA, k + 17);
+  if (sensorMinimumElevationRad > 0.0) {
+    const sineElevation = (-dx * readF64(grid, base + 3) - dy * readF64(grid, base + 4) - dz * readF64(grid, base + 5)) / rangeM;
+    if (sineElevation < Math.sin(sensorMinimumElevationRad)) return false;
+  }
+  return true;
+}
+
+// Scratch for an image-plane projection and a slab interval.
+let projX: f64 = 0.0;
+let projY: f64 = 0.0;
+let projZ: f64 = 0.0;
+let slabLo: f64 = 0.0;
+let slabHi: f64 = 0.0;
+
+function project(px: f64, py: f64, pz: f64, sat: usize, o: i32, sens: usize, k: i32): void {
+  const dx = px - readF64(sat, o);
+  const dy = py - readF64(sat, o + 1);
+  const dz = pz - readF64(sat, o + 2);
+  const forward = dx * readF64(sens, k + 10) + dy * readF64(sens, k + 11) + dz * readF64(sens, k + 12);
+  projX = (dx * readF64(sens, k + 4) + dy * readF64(sens, k + 5) + dz * readF64(sens, k + 6)) / forward;
+  projY = (dx * readF64(sens, k + 7) + dy * readF64(sens, k + 8) + dz * readF64(sens, k + 9)) / forward;
+  projZ = forward;
+}
+
+function slab(p0: f64, dp: f64, half: f64, lo: f64, hi: f64): bool {
+  if (Math.abs(dp) < 1e-15) {
+    if (Math.abs(p0) <= half) { slabLo = lo; slabHi = hi; return true; }
+    return false;
+  }
+  let a = (-half - p0) / dp;
+  let b = (half - p0) / dp;
+  if (a > b) { const t = a; a = b; b = t; }
+  const from = Math.max(lo, a);
+  const to = Math.min(hi, b);
+  if (from <= to) { slabLo = from; slabHi = to; return true; }
+  return false;
+}
+
+function sweptSensor(grid: usize, point: i32, satA: usize, satB: usize, satellite: i32, sensA: usize, sensB: usize, sensor: i32, marginM: f64, minimumElevationRad: f64): f64 {
+  const base = point * GRID_POINT_STRIDE;
+  const px = readF64(grid, base);
+  const py = readF64(grid, base + 1);
+  const pz = readF64(grid, base + 2);
+  const o = satellite * SATELLITE_STRIDE;
+  const k = sensor * SENSOR_STRIDE;
+  project(px, py, pz, satA, o, sensA, k);
+  const x0 = projX;
+  const y0 = projY;
+  const z0 = projZ;
+  project(px, py, pz, satB, o, sensB, k);
+  const x1 = projX;
+  const y1 = projY;
+  const z1 = projZ;
+  if (z0 <= 0.0 && z1 <= 0.0) return -1.0;
+  if (z0 <= 0.0 || z1 <= 0.0) {
+    const s = z0 > 0.0 ? 0.0 : 1.0;
+    return coversAt(grid, point, satA, satB, satellite, sensA, sensB, sensor, s, marginM, minimumElevationRad) ? s : -1.0;
+  }
+  const m = marginM / Math.min(z0, z1);
+  const shape = readF64(sensA, k);
+  let lo: f64 = 0.0;
+  let hi: f64 = 1.0;
+  const dxp = x1 - x0;
+  const dyp = y1 - y0;
+  if (shape == SWEEP_SENSOR_SHAPE_RECTANGULAR) {
+    if (!slab(x0, dxp, Math.tan(readF64(sensA, k + 1) + ROUNDOFF) + m, lo, hi)) return -1.0;
+    if (!slab(y0, dyp, Math.tan(readF64(sensA, k + 2) + ROUNDOFF) + m, slabLo, slabHi)) return -1.0;
+    lo = slabLo;
+    hi = slabHi;
+  } else {
+    const r = Math.tan(readF64(sensA, k + 1) + ROUNDOFF) + m;
+    const a = dxp * dxp + dyp * dyp;
+    const b = 2.0 * (x0 * dxp + y0 * dyp);
+    const c = x0 * x0 + y0 * y0 - r * r;
+    if (a < 1e-30) {
+      if (c > 0.0) return -1.0;
+    } else {
+      const discriminant = b * b - 4.0 * a * c;
+      if (discriminant < 0.0) return -1.0;
+      const root = Math.sqrt(discriminant);
+      lo = Math.max(0.0, (-b - root) / (2.0 * a));
+      hi = Math.min(1.0, (-b + root) / (2.0 * a));
+      if (lo > hi) return -1.0;
+    }
+  }
+  const span = hi - lo;
+  for (let index = 0; index < 5; index++) {
+    const s = index == 0 ? lo + 0.5 * span : index == 1 ? lo + 0.15 * span : index == 2 ? hi - 0.15 * span : index == 3 ? lo : hi;
+    if (coversAt(grid, point, satA, satB, satellite, sensA, sensB, sensor, s, marginM, minimumElevationRad)) return s;
+  }
+  if (shape == SENSOR_SHAPE_AXE_BLADE && Math.abs(dxp) > 1e-15) {
+    const s = -x0 / dxp;
+    if (s >= lo && s <= hi && coversAt(grid, point, satA, satB, satellite, sensA, sensB, sensor, s, marginM, minimumElevationRad)) return s;
+  }
+  return -1.0;
+}
+
+export function evaluateSwept(grid: usize, pointCount: i32, satA: usize, satB: usize, satelliteCount: i32, sensA: usize, sensB: usize, covered: usize, minimumElevationRad: f64, marginM: f64): void {
+  for (let point = 0; point < pointCount; point++) {
+    const base = point * GRID_POINT_STRIDE;
+    const px = readF64(grid, base);
+    const py = readF64(grid, base + 1);
+    const pz = readF64(grid, base + 2);
+    const ux = readF64(grid, base + 3);
+    const uy = readF64(grid, base + 4);
+    const uz = readF64(grid, base + 5);
+    let visible = false;
+    for (let satellite = 0; satellite < satelliteCount && !visible; satellite++) {
+      const o = satellite * SATELLITE_STRIDE;
+      const sensorCount = <i32>readF64(satA, o + 4);
+      if (sensorCount == 0) continue;
+      if ((readF64(satA, o) - px) * ux + (readF64(satA, o + 1) - py) * uy + (readF64(satA, o + 2) - pz) * uz < -1.0
+        && (readF64(satB, o) - px) * ux + (readF64(satB, o + 1) - py) * uy + (readF64(satB, o + 2) - pz) * uz < -1.0) continue;
+      const first = <i32>readF64(satA, o + 3);
+      for (let sensor = first; sensor < first + sensorCount; sensor++) {
+        if (sweptSensor(grid, point, satA, satB, satellite, sensA, sensB, sensor, marginM, minimumElevationRad) >= 0.0) {
+          visible = true;
+          break;
+        }
+      }
+    }
+    store<u8>(covered + <usize>point, visible ? 1 : 0);
+  }
+}
