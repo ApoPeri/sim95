@@ -156,6 +156,7 @@ body.camera-fullscreen .burn-hud { display: none !important; }
 .burn-label.firing { color: #fff !important; font-weight: bold; }
 /* Range readout at the middle of each routed hop */
 .chain-hop-label { position: absolute; z-index: 2; pointer-events: none; transform: translate(-50%, -140%); font: 10px "Courier New", monospace; text-shadow: 0 1px 2px #000, 0 0 1px #000; white-space: nowrap; }
+.light-map .chain-hop-label { text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 1px #fff; }
 
 /* Embedded mode (?embed=1): the 3D view and a compact clock bar fill the frame. */
 body.embed { background: #000; }
