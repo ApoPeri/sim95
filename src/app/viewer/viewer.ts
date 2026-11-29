@@ -80,6 +80,8 @@ import { SpacecraftModel, type RingKind } from "./spacecraft-model.ts";
 import { VehicleShapes } from "./vehicle-shapes.ts";
 import { MegaconstellationPoints } from "./megaconstellation-points.ts";
 import type { TrailEndSet, TrailKind, TrailSpan, TrailSpans } from "./trail-set.ts";
+import type { TrailColor } from "./trail-arena.ts";
+import { maneuverTimeline } from "../../core/maneuvers/propulsion.ts";
 import { TrailArena } from "./trail-arena.ts";
 import { GroundPatch } from "./ground-patch.ts";
 import { vehicleShapeSpanM } from "../../core/spacecraft/vehicle-shape.ts";
@@ -258,6 +260,28 @@ function writeRenderPoint(attribute: BufferAttribute, index: number, positionM: 
 // surface points (a 2° cell's chord sags about 1 km), so on the ground they would dip under the
 // Earth's own mesh and vanish at grazing angles near the footprint's rim.
 const FIELD_LIFT_M = 2000;
+
+const WHITE = new Color("#ffffff");
+
+/** Electric thrust arcs of a satellite as sorted [start, end) pairs, or null if it never thrusts. */
+interface ThrustArcs { readonly starts: Float64Array; readonly ends: Float64Array }
+const thrustArcCache = new WeakMap<SatelliteAsset, ThrustArcs | null>();
+function thrustArcs(asset: SatelliteAsset): ThrustArcs | null {
+  if (thrustArcCache.has(asset)) return thrustArcCache.get(asset)!;
+  let arcs: ThrustArcs | null = null;
+  if (asset.propulsion && asset.maneuvers?.length) {
+    const electric = maneuverTimeline(asset).thrustIntervals().filter(arc => arc.kind === "electric" && arc.endUnixS > arc.startUnixS);
+    if (electric.length) arcs = { starts: Float64Array.from(electric, arc => arc.startUnixS), ends: Float64Array.from(electric, arc => arc.endUnixS) };
+  }
+  thrustArcCache.set(asset, arcs);
+  return arcs;
+}
+function insideArc(arcs: ThrustArcs, timeUnixS: number): boolean {
+  // Last arc starting at or before the time.
+  let lo = 0, hi = arcs.starts.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (arcs.starts[mid]! <= timeUnixS) lo = mid + 1; else hi = mid; }
+  return lo > 0 && timeUnixS < arcs.ends[lo - 1]!;
+}
 
 /** How a sampled field's values map onto colours (the arguments of scalarToColor). */
 export interface FieldScale {
@@ -2250,12 +2274,13 @@ export class OrbitViewer {
       const colors = endLine.geometry.getAttribute("color") as BufferAttribute | undefined;
       let vertex = 0;
       for (const item of pieces) {
-        const color = this.satelliteColors.get(item.satelliteId) ?? new Color(item.color);
+        const trailColor = colored ? this.trailSpanColor({ satelliteId: item.satelliteId, color: item.color } as TrailSpan) : null;
         for (const pair of item.pairs) {
+          const color = typeof trailColor === "function" ? trailColor((pair[0].t + pair[1].t) / 2) : trailColor;
           for (const point of pair) {
             const at = toRenderCoordinates(point[endField]);
             positions.setXYZ(vertex, at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]);
-            colors?.setXYZ(vertex, color.r, color.g, color.b);
+            if (color) colors?.setXYZ(vertex, color.r, color.g, color.b);
             vertex += 1;
           }
         }
@@ -2265,7 +2290,16 @@ export class OrbitViewer {
     }
   }
 
-  private readonly trailSpanColor = (span: TrailSpan): Color => this.satelliteColors.get(span.satelliteId) ?? new Color(span.color);
+  private readonly trailSpanColor = (span: TrailSpan): TrailColor => {
+    const base = this.satelliteColors.get(span.satelliteId) ?? new Color(span.color);
+    const asset = this.satelliteAssets.get(span.satelliteId);
+    const arcs = asset ? thrustArcs(asset) : null;
+    if (!arcs) return base;
+    // Thrusting stretches are drawn bright and coasts dimmed, in the satellite's own hue.
+    const thrusting = base.clone().lerp(WHITE, 0.4);
+    const coasting = base.clone().multiplyScalar(0.4);
+    return timeUnixS => insideArc(arcs, timeUnixS) ? thrusting : coasting;
+  };
 
   private updateSensors(snapshot: MissionSnapshot): void {
     if (snapshot.timeUnixS === this.lastSensorTimeUnixS) return;

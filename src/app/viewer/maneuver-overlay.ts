@@ -9,6 +9,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
+  Color,
   ConeGeometry,
   DoubleSide,
   Group,
@@ -46,7 +47,12 @@ export interface ManeuverSceneArc {
   readonly pointsM: readonly Vector3[];
   readonly timesUnixS: readonly number[];
   readonly color: string;
+  /** Per segment (points − 1): whether the thruster fires there. Coasts are drawn greyed. */
+  readonly thrusting?: readonly boolean[];
 }
+
+/** A low-thrust spiral's coasting segments, in neutral grey so the thrust arcs stand out. */
+const COAST_GREY = new Color("#6c6f78");
 
 export interface ManeuverSceneOrbit {
   readonly pointsM: readonly Vector3[];
@@ -160,8 +166,20 @@ export class ManeuverOverlay {
       }
       const geometry = new BufferGeometry();
       geometry.setAttribute("position", new BufferAttribute(positions, 3));
-      const dim = new LineSegments(geometry, new LineBasicMaterial({ color: arc.color, transparent: true, opacity: 0.28, depthWrite: false }));
-      const bright = new LineSegments(geometry, new LineBasicMaterial({ color: arc.color, transparent: true, opacity: 0.95, depthWrite: false }));
+      const thrusting = arc.thrusting?.length === arc.pointsM.length - 1 ? arc.thrusting : null;
+      if (thrusting) {
+        const thrust = new Color(arc.color);
+        const coast = COAST_GREY;
+        const colors = new Float32Array(positions.length);
+        thrusting.forEach((on, k) => {
+          const c = on ? thrust : coast;
+          colors.set([c.r, c.g, c.b, c.r, c.g, c.b], k * 6);
+        });
+        geometry.setAttribute("color", new BufferAttribute(colors, 3));
+      }
+      const tint = thrusting ? "#ffffff" : arc.color;
+      const dim = new LineSegments(geometry, new LineBasicMaterial({ color: tint, vertexColors: !!thrusting, transparent: true, opacity: 0.28, depthWrite: false }));
+      const bright = new LineSegments(geometry, new LineBasicMaterial({ color: tint, vertexColors: !!thrusting, transparent: true, opacity: 0.95, depthWrite: false }));
       dim.frustumCulled = bright.frustumCulled = false;
       this.group.add(dim, bright);
       this.arcs.push({ arc, bright, split: -1 });

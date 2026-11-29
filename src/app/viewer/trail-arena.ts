@@ -18,6 +18,8 @@ import type { Vector3 } from "../../core/types.ts";
 import type { TrailSpan } from "./trail-set.ts";
 
 type Color = { readonly r: number; readonly g: number; readonly b: number };
+/** A trail's colour: fixed, or varying along the trail with time (sampled at each segment's midpoint). */
+export type TrailColor = Color | ((timeUnixS: number) => Color);
 
 /** Rewrite about the vehicle once it is this many camera distances from the origin (~0.1 px of float32 rounding). */
 const REBASE_RATIO = 2000;
@@ -63,7 +65,7 @@ export class TrailArena {
    * Brings the buffer to `spans`. `anchor` is the selected vehicle in the line's frame (render
    * units) and `cameraWorld` the camera's world position, for the origin's precision.
    */
-  sync(spans: readonly TrailSpan[], colorOf: (span: TrailSpan) => Color, anchor: Vector3 | null, cameraWorld: ThreeVector3): void {
+  sync(spans: readonly TrailSpan[], colorOf: (span: TrailSpan) => TrailColor, anchor: Vector3 | null, cameraWorld: ThreeVector3): void {
     const rebase = anchor !== null && this.needsRebase(anchor, cameraWorld);
     if (spans === this.spans && !rebase) return;
     this.spans = spans;
@@ -138,7 +140,7 @@ export class TrailArena {
   }
 
   /** Rewrites every live cell from the start, about a new origin. */
-  private rewrite(spans: readonly TrailSpan[], colorOf: (span: TrailSpan) => Color, anchor: Vector3 | null): void {
+  private rewrite(spans: readonly TrailSpan[], colorOf: (span: TrailSpan) => TrailColor, anchor: Vector3 | null): void {
     if (anchor) this.origin = anchor;
     let vertices = 0;
     for (const span of spans) for (let i = span.first; i < span.last; i += 1) vertices += segmentsOf(span, i);
@@ -173,7 +175,7 @@ export class TrailArena {
     this.line.geometry.setDrawRange(0, this.head);
   }
 
-  private writeCell(drawn: Drawn, span: TrailSpan, index: number, positions: BufferAttribute, colors: BufferAttribute | undefined, color: Color): void {
+  private writeCell(drawn: Drawn, span: TrailSpan, index: number, positions: BufferAttribute, colors: BufferAttribute | undefined, color: TrailColor): void {
     const points = span.cache.cell(index)!.points;
     const offset = this.head;
     const array = positions.array as Float32Array;
@@ -189,7 +191,10 @@ export class TrailArena {
     }
     if (colors) {
       const c = colors.array as Float32Array;
-      for (let v = offset; v < vertex; v += 1) { c[v * 3] = color.r; c[v * 3 + 1] = color.g; c[v * 3 + 2] = color.b; }
+      for (let v = offset, k = 1; v < vertex; v += 2, k += 1) {
+        const at = typeof color === "function" ? color((points[k - 1]!.t + points[k]!.t) / 2) : color;
+        c[v * 3] = c[v * 3 + 3] = at.r; c[v * 3 + 1] = c[v * 3 + 4] = at.g; c[v * 3 + 2] = c[v * 3 + 5] = at.b;
+      }
     }
     drawn.cells.set(index, { offset, count: vertex - offset });
     this.head = vertex;

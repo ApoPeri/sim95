@@ -281,7 +281,7 @@
   const dep = data.deployment;
   const A = dep.arcs["canal-1a"], Bs = dep.arcs["canal-1b"];
   const days = s => s / 86400;
-  $("phasingText").innerHTML = `Satellite A starts climbing after one day of checkout. Satellite B makes exactly the same climb, starting ${fmt(days(dep.waitS), 2)} days later. B's altitude history is A's shifted by ${fmt(days(dep.waitS), 2)} days, so over the whole deployment B spends ${fmt(days(dep.waitS), 2)} days more in the faster 450 km orbit and the same time less at 500 km. Once both have arrived, B is ahead by Δn × ${fmt(days(dep.waitS), 2)} days ≈ 180°. The generator found the delay by flying both transfers and adjusting it until the final spacing was 180°. In the simulation, A satellites are blue and B satellites orange.`;
+  $("phasingText").innerHTML = `Satellite A starts climbing after one day of checkout. Satellite B makes exactly the same climb, starting ${fmt(days(dep.waitS), 2)} days later. B's altitude history is A's shifted by ${fmt(days(dep.waitS), 2)} days, so over the whole deployment B spends ${fmt(days(dep.waitS), 2)} days more in the faster 450 km orbit and the same time less at 500 km. Once both have arrived, B is ahead by Δn × ${fmt(days(dep.waitS), 2)} days ≈ 180°. The generator found the delay by flying both transfers and adjusting it until the final spacing was 180°. In the simulation, A satellites are blue and B satellites orange. The spiral is satellite 1A's planned climb, blue where the thruster fires and grey where it coasts; the thrust arcs line up on the sunlit side of each orbit.`;
   const sim5 = $("sim5").sim95;
   status(sim5, $("status5"));
   failed(sim5, $("status5"));

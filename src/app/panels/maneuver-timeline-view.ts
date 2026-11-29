@@ -119,7 +119,9 @@ function sampleSpiral(timeline: ManeuverTimeline, from: number, to: number, colo
     if (t < end) { step *= 2; continue; }
     pointsM.push(timeline.stateAt(end).positionM);
     timesUnixS.push(end);
-    return { pointsM, timesUnixS, color };
+    // Which segments the thruster is firing on, by each segment's midpoint.
+    const thrusting = timesUnixS.slice(1).map((t1, k) => timeline.thrustAt((timesUnixS[k]! + t1) / 2) !== null);
+    return { pointsM, timesUnixS, color, thrusting };
   }
 }
 
