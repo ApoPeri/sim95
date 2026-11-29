@@ -28,29 +28,54 @@ export interface MapThemeStyle {
   readonly scanlines: number;
   /** How sensor cones and footprints are drawn on this map (DEFAULT_SENSOR_STYLE if absent). */
   readonly sensors?: SensorStyle;
+  /** How network links and routed chains are drawn on this map (DEFAULT_LINK_STYLE if absent). */
+  readonly links?: LinkStyle;
+}
+
+/** Darkening applied to overlay colours on a light map so they read against it. */
+export interface InkStyle {
+  /** Cap on sRGB HSL lightness, null to draw colours as given. */
+  readonly inkLightness: number | null;
+  /** Floor on HSL saturation when inking, so pastel colours keep their hue. */
+  readonly inkSaturation: number;
+  /**
+   * Optional cap on relative luminance (linear, 0..1). HSL lightness alone leaves yellows and
+   * cyans far brighter to the eye than blues; this evens hues out for thin lines.
+   */
+  readonly inkLuminance?: number;
 }
 
 /**
  * Sensor drawing. On a dark map the cones glow (additive) and their edges are lightened; additive
  * blending can only brighten, so on a light map it vanishes: there the cones are a normal tinted
- * fill and every sensor colour is darkened to an ink of at most `inkLightness`.
+ * fill and every sensor colour is darkened to an ink.
  */
-export interface SensorStyle {
+export interface SensorStyle extends InkStyle {
   readonly blend: "additive" | "normal";
   readonly fillOpacity: number;
   readonly edgeOpacity: number;
   /** Mix of white into the footprint edge: 0.5 lightens it on a dark map, 0 keeps the ink. */
   readonly edgeHighlight: number;
-  /** Cap on sRGB HSL lightness for sensor colours, null to draw them as given. */
-  readonly inkLightness: number | null;
-  /** Floor on HSL saturation when inking, so pastel colours keep their hue. */
-  readonly inkSaturation: number;
+}
+
+/**
+ * Network link drawing: the mesh lines, and the routed chain drawn over them. On a dark map the
+ * chain's relays, packets and hop labels are lightened toward white; on a light map they are
+ * darkened toward black instead, by `highlightScale` times the usual amount.
+ */
+export interface LinkStyle extends InkStyle {
+  readonly opacity: number;
+  /** Mesh opacity while a routed chain is on screen, so the route reads over it. */
+  readonly chainActiveOpacity: number;
+  readonly highlight: string;
+  readonly highlightScale: number;
 }
 
 export const DEFAULT_SENSOR_STYLE: SensorStyle = { blend: "additive", fillOpacity: 0.1, edgeOpacity: 0.9, edgeHighlight: 0.5, inkLightness: null, inkSaturation: 0 };
+export const DEFAULT_LINK_STYLE: LinkStyle = { opacity: 0.7, chainActiveOpacity: 0.4, highlight: "#ffffff", highlightScale: 1, inkLightness: null, inkSaturation: 0 };
 
-/** A sensor colour as drawn under `style`: unchanged, or darkened to a readable ink. */
-export function sensorInk(color: Color, style: SensorStyle, out: Color): Color {
+/** A colour as drawn under `style`: unchanged, or darkened to a readable ink. */
+export function inkColor(color: Color, style: InkStyle, out: Color): Color {
   out.copy(color);
   if (style.inkLightness === null) return out;
   const hsl = { h: 0, s: 0, l: 0 };
@@ -58,7 +83,10 @@ export function sensorInk(color: Color, style: SensorStyle, out: Color): Color {
   out.getHSL(hsl, SRGBColorSpace);
   // Greys stay grey: only colours with a real hue get the saturation floor.
   const saturation = hsl.s < 0.05 ? hsl.s : Math.max(hsl.s, style.inkSaturation);
-  return out.setHSL(hsl.h, saturation, Math.min(hsl.l, style.inkLightness), SRGBColorSpace);
+  out.setHSL(hsl.h, saturation, Math.min(hsl.l, style.inkLightness), SRGBColorSpace);
+  const luminance = 0.2126 * out.r + 0.7152 * out.g + 0.0722 * out.b;
+  if (style.inkLuminance !== undefined && luminance > style.inkLuminance) out.multiplyScalar(style.inkLuminance / luminance);
+  return out;
 }
 
 export const MAP_THEME_STYLES: Readonly<Record<Exclude<MapTheme, "natural">, MapThemeStyle>> = {
@@ -86,6 +114,7 @@ export const MAP_THEME_STYLES: Readonly<Record<Exclude<MapTheme, "natural">, Map
     glow: 0,
     scanlines: 0,
     sensors: { blend: "normal", fillOpacity: 0.25, edgeOpacity: 1, edgeHighlight: 0, inkLightness: 0.34, inkSaturation: 0.6 },
+    links: { opacity: 0.9, chainActiveOpacity: 0.45, highlight: "#000000", highlightScale: 0.5, inkLightness: 0.4, inkSaturation: 0.65, inkLuminance: 0.12 },
   },
 };
 

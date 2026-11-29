@@ -26,6 +26,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 
 import { WGS84_SEMI_MAJOR_AXIS_M } from "../../core/constants.ts";
 import { CHAIN_SOURCE_COLOR, CHAIN_TARGET_COLOR } from "../panels/route-diagram.ts";
+import { inkColor, type LinkStyle } from "./map-theme.ts";
 export { CHAIN_SOURCE_COLOR, CHAIN_TARGET_COLOR };
 
 // Packets advance at a fixed apparent speed (Earth radii per wall-clock second) with fixed
@@ -104,7 +105,9 @@ export class NetworkChainOverlay {
   private readonly source = new Color(CHAIN_SOURCE_COLOR);
   private readonly target = new Color(CHAIN_TARGET_COLOR);
   private readonly mix = new Color();
-  private readonly white = new Color(1, 1, 1);
+  /** What relays, packets and hop labels are mixed toward: white on a dark map, black on a light one. */
+  private readonly highlight = new Color(1, 1, 1);
+  private highlightScale = 1;
   private cumulative = new Float64Array(0);
   private shownNodes: readonly ChainNode[] = [];
   private readonly projected = new Vector3();
@@ -165,6 +168,14 @@ export class NetworkChainOverlay {
     this.upload(this.groundNodes.geometry, grounds);
   }
 
+  /** Match the map: inked source/target colours and a dark highlight on a light map. */
+  setStyle(style: LinkStyle): void {
+    inkColor(new Color(CHAIN_SOURCE_COLOR), style, this.source);
+    inkColor(new Color(CHAIN_TARGET_COLOR), style, this.target);
+    this.highlight.set(style.highlight);
+    this.highlightScale = style.highlightScale;
+  }
+
   /** Element that hop range readouts are added to (the viewer's container). */
   attachLabels(host: HTMLElement): void { this.labelHost = host; }
 
@@ -205,9 +216,9 @@ export class NetworkChainOverlay {
     geometry.instanceCount = segments;
 
     this.nodeColors = nodes.map((_, index) => {
-      // Endpoints keep their full source/target colour; relays are lightened toward white.
+      // Endpoints keep their full source/target colour; relays are mixed toward the highlight.
       const color = colorAt(cumulative[index]!).clone();
-      return index > 0 && index < nodes.length - 1 ? color.lerp(this.white, 0.5) : color;
+      return index > 0 && index < nodes.length - 1 ? color.lerp(this.highlight, 0.5 * this.highlightScale) : color;
     });
     if (this.occluded.length !== nodes.length) this.occluded = nodes.map(() => false);
     this.uploadNodes(this.occluded);
@@ -220,18 +231,21 @@ export class NetworkChainOverlay {
     const packetPositions = this.packets.geometry.getAttribute("position") as BufferAttribute;
     const packetColors = this.packets.geometry.getAttribute("color") as BufferAttribute;
     let segment = 0;
+    let shown = 0;
     for (let index = 0; index < count; index += 1) {
       const distance = phase + index * spacing;
+      // Packets near an end are left out rather than drawn black, which would show on a light map.
+      if (Math.min(distance, total - distance) <= spacing * 0.5) continue;
       while (segment < segments - 1 && cumulative[segment + 1]! < distance) segment += 1;
       const length = cumulative[segment + 1]! - cumulative[segment]!;
       const t = length > 0 ? (distance - cumulative[segment]!) / length : 0;
       const a = points[segment]!, b = points[segment + 1]!;
-      packetPositions.setXYZ(index, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
-      const visible = Math.min(distance, total - distance) > spacing * 0.5 ? 1 : 0;
-      const color = colorAt(distance).lerp(this.white, 0.6).multiplyScalar(visible);
-      packetColors.setXYZ(index, color.r, color.g, color.b);
+      packetPositions.setXYZ(shown, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
+      const color = colorAt(distance).lerp(this.highlight, 0.6 * this.highlightScale);
+      packetColors.setXYZ(shown, color.r, color.g, color.b);
+      shown += 1;
     }
-    this.upload(this.packets.geometry, count);
+    this.upload(this.packets.geometry, shown);
   }
 
   /**
@@ -282,7 +296,7 @@ export class NetworkChainOverlay {
       const km = Math.round(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * WGS84_SEMI_MAJOR_AXIS_M / 1000);
       const text = `${km.toLocaleString("en-US")} km`;
       if (label.textContent !== text) label.textContent = text;
-      label.style.color = `#${this.mix.copy(this.source).lerp(this.target, ((this.cumulative[index]! + this.cumulative[index + 1]!) / 2) / total).lerp(this.white, 0.25).getHexString()}`;
+      label.style.color = `#${this.mix.copy(this.source).lerp(this.target, ((this.cumulative[index]! + this.cumulative[index + 1]!) / 2) / total).lerp(this.highlight, 0.25 * this.highlightScale).getHexString()}`;
       label.style.left = `${x}px`;
       label.style.top = `${y}px`;
     });

@@ -61,7 +61,7 @@ import { add, magnitude, scale, subtract } from "../../core/vector.ts";
 import type { Frame, Mission, MissionSnapshot, SatelliteAsset, SatelliteSnapshot, Sensor, Vector3 } from "../../core/types.ts";
 import { fromRenderCoordinates, liftRenderPointAboveEarth, toRenderCoordinates } from "./render-frame.ts";
 import { atmosphereShader, cloudShader, dayNightShader, surfaceShader } from "./earth-shaders.ts";
-import { DEFAULT_SENSOR_STYLE, loadWorldMap, MAP_THEME_STYLES, mapLines, sensorInk, themeMaterial, themeTexture, type MapTheme, type SensorStyle } from "./map-theme.ts";
+import { DEFAULT_LINK_STYLE, DEFAULT_SENSOR_STYLE, inkColor, loadWorldMap, MAP_THEME_STYLES, mapLines, themeMaterial, themeTexture, type LinkStyle, type MapTheme, type SensorStyle } from "./map-theme.ts";
 import { loadCloudTexture, loadEarthDetail, loadEarthTextures } from "./earth-textures.ts";
 import { SkyGrid, type SkyGridFrame } from "./sky-grid.ts";
 import { SkyDome, type SkyMode } from "./sky-dome.ts";
@@ -705,6 +705,8 @@ export class OrbitViewer {
   private readonly ringHighlight = new Color("#ffffff");
   private sensorStyle: SensorStyle = DEFAULT_SENSOR_STYLE;
   private readonly sensorInkColor = new Color();
+  private linkStyle: LinkStyle = DEFAULT_LINK_STYLE;
+  private readonly linkInkColor = new Color();
   private readonly passColor = new Color();
   private readonly moverUp = new ThreeVector3();
   private readonly moverNorth = new ThreeVector3();
@@ -1025,6 +1027,10 @@ export class OrbitViewer {
     // The followed satellite's Earth-fixed trail is bright yellow, which vanishes on white.
     this.ecefTrail.material.color.set(theme === "paper" ? "#b38600" : "#ffff00");
     this.applySensorStyle(style?.sensors ?? DEFAULT_SENSOR_STYLE);
+    this.linkStyle = style?.links ?? DEFAULT_LINK_STYLE;
+    this.chain.setStyle(this.linkStyle);
+    // Lets the HTML overlays (hop readouts) swap their dark halo for a light one.
+    this.container.classList.toggle("light-map", theme === "paper");
     const graticuleColors = style?.graticule ?? NATURAL_GRATICULE;
     this.graticule.forEach((line, index) => line.material.color.set(graticuleColors[index]!));
     if (this.mapLineSets) {
@@ -1765,7 +1771,7 @@ export class OrbitViewer {
         }
       }
     }
-    sensorInk(this.sensorColors.get(selected.id) ?? this.satelliteColors.get(selected.id)!, this.sensorStyle, this.footprints.material.color);
+    inkColor(this.sensorColors.get(selected.id) ?? this.satelliteColors.get(selected.id)!, this.sensorStyle, this.footprints.material.color);
     uploadGeometry(this.footprints.geometry, vertex);
     this.lastFootprintSatelliteId = selected.id;
     this.lastFootprintTimeUnixS = selected.eci.timeUnixS;
@@ -1943,7 +1949,7 @@ export class OrbitViewer {
 
   private updateLinks(edges: readonly NetworkEdge[], chainActive: boolean): void {
     // With a routed chain on screen, the rest of the mesh recedes so the route reads clearly.
-    this.links.material.opacity = chainActive ? 0.4 : 0.7;
+    this.links.material.opacity = chainActive ? this.linkStyle.chainActiveOpacity : this.linkStyle.opacity;
     ensureGeometryCapacity(this.links, edges.length * 2, true);
     const positions = this.links.geometry.getAttribute("position") as BufferAttribute;
     const colors = this.links.geometry.getAttribute("color") as BufferAttribute;
@@ -1952,7 +1958,7 @@ export class OrbitViewer {
       const from = this.endpoints.get(edge.fromId);
       const to = this.endpoints.get(edge.toId);
       if (!from || !to) continue;
-      const color = edge.color ? this.cachedLinkColor(edge.color) : edge.kind === "space" ? this.spaceLinkColor : this.groundLinkColor;
+      const color = inkColor(edge.color ? this.cachedLinkColor(edge.color) : edge.kind === "space" ? this.spaceLinkColor : this.groundLinkColor, this.linkStyle, this.linkInkColor);
       writeRenderPoint(positions, vertex, from);
       writeRenderPoint(positions, vertex + 1, to);
       colors.setXYZ(vertex, color.r, color.g, color.b);
@@ -2320,7 +2326,7 @@ export class OrbitViewer {
       const asset = this.satelliteAssets.get(satellite.id);
       const rawColor = this.sensorColors.get(satellite.id);
       if (!asset || !rawColor) continue;
-      const color = sensorInk(rawColor, this.sensorStyle, this.sensorInkColor);
+      const color = inkColor(rawColor, this.sensorStyle, this.sensorInkColor);
       for (const sensor of this.sensorsOf(asset)) {
         const basis = sensorBasis(sensor, satellite.eci, resolveTarget);
         const apex = satellite.eci.positionM;
