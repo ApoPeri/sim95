@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TrailCache, trailGridS, trailPoint } from "../../src/core/view/trail-cache.ts";
+import { TrailCache, trailBend, trailGridS, trailPeriodS, trailPoint } from "../../src/core/view/trail-cache.ts";
 import { createDefaultMission } from "../../src/core/scenario/mission.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 
@@ -18,11 +18,36 @@ const distanceToSegment = (p: Vector3, a: Vector3, b: Vector3): number => {
   return Math.hypot(ap[0]! - s * ab[0]!, ap[1]! - s * ab[1]!, ap[2]! - s * ab[2]!);
 };
 
-test("the trail grid is a power of two, never coarser than an eighth of the window nor finer than its cell limit", () => {
+test("the trail grid is a power of two near the step, sized by the orbit and never by the window's length alone", () => {
   assert.equal(trailGridS(5400, 30), 32);
   assert.equal(trailGridS(60, 30), 8);
-  assert.equal(trailGridS(30 * 86400, 30, 1500), 2048);
+  // A 30-day window on a 95-minute orbit keeps the requested step...
+  assert.equal(trailGridS(30 * 86400, 30, 5700), 32);
+  // ...a point budget coarsens it to about period / points per orbit...
+  assert.equal(trailGridS(30 * 86400, 30, 5700, 96), 64);
+  // ...but never past about a sixteenth of an orbit, however coarse the step.
+  assert.ok(trailGridS(30 * 86400, 3600, 5700) <= 5700 / 16 * Math.SQRT2);
   for (const grid of [trailGridS(5400, 30), trailGridS(86400 * 4, 60), trailGridS(458, 30)]) assert.equal(Math.log2(grid) % 1, 0);
+});
+
+test("the trail period is the osculating period", () => {
+  const period = trailPeriodS(satellite, trailPoint(satellite, t0));
+  assert.ok(Math.abs(period - 2 * Math.PI * Math.sqrt(6_878_137 ** 3 / 3.986004418e14)) < 30, `${period} s`);
+});
+
+test("a 30-day trail on the coarsest budget still follows the orbit: no long chords", () => {
+  const period = trailPeriodS(satellite, trailPoint(satellite, t0));
+  const window = 30 * 86400;
+  const grid = trailGridS(window, 30, period, 96);
+  const cache = new TrailCache(time => trailPoint(satellite, time));
+  cache.update(t0 - window, t0, grid, Infinity, Date.now, trailBend(96));
+  const { eciM, groundEcefM } = cache.body;
+  const angle = (a: Vector3, b: Vector3): number => Math.acos(Math.min(1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / Math.hypot(...a) / Math.hypot(...b))) * 180 / Math.PI;
+  let widest = 0;
+  for (let index = 1; index < eciM.length; index += 1) widest = Math.max(widest, angle(eciM[index - 1]!, eciM[index]!), angle(groundEcefM[index - 1]!, groundEcefM[index]!));
+  assert.ok(widest < 6, `widest piece ${widest.toFixed(1)}°`);
+  // About 96 points an orbit, not thousands.
+  assert.ok(eciM.length < (window / period) * 200, `${eciM.length} points`);
 });
 
 test("trail points stay where they are as the window slides, and only new cells are sampled", () => {

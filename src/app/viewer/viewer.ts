@@ -56,12 +56,12 @@ import { buildFoldGrid, computeFoldCounts, FOLD_COLORS, type FoldGrid, type Fold
 import { add, magnitude, scale, subtract } from "../../core/vector.ts";
 import type { Frame, Mission, MissionSnapshot, SatelliteAsset, SatelliteSnapshot, Sensor, Vector3 } from "../../core/types.ts";
 import { fromRenderCoordinates, liftRenderPointAboveEarth, toRenderCoordinates } from "./render-frame.ts";
-import type { SatelliteTrail } from "../../core/view/view-trails.ts";
 import { atmosphereShader, cloudShader, dayNightShader, surfaceShader } from "./earth-shaders.ts";
 import { loadWorldMap, MAP_THEME_STYLES, mapLines, themeMaterial, themeTexture, type MapTheme } from "./map-theme.ts";
 import { loadCloudTexture, loadEarthDetail, loadEarthTextures } from "./earth-textures.ts";
 import { SkyGrid, type SkyGridFrame } from "./sky-grid.ts";
 import { SkyDome, type SkyMode } from "./sky-dome.ts";
+import { AtmospherePass, atmosphereStrength } from "./atmosphere-pass.ts";
 import { subsolarPoint, sunDirectionEci } from "../../core/environment/sun.ts";
 import { enuAxesEcef } from "../../core/frames/local-frames.ts";
 
@@ -75,7 +75,8 @@ import type { AttitudeOffset } from "../../core/types.ts";
 import { SpacecraftModel, type RingKind } from "./spacecraft-model.ts";
 import { VehicleShapes } from "./vehicle-shapes.ts";
 import { MegaconstellationPoints } from "./megaconstellation-points.ts";
-import type { TrailEnds } from "./trail-set.ts";
+import type { TrailEndSet, TrailKind, TrailSpan, TrailSpans } from "./trail-set.ts";
+import { TrailArena } from "./trail-arena.ts";
 import { GroundPatch } from "./ground-patch.ts";
 import { vehicleShapeSpanM } from "../../core/spacecraft/vehicle-shape.ts";
 import { NetworkChainOverlay, type ChainNode } from "./network-chain.ts";
@@ -145,9 +146,10 @@ export interface ViewerOptions {
   readonly showEciTrail?: boolean;
   readonly showEcefTrail?: boolean;
   readonly showTrailGroundTrack?: boolean;
-  readonly trails?: readonly SatelliteTrail[];
-  /** The pieces joining each trail's cached body to the exact window edges; new every frame. */
-  readonly trailEnds?: readonly TrailEnds[];
+  /** Each trail kind's runs of cached cells, per satellite (see trail-set.ts). */
+  readonly trails?: TrailSpans;
+  /** The pieces joining each run of cells to the exact window edges; new every frame. */
+  readonly trailEnds?: TrailEndSet;
   readonly rpoTrail?: readonly Vector3[];
   // The Moon and the Earth–Moon libration points; the Moon is on unless turned off.
   readonly showMoon?: boolean;
@@ -156,6 +158,8 @@ export interface ViewerOptions {
   readonly earthMoonRotating?: boolean;
   // The sky behind the scene: stars, a sunlit daytime sky, or whichever the Sun gives near the ground.
   readonly skyMode?: SkyMode;
+  // Atmospheric haze and aberration for views from near the ground (on unless false).
+  readonly atmosphereEffects?: boolean;
 }
 
 /** Eye height of the interactive ground view above its site, m (as for cinematic ground shots). */
@@ -572,8 +576,14 @@ export class OrbitViewer {
   private naturalMaterial: Material | null = null;
   private readonly themeMaterials = new Map<MapTheme, ShaderMaterial>();
   private mapLineSets: { coastline: SegmentLine; borders: SegmentLine } | null = null;
-  /** What each trail line last drew, so a body is re-uploaded only when it changes. */
-  private readonly trailDrawn = new Map<SegmentLine, readonly SatelliteTrail[] | undefined>();
+  /** The trail lines, uploaded by the cell as the window slides (see trail-arena.ts). */
+  private readonly trailArenas: { readonly [K in TrailKind]: TrailArena } = {
+    eci: new TrailArena(this.eciTrail, true, point => toRenderCoordinates(point.eci)),
+    ecef: new TrailArena(this.ecefTrail, false, point => toRenderCoordinates(point.ecef)),
+    ground: new TrailArena(this.trailGroundTrack, false, point => toRenderCoordinates(point.ground)),
+  };
+  private readonly rotatingTrailArena: TrailArena;
+  private readonly cameraWorld = new ThreeVector3();
   private readonly eciTrailEnds = new LineSegments(createGeometry(2, true, true), this.eciTrail.material);
   private readonly ecefTrailEnds = new LineSegments(createGeometry(2, false, true), this.ecefTrail.material);
   private readonly groundTrailEnds = new LineSegments(createGeometry(2, false, true), this.trailGroundTrack.material);
@@ -603,6 +613,9 @@ export class OrbitViewer {
   private groundPatch: GroundPatch | null = null;
   private readonly skyGrid: SkyGrid;
   private readonly skyDome = new SkyDome();
+  private readonly atmospherePass = new AtmospherePass();
+  /** The camera's height above the ellipsoid in the last frame, m. */
+  private cameraHeightM = Number.POSITIVE_INFINITY;
   private readonly skyUp = new ThreeVector3();
   private readonly skySun = new ThreeVector3();
   private groundView: {
@@ -734,6 +747,7 @@ export class OrbitViewer {
     this.world.add(this.earth, this.inertial, this.satellites, this.stationMarkers, this.movers, this.links, this.chain.group, this.spacecraft.group, this.vehicleShapes.group);
     this.vehicleShapes.attachLights(this.scene);
     this.moonOverlay = new MoonOverlay(this.container);
+    this.rotatingTrailArena = new TrailArena(this.moonOverlay.rotatingTrail, true, point => this.moonOverlay.rotatedRender(point.eci, point.t));
     this.world.add(this.moonOverlay.group);
     this.scene.add(this.world, this.moonOverlay.rotatingTrail, this.moonOverlay.rotatingTrailEnds);
     this.skyGrid = new SkyGrid(container);
@@ -1127,7 +1141,7 @@ export class OrbitViewer {
     for (const label of this.nameLabels.values()) label.remove();
     this.nameLabels.clear();
     this.setTargetPasses(null);
-    this.trailDrawn.clear();
+    this.resetTrailArenas();
     this.lastSensorTimeUnixS = Number.NaN;
     for (const satellite of mission.satellites) {
       this.satelliteAssets.set(satellite.id, satellite);
@@ -2013,6 +2027,7 @@ export class OrbitViewer {
   private updateSky(snapshot: MissionSnapshot, mode: SkyMode): void {
     const position = this.camera.position;
     const heightM = ecefToGeodetic(fromRenderCoordinates([position.x, position.y, position.z])).heightM;
+    this.cameraHeightM = heightM;
     // The local vertical at the camera: geocentric is close enough for the sky's colours.
     this.skyUp.copy(position).normalize();
     if (this.skyUp.lengthSq() === 0) this.skyUp.set(0, 1, 0);
@@ -2077,49 +2092,33 @@ export class OrbitViewer {
     return mover ? renderPoint(frame === "ECI" ? mover.eciPositionM : mover.ecefPositionM) : null;
   }
 
+  /** Forgets what the trail lines drew (a new scenario, or colours changed). */
+  private resetTrailArenas(): void {
+    for (const arena of Object.values(this.trailArenas)) arena.reset();
+    this.rotatingTrailArena?.reset();
+  }
+
   /**
-   * Trail bodies are re-uploaded only when they change (a grid cell enters the window); the end
-   * pieces every frame. Vertices are stored relative to a point near the trail's head and the
-   * line is moved there, so float32 keeps centimetres where a close-up camera is looking.
+   * Trail cells are uploaded once, as they enter the window (see trail-arena.ts); the end pieces
+   * every frame. Both are stored relative to a point near the selected vehicle and the line moved
+   * there, so float32 keeps centimetres where a close-up camera is looking.
    */
-  private updateTrails(trails: readonly SatelliteTrail[] | undefined, ends: readonly TrailEnds[] | undefined, selectedId: string | null): void {
+  private updateTrails(trails: TrailSpans | undefined, ends: TrailEndSet | undefined, selectedId: string | null): void {
     const kinds = [
-      [this.eciTrail, this.eciTrailEnds, "eciM", "eci", true],
-      [this.ecefTrail, this.ecefTrailEnds, "ecefM", "ecef", false],
-      [this.trailGroundTrack, this.groundTrailEnds, "groundEcefM", "ground", false],
+      [this.eciTrail, this.eciTrailEnds, "eci", true],
+      [this.ecefTrail, this.ecefTrailEnds, "ecef", false],
+      [this.trailGroundTrack, this.groundTrailEnds, "ground", false],
     ] as const;
-    for (const [line, endLine, field, endField, colored] of kinds) {
+    this.camera.getWorldPosition(this.cameraWorld);
+    for (const [line, endLine, endField, colored] of kinds) {
       endLine.visible = line.visible;
       if (!line.visible) continue;
-      if (this.trailDrawn.get(line) !== trails || !this.trailDrawn.has(line)) {
-        this.trailDrawn.set(line, trails);
-        const list = trails ?? [];
-        const anchorTrail = list.find(trail => trail.satelliteId === selectedId && trail[field].length > 0) ?? list.find(trail => trail[field].length > 0);
-        const origin: Vector3 = anchorTrail ? toRenderCoordinates(anchorTrail[field].at(-1)!) : [0, 0, 0];
-        const vertices = list.reduce((count, trail) => count + Math.max(0, trail[field].length - 1) * 2, 0);
-        ensureGeometryCapacity(line, vertices, colored);
-        const positions = line.geometry.getAttribute("position") as BufferAttribute;
-        const colors = line.geometry.getAttribute("color") as BufferAttribute | undefined;
-        let vertex = 0;
-        for (const trail of list) {
-          const points = trail[field];
-          const color = this.satelliteColors.get(trail.satelliteId) ?? new Color(trail.color);
-          let previous = points.length ? toRenderCoordinates(points[0]!) : null;
-          for (let index = 1; index < points.length; index += 1) {
-            const current = toRenderCoordinates(points[index]!);
-            positions.setXYZ(vertex, previous![0] - origin[0], previous![1] - origin[1], previous![2] - origin[2]);
-            positions.setXYZ(vertex + 1, current[0] - origin[0], current[1] - origin[1], current[2] - origin[2]);
-            colors?.setXYZ(vertex, color.r, color.g, color.b);
-            colors?.setXYZ(vertex + 1, color.r, color.g, color.b);
-            previous = current;
-            vertex += 2;
-          }
-        }
-        line.position.set(...origin).multiplyScalar(line.scale.x);
-        uploadGeometry(line.geometry, vertex);
-      }
+      const spans = trails?.[endField] ?? [];
+      const anchorSpan = spans.find(span => span.satelliteId === selectedId) ?? spans[0];
+      const head = anchorSpan?.cache.end;
+      this.trailArenas[endField].sync(spans, this.trailSpanColor, head ? toRenderCoordinates(head[endField]) : null, this.cameraWorld);
+      const pieces = ends?.[endField] ?? [];
       // End pieces, relative to the first piece's far end (the selected vehicle, usually).
-      const pieces = ends ?? [];
       const anchorEnds = pieces.find(item => item.satelliteId === selectedId && item.pairs.length > 0) ?? pieces.find(item => item.pairs.length > 0);
       const origin: Vector3 = anchorEnds ? toRenderCoordinates(anchorEnds.pairs.at(-1)![1][endField]) : [0, 0, 0];
       const vertices = pieces.reduce((count, item) => count + item.pairs.length * 2, 0);
@@ -2142,6 +2141,8 @@ export class OrbitViewer {
       uploadGeometry(endLine.geometry, vertex);
     }
   }
+
+  private readonly trailSpanColor = (span: TrailSpan): Color => this.satelliteColors.get(span.satelliteId) ?? new Color(span.color);
 
   private updateSensors(snapshot: MissionSnapshot): void {
     if (snapshot.timeUnixS === this.lastSensorTimeUnixS) return;
@@ -2502,7 +2503,7 @@ export class OrbitViewer {
     else this.world.quaternion.identity();
     if (rotating !== this.earthMoonRotating) {
       this.earthMoonRotating = rotating;
-      this.moonOverlay.invalidateTrail();
+      this.rotatingTrailArena.reset();
       this.follow = null;
     }
     this.world.updateMatrixWorld(true);
@@ -2548,8 +2549,9 @@ export class OrbitViewer {
     this.moonOverlay.rotatingTrailEnds.visible = this.moonOverlay.rotatingTrail.visible;
     if (this.moonOverlay.rotatingTrail.visible) {
       const colorOf = (trail: { satelliteId: string; color: string }) => this.satelliteColors.get(trail.satelliteId) ?? new Color(trail.color);
-      this.moonOverlay.updateRotatingTrail(options.trails, colorOf);
-      this.moonOverlay.updateRotatingTrailEnds(options.trailEnds, colorOf);
+      this.camera.getWorldPosition(this.cameraWorld);
+      this.rotatingTrailArena.sync(options.trails?.eci ?? [], this.trailSpanColor, null, this.cameraWorld);
+      this.moonOverlay.updateRotatingTrailEnds(options.trailEnds?.eci, colorOf);
     }
     this.ecefTrail.visible = options.showEcefTrail === true;
     this.trailGroundTrack.visible = options.showTrailGroundTrack === true;
@@ -2647,12 +2649,20 @@ export class OrbitViewer {
       nearest = Math.min(nearest, this.camera.position.distanceTo(apex) - Math.max(shapeRadius, satellite.id === this.spacecraft.satelliteId ? this.spacecraft.worldRadius : 0));
       for (const sensor of sensorsVisible && asset ? this.sensorsOf(asset) : []) {
         const basis = sensorBasis(sensor, satellite.eci, nearResolveTarget);
-        const hit = intersectEarthRay(satellite.eci.positionM, basis.z);
-        const centerM = hit ?? add(satellite.eci.positionM, scale(basis.z, WGS84_SEMI_MAJOR_AXIS_M * 0.4));
-        const center = nearBase.set(...toRenderCoordinates(centerM)).applyAxisAngle(nearAxis, frameRotation).applyQuaternion(worldQuaternion);
         // A rectangular sensor's widest reach is its corner, wider than either half-angle.
         const geometry = sensor.geometry;
         const halfAngle = geometry.shape === "rectangular" ? Math.atan(Math.hypot(Math.tan(geometry.alongTrackHalfAngleRad), Math.tan(geometry.crossTrackHalfAngleRad))) : sensorHalfAngle(geometry);
+        // The cone reaches as far as the longest ray drawn: turned off nadir, the far edge runs
+        // to the limb or out into space, well past where the boresight lands.
+        const origin = satellite.eci.positionM;
+        let reachM = magnitude(subtract(sensorRayEnd(origin, basis.z).pointM, origin));
+        for (let index = 0; index < 8; index += 1) {
+          const local = boundaryDirection(geometry, index / 8);
+          const edge = add(add(scale(basis.x, local[0]), scale(basis.y, local[1])), scale(basis.z, local[2]));
+          reachM = Math.max(reachM, magnitude(subtract(sensorRayEnd(origin, edge).pointM, origin)) * local[2] / magnitude(local));
+        }
+        const centerM = add(origin, scale(basis.z, reachM));
+        const center = nearBase.set(...toRenderCoordinates(centerM)).applyAxisAngle(nearAxis, frameRotation).applyQuaternion(worldQuaternion);
         const camera = this.camera.position;
         nearest = Math.min(nearest, coneWallDistance([camera.x, camera.y, camera.z], [apex.x, apex.y, apex.z], [center.x, center.y, center.z], halfAngle));
       }
@@ -2687,8 +2697,21 @@ export class OrbitViewer {
     else { this.chain.hide(); this.hideChainTooltip(); }
     this.chain.placeLabels(this.camera, this.width, this.height, options.showLinkLengths !== false);
     this.maneuverOverlay?.update(snapshot.timeUnixS, performance.now(), this.camera, this.width, this.height, options.showSatellites !== false);
+    const atmosphere = this.mapTheme === "natural" && options.atmosphereEffects !== false ? atmosphereStrength(this.cameraHeightM) : 0;
     try {
-      this.renderer.render(this.scene, this.camera);
+      if (atmosphere > 0) {
+        // The sky grid is a guide, not part of the sky: draw it after the haze, unblurred.
+        const gridShown = this.skyGrid.object.visible;
+        this.skyGrid.object.visible = false;
+        this.renderer.render(this.scene, this.camera);
+        this.atmospherePass.render(this.renderer, this.camera, { up: this.skyUp, sun: this.skySun, daylight: this.skyDome.daylight, strength: atmosphere });
+        this.skyGrid.object.visible = gridShown;
+        if (gridShown) {
+          this.renderer.autoClear = false;
+          this.renderer.render(this.skyGrid.object, this.camera);
+          this.renderer.autoClear = true;
+        }
+      } else this.renderer.render(this.scene, this.camera);
     } catch {
       this.contextLost = true;
       this.onFailure("The 3D view could not render. Mission calculations and telemetry remain available. Reload to restore the view.");
@@ -2720,6 +2743,7 @@ export class OrbitViewer {
     this.groundPatch?.dispose();
     this.skyGrid.dispose();
     this.skyDome.dispose();
+    this.atmospherePass.dispose();
     this.disposeMapThemes();
     this.groundHud?.remove();
     this.renderer.domElement.removeEventListener("wheel", this.handleGroundWheel);
@@ -2756,7 +2780,7 @@ export class OrbitViewer {
     for (const label of this.passLabels.values()) label.remove();
     this.passLabels.clear();
     this.passOverlay = null;
-    this.trailDrawn.clear();
+    this.resetTrailArenas();
     this.renderer.domElement.removeEventListener("webglcontextlost", this.handleContextLost);
     this.renderer.domElement.removeEventListener("pointerdown", this.handlePointerDown);
     this.renderer.domElement.removeEventListener("pointerup", this.handlePointerUp);

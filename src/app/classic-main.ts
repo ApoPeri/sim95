@@ -491,7 +491,7 @@ function openScenario(next: Mission, message: string, revision = store.revision,
 const DISPLAY_CONTROLS: Record<StudyDisplayKey, { checkbox: string } | { menu: string }> = {
   trails: { checkbox: "show-trails" }, names: { checkbox: "show-names" }, sensors: { checkbox: "show-sensors" },
   satellites: { checkbox: "show-satellites" }, model: { checkbox: "show-model" }, rings: { checkbox: "show-rings" },
-  clouds: { checkbox: "show-clouds" }, grid: { checkbox: "show-grid" },
+  clouds: { checkbox: "show-clouds" }, grid: { checkbox: "show-grid" }, haze: { checkbox: "show-haze" },
   eciAxes: { menu: "view-eci" }, ecefAxes: { menu: "view-ecef" }, moon: { menu: "view-moon" },
   lagrangePoints: { menu: "view-lagrange" }, earthMoonRotating: { menu: "view-em-rotating" },
   isl: { checkbox: "links-show-isl" }, downlinks: { checkbox: "links-show-downlinks" }, moverLinks: { checkbox: "links-show-mover" },

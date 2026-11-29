@@ -1,0 +1,457 @@
+{
+  "format": "sim95-cinematic",
+  "version": 1,
+  "title": "Free return",
+  "scenarioFile": "scenarios/free-return.json",
+  "timeline": {
+    "durationS": 158,
+    "keyframes": [
+      {
+        "at": 0,
+        "simTime": "2027-03-03T21:58:33Z",
+        "rate": 90,
+        "camera": {
+          "type": "earth",
+          "latDeg": 22,
+          "lonDeg": -62,
+          "altitudeKm": 36000
+        },
+        "layers": {
+          "names": false,
+          "sensors": false,
+          "trails": false,
+          "links": false
+        },
+        "caption": {
+          "text": "42,600 satellites in five broadband shells, every one flown live",
+          "durationS": 5.5
+        }
+      },
+      {
+        "at": 5.5,
+        "camera": {
+          "type": "earth",
+          "latDeg": 30,
+          "lonDeg": -72,
+          "altitudeKm": 14000,
+          "fovDeg": 50
+        },
+        "transitionS": 5,
+        "layers": {
+          "links": true
+        },
+        "caption": {
+          "text": "A 66-satellite polar mesh routes traffic over laser crosslinks",
+          "durationS": 5
+        }
+      },
+      {
+        "at": 11,
+        "camera": {
+          "type": "earth",
+          "latDeg": 72,
+          "lonDeg": -60,
+          "altitudeKm": 9000,
+          "fovDeg": 55
+        },
+        "transitionS": 5
+      },
+      {
+        "at": 17,
+        "simTime": "2027-03-03T22:48:24Z",
+        "rate": 1,
+        "camera": {
+          "type": "orbit",
+          "target": "launcher",
+          "rangeKm": 0.32,
+          "azimuthDeg": 235,
+          "elevationDeg": 8,
+          "fovDeg": 50
+        },
+        "layers": {
+          "names": false,
+          "links": false,
+          "trails": false
+        },
+        "select": "launcher",
+        "caption": {
+          "text": "3 March 2027, Pad 39A, Kennedy Space Center. Sunset.",
+          "durationS": 4.5
+        }
+      },
+      {
+        "at": 21.5,
+        "camera": {
+          "type": "orbit",
+          "target": "launcher",
+          "rangeKm": 0.45,
+          "azimuthDeg": 200,
+          "elevationDeg": 4,
+          "fovDeg": 45
+        },
+        "transitionS": 3,
+        "caption": {
+          "text": "A crew of four, bound for the far side of the Moon",
+          "durationS": 4.5
+        }
+      },
+      {
+        "at": 26,
+        "camera": {
+          "type": "ground",
+          "from": "banana-creek",
+          "target": "launcher",
+          "fovDeg": 10
+        },
+        "caption": {
+          "text": "Liftoff",
+          "durationS": 3
+        }
+      },
+      {
+        "at": 30,
+        "rate": 3,
+        "camera": {
+          "type": "ground",
+          "from": "banana-creek",
+          "target": "launcher",
+          "fovDeg": 22
+        },
+        "transitionS": 4
+      },
+      {
+        "at": 37,
+        "rate": 8,
+        "camera": {
+          "type": "orbit",
+          "target": "launcher",
+          "rangeKm": 0.6,
+          "azimuthDeg": 160,
+          "elevationDeg": -12,
+          "fovDeg": 50
+        },
+        "layers": {
+          "trails": true
+        },
+        "caption": {
+          "text": "Through Max-Q, 51 kPa, a minute into flight",
+          "durationS": 4
+        }
+      },
+      {
+        "at": 44,
+        "rate": 65,
+        "camera": {
+          "type": "orbit",
+          "target": "launcher",
+          "rangeKm": 900,
+          "azimuthDeg": 120,
+          "elevationDeg": 25,
+          "fovDeg": 45
+        },
+        "transitionS": 4,
+        "caption": {
+          "text": "Orbit in 10 minutes: 185 km, 7.8 km/s",
+          "durationS": 4.5
+        }
+      },
+      {
+        "at": 52,
+        "simTime": "2027-03-04T00:33:56Z",
+        "rate": 45,
+        "camera": {
+          "type": "orbit",
+          "target": "launcher",
+          "rangeKm": 0.5,
+          "azimuthDeg": 200,
+          "elevationDeg": 12,
+          "fovDeg": 50
+        },
+        "caption": {
+          "text": "Translunar injection: 21 minutes, 3.3 km/s",
+          "durationS": 5
+        }
+      },
+      {
+        "at": 57,
+        "camera": {
+          "type": "orbit",
+          "target": "launcher",
+          "rangeKm": 9000,
+          "azimuthDeg": 240,
+          "elevationDeg": 40
+        },
+        "transitionS": 7,
+        "ease": "easeIn"
+      },
+      {
+        "at": 64,
+        "simTime": "2027-03-04T21:16:07Z",
+        "rate": 6000,
+        "camera": {
+          "type": "orbit",
+          "target": "capsule",
+          "rangeKm": 20000,
+          "azimuthDeg": 218,
+          "elevationDeg": 80,
+          "fovDeg": 50
+        },
+        "layers": {
+          "trails": true,
+          "names": true
+        },
+        "select": "capsule",
+        "caption": {
+          "text": "Three days to the Moon, coasting under Earth, Moon and Sun gravity",
+          "durationS": 6
+        }
+      },
+      {
+        "at": 71,
+        "simTime": "2027-03-06T16:56:28Z",
+        "rate": 120,
+        "camera": {
+          "type": "orbit",
+          "target": "capsule",
+          "rangeKm": 12000,
+          "azimuthDeg": 14,
+          "elevationDeg": 80,
+          "fovDeg": 50
+        },
+        "layers": {
+          "links": true
+        },
+        "caption": {
+          "text": "No one aims at the Moon. You aim where it will be.",
+          "durationS": 5
+        }
+      },
+      {
+        "at": 77,
+        "simTime": "2027-03-06T19:42:01Z",
+        "rate": 30,
+        "camera": {
+          "type": "orbit",
+          "target": "capsule",
+          "rangeKm": 2500,
+          "azimuthDeg": 12,
+          "elevationDeg": 80,
+          "fovDeg": 25
+        },
+        "layers": {
+          "names": false,
+          "links": false
+        },
+        "caption": {
+          "text": "Earth sets behind the Moon: 43 minutes with no line of sight home",
+          "durationS": 6
+        }
+      },
+      {
+        "at": 85,
+        "simTime": "2027-03-06T19:56:01Z",
+        "rate": 60,
+        "camera": {
+          "type": "orbit",
+          "target": "capsule",
+          "rangeKm": 16000,
+          "azimuthDeg": 120,
+          "elevationDeg": 25,
+          "fovDeg": 50,
+          "spinDegPerS": 3
+        },
+        "layers": {
+          "names": true,
+          "links": true
+        },
+        "caption": {
+          "text": "Two relays over the lunar south pole carry the crew's voice",
+          "durationS": 6
+        }
+      },
+      {
+        "at": 92,
+        "simTime": "2027-03-06T18:55:28Z",
+        "rate": 30,
+        "camera": {
+          "type": "orbit",
+          "target": "capsule",
+          "rangeKm": 5000,
+          "azimuthDeg": 208,
+          "elevationDeg": 64,
+          "fovDeg": 55
+        },
+        "layers": {
+          "names": false
+        },
+        "caption": {
+          "text": "Perilune, 7,383 km above the far side, Earth and Moon in one frame",
+          "durationS": 6
+        }
+      },
+      {
+        "at": 99,
+        "simTime": "2027-03-06T20:26:08Z",
+        "rate": 30,
+        "camera": {
+          "type": "orbit",
+          "target": "capsule",
+          "rangeKm": 2500,
+          "azimuthDeg": 162,
+          "elevationDeg": 80,
+          "fovDeg": 25
+        },
+        "caption": {
+          "text": "Earthrise",
+          "durationS": 5
+        }
+      },
+      {
+        "at": 108,
+        "simTime": "2027-03-06T19:56:28Z",
+        "rate": 0,
+        "camera": {
+          "type": "orbit",
+          "target": "shackleton",
+          "rangeKm": 900,
+          "azimuthDeg": 300,
+          "elevationDeg": 18,
+          "fovDeg": 50
+        },
+        "layers": {
+          "names": true
+        },
+        "select": "shackleton",
+        "caption": {
+          "text": "Waiting at the south pole: a lander on the rim of Shackleton crater",
+          "durationS": 4.5
+        }
+      },
+      {
+        "at": 112,
+        "camera": {
+          "type": "orbit",
+          "target": "shackleton",
+          "rangeKm": 5000,
+          "azimuthDeg": 330,
+          "elevationDeg": 35,
+          "fovDeg": 50
+        },
+        "transitionS": 3.5,
+        "rate": 120
+      },
+      {
+        "at": 116,
+        "simTime": "2027-03-09T08:34:28Z",
+        "rate": 1200,
+        "camera": {
+          "type": "orbit",
+          "target": "capsule",
+          "rangeKm": 40000,
+          "azimuthDeg": 342,
+          "elevationDeg": 68,
+          "fovDeg": 80
+        },
+        "select": "capsule",
+        "layers": {
+          "links": false
+        },
+        "caption": {
+          "text": "463,178 km out: farther from Earth than any crew has flown",
+          "durationS": 6
+        }
+      },
+      {
+        "at": 123,
+        "simTime": "2027-03-16T00:23:52Z",
+        "rate": 25,
+        "camera": {
+          "type": "orbit",
+          "target": "capsule",
+          "rangeKm": 2500,
+          "azimuthDeg": 200,
+          "elevationDeg": 18,
+          "fovDeg": 50
+        },
+        "layers": {
+          "trails": true,
+          "names": true,
+          "links": false
+        },
+        "caption": {
+          "text": "Home at 11.0 km/s, into the night side, through 6.6 g",
+          "durationS": 6
+        }
+      },
+      {
+        "at": 129,
+        "camera": {
+          "type": "orbit",
+          "target": "capsule",
+          "rangeKm": 400,
+          "azimuthDeg": 180,
+          "elevationDeg": 8,
+          "fovDeg": 50
+        },
+        "transitionS": 5
+      },
+      {
+        "at": 135,
+        "simTime": "2027-03-16T00:39:53Z",
+        "rate": 30,
+        "camera": {
+          "type": "ground",
+          "from": "recovery-ship",
+          "target": "capsule",
+          "fovDeg": 45
+        },
+        "layers": {
+          "sensors": false,
+          "names": true,
+          "links": false,
+          "trails": false
+        },
+        "caption": {
+          "text": "Under parachutes at 14.2°N 46.1°W, beneath the satellites they flew past",
+          "durationS": 6
+        }
+      },
+      {
+        "at": 143,
+        "simTime": "2027-03-16T00:55:23Z",
+        "rate": 120,
+        "camera": {
+          "type": "earth",
+          "latDeg": 14.187467324025038,
+          "lonDeg": -46.06815417592992,
+          "altitudeKm": 8000,
+          "fovDeg": 45
+        },
+        "caption": {
+          "text": "Splashdown, 12.1 days and 2,151,149 km after liftoff",
+          "durationS": 5
+        }
+      },
+      {
+        "at": 149,
+        "camera": {
+          "type": "earth",
+          "latDeg": 14.187467324025038,
+          "lonDeg": -46.06815417592992,
+          "altitudeKm": 60000,
+          "fovDeg": 45
+        },
+        "transitionS": 8,
+        "layers": {
+          "names": true,
+          "trails": true,
+          "links": true
+        },
+        "caption": {
+          "text": "Every orbit, link and burn in this film was simulated, not animated",
+          "durationS": 7
+        }
+      }
+    ]
+  }
+}

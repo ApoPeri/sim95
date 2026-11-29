@@ -13,7 +13,7 @@ test("trails are drawn for the selected satellite or all of them, joined to each
       if (element instanceof HTMLInputElement && element.type === "checkbox") element.checked = value as boolean; else element.value = String(value);
       element.dispatchEvent(new Event(element instanceof HTMLSelectElement || (element as HTMLInputElement).type === "checkbox" ? "change" : "input"));
     };
-    set("coord-trail-start-offset", "-90");
+    set("coord-eci-trail-revs", "1");
     set("coord-show-eci-trail", true);
   });
   await expect.poll(async () => (await counts(page)).body, { timeout: 10_000 }).toBeGreaterThan(100);

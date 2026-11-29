@@ -6,7 +6,6 @@ import { earthMoonFrame, LAGRANGE_POINT_NAMES, lagrangePointsEci } from "../../c
 import { MOON_RADIUS_M, moonPositionEciM } from "../../core/environment/moon.ts";
 import { sunPositionEciM } from "../../core/environment/sun.ts";
 import type { Vector3 } from "../../core/types.ts";
-import type { SatelliteTrail } from "../../core/view/view-trails.ts";
 import type { TrailEnds } from "./trail-set.ts";
 import { toRenderCoordinates } from "./render-frame.ts";
 
@@ -153,7 +152,6 @@ export class MoonOverlay {
   private lastTimeUnixS = Number.NaN;
   private disposed = false;
   private detailRequested = false;
-  private trailKey: readonly SatelliteTrail[] | undefined | null = null;
 
   constructor(container: HTMLElement) {
     const texture = createMoonTexture();
@@ -222,42 +220,6 @@ export class MoonOverlay {
     positions.needsUpdate = true;
   }
 
-  /**
-   * Rebuilds the rotating-view trail: each ECI sample rotated by the Earth–Moon
-   * frame at its own time (Earth-centred, so Earth stays at the origin).
-   */
-  updateRotatingTrail(trails: readonly SatelliteTrail[] | undefined, colorOf: (trail: SatelliteTrail) => { r: number; g: number; b: number }): void {
-    if (trails === this.trailKey) return;
-    this.trailKey = trails;
-    const vertices = (trails ?? []).reduce((count, trail) => count + Math.max(0, trail.eciM.length - 1) * 2, 0);
-    const positions = new Float32Array(Math.max(2, vertices) * 3);
-    const colors = new Float32Array(Math.max(2, vertices) * 3);
-    let vertex = 0;
-    const rotated = (point: Vector3, time: number): Vector3 => {
-      const f = earthMoonFrame(time);
-      const dot = (a: Vector3): number => a[0] * point[0] + a[1] * point[1] + a[2] * point[2];
-      return toRenderCoordinates([dot(f.xAxis), dot(f.yAxis), dot(f.zAxis)]);
-    };
-    for (const trail of trails ?? []) {
-      const color = colorOf(trail);
-      let previous: Vector3 | null = null;
-      trail.eciM.forEach((point, index) => {
-        const current = rotated(point, trail.timesUnixS[index]!);
-        if (previous) {
-          positions.set(previous, vertex * 3);
-          positions.set(current, vertex * 3 + 3);
-          colors.set([color.r, color.g, color.b, color.r, color.g, color.b], vertex * 3);
-          vertex += 2;
-        }
-        previous = current;
-      });
-    }
-    const geometry = this.rotatingTrail.geometry;
-    geometry.setAttribute("position", new BufferAttribute(positions, 3));
-    geometry.setAttribute("color", new BufferAttribute(colors, 3));
-    geometry.setDrawRange(0, vertex);
-  }
-
   /** The per-frame pieces joining each rotating trail to its exact window edges. */
   updateRotatingTrailEnds(ends: readonly TrailEnds[] | undefined, colorOf: (trail: TrailEnds) => { r: number; g: number; b: number }): void {
     const vertices = (ends ?? []).reduce((count, item) => count + item.pairs.length * 2, 0);
@@ -287,14 +249,13 @@ export class MoonOverlay {
     geometry.setDrawRange(0, vertex);
   }
 
-  private rotatedRender(point: Vector3, time: number): Vector3 {
+  /** An ECI point (m) in the rotating view at its own time: each sample rotated by the Earth–Moon frame then. */
+  rotatedRender(point: Vector3, time: number): Vector3 {
     const f = earthMoonFrame(time);
     const dot = (a: Vector3): number => a[0] * point[0] + a[1] * point[1] + a[2] * point[2];
     return toRenderCoordinates([dot(f.xAxis), dot(f.yAxis), dot(f.zAxis)]);
   }
 
-  /** Clears the cached trail so the next updateRotatingTrail call rebuilds it. */
-  invalidateTrail(): void { this.trailKey = null; }
 
   private applyMaps(color: Texture, normal: Texture): void {
     const uniforms = this.moon.material.uniforms;

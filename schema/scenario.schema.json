@@ -3606,6 +3606,9 @@
             "grid": {
               "type": "boolean"
             },
+            "haze": {
+              "type": "boolean"
+            },
             "eciAxes": {
               "type": "boolean"
             },

@@ -160,3 +160,69 @@ A cinematic tour of it is in `web/public/cinematics/lunar-eclipse-relay.json` (7
 `/?cinematic=cinematics/lunar-eclipse-relay.json`, or load it with **File → Open**.
 
 Regenerate with `node tools/generate/make-lunar-scenario.ts`.
+
+## `lowthrust-moon-spiral.json`
+
+A solar-electric spacecraft reaches the Moon on 1 N of thrust: the full low-thrust
+Earth–Moon transfer, flown by the simulator rather than drawn.
+
+- **The mission** — a 1,000 kg Hall-thruster orbiter (SMART-1 class, 1 mm/s² at departure)
+  is released in a standard GTO on 1 March 2026. Its `lunarTransfer` maneuver spirals out
+  under orbit-averaged Q-law guidance — thrusting only in sunlight, retargeting every
+  revolution so the growing apoapsis stays phased with the Moon's own motion — then the
+  encounter, powered capture and lunar orbit shaping are integrated numerically under
+  Earth, Moon and Sun gravity. Arrival is a polar lunar orbit at 2,260 km.
+- **The timeline** — separation, the end of the 79-day spiral, sphere-of-influence entry,
+  capture at day 124 and the mission orbit at day 153 are real solver milestones, written
+  into `events` by the generator. Total cost: 309 kg of xenon and 6.5 km/s of low-thrust Δv.
+- **The parametric study** — a `thrust` parameter (600 / 1,000 / 1,500 mN, exposed as a
+  slider in embedded pages) drives a case sweep: at 0.6 N the transfer takes 273 days, at
+  1.5 N just 93. A `no-eclipses` case fires through shadow (137 days), and the
+  over-powered 2 N case never arrives at all — the faster spiral meets the Moon at a speed
+  the capture cannot survive, and the Maneuvers panel says so.
+- **Analyses** — first-week altitude across all thrust levels (the spiral divergence is
+  visible within days), the range collapse through encounter week, speed through the
+  capture, and the lunar-range oscillation of the finished mission orbit.
+- The Deep Space Network tracks the orbiter the whole way out; a lander on the rim of
+  Shackleton crater waits at the destination.
+
+Regenerate with `node tools/generate/make-lowthrust-moon-scenario.ts` — it re-solves the
+transfer and rewrites the milestone events.
+
+## `free-return.json`
+
+The flagship demo: a crewed lunar flyby, from the launch pad to the recovery ship, flown from
+physics and set in a crowded sky.
+
+- **The flight** is one ephemeris table built by `tools/generate/free-return.ts`. A heavy
+  launcher lifts off from Pad 39A at sunset on 3 March 2027 and flies a guided ascent to a
+  185 km parking orbit. A 21-minute TLI burn (3.3 km/s) follows. The capsule then coasts under
+  Earth J2, Moon and Sun gravity past the far side at 7,383 km and climbs to 463,178 km, farther
+  than Apollo 13's record. It returns on its own 12.1 days after launch: a lifting entry at
+  11.0 km/s and 6.6 g, then parachutes into the Atlantic at 14.2°N 46.1°W. The generator solves
+  the launch time, the coast and the burn (Nelder–Mead) so that the Moon's gravity bends the path
+  home with no further burn.
+- **The launcher** is drawn at true size (98 m) on the pad and through ascent, with the capsule
+  riding on top of it. After separation the spent stage burns for disposal and flies on past
+  the Moon.
+- **The sky around it**:
+  - 42,600 broadband satellites in five megaconstellation shells;
+  - a 66-satellite polar mesh with optical crosslinks and gateways;
+  - three GEO data relays and an orbital station;
+  - two lunar relays on frozen orbits and a lander on the rim of Shackleton crater;
+  - the Deep Space Network, a recovery ship and helicopter, and an airliner using the mesh.
+- **Analyses**:
+  - The crew's route to the DSN, with and without the lunar relays. Behind the Moon, Earth is
+    hidden for 43 minutes, and only the relays close that gap.
+  - Distance from Earth, against the Apollo 13 record.
+  - Altitude above the Moon.
+  - Ascent altitude, entry speed and sunlight on the capsule.
+  - The airliner's latency through the mesh.
+- **The cinematic**, `web/public/cinematics/free-return.json` (158 s), runs from the shells to
+  liftoff from the Banana Creek stands, then TLI, Earth setting behind the Moon, Earthrise over
+  the limb, the record distance, the night entry and splashdown. Open
+  `/?cinematic=cinematics/free-return.json`. The deep-space shots are framed numerically with
+  the viewer's own camera model, so Earth and the Moon land where the script means them to.
+
+Regenerate both files with `node tools/generate/make-free-return-scenario.ts`. Add `--solve` to
+re-run the targeting from the stored guess.

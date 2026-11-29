@@ -1,7 +1,8 @@
 import { SENSOR_DISPLAY_LIMIT } from "../viewer/render-limits.ts";
 import { computeRpoTrail, type RpoFrame } from "../../core/maneuvers/rpo.ts";
-import { trailSampleTimes, type TrailWindow } from "../../core/view/view-trails.ts";
-import { MAX_TRAILED_SATELLITES, TrailSet } from "../viewer/trail-set.ts";
+import { trailSampleTimes } from "../../core/view/view-trails.ts";
+import { trailPeriodS, trailPoint } from "../../core/view/trail-cache.ts";
+import { MAX_TRAILED_SATELLITES, TRAIL_MAX_S, TrailSet, type TrailLengths } from "../viewer/trail-set.ts";
 import type { Mission, SatelliteAsset, Vector3 } from "../../core/types.ts";
 import { cameraPathDuration, sampleCameraPath, type CameraKeyframe } from "../viewer/camera-path.ts";
 import type { ClassicContext } from "../classic-context.ts";
@@ -9,7 +10,8 @@ import type { OrbitViewer, ViewerOptions } from "../viewer/viewer.ts";
 import { SKY_MODES, type SkyMode } from "../viewer/sky-dome.ts";
 import { MAP_THEMES, type MapTheme } from "../../core/study/study.ts";
 
-const TRAIL_MAX_MINUTES = 43_200;
+/** Longest trail length or lead the inputs accept, in orbits (the 30-day cap applies too). */
+const TRAIL_MAX_REVS = 1000;
 
 export function initClassicView(context: ClassicContext, getViewer: () => OrbitViewer | undefined): {
   renderOptions(): Partial<ViewerOptions>;
@@ -69,15 +71,24 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     if (toolbar) toolbar.checked = active;
     menuCheck("view-trails", "Show Trails", active);
   };
-  const trailWindow = (): TrailWindow => {
-    const start = input("coord-trail-start-offset")?.valueAsNumber ?? -30;
-    const end = input("coord-trail-end-offset")?.valueAsNumber ?? 0;
-    const step = input("coord-trail-step")?.valueAsNumber ?? 30;
-    if (![start, end, step].every(Number.isFinite) || Math.abs(start) > TRAIL_MAX_MINUTES || Math.abs(end) > TRAIL_MAX_MINUTES || step < 1 || step > 3600) {
-      throw new RangeError(`Trail offsets must be within -${TRAIL_MAX_MINUTES} to ${TRAIL_MAX_MINUTES} minutes (30 days) and timestep within 1 to 3600 seconds.`);
-    }
-    return { startOffsetS: start * 60, endOffsetS: end * 60, stepS: step };
+  // Each trail kind's length behind the vehicle, in orbits of each satellite; the lead is shared.
+  const revs = (id: string, fallback: number): number => {
+    const value = input(id)?.valueAsNumber ?? fallback;
+    if (!Number.isFinite(value) || value < 0 || value > TRAIL_MAX_REVS) throw new RangeError(`Trail lengths must be within 0 to ${TRAIL_MAX_REVS} orbits.`);
+    return value;
   };
+  const trailLengths = (): TrailLengths => {
+    const step = input("coord-trail-step")?.valueAsNumber ?? 30;
+    if (!Number.isFinite(step) || step < 1 || step > 3600) throw new RangeError("Trail max step must be within 1 to 3600 seconds.");
+    return {
+      eci: checked("coord-show-eci-trail") ? revs("coord-eci-trail-revs", 1) : null,
+      ecef: checked("coord-show-ecef-trail") ? revs("coord-ecef-trail-revs", 0.25) : null,
+      ground: checked("coord-show-ground-track") ? revs("coord-ground-track-revs", 1) : null,
+      lead: revs("coord-trail-lead-revs", 0),
+      stepS: step,
+    };
+  };
+  let trailNotice = "";
   const trailSatellites = (mission: Mission): SatelliteAsset[] => {
     const selectedId = context.getSelection().satelliteId;
     const selected = mission.satellites.filter(satellite => satellite.id === selectedId);
@@ -91,14 +102,19 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     const mission = context.getMission();
     try {
       const satellites = trailSatellites(mission);
-      if (satellites.length > MAX_TRAILED_SATELLITES) throw new RangeError(`Trails are drawn for the first ${MAX_TRAILED_SATELLITES} of ${satellites.length} satellites.`);
-      trailSet.update(mission, satellites, context.getTimeUnixS(), trailWindow());
+      trailSet.update(mission, satellites, context.getTimeUnixS(), trailLengths());
       trailError = "";
+      const notices = [
+        satellites.length > MAX_TRAILED_SATELLITES ? `Trails are drawn for the first ${MAX_TRAILED_SATELLITES} of ${satellites.length} satellites.` : "",
+        trailSet.shortenedToRevs !== null ? `Trails shortened to ${trailSet.shortenedToRevs} orbits each to stay within the point budget.` : "",
+      ].filter(Boolean).join(" ");
+      if (notices && notices !== trailNotice) context.report(notices);
+      trailNotice = notices;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message !== trailError) context.report(message);
       trailError = message;
-      if (!(error instanceof RangeError && message.startsWith("Trails are drawn"))) trailSet.clear();
+      trailSet.clear();
     }
   };
   const rebuildTrails = (): void => {
@@ -121,7 +137,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     }
     changeTrails();
   };
-  for (const id of ["show-names", "show-satellites", "show-sensors", "show-clouds", "show-grid", "sky-mode", "map-theme"]) bind(id, "change", () => context.requestDraw());
+  for (const id of ["show-names", "show-satellites", "show-sensors", "show-clouds", "show-grid", "show-haze", "sky-mode", "map-theme"]) bind(id, "change", () => context.requestDraw());
   const syncModelToggles = (): void => {
     const rings = document.getElementById("show-rings") as HTMLInputElement | null;
     const model = document.getElementById("show-model") as HTMLInputElement | null;
@@ -184,7 +200,11 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     const { chief, deputy, frame } = config;
     const time = context.getTimeUnixS();
     try {
-      const trail = computeRpoTrail(chief, deputy, time, trailSampleTimes(time, trailWindow()), frame);
+      // One chief orbit behind (the ECI trail length), plus the lead.
+      const lengths = trailLengths();
+      const periodS = trailPeriodS(chief, trailPoint(chief, time));
+      const window = { startOffsetS: -Math.min(TRAIL_MAX_S, revs("coord-eci-trail-revs", 1) * periodS), endOffsetS: Math.min(TRAIL_MAX_S, lengths.lead * periodS), stepS: lengths.stepS };
+      const trail = computeRpoTrail(chief, deputy, time, trailSampleTimes(time, window), frame);
       rpoPoints = trail?.points ?? null;
       trailError = "";
     } catch (error) {
@@ -220,7 +240,10 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   const changeRpo = (): void => { rpoDirty = true; rebuildRpo(); context.requestDraw(); };
   populateRpo();
   for (const id of ["coord-rpo-chief", "coord-rpo-deputy", "coord-rpo-frame", "coord-rpo-enabled"]) bind(id, "change", changeRpo);
-  for (const id of ["coord-trail-start-offset", "coord-trail-end-offset", "coord-trail-step"]) bind(id, "input", changeTrails);
+  // Lengths reuse the cached cells: no need to clear them.
+  for (const id of ["coord-eci-trail-revs", "coord-ecef-trail-revs", "coord-ground-track-revs", "coord-trail-lead-revs", "coord-trail-step"]) {
+    bind(id, "input", () => { updateTrails(); context.requestDraw(); });
+  }
   bind("coord-trail-scope", "change", changeTrails);
   register("view-eci", () => {
     showEciAxes = !showEciAxes;
@@ -475,6 +498,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       showClouds: checked("show-clouds"),
       showGrid: checked("show-grid"),
       skyMode: skyMode(),
+      atmosphereEffects: checked("show-haze", true),
       mapTheme: mapTheme(),
       showFootprints: checked("show-sensors", true),
       showEciAxes,
@@ -485,7 +509,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       showEciTrail: checked("coord-show-eci-trail"),
       showEcefTrail: checked("coord-show-ecef-trail"),
       showTrailGroundTrack: checked("coord-show-ground-track"),
-      trails: trailSet.trails,
+      trails: trailSet.spans,
       trailEnds: trailSet.ends,
       rpoTrail: rpoPoints ?? [],
     }),

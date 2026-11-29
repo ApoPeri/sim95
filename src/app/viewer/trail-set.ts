@@ -1,87 +1,170 @@
 // The trails on screen: one TrailCache per satellite shown (src/core/view/trail-cache.ts), brought
-// up to date every frame. Bodies change only when the window crosses a grid cell, so the viewer
-// re-uploads them rarely; the short end pieces that join each body to the vehicle's exact
-// position at the window's edges change every frame and are drawn on their own.
-import { TrailCache, trailGridS, trailPoint, type TrailPoint } from "../../core/view/trail-cache.ts";
+// up to date every frame. Each trail kind (ECI, ECEF, ground track) has its own length in
+// orbits of that satellite, and all three draw from the same cache, so they share samples.
+//
+// What leaves here is cheap to diff: per kind, each satellite's run of ready cells (first ...
+// last-1 of its cache). Cells never change once made, so the viewer uploads a cell once when it
+// enters the window and blanks it when it leaves (see trail-arena.ts); nothing is reassembled
+// per frame. The short end pieces that join each run to the vehicle's exact positions at the
+// window's edges change every frame and are drawn on their own.
+import { TrailCache, trailBend, trailGridS, trailPeriodS, trailPoint, type TrailPoint } from "../../core/view/trail-cache.ts";
 import type { Mission, SatelliteAsset } from "../../core/types.ts";
-import type { SatelliteTrail, TrailWindow } from "../../core/view/view-trails.ts";
+
+export type TrailKind = "eci" | "ecef" | "ground";
+export const TRAIL_KINDS: readonly TrailKind[] = ["eci", "ecef", "ground"];
+
+export interface TrailLengths {
+  /** Trail length behind the vehicle, in orbits of each satellite; null hides that kind. */
+  readonly eci: number | null;
+  readonly ecef: number | null;
+  readonly ground: number | null;
+  /** Length ahead of the vehicle, in orbits, shared by all kinds. */
+  readonly lead: number;
+  /** Longest gap between grid points (s), unless the point budget needs coarser. */
+  readonly stepS: number;
+}
+
+/** One satellite's ready cells for one kind: cache cells first ... last-1. */
+export interface TrailSpan {
+  readonly satelliteId: string;
+  readonly color: string;
+  readonly cache: TrailCache;
+  readonly first: number;
+  readonly last: number;
+}
 
 export interface TrailEnds {
   readonly satelliteId: string;
   readonly color: string;
-  /** Pieces from an exact window edge to the body (or edge to edge when there is no body). */
+  /** Pieces from an exact window edge to the cells (or edge to edge when there are none). */
   readonly pairs: readonly (readonly [TrailPoint, TrailPoint])[];
 }
 
-/** Points the whole set aims for before refinement; split between the satellites shown. */
+export type TrailSpans = { readonly [K in TrailKind]: readonly TrailSpan[] };
+export type TrailEndSet = { readonly [K in TrailKind]: readonly TrailEnds[] };
+
+/** Points the whole set aims for; split between the satellites and orbits shown. */
 const POINT_BUDGET = 240_000;
-const MAX_CELLS_PER_TRAIL = 1500;
-const MIN_CELLS_PER_TRAIL = 120;
+/** Points per orbit: the most a trail gets, and the fewest before trails are shortened instead. */
+const MAX_POINTS_PER_REV = 512;
+const MIN_POINTS_PER_REV = 96;
+/** Longest trail, either side of the vehicle. */
+export const TRAIL_MAX_S = 30 * 86400;
 export const MAX_TRAILED_SATELLITES = 2000;
 
+interface Entry {
+  readonly satellite: SatelliteAsset;
+  readonly cache: TrailCache;
+  periodS: number;
+  periodAtS: number;
+  /** Exact start point of each kind's window, kept while its time is unchanged. */
+  readonly starts: Map<TrailKind, TrailPoint>;
+}
+
+const EMPTY: TrailSpans = { eci: [], ecef: [], ground: [] };
+const EMPTY_ENDS: TrailEndSet = { eci: [], ecef: [], ground: [] };
+
 export class TrailSet {
-  private readonly caches = new Map<string, { satellite: SatelliteAsset; cache: TrailCache }>();
+  private readonly entries = new Map<string, Entry>();
   private mission: Mission | undefined;
-  trails: readonly SatelliteTrail[] = [];
-  ends: readonly TrailEnds[] = [];
+  spans: TrailSpans = EMPTY;
+  ends: TrailEndSet = EMPTY_ENDS;
   /** False while cells are still being filled in; the caller keeps drawing until it is true. */
   complete = true;
+  /** Set when the point budget shortened the trails: how many orbits each was cut to. */
+  shortenedToRevs: number | null = null;
 
   /** Forgets every cached cell (frames model changed, or a new scenario). */
   clear(): void {
-    this.caches.clear();
-    this.trails = [];
-    this.ends = [];
+    this.entries.clear();
+    this.spans = EMPTY;
+    this.ends = EMPTY_ENDS;
     this.complete = true;
+    this.shortenedToRevs = null;
   }
 
   /**
    * `satellites` in priority order (the selected one first): cells are filled in that order
    * until `budgetMs` of this frame is used.
    */
-  update(mission: Mission, satellites: readonly SatelliteAsset[], timeUnixS: number, window: TrailWindow, budgetMs = 6): void {
+  update(mission: Mission, satellites: readonly SatelliteAsset[], timeUnixS: number, lengths: TrailLengths, budgetMs = 6): void {
     if (mission !== this.mission) {
       // A satellite whose definition is unchanged keeps its cells; an edited one starts again.
       this.mission = mission;
-      for (const [id, entry] of this.caches) if (!mission.satellites.includes(entry.satellite)) this.caches.delete(id);
+      for (const [id, entry] of this.entries) if (!mission.satellites.includes(entry.satellite)) this.entries.delete(id);
     }
-    const startUnixS = timeUnixS + Math.min(window.startOffsetS, window.endOffsetS);
-    const endUnixS = timeUnixS + Math.max(window.startOffsetS, window.endOffsetS);
-    const windowS = endUnixS - startUnixS;
     const shown = satellites.slice(0, MAX_TRAILED_SATELLITES);
-    const cells = Math.max(MIN_CELLS_PER_TRAIL, Math.min(MAX_CELLS_PER_TRAIL, Math.floor(POINT_BUDGET / Math.max(1, shown.length) / 2)));
-    const gridS = trailGridS(Math.max(windowS, 1e-3), window.stepS, cells);
+    const behind = Math.max(0, ...TRAIL_KINDS.map(kind => lengths[kind] ?? 0));
+    const lead = Math.max(0, lengths.lead);
+    // Points per orbit from the budget; below the floor, shorten the trails instead.
+    const revs = Math.max(1e-6, (behind + lead) * shown.length);
+    const perRev = POINT_BUDGET / revs;
+    const pointsPerRev = 2 ** Math.floor(Math.log2(Math.min(MAX_POINTS_PER_REV, Math.max(MIN_POINTS_PER_REV, perRev))));
+    const scale = Math.min(1, perRev / MIN_POINTS_PER_REV);
+    this.shortenedToRevs = scale < 1 ? Math.round(behind * scale * 100) / 100 : null;
+    const bend = trailBend(pointsPerRev);
     const deadline = performance.now() + budgetMs;
-    let changed = shown.length !== this.trails.length || shown.some((satellite, index) => this.trails[index]?.satelliteId !== satellite.id);
     let complete = true;
-    const ends: TrailEnds[] = [];
     const visible = new Set<string>();
+    const rows: { entry: Entry; starts: Record<TrailKind, number>; endUnixS: number }[] = [];
     for (const satellite of shown) {
       visible.add(satellite.id);
-      let entry = this.caches.get(satellite.id);
+      let entry = this.entries.get(satellite.id);
       if (!entry || entry.satellite !== satellite) {
-        entry = { satellite, cache: new TrailCache(time => trailPoint(satellite, time)) };
-        this.caches.set(satellite.id, entry);
-        changed = true;
+        entry = { satellite, cache: new TrailCache(time => trailPoint(satellite, time)), periodS: 0, periodAtS: Number.NaN, starts: new Map() };
+        this.entries.set(satellite.id, entry);
       }
       const cache = entry.cache;
-      if (cache.update(startUnixS, endUnixS, gridS, deadline, () => performance.now())) changed = true;
-      const filled = cache.isComplete(startUnixS);
-      complete &&= filled;
-      const body = cache.body;
-      const pairs: (readonly [TrailPoint, TrailPoint])[] = [];
-      const start = cache.start!, end = cache.end!;
-      if (body.timesUnixS.length === 0) {
-        if (filled && end.t > start.t) pairs.push([start, end]);
-      } else {
-        const last = body.timesUnixS.length - 1;
-        if (filled && start.t < body.timesUnixS[0]!) pairs.push([start, { t: body.timesUnixS[0]!, eci: body.eciM[0]!, ecef: body.ecefM[0]!, ground: body.groundEcefM[0]! }]);
-        if (end.t > body.timesUnixS[last]!) pairs.push([{ t: body.timesUnixS[last]!, eci: body.eciM[last]!, ecef: body.ecefM[last]!, ground: body.groundEcefM[last]! }, end]);
+      // The period from the latest head point; re-read once the clock has moved a tenth of an orbit.
+      if (!(Math.abs(timeUnixS - entry.periodAtS) < entry.periodS / 10)) {
+        const head = cache.end && Math.abs(cache.end.t - timeUnixS) < 1 ? cache.end : trailPoint(satellite, timeUnixS);
+        entry.periodS = trailPeriodS(satellite, head);
+        entry.periodAtS = timeUnixS;
       }
-      ends.push({ satelliteId: satellite.id, color: satellite.color, pairs });
+      const periodS = entry.periodS;
+      const span = (orbits: number | null): number => Math.min(TRAIL_MAX_S, (orbits ?? 0) * scale * periodS);
+      const starts = { eci: timeUnixS - span(lengths.eci), ecef: timeUnixS - span(lengths.ecef), ground: timeUnixS - span(lengths.ground) };
+      const startUnixS = timeUnixS - span(behind);
+      const endUnixS = timeUnixS + Math.min(TRAIL_MAX_S, lead * periodS);
+      const gridS = trailGridS(Math.max(endUnixS - startUnixS, 1e-3), lengths.stepS, periodS, pointsPerRev);
+      cache.update(startUnixS, endUnixS, gridS, deadline, () => performance.now(), bend);
+      complete &&= cache.isComplete(startUnixS);
+      rows.push({ entry, starts, endUnixS });
     }
-    for (const id of this.caches.keys()) if (!visible.has(id) && this.caches.size > shown.length + 64) this.caches.delete(id);
-    if (changed) this.trails = shown.map(satellite => ({ satelliteId: satellite.id, color: satellite.color, ...this.caches.get(satellite.id)!.cache.body }));
+    for (const id of this.entries.keys()) if (!visible.has(id) && this.entries.size > shown.length + 64) this.entries.delete(id);
+
+    const spans: Record<TrailKind, TrailSpan[]> = { eci: [], ecef: [], ground: [] };
+    const ends: Record<TrailKind, TrailEnds[]> = { eci: [], ecef: [], ground: [] };
+    for (const { entry, starts, endUnixS } of rows) {
+      const { satellite, cache } = entry;
+      const grid = cache.grid, last = cache.lastCell, end = cache.end!;
+      for (const kind of TRAIL_KINDS) {
+        if (lengths[kind] === null) continue;
+        const startUnixS = Math.min(starts[kind], endUnixS);
+        const wanted = Math.ceil(startUnixS / grid);
+        const first = Math.min(last, Math.max(wanted, cache.reached));
+        const filled = cache.reached <= wanted;
+        spans[kind].push({ satelliteId: satellite.id, color: satellite.color, cache, first, last });
+        const pairs: (readonly [TrailPoint, TrailPoint])[] = [];
+        let start = entry.starts.get(kind);
+        if (filled && start?.t !== startUnixS) {
+          start = startUnixS === cache.start?.t ? cache.start : cache.pointAt(startUnixS);
+          entry.starts.set(kind, start);
+        }
+        if (first >= last) {
+          if (filled && end.t > startUnixS) pairs.push([start!, end]);
+        } else {
+          const firstPoint = cache.boundaryPoint(first)!, lastPoint = cache.boundaryPoint(last)!;
+          if (filled && startUnixS < firstPoint.t) pairs.push([start!, firstPoint]);
+          if (end.t > lastPoint.t) pairs.push([lastPoint, end]);
+        }
+        ends[kind].push({ satelliteId: satellite.id, color: satellite.color, pairs });
+      }
+    }
+    // Unchanged when every kind's spans cover the same cells as last frame.
+    const changed = TRAIL_KINDS.some(kind => spans[kind].length !== this.spans[kind].length
+        || spans[kind].some((span, index) => { const old = this.spans[kind][index]!; return old.cache !== span.cache || old.first !== span.first || old.last !== span.last; }));
+    if (changed) this.spans = spans;
     this.ends = ends;
     this.complete = complete;
   }

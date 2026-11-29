@@ -9,13 +9,16 @@ import type { Maneuver, SatelliteAsset } from "../../core/types.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { element } from "../dom.ts";
 import { relativeTime, timeLabel, timeStep, type Band, type Marker } from "./strip-chart.ts";
-import { orbitalPeriod, propagateTwoBody } from "../../core/propagation/orbit.ts";
+import { propagateTwoBody } from "../../core/propagation/orbit.ts";
+import { moonStateEci } from "../../core/environment/moon.ts";
 import { cross, magnitude, scale } from "../../core/vector.ts";
 import type { Vector3 } from "../../core/types.ts";
 import type { ManeuverSceneArc, ManeuverSceneBurn, ManeuverSceneOrbit, ManeuverScenePlan } from "../viewer/maneuver-overlay.ts";
 import type { OrbitViewer } from "../viewer/viewer.ts";
 
 const LEAD_S = 60;
+/** Clicks this close (px) to a maneuver's start tick jump to T−60 s; elsewhere on its span they scrub. */
+const SPAN_START_PX = 6;
 const KIND_COLOR: Record<Maneuver["kind"], string> = {
   deltaV: "#e07000", coplanarTransfer: "#d0a000", planeChange: "#00a0c0", lambert: "#e03070", lowThrust: "#a040ff",
   qLaw: "#6060ff", lunarTransfer: "#c0c0c0",
@@ -62,7 +65,6 @@ export function eclipseBands(samples: readonly BusReadout[]): Band[] {
 const ORBIT_RING_SAMPLES = 180;
 const normalize = (v: Vector3): Vector3 => scale(v, 1 / magnitude(v));
 const TRANSFER_SAMPLES = 160;
-const MAX_SPIRAL_SAMPLES = 3000;
 
 function ring(timeline: ManeuverTimeline, atUnixS: number): Vector3[] {
   const { elements } = timeline.elementsAt(atUnixS);
@@ -84,6 +86,41 @@ function sampleArc(timeline: ManeuverTimeline, from: number, to: number, count: 
     timesUnixS.push(t);
   }
   return { pointsM, timesUnixS, color };
+}
+
+/**
+ * A low-thrust or lunar path sampled by angle, not by time: each step turns about
+ * SPIRAL_STEP_RAD about Earth or the Moon, whichever is turning faster. Uniform time steps put
+ * whole perigee passes (and lunar orbits at the end) between two samples, drawn as chords
+ * through the Earth; this keeps every revolution smooth at the same cost per revolution.
+ */
+const SPIRAL_STEP_RAD = 0.05;
+const MAX_ADAPTIVE_SAMPLES = 40_000;
+function sampleSpiral(timeline: ManeuverTimeline, from: number, to: number, color: string): ManeuverSceneArc {
+  const pad = (to - from) * 0.0005;
+  const start = from + pad, end = to - pad;
+  const turnTime = (t: number): number => {
+    const { positionM: r, velocityMps: v } = timeline.stateAt(t);
+    const moon = moonStateEci(t);
+    const earth = magnitude(r) / Math.max(1, magnitude(v));
+    const rm: Vector3 = [r[0] - moon.positionM[0], r[1] - moon.positionM[1], r[2] - moon.positionM[2]];
+    const vm: Vector3 = [v[0] - moon.velocityMps[0], v[1] - moon.velocityMps[1], v[2] - moon.velocityMps[2]];
+    return Math.min(earth, magnitude(rm) / Math.max(1, magnitude(vm)));
+  };
+  let step = SPIRAL_STEP_RAD;
+  for (;;) {
+    const pointsM: Vector3[] = [], timesUnixS: number[] = [];
+    let t = start;
+    while (t < end && pointsM.length < MAX_ADAPTIVE_SAMPLES) {
+      pointsM.push(timeline.stateAt(t).positionM);
+      timesUnixS.push(t);
+      t += Math.max(1, step * turnTime(t));
+    }
+    if (t < end) { step *= 2; continue; }
+    pointsM.push(timeline.stateAt(end).positionM);
+    timesUnixS.push(end);
+    return { pointsM, timesUnixS, color };
+  }
 }
 
 export function maneuverScenePlan(satellite: SatelliteAsset, timeline: ManeuverTimeline): ManeuverScenePlan {
@@ -110,9 +147,7 @@ export function maneuverScenePlan(satellite: SatelliteAsset, timeline: ManeuverT
     if (m.burns.length >= 2) {
       arcs.push(sampleArc(timeline, m.burns[0]!.timeUnixS, m.burns[m.burns.length - 1]!.timeUnixS, TRANSFER_SAMPLES, color));
     } else if ((m.kind === "lowThrust" || m.kind === "qLaw" || m.kind === "lunarTransfer") && m.endUnixS > m.startUnixS) {
-      const period = orbitalPeriod(timeline.elementsAt(m.startUnixS).elements.semiMajorAxisM);
-      const count = Math.min(MAX_SPIRAL_SAMPLES, Math.max(TRANSFER_SAMPLES, Math.ceil((m.endUnixS - m.startUnixS) / period * 48)));
-      arcs.push(sampleArc(timeline, m.startUnixS, m.endUnixS, count, color));
+      arcs.push(sampleSpiral(timeline, m.startUnixS, m.endUnixS, color));
     }
     const until = planned[index + 1]?.startUnixS ?? Infinity;
     orbits.push({ pointsM: ring(timeline, m.endUnixS + 1), color, fromUnixS: m.endUnixS, untilUnixS: until });
@@ -241,7 +276,7 @@ function drawTimeline(
   return { hits, geometry };
 }
 
-function describe(m: ResolvedManeuver, burn: number | undefined, now: number): string {
+function describe(m: ResolvedManeuver, burn: number | undefined, now: number, scrubTo: number | null = null): string {
   const lines = [`${m.name} — ${KIND_LABEL[m.kind]}`];
   if (burn !== undefined) {
     const b = m.burns[burn]!;
@@ -250,7 +285,8 @@ function describe(m: ResolvedManeuver, burn: number | undefined, now: number): s
   } else {
     lines.push(`${new Date(m.startUnixS * 1000).toISOString().slice(0, 16).replace("T", " ")} → ${new Date(m.endUnixS * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`);
   }
-  lines.push(`Total ${m.deltaVMps.toFixed(1)} m/s · ${m.propellantKg.toFixed(2)} kg propellant`, m.message, "Click to jump to T−60 s");
+  lines.push(`Total ${m.deltaVMps.toFixed(1)} m/s · ${m.propellantKg.toFixed(2)} kg propellant`, m.message,
+    scrubTo === null ? "Click to jump to T−60 s" : `Click to move the clock to ${new Date(scrubTo * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`);
   return lines.join("\n");
 }
 
@@ -290,13 +326,22 @@ export function initManeuverTimeline(context: ClassicContext, getViewer: () => O
   };
   const planKey = (asset: SatelliteAsset): string => `${asset.id}|${JSON.stringify(asset.maneuvers)}`;
 
+  const timeAt = (geometry: Geometry, offsetX: number): number =>
+    geometry.from + (offsetX - geometry.left) / (geometry.right - geometry.left) * (geometry.to - geometry.from);
+  /** A span (not a burn) is a jump target only near its start tick; elsewhere a click scrubs. */
+  const scrubs = (hit: Hit, geometry: Geometry | null, offsetX: number): boolean => {
+    if (hit.burn !== undefined || !geometry) return false;
+    const start = geometry.left + (hit.maneuver.startUnixS - geometry.from) / (geometry.to - geometry.from) * (geometry.right - geometry.left);
+    return Math.abs(offsetX - start) > SPAN_START_PX;
+  };
   const seek = (hit: Hit | undefined, geometry: Geometry | null, offsetX: number): void => {
+    if (hit && scrubs(hit, geometry, offsetX)) hit = undefined;
     if (hit) {
       const t = hit.burn !== undefined ? hit.maneuver.burns[hit.burn]!.timeUnixS : hit.maneuver.startUnixS;
       context.setSimulationTime(t - LEAD_S);
       context.report(`Clock set to T−${LEAD_S} s before ${hit.maneuver.name}${hit.burn !== undefined && hit.maneuver.burns.length > 1 ? ` burn ${hit.burn + 1}` : ""}`);
     } else if (geometry) {
-      context.setSimulationTime(geometry.from + (offsetX - geometry.left) / (geometry.right - geometry.left) * (geometry.to - geometry.from));
+      context.setSimulationTime(timeAt(geometry, offsetX));
     }
   };
   const find = (hits: Hit[], x: number, y: number): Hit | undefined =>
@@ -309,7 +354,8 @@ export function initManeuverTimeline(context: ClassicContext, getViewer: () => O
       const nextFocus = hit?.maneuver.id ?? null;
       if (nextFocus !== focus) { focus = nextFocus; lastDrawMs = -Infinity; update(); }
       if (!hit) { tip.hidden = true; return; }
-      tip.textContent = describe(hit.maneuver, hit.burn, context.getTimeUnixS());
+      const scrub = scrubs(hit, geometry(), event.offsetX);
+      tip.textContent = describe(hit.maneuver, hit.burn, context.getTimeUnixS(), scrub ? timeAt(geometry()!, event.offsetX) : null);
       tip.hidden = false;
       const box = tip.getBoundingClientRect();
       const px = Math.min(window.innerWidth - box.width - 8, event.clientX + 12);
