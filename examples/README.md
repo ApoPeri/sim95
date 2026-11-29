@@ -226,3 +226,27 @@ physics and set in a crowded sky.
 
 Regenerate both files with `node tools/generate/make-free-return-scenario.ts`. Add `--solve` to
 re-run the targeting from the stored guess.
+
+## `canal-watch-1-altitude.json` … `canal-watch-5-deployment.json`
+
+A five-step design study for a 20-satellite imaging constellation over the Panama and Suez
+canals, the Strait of Malacca and two Mediterranean straits, with crosslinks so the satellites
+can relay their own data to the ground. Each file is one step, and
+`web/public/canal-study/` is the article that embeds all five (open `/canal-study/` on the dev
+server, or `dist/canal-study/` after a build).
+
+1. **Altitude** — seven altitudes from 400 to 700 km with a fixed imager (4.7 µrad IFOV, ±30°
+   field of regard). The footprints are coloured by ground sample distance. 500 km is the highest
+   altitude that meets 3.0 m at the edge of the field of regard.
+2. **Planes and phasing** — all 21 Walker patterns 20/P/F at 500 km, ranked by the longest gap at
+   the worst-served site. 20/10/0 is best at 2.3 h.
+3. **Power and thermal** — the sized bus (1.3 m² of arrays, 340 Wh battery, 0.46 m² radiator) on
+   every satellite, with and without the crosslink load.
+4. **Crosslinks** — up to four optical links per satellite against downlink-only operation, and
+   against the same links on 20/10/2. With crosslinks each satellite has a route to one of three
+   ground stations about 59% of the day instead of 6%.
+5. **Deployment** — each plane's pair is dropped at 450 km and climbs to 500 km on a 13 mN Hall
+   thruster. The second satellite starts three days later and ends up 180° ahead.
+
+Regenerate the files and the page's `results.json` with `node tools/generate/make-canal-study.ts`
+(about two minutes; `--no-run` writes the scenarios only).

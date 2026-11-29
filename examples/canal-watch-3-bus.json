@@ -1,0 +1,346 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "version": 1,
+  "name": "Canal watch 3: power and thermal",
+  "epochUnixS": 1780272000,
+  "groups": [
+    {
+      "id": "imagers",
+      "name": "Canal watch",
+      "color": "#4ec9ff",
+      "sensorColor": "#8ad6ff",
+      "network": {
+        "linksEnabled": false,
+        "linkColor": "#7cf2c4",
+        "downlinkColor": "#ffd166",
+        "minimumRangeM": 0,
+        "maximumRangeM": 5000000,
+        "topology": "none",
+        "maxIslPerSatellite": 0,
+        "linkCapacityGbps": 10,
+        "linkType": "optical",
+        "updateRateS": 60,
+        "role": "access",
+        "maxCrossLinks": 0,
+        "maxDownlinks": 2,
+        "downlinkMinimumElevationRad": 0.17453292519943295,
+        "storeForward": {
+          "enabled": false,
+          "windowS": 3600,
+          "stepS": 60,
+          "objective": "latency"
+        },
+        "interConstellationLinks": []
+      },
+      "busModel": true,
+      "walker": {
+        "total": 20,
+        "planes": 10,
+        "phasing": 0,
+        "altitudeM": 500000,
+        "inclinationRad": 0.6981317007977318,
+        "member": {
+          "propagator": "j2",
+          "sensors": [
+            {
+              "id": "imager",
+              "name": "Imager (30° field of regard)",
+              "geometry": {
+                "shape": "cone",
+                "halfAngleRad": 0.5235987755982988
+              },
+              "pointing": {
+                "mode": "nadir"
+              },
+              "constraints": {
+                "minimumRangeM": 0,
+                "maximumRangeM": 0,
+                "minimumElevationRad": 0,
+                "innerCutoutHalfAngleRad": 0
+              },
+              "advanced": {
+                "maskByPointing": true,
+                "renderMode": "mesh",
+                "gsd": {
+                  "enabled": true,
+                  "usePixelParams": true,
+                  "wavelengthNm": 550,
+                  "focalLengthMm": 1000,
+                  "mirrorDiameterMm": 250,
+                  "sensorWidthMm": 56.400000000000006,
+                  "pixelCountX": 12000,
+                  "resolutionDeg": 0.25,
+                  "colorScale": "rdylgn",
+                  "minGsd": 2,
+                  "maxGsd": 4,
+                  "steps": 4
+                },
+                "rf": {
+                  "enabled": false,
+                  "frequencyMHz": 2200,
+                  "targetSnrDb": 10,
+                  "rxGainDbi": 30,
+                  "noiseFigureDb": 2,
+                  "bandwidthMHz": 10,
+                  "dataRateMbps": 50,
+                  "totalLossesDb": 2.5,
+                  "atmospheric": true,
+                  "rain": false,
+                  "ionospheric": false,
+                  "resolutionDeg": 1,
+                  "colorScale": "rdylgn",
+                  "minEirpDbm": 0,
+                  "maxEirpDbm": 60,
+                  "steps": 0
+                },
+                "custom": {
+                  "enabled": false,
+                  "expression": "offNadirDeg",
+                  "example": "",
+                  "resolutionDeg": 0.4,
+                  "colorScale": "rdylgn",
+                  "minValue": 0,
+                  "maxValue": 1000,
+                  "steps": 0
+                }
+              }
+            }
+          ],
+          "bus": {
+            "attitude": {
+              "mode": "alignConstrain",
+              "primaryBody": [
+                0,
+                0,
+                1
+              ],
+              "primaryTarget": "nadir",
+              "secondaryBody": [
+                1,
+                0,
+                0
+              ],
+              "secondaryTarget": "sun"
+            },
+            "solarArrays": [
+              {
+                "id": "array-plus-y",
+                "name": "+Y wing",
+                "areaM2": 0.65,
+                "efficiency": 0.208,
+                "normalBody": [
+                  0,
+                  0,
+                  -1
+                ],
+                "tracking": "singleAxis",
+                "axisBody": [
+                  0,
+                  1,
+                  0
+                ],
+                "absorptivity": 0.9,
+                "emissivity": 0.85,
+                "heatCapacityJPerK": 900
+              },
+              {
+                "id": "array-minus-y",
+                "name": "−Y wing",
+                "areaM2": 0.65,
+                "efficiency": 0.208,
+                "normalBody": [
+                  0,
+                  0,
+                  -1
+                ],
+                "tracking": "singleAxis",
+                "axisBody": [
+                  0,
+                  -1,
+                  0
+                ],
+                "absorptivity": 0.9,
+                "emissivity": 0.85,
+                "heatCapacityJPerK": 900
+              }
+            ],
+            "radiators": [
+              {
+                "id": "radiator-plus-y",
+                "name": "+Y radiator",
+                "areaM2": 0.46,
+                "normalBody": [
+                  0,
+                  1,
+                  0
+                ],
+                "absorptivity": 0.2,
+                "emissivity": 0.85
+              }
+            ],
+            "power": {
+              "batteryCapacityWh": 340,
+              "initialStateOfCharge": 0.95,
+              "loadW": 151,
+              "chargeEfficiency": 0.95,
+              "dischargeEfficiency": 0.95
+            },
+            "thermal": {
+              "heatCapacityJPerK": 60000,
+              "initialTemperatureK": 288.15
+            }
+          },
+          "propulsion": {
+            "dryMassKg": 142,
+            "propellantMassKg": 8,
+            "chemicalIspS": 220,
+            "electricThrustN": 0.013,
+            "electricIspS": 1390,
+            "electricPowerW": 200
+          },
+          "shape": {
+            "kind": "box",
+            "lengthM": 1,
+            "diameterM": 0.7,
+            "axis": "velocity"
+          }
+        }
+      },
+      "role": "Imaging constellation"
+    }
+  ],
+  "satellites": [],
+  "stations": [
+    {
+      "id": "panama",
+      "name": "Panama Canal",
+      "position": {
+        "latitudeRad": 0.15847589608108512,
+        "longitudeRad": -1.3906783479890819,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Monitoring target",
+      "notes": "Gatun Lake, mid-canal."
+    },
+    {
+      "id": "suez",
+      "name": "Suez Canal",
+      "position": {
+        "latitudeRad": 0.5340707511102649,
+        "longitudeRad": 0.5642649471697667,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Monitoring target",
+      "notes": "Ismailia, mid-canal."
+    },
+    {
+      "id": "malacca",
+      "name": "Strait of Malacca",
+      "position": {
+        "latitudeRad": 0.05061454830783556,
+        "longitudeRad": 1.7627825445142729,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Monitoring target",
+      "notes": "One Fathom Bank, the narrowest deep-water part of the strait."
+    },
+    {
+      "id": "gibraltar",
+      "name": "Strait of Gibraltar",
+      "position": {
+        "latitudeRad": 0.6274458660919615,
+        "longitudeRad": -0.09773843811168245,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Monitoring target",
+      "notes": "The western entrance to the Mediterranean."
+    },
+    {
+      "id": "sicily",
+      "name": "Strait of Sicily",
+      "position": {
+        "latitudeRad": 0.6492624817418906,
+        "longitudeRad": 0.19896753472735357,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Monitoring target",
+      "notes": "The channel between the eastern and western Mediterranean basins."
+    }
+  ],
+  "movers": [],
+  "study": {
+    "summary": "Each satellite needs about 151 W on average once the 132 W budget gets a 15% margin. The two optical crosslink terminals are the largest single load. This step sizes the solar arrays, battery and radiator by hand, then flies the result through the bus model to check the battery state of charge and the bus temperature over two days.",
+    "objective": "Size the solar arrays, battery and radiator so the battery never drops below 70% charge and the bus stays between 0 and 40 °C.",
+    "questions": [
+      "How big must the arrays and battery be for the worst eclipse at 500 km?",
+      "Does the design hold up through orbit raising, when the thruster draws 200 W?"
+    ],
+    "assumptions": [
+      "Arrays: 30% triple-junction cells, 0.77 inherent degradation, 0.9 end-of-life factor after five years, on single-axis drives. The model uses the product, 20.8%.",
+      "Attitude: nadir pointing with yaw steering, so the arrays face the Sun and the +Y radiator stays edge-on to it.",
+      "One thermal node for the bus; all served load becomes heat in it; the radiator is its only path to space."
+    ],
+    "limitations": [
+      "The load is a constant orbit average: no imaging or downlink peaks.",
+      "No battery temperature, voltage or ageing model."
+    ],
+    "author": "sim95 worked example",
+    "tags": [
+      "LEO",
+      "imaging",
+      "maritime",
+      "design study"
+    ],
+    "durationS": 172800
+  },
+  "view": {
+    "timeRate": 30,
+    "playing": true,
+    "follow": "imagers-sat-1",
+    "selectedId": "imagers-sat-1",
+    "display": {
+      "sensors": false,
+      "trails": true,
+      "model": true,
+      "names": false
+    }
+  },
+  "cases": [
+    {
+      "id": "operations",
+      "name": "Operations, 151 W",
+      "description": "Imaging and crosslinks on."
+    },
+    {
+      "id": "no-crosslinks",
+      "name": "Crosslinks off",
+      "description": "The same bus without the two crosslink terminals.",
+      "set": {
+        "groups[imagers].walker.member.bus.power.loadW": 82
+      }
+    }
+  ],
+  "analyses": [
+    {
+      "id": "sunlight",
+      "kind": "metric",
+      "name": "Time in eclipse, satellite 1",
+      "stepS": 30,
+      "quantities": {
+        "lit": {
+          "of": "sunlit",
+          "asset": "imagers-sat-1"
+        }
+      },
+      "expression": "lit",
+      "unit": "",
+      "condition": "lit < 0.5"
+    }
+  ],
+  "activeCase": "operations"
+}

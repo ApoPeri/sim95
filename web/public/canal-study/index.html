@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Chokepoint Constellation Study</title>
+  <meta name="description" content="A five-step design study for a 20-satellite imaging constellation that watches the Panama and Suez canals, the Strait of Malacca and the Mediterranean chokepoints, with each step as a live sim95 embed." />
+  <style>
+    :root {
+      --ink: #1d232b; --muted: #5b6673; --line: #dde2e8; --bg: #fbfbf9; --card: #ffffff;
+      --accent: #1f5fae; --accent-soft: #e8f0fa; --good: #1e7a4c; --bad: #a33a2b;
+      --series-a: #1f6fc4; --series-b: #c46a1f; --grid: #e6e9ed;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) { --ink: #e6e9ed; --muted: #9aa5b1; --line: #2c333c; --bg: #12161b; --card: #191e25; --accent: #7fb0ec; --accent-soft: #1d2a3a; --good: #6fcf9d; --bad: #f08a7b; --series-a: #6fb0f0; --series-b: #f0a86f; --grid: #252c35; }
+    }
+    :root[data-theme="dark"] { --ink: #e6e9ed; --muted: #9aa5b1; --line: #2c333c; --bg: #12161b; --card: #191e25; --accent: #7fb0ec; --accent-soft: #1d2a3a; --good: #6fcf9d; --bad: #f08a7b; --series-a: #6fb0f0; --series-b: #f0a86f; --grid: #252c35; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 Georgia, "Iowan Old Style", serif; }
+    header, main, footer { max-width: 780px; margin: 0 auto; padding: 0 16px; }
+    header { padding-top: 56px; }
+    .kicker { font: 600 12px/1 system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+    h1 { font-size: 2.2rem; line-height: 1.15; margin: 12px 0 10px; }
+    .dek { font-size: 1.12rem; color: var(--muted); margin: 0 0 8px; }
+    h2 { font: 700 1.4rem/1.3 system-ui, sans-serif; margin: 56px 0 6px; }
+    h2 .step { display: inline-block; font-size: .8rem; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 2px 8px; margin-right: 8px; vertical-align: 3px; }
+    h3 { font: 700 1.05rem/1.3 system-ui, sans-serif; margin: 28px 0 6px; }
+    p, li { max-width: 70ch; }
+    .figure { margin: 24px -16px 8px; }
+    @media (min-width: 960px) { .figure { margin-left: -100px; margin-right: -100px; } }
+    .sim { border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: #000; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 16px 0; font: 14px system-ui, sans-serif; }
+    @media (min-width: 960px) { .bar, .status, figcaption { margin-left: 0; margin-right: 0; } }
+    .bar .label { color: var(--muted); margin-right: 4px; }
+    button.chip { font: 600 13px system-ui, sans-serif; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+    button.chip:hover { border-color: var(--accent); }
+    button.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .status { font: 13px ui-monospace, Menlo, monospace; color: var(--muted); margin: 6px 16px 0; min-height: 1.4em; }
+    figcaption { font: 14px/1.5 system-ui, sans-serif; color: var(--muted); margin: 6px 16px 0; }
+    .table-wrap { overflow-x: auto; margin: 16px 0; }
+    table { width: 100%; border-collapse: collapse; font: 14px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+    th, td { text-align: right; padding: 7px 9px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { color: var(--muted); font-weight: 600; }
+    tr.pick td { background: var(--accent-soft); font-weight: 700; }
+    tr.clickable { cursor: pointer; }
+    tr.clickable:hover td { background: var(--accent-soft); }
+    td.fail { color: var(--bad); }
+    td.ok { color: var(--good); }
+    table.grid td.cell { cursor: pointer; text-align: center; min-width: 52px; }
+    table.grid td.cell:hover { outline: 2px solid var(--accent); outline-offset: -2px; }
+    table.grid td.cell.active { outline: 2px solid var(--ink); outline-offset: -2px; }
+    table.grid td.na { color: var(--line); text-align: center; }
+    table.grid th { text-align: center; }
+    .callout { background: var(--accent-soft); border-left: 4px solid var(--accent); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 20px 0; }
+    .callout p { margin: 0; }
+    .eq { font: 15px/1.5 ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; overflow-x: auto; margin: 14px 0; }
+    .chart { width: 100%; height: auto; display: block; font: 12px system-ui, sans-serif; }
+    .chart text { fill: var(--muted); }
+    .chart .axis { stroke: var(--line); }
+    .chart .gridline { stroke: var(--grid); }
+    .chart .cursor { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 3 3; }
+    .chart .limit { stroke: var(--bad); stroke-dasharray: 5 4; stroke-width: 1.2; }
+    .chart-card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 12px 4px; margin: 16px 0; }
+    .chart-card .title { font: 600 13px system-ui, sans-serif; margin: 0 0 4px 4px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; font: 12px system-ui, sans-serif; color: var(--muted); margin: 2px 4px 6px; }
+    .legend span::before { content: ""; display: inline-block; width: 14px; height: 3px; border-radius: 2px; background: currentColor; vertical-align: 3px; margin-right: 6px; }
+    .legend .a { color: var(--series-a); } .legend .b { color: var(--series-b); }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 16px 0; }
+    .stat { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-family: system-ui, sans-serif; }
+    .stat .v { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .stat .k { font-size: 12px; color: var(--muted); }
+    ol.steps { padding-left: 1.2em; }
+    footer { color: var(--muted); font: 13px system-ui, sans-serif; padding-top: 40px; padding-bottom: 60px; }
+    a { color: var(--accent); }
+    code { font-size: .88em; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="kicker">Mission design study · worked example</div>
+    <h1>Watching four shipping chokepoints with 20 satellites</h1>
+    <p class="dek">A five-step design study for an imaging constellation over the Panama Canal, the Suez Canal, the Strait of Malacca and the Mediterranean. Each step is a live simulation you can play, pause and change.</p>
+  </header>
+
+  <main>
+    <h2>The problem</h2>
+    <p>A large share of world sea trade passes through a few narrow waterways. A blockage or a build-up of waiting ships at one of them shows up in satellite images within hours. The goal here is a constellation that images each chokepoint as often as possible, at a resolution good enough to count and size ships, and that can move its own data to the ground over inter-satellite links (crosslinks) rather than waiting to pass over a ground station.</p>
+    <p>Five sites stand for the four regions:</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Site</th><th>Latitude</th><th>Longitude</th><th>Region</th></tr></thead>
+        <tbody>
+          <tr><td>Panama Canal</td><td>9.1° N</td><td>79.7° W</td><td>Panama</td></tr>
+          <tr><td>Suez Canal</td><td>30.6° N</td><td>32.3° E</td><td>Suez</td></tr>
+          <tr><td>Strait of Malacca</td><td>2.9° N</td><td>101.0° E</td><td>Malacca</td></tr>
+          <tr><td>Strait of Gibraltar</td><td>36.0° N</td><td>5.6° W</td><td>Mediterranean</td></tr>
+          <tr><td>Strait of Sicily</td><td>37.2° N</td><td>11.4° E</td><td>Mediterranean</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Three things are fixed from the start. There are <strong>20 satellites</strong>. They all fly at <strong>40° inclination</strong>, just above the highest site latitude, so that ground tracks bunch up over the sites instead of spreading over the poles. And they carry the <strong>same imager</strong>: a 1.0 m focal length telescope with 4.7 µm pixels, which the satellite can point anywhere within 30° of straight down. That cone is its field of regard. The steps below choose everything else in order.</p>
+    <ol class="steps">
+      <li>Altitude, from the resolution requirement.</li>
+      <li>How the 20 satellites are arranged in planes, from the longest gap between looks.</li>
+      <li>Solar arrays, battery and radiator, from the power budget.</li>
+      <li>The crosslink network, from how long data waits to reach the ground.</li>
+      <li>How the satellites get to their slots after launch, using low-thrust electric propulsion.</li>
+    </ol>
+
+    <!-- Step 1 ======================================================================= -->
+    <h2><span class="step">Step 1</span>Altitude for ground sample distance</h2>
+    <p>Ground sample distance (GSD) is the size of one pixel projected on the ground. For a camera with pixel pitch <em>p</em> and focal length <em>f</em>, each pixel sees an angle IFOV = <em>p</em>/<em>f</em> = 4.7 µrad. Looking straight down from altitude <em>h</em>, the GSD is <em>h</em> × IFOV. Looking off to the side, the slant range <em>R</em> is longer and the pixel lands on the ground at a shallow angle, so it stretches. The simulator uses the geometric mean of the two pixel dimensions:</p>
+    <div class="eq">GSD = R · IFOV / √(sin ε)&nbsp;&nbsp;&nbsp;&nbsp;ε = elevation of the satellite seen from the ground</div>
+    <p>The worst pixel is at the edge of the 30° field of regard. The requirement is <strong>3.0 m or better everywhere in the field of regard</strong>, which is enough to detect ships and estimate the length of anything over about 30 m. Flying higher widens the strip of ground each satellite can reach, which helps revisit, so the best altitude is the highest one that still meets 3.0 m at the edge.</p>
+    <p>The simulation below shows all 20 satellites in a neutral Walker 20/5/1 pattern. The coloured footprint under each satellite is its field of regard, shaded by GSD: green near 2 m, red near 4 m. Pick an altitude from the table to rebuild the constellation there.</p>
+
+    <div class="figure">
+      <div class="sim" id="sim1" data-sim95-scenario="../scenarios/canal-watch-1-altitude.json" data-height="480" data-label="Simulation: the constellation at the selected altitude, with GSD-shaded footprints"></div>
+      <div class="status" id="status1" aria-live="polite">Loading the simulation…</div>
+    </div>
+    <div class="table-wrap">
+      <table id="altTable">
+        <thead><tr><th>Altitude</th><th>Nadir GSD</th><th>Edge GSD</th><th>Reach</th><th>Worst longest gap</th><th>Mean revisit</th><th>Looks in 3 days</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="muted" style="font:14px system-ui,sans-serif;color:var(--muted)">Reach is the ground distance from the point under the satellite to the edge of the field of regard. "Worst longest gap" is the longest wait between looks at the worst-served site over three days; "mean revisit" is averaged over the five sites. Click a row to show that altitude.</p>
+    <div class="callout" id="step1Result"><p>Loading results…</p></div>
+
+    <!-- Step 2 ======================================================================= -->
+    <h2><span class="step">Step 2</span>Planes and phasing</h2>
+    <p>A Walker constellation is written <em>T</em>/<em>P</em>/<em>F</em>: <em>T</em> satellites in <em>P</em> equally spaced orbit planes, with phasing factor <em>F</em>. Within a plane the satellites are spread evenly. <em>F</em> shifts each plane's satellites forward along the orbit by <em>F</em> × 360°/<em>T</em> relative to the plane before it, so it controls how the ground tracks of neighbouring planes interleave. With <em>T</em> = 20, <em>P</em> can be 2, 4, 5 or 10, and <em>F</em> can be any whole number from 0 to <em>P</em> − 1. That gives 21 patterns.</p>
+    <p>Every pattern was run for three days at 500 km. The grid shows the longest gap at the worst-served site for each one. Click a cell to load that pattern.</p>
+    <div class="table-wrap">
+      <table class="grid" id="phaseGrid"><thead></thead><tbody></tbody></table>
+    </div>
+    <div class="figure">
+      <div class="sim" id="sim2" data-sim95-scenario="../scenarios/canal-watch-2-phasing.json" data-height="480" data-label="Simulation: the selected Walker pattern"></div>
+      <div class="status" id="status2" aria-live="polite">Loading the simulation…</div>
+    </div>
+    <div class="table-wrap">
+      <table id="siteTable">
+        <thead></thead><tbody></tbody>
+      </table>
+    </div>
+    <div id="step2Text"></div>
+
+    <!-- Step 3 ======================================================================= -->
+    <h2><span class="step">Step 3</span>Power and thermal</h2>
+    <p>The bus has to power the imager, two optical crosslink terminals, a downlink radio, attitude control and the flight computer. Most of these run all the time. The imager and downlink only run part of each orbit, so the budget uses an orbit-average figure for each.</p>
+    <div class="table-wrap">
+      <table id="powerTable">
+        <thead><tr><th>Load</th><th>Peak (W)</th><th>Duty</th><th>Average (W)</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <h3>Solar arrays</h3>
+    <p>The arrays must run the load in sunlight and also recharge the battery for the next eclipse. Energy that goes through the battery is lost in charging and discharging, so the standard sizing equation (Wertz and Larson, <em>Space Mission Analysis and Design</em>) weights the eclipse load more heavily:</p>
+    <div class="eq">P<sub>sa</sub> = (P<sub>e</sub>·T<sub>e</sub>/X<sub>e</sub> + P<sub>d</sub>·T<sub>d</sub>/X<sub>d</sub>) / T<sub>d</sub></div>
+    <p id="arrayText"></p>
+
+    <h3>Battery and radiator</h3>
+    <p id="batteryText"></p>
+    <p id="radiatorText"></p>
+
+    <h3>Check in the bus model</h3>
+    <p>The hand sizing ignores the real eclipse geometry, the array temperature and the heat the Earth sends back. The simulation below flies the sized bus on every satellite, nadir-pointing with yaw steering so the arrays track the Sun. The chart under it is satellite 1 over two days: battery state of charge and bus temperature, computed by the same model. The dashed cursor follows the simulation clock; click the chart to move the clock.</p>
+    <div class="figure">
+      <div class="sim" id="sim3" data-sim95-scenario="../scenarios/canal-watch-3-bus.json" data-height="420" data-label="Simulation: satellite 1 with its sized solar arrays"></div>
+      <div class="status" id="status3" aria-live="polite">Loading the simulation…</div>
+    </div>
+    <div class="chart-card">
+      <div class="bar" style="margin:0 0 6px 4px" role="group" aria-label="Load case for the chart">
+        <span class="label">Chart:</span>
+        <button class="chip" data-trace="operations" aria-pressed="true">Operations</button>
+        <button class="chip" data-trace="raising" aria-pressed="false">Raising, no heaters</button>
+        <button class="chip" data-trace="raisingHeated" aria-pressed="false">Raising, 60 W heaters</button>
+      </div>
+      <div class="title">Battery state of charge</div>
+      <svg class="chart" id="socChart" viewBox="0 0 720 170" role="img" aria-label="Battery state of charge over two days"></svg>
+      <div class="title">Bus temperature</div>
+      <svg class="chart" id="tempChart" viewBox="0 0 720 170" role="img" aria-label="Bus temperature over two days"></svg>
+    </div>
+    <div class="stats" id="busStats"></div>
+    <div id="step3Text"></div>
+
+    <!-- Step 4 ======================================================================= -->
+    <h2><span class="step">Step 4</span>Crosslink network</h2>
+    <p>Without crosslinks, a satellite that images the Suez Canal keeps the image until it passes over a ground station, which can take hours. With crosslinks it can hand the data to a neighbour that can see a station, or that has a neighbour that can.</p>
+    <p>Optical terminals need a clear line of sight. The straight line between two satellites must pass above the Earth, which limits how far apart they can be. At 500 km, two satellites more than about 5,000 km apart have the Earth in the way. Twenty satellites spread around the globe are on average about 5,500 km apart, so a 20-satellite LEO network is only just possible, and the pattern matters a great deal.</p>
+    <p>Each satellite links to up to four of its nearest neighbours within 5,000 km. Three ground stations take downlinks above 10° elevation: Lisbon, Singapore and Hawaii. In the simulation, the pale green lines are crosslinks and the yellow lines are downlinks.</p>
+    <div class="figure">
+      <div class="sim" id="sim4" data-sim95-scenario="../scenarios/canal-watch-4-crosslinks.json" data-height="480" data-label="Simulation: the crosslink network and downlinks"></div>
+      <div class="bar" role="group" aria-label="Network case">
+        <span class="label">Case:</span>
+        <button class="chip" data-case4="crosslinks" aria-pressed="true">Crosslinks</button>
+        <button class="chip" data-case4="downlink-only" aria-pressed="false">Downlink only</button>
+        <button class="chip" data-case4="crosslinks-f2" aria-pressed="false">Crosslinks, 20/10/2</button>
+      </div>
+      <div class="status" id="status4" aria-live="polite">Loading the simulation…</div>
+    </div>
+    <div class="table-wrap">
+      <table id="netTable">
+        <thead><tr><th>Over one day</th><th>Downlink only</th><th>Crosslinks</th><th>Crosslinks, 20/10/2</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="chart-card">
+      <div class="title">Share of the day each satellite has a route to a ground station</div>
+      <div class="legend"><span class="b">Downlink only</span><span class="a">Crosslinks</span></div>
+      <svg class="chart" id="reachChart" viewBox="0 0 720 200" role="img" aria-label="Per-satellite share of time with a route to the ground"></svg>
+    </div>
+    <div id="step4Text"></div>
+
+    <!-- Step 5 ======================================================================= -->
+    <h2><span class="step">Step 5</span>Getting to the slots with low thrust</h2>
+    <p>The 20/10/0 pattern needs two satellites in each of ten planes, half an orbit apart. Each plane gets its own small launch, and the launcher drops both satellites together at 450 km, 50 km below the operating altitude. Each satellite carries a 13 mN Hall-effect thruster, so it climbs the last 50 km itself.</p>
+    <p>The same climb also sets the spacing. A lower orbit has a shorter period, so a satellite that stays at 450 km slowly pulls ahead of one that has already climbed. The drift rate is the difference in mean motion:</p>
+    <div class="eq">Δn = √(μ/a<sub>450</sub>³) − √(μ/a<sub>500</sub>³) ≈ 60° per day</div>
+    <p id="phasingText"></p>
+    <div class="figure">
+      <div class="sim" id="sim5" data-sim95-scenario="../scenarios/canal-watch-5-deployment.json" data-height="480" data-label="Simulation: twenty satellites climbing from 450 km to 500 km"></div>
+      <div class="bar" role="group" aria-label="Jump to a moment">
+        <span class="label">Jump to:</span>
+        <span id="eventButtons"></span>
+      </div>
+      <div class="status" id="status5" aria-live="polite">Loading the simulation…</div>
+    </div>
+    <div class="chart-card">
+      <div class="title">Altitude of the two satellites in plane 1</div>
+      <div class="legend"><span class="a">Satellite A</span><span class="b">Satellite B</span></div>
+      <svg class="chart" id="altChart" viewBox="0 0 720 200" role="img" aria-label="Altitude of satellites A and B during deployment"></svg>
+    </div>
+    <div class="stats" id="deployStats"></div>
+    <div id="step5Text"></div>
+
+    <!-- Summary ======================================================================= -->
+    <h2>Result</h2>
+    <div class="table-wrap">
+      <table id="summaryTable"><tbody></tbody></table>
+    </div>
+    <div id="summaryText"></div>
+  </main>
+
+  <footer>
+    Every figure on this page comes from <code>node tools/generate/make-canal-study.ts</code>, which writes the five scenario files and runs their analyses. The scenario epoch is 1 June 2026, 00:00 UTC. Open any embed in the full simulator with its "Open ↗" link to see the Report tab, the bus status charts and the maneuver timeline.
+  </footer>
+
+  <script src="../sim95-embed.js"></script>
+  <script src="study.js"></script>
+</body>
+</html>

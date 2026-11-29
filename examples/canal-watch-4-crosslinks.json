@@ -1,0 +1,864 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "version": 1,
+  "name": "Canal watch 4: crosslink network",
+  "epochUnixS": 1780272000,
+  "groups": [
+    {
+      "id": "imagers",
+      "name": "Canal watch",
+      "color": "#4ec9ff",
+      "sensorColor": "#8ad6ff",
+      "network": {
+        "linksEnabled": true,
+        "linkColor": "#7cf2c4",
+        "downlinkColor": "#ffd166",
+        "minimumRangeM": 0,
+        "maximumRangeM": 5000000,
+        "topology": "greedy",
+        "maxIslPerSatellite": 4,
+        "linkCapacityGbps": 10,
+        "linkType": "optical",
+        "updateRateS": 60,
+        "role": "access",
+        "maxCrossLinks": 4,
+        "maxDownlinks": 2,
+        "downlinkMinimumElevationRad": 0.17453292519943295,
+        "storeForward": {
+          "enabled": false,
+          "windowS": 3600,
+          "stepS": 60,
+          "objective": "latency"
+        },
+        "interConstellationLinks": []
+      },
+      "walker": {
+        "total": 20,
+        "planes": 10,
+        "phasing": 0,
+        "altitudeM": 500000,
+        "inclinationRad": 0.6981317007977318,
+        "member": {
+          "propagator": "j2",
+          "sensors": [
+            {
+              "id": "imager",
+              "name": "Imager (30° field of regard)",
+              "geometry": {
+                "shape": "cone",
+                "halfAngleRad": 0.5235987755982988
+              },
+              "pointing": {
+                "mode": "nadir"
+              },
+              "constraints": {
+                "minimumRangeM": 0,
+                "maximumRangeM": 0,
+                "minimumElevationRad": 0,
+                "innerCutoutHalfAngleRad": 0
+              },
+              "advanced": {
+                "maskByPointing": true,
+                "renderMode": "mesh",
+                "gsd": {
+                  "enabled": true,
+                  "usePixelParams": true,
+                  "wavelengthNm": 550,
+                  "focalLengthMm": 1000,
+                  "mirrorDiameterMm": 250,
+                  "sensorWidthMm": 56.400000000000006,
+                  "pixelCountX": 12000,
+                  "resolutionDeg": 0.25,
+                  "colorScale": "rdylgn",
+                  "minGsd": 2,
+                  "maxGsd": 4,
+                  "steps": 4
+                },
+                "rf": {
+                  "enabled": false,
+                  "frequencyMHz": 2200,
+                  "targetSnrDb": 10,
+                  "rxGainDbi": 30,
+                  "noiseFigureDb": 2,
+                  "bandwidthMHz": 10,
+                  "dataRateMbps": 50,
+                  "totalLossesDb": 2.5,
+                  "atmospheric": true,
+                  "rain": false,
+                  "ionospheric": false,
+                  "resolutionDeg": 1,
+                  "colorScale": "rdylgn",
+                  "minEirpDbm": 0,
+                  "maxEirpDbm": 60,
+                  "steps": 0
+                },
+                "custom": {
+                  "enabled": false,
+                  "expression": "offNadirDeg",
+                  "example": "",
+                  "resolutionDeg": 0.4,
+                  "colorScale": "rdylgn",
+                  "minValue": 0,
+                  "maxValue": 1000,
+                  "steps": 0
+                }
+              }
+            }
+          ]
+        }
+      },
+      "role": "Imaging constellation"
+    }
+  ],
+  "satellites": [],
+  "stations": [
+    {
+      "id": "gs-lisbon",
+      "name": "Lisbon ground station",
+      "position": {
+        "latitudeRad": 0.6754424205218056,
+        "longitudeRad": -0.158824961931484,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Downlink ground station"
+    },
+    {
+      "id": "gs-singapore",
+      "name": "Singapore ground station",
+      "position": {
+        "latitudeRad": 0.02356194490192345,
+        "longitudeRad": 1.811651763570114,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Downlink ground station"
+    },
+    {
+      "id": "gs-hawaii",
+      "name": "Hawaii ground station",
+      "position": {
+        "latitudeRad": 0.3455751918948773,
+        "longitudeRad": -2.7139869868511823,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Downlink ground station"
+    }
+  ],
+  "movers": [],
+  "study": {
+    "summary": "A satellite that images a canal can only send the picture down when it can see a ground station, or when it can pass the data along crosslinks to a satellite that can. This step gives every satellite two optical terminals' worth of links (up to four links, 5,000 km range, line of sight clear of the Earth) and compares how long each satellite waits for a route to one of three ground stations: Lisbon, Singapore and Hawaii.",
+    "objective": "Show how much crosslinks shorten the wait between taking an image and getting it to the ground.",
+    "questions": [
+      "What fraction of the time does a satellite have a route to the ground, with and without crosslinks?",
+      "What is the longest any satellite waits?"
+    ],
+    "assumptions": [
+      "Links form between the nearest satellites in range with a clear line of sight (greedy topology, up to four per satellite, recomputed every minute).",
+      "Downlinks need 10° elevation at the ground station.",
+      "Walker 20/10/0 at 500 km, from steps 1 and 2."
+    ],
+    "limitations": [
+      "Routes are geometric: no link budget, data volume or queueing.",
+      "One day at one-minute steps."
+    ],
+    "author": "sim95 worked example",
+    "tags": [
+      "LEO",
+      "imaging",
+      "maritime",
+      "design study"
+    ],
+    "durationS": 86400
+  },
+  "view": {
+    "timeRate": 60,
+    "playing": true,
+    "display": {
+      "sensors": false,
+      "trails": false,
+      "isl": true,
+      "downlinks": true,
+      "names": false
+    }
+  },
+  "cases": [
+    {
+      "id": "crosslinks",
+      "name": "Crosslinks",
+      "description": "Up to four optical crosslinks per satellite."
+    },
+    {
+      "id": "downlink-only",
+      "name": "Downlink only",
+      "description": "No crosslinks: each satellite waits for its own ground pass.",
+      "set": {
+        "groups[imagers].network": {
+          "linksEnabled": true,
+          "linkColor": "#7cf2c4",
+          "downlinkColor": "#ffd166",
+          "minimumRangeM": 0,
+          "maximumRangeM": 5000000,
+          "topology": "none",
+          "maxIslPerSatellite": 0,
+          "linkCapacityGbps": 10,
+          "linkType": "optical",
+          "updateRateS": 60,
+          "role": "access",
+          "maxCrossLinks": 4,
+          "maxDownlinks": 2,
+          "downlinkMinimumElevationRad": 0.17453292519943295,
+          "storeForward": {
+            "enabled": false,
+            "windowS": 3600,
+            "stepS": 60,
+            "objective": "latency"
+          },
+          "interConstellationLinks": []
+        }
+      }
+    },
+    {
+      "id": "crosslinks-f2",
+      "name": "Crosslinks, 20/10/2",
+      "description": "The second-best revisit pattern from step 2, with the same crosslinks.",
+      "set": {
+        "groups[imagers].walker.phasing": 2
+      }
+    }
+  ],
+  "analyses": [
+    {
+      "id": "reach-1",
+      "kind": "metric",
+      "name": "Satellite 1 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-1",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-1",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-1",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-2",
+      "kind": "metric",
+      "name": "Satellite 2 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-2",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-2",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-2",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-3",
+      "kind": "metric",
+      "name": "Satellite 3 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-3",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-3",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-3",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-4",
+      "kind": "metric",
+      "name": "Satellite 4 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-4",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-4",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-4",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-5",
+      "kind": "metric",
+      "name": "Satellite 5 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-5",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-5",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-5",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-6",
+      "kind": "metric",
+      "name": "Satellite 6 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-6",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-6",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-6",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-7",
+      "kind": "metric",
+      "name": "Satellite 7 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-7",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-7",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-7",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-8",
+      "kind": "metric",
+      "name": "Satellite 8 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-8",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-8",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-8",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-9",
+      "kind": "metric",
+      "name": "Satellite 9 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-9",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-9",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-9",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-10",
+      "kind": "metric",
+      "name": "Satellite 10 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-10",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-10",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-10",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-11",
+      "kind": "metric",
+      "name": "Satellite 11 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-11",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-11",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-11",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-12",
+      "kind": "metric",
+      "name": "Satellite 12 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-12",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-12",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-12",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-13",
+      "kind": "metric",
+      "name": "Satellite 13 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-13",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-13",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-13",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-14",
+      "kind": "metric",
+      "name": "Satellite 14 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-14",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-14",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-14",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-15",
+      "kind": "metric",
+      "name": "Satellite 15 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-15",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-15",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-15",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-16",
+      "kind": "metric",
+      "name": "Satellite 16 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-16",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-16",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-16",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-17",
+      "kind": "metric",
+      "name": "Satellite 17 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-17",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-17",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-17",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-18",
+      "kind": "metric",
+      "name": "Satellite 18 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-18",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-18",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-18",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-19",
+      "kind": "metric",
+      "name": "Satellite 19 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-19",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-19",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-19",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "reach-20",
+      "kind": "metric",
+      "name": "Satellite 20 reaches a ground station",
+      "stepS": 60,
+      "quantities": {
+        "lisbon": {
+          "of": "routeLatency",
+          "from": "imagers-sat-20",
+          "to": "gs-lisbon"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "imagers-sat-20",
+          "to": "gs-singapore"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "imagers-sat-20",
+          "to": "gs-hawaii"
+        }
+      },
+      "expression": "min(lisbon, singapore, hawaii) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(lisbon, singapore, hawaii))"
+    },
+    {
+      "id": "mesh",
+      "kind": "metric",
+      "name": "Satellites linked to satellite 1",
+      "stepS": 60,
+      "quantities": {
+        "s2": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-2"
+        },
+        "s3": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-3"
+        },
+        "s4": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-4"
+        },
+        "s5": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-5"
+        },
+        "s6": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-6"
+        },
+        "s7": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-7"
+        },
+        "s8": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-8"
+        },
+        "s9": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-9"
+        },
+        "s10": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-10"
+        },
+        "s11": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-11"
+        },
+        "s12": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-12"
+        },
+        "s13": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-13"
+        },
+        "s14": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-14"
+        },
+        "s15": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-15"
+        },
+        "s16": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-16"
+        },
+        "s17": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-17"
+        },
+        "s18": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-18"
+        },
+        "s19": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-19"
+        },
+        "s20": {
+          "of": "routeHops",
+          "from": "imagers-sat-1",
+          "to": "imagers-sat-20"
+        }
+      },
+      "expression": "1 + (isFinite(s2) ? 1 : 0) + (isFinite(s3) ? 1 : 0) + (isFinite(s4) ? 1 : 0) + (isFinite(s5) ? 1 : 0) + (isFinite(s6) ? 1 : 0) + (isFinite(s7) ? 1 : 0) + (isFinite(s8) ? 1 : 0) + (isFinite(s9) ? 1 : 0) + (isFinite(s10) ? 1 : 0) + (isFinite(s11) ? 1 : 0) + (isFinite(s12) ? 1 : 0) + (isFinite(s13) ? 1 : 0) + (isFinite(s14) ? 1 : 0) + (isFinite(s15) ? 1 : 0) + (isFinite(s16) ? 1 : 0) + (isFinite(s17) ? 1 : 0) + (isFinite(s18) ? 1 : 0) + (isFinite(s19) ? 1 : 0) + (isFinite(s20) ? 1 : 0)",
+      "unit": "satellites",
+      "condition": "isFinite(s2) && isFinite(s3) && isFinite(s4) && isFinite(s5) && isFinite(s6) && isFinite(s7) && isFinite(s8) && isFinite(s9) && isFinite(s10) && isFinite(s11) && isFinite(s12) && isFinite(s13) && isFinite(s14) && isFinite(s15) && isFinite(s16) && isFinite(s17) && isFinite(s18) && isFinite(s19) && isFinite(s20)",
+      "cases": [
+        "crosslinks",
+        "crosslinks-f2"
+      ]
+    }
+  ],
+  "activeCase": "crosslinks"
+}
