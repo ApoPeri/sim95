@@ -466,33 +466,21 @@ export interface ConstellationGroup extends AssetDescription {
    * See src/core/scenario/generators.ts.
    */
   readonly walker?: ConstellationWalker;
+  /**
+   * Make the constellation's members as points instead of satellites: up to millions, drawn
+   * only (see `Megaconstellation`). The constellation then lists no satellites and no `walker`.
+   */
+  readonly megaconstellation?: Megaconstellation;
 }
 
 /**
- * A constellation too large to hold as satellites: up to millions of members, kept as shell
- * parameters and flown in bulk by a secular-J2 propagator over typed arrays
- * (src/core/propagation/megaconstellation.ts). The viewer draws the members as points moved on
- * the GPU. Members are not satellites: they carry no sensors, links or analyses.
+ * A constellation's members as points: one circular Walker shell of up to millions of members,
+ * flown in bulk by a secular-J2 propagator over typed arrays
+ * (src/core/propagation/megaconstellation.ts) and drawn as points moved on the GPU. The points
+ * take the constellation's name and colour. They are not satellites: they carry no sensors,
+ * links, labels or analyses. For several shells, use one constellation per shell.
  */
-export interface Megaconstellation extends ExtensionFields {
-  readonly id: string;
-  readonly name: string;
-  readonly color: string;
-  /**
-   * The constellation (`groups[].id`) these points belong to, if any. The app lists them under
-   * that constellation and deletes or copies them with it. At most one per constellation.
-   */
-  readonly groupId?: string;
-  /** Epoch of the shells' elements. Default: the scenario epoch. */
-  readonly epochUnixS?: number;
-  readonly shells: readonly MegaconstellationShell[];
-}
-
-/** One Walker shell of a megaconstellation: `planes` × `perPlane` circular orbits. */
-export interface MegaconstellationShell {
-  readonly name?: string;
-  /** Default: the megaconstellation's colour. */
-  readonly color?: string;
+export interface Megaconstellation {
   /** "delta" spreads the planes over 360° of RAAN, "star" over 180°. Default "delta". */
   readonly pattern?: "delta" | "star";
   readonly planes: number;
@@ -504,6 +492,8 @@ export interface MegaconstellationShell {
   readonly inclinationRad: number;
   /** RAAN of the first plane. Default 0. */
   readonly raanRad?: number;
+  /** Epoch of the elements. Default: the scenario epoch. */
+  readonly epochUnixS?: number;
 }
 
 /** A Walker constellation: `total` satellites in `planes` evenly spaced circular planes. */
@@ -618,8 +608,6 @@ export interface Mission extends ExtensionFields {
   readonly stations: readonly GroundAsset[];
   readonly groups: readonly ConstellationGroup[];
   readonly movers: readonly MoverAsset[];
-  /** Constellations of up to millions of members, flown in bulk (see `Megaconstellation`). */
-  readonly megaconstellations?: readonly Megaconstellation[];
   /** Optional closed control loop: followers holding a standoff on a manoeuvring target (src/core/maneuvers/control-loop.ts). */
   readonly controlLoop?: ControlLoopConfig;
   /** What the study is for: prose shown in the Report tab and written into reports (src/core/study/study.ts). */

@@ -15,8 +15,8 @@ import { COLOR_SCALES, gainPatternCsvTemplate, parseGainPatternCsv } from "../..
 import { quantizeUnit } from "../../core/sensors/footprint-fields.ts";
 import { SENSOR_DISPLAY_LIMIT } from "../viewer/render-limits.ts";
 import { moverIcon, TREE_ICONS } from "./tree-icons.ts";
-import { groupPoints, pointsElsewhere, walkerHint, walkerPoints, walkerSize, withoutGroupPoints } from "./constellation-points.ts";
-import { megaconstellationCount } from "../../core/propagation/megaconstellation.ts";
+import { walkerHint, walkerPoints, walkerSize } from "./constellation-points.ts";
+import { megaconstellationCount, megaconstellationTotal } from "../../core/propagation/megaconstellation.ts";
 import { compileSensorExpression, SENSOR_EXPRESSION_EXAMPLES, SENSOR_EXPRESSION_VARIABLES } from "../../core/sensors/sensor-expression.ts";
 
 type TreeSelection = { type: "satellite" | "target" | "sensor" | "constellation" | "mover"; id: string; parentId?: string } | null;
@@ -469,14 +469,10 @@ export function initClassicDesign(context: ClassicContext): void {
     const constellations = row(fragment, "Constellations", "root-const", null, true);
     for (const asset of mission.groups) {
       const members = mission.satellites.filter(item => item.groupId === asset.id);
-      const points = groupPoints(mission, asset.id);
+      const points = asset.megaconstellation;
       const label = points ? `${asset.name} (${megaconstellationCount(points).toLocaleString("en-US")} points)` : asset.name;
       const children = row(constellations, label, asset.id, { type: "constellation", id: asset.id }, members.length > 0, true, undefined, asset.color);
       for (const member of members) satelliteRow(children, member);
-    }
-    // Points written into the file without a constellation: listed, edited in the file.
-    for (const points of (mission.megaconstellations ?? []).filter(item => item.groupId === undefined)) {
-      row(constellations, `${points.name} (${megaconstellationCount(points).toLocaleString("en-US")} points)`, `points-${points.id}`, null, false, true, TREE_ICONS.constellation, points.color);
     }
     const ungrouped = mission.satellites.filter(asset => asset.groupId === null && asset.centralBody !== "moon");
     if (ungrouped.length) {
@@ -510,8 +506,7 @@ export function initClassicDesign(context: ClassicContext): void {
       : mission.satellites.find(asset => asset.id === selected?.id);
     if (!value && selected) selected = null;
     const count = selected?.type === "constellation" ? mission.satellites.filter(asset => asset.groupId === selected?.id).length : 0;
-    const points = selected?.type === "constellation" ? groupPoints(mission, selected.id) : undefined;
-    const key = JSON.stringify([selected, value, count, points, allSelected]);
+    const key = JSON.stringify([selected, value, count, allSelected]);
     if (key === propertyKey) return;
     propertyKey = key;
     for (const type of ["none", "satellite", "target", "sensor", "constellation", "mover"]) visible(`props-${type}`, !allSelected && (value ? type === selected?.type : type === "none"));
@@ -595,8 +590,17 @@ export function initClassicDesign(context: ClassicContext): void {
       set("prop-const-sat-color", asset.color);
       set("prop-const-sensor-color", asset.sensorColor ?? asset.color);
       set("prop-const-trail-color", asset.trailColor ?? asset.color);
-      const pointCount = points ? megaconstellationCount(points) : 0;
-      text("prop-const-satcount", points ? `${pointCount.toLocaleString("en-US")} as points${count ? ` + ${count} full` : ""}` : String(count));
+      const points = asset.megaconstellation;
+      text("prop-const-satcount", points ? `${megaconstellationCount(points).toLocaleString("en-US")} as points` : String(count));
+      // The generator shows what a points constellation is made of, so editing starts from it.
+      if (points) {
+        set("walker-t", megaconstellationCount(points));
+        set("walker-p", points.planes);
+        set("walker-f", points.phasing ?? 0);
+        set("walker-alt", points.altitudeM / 1000);
+        set("walker-inc", points.inclinationRad / DEG_TO_RAD);
+      }
+      updateWalkerHint();
       const note = element("prop-const-points-note");
       note.hidden = !points;
       note.textContent = points ? "Drawn as points on circular J2 orbits: no sensors, links, labels, selection or analyses. Generate 10,000 or fewer to get full satellites back." : "";
@@ -632,6 +636,12 @@ export function initClassicDesign(context: ClassicContext): void {
       return row;
     }));
     if (links.length === 0) list.innerHTML = '<div style="color:#808080;text-align:center;padding:6px;">No inter-constellation links.</div>';
+  }
+  function updateWalkerHint(): void {
+    const hint = walkerHint(Number(input("walker-t").value));
+    const node = element("walker-limit-hint");
+    node.textContent = hint;
+    node.hidden = hint === "";
   }
   function render(): void { renderProperties(); renderTree(); }
   function treeClick(event: MouseEvent): void {
@@ -910,8 +920,7 @@ export function initClassicDesign(context: ClassicContext): void {
     const asset = group();
     const mission = context.getMission();
     const updated = { ...asset, name: input("prop-const-name").value.trim(), color: input("prop-const-sat-color").value, network: readConstellationNetwork(asset.network?.interConstellationLinks ?? []) };
-    const megaconstellations = mission.megaconstellations?.map(item => item.groupId === asset.id ? { ...item, name: updated.name || item.name, color: updated.color } : item);
-    commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? updated : item), satellites: mission.satellites.map(item => item.groupId === asset.id ? { ...item, color: updated.color } : item), ...(megaconstellations ? { megaconstellations } : {}) }, "Constellation updated. Sensor-color and trail-color settings are not saved by this editor.");
+    commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? updated : item), satellites: mission.satellites.map(item => item.groupId === asset.id ? { ...item, color: updated.color } : item) }, "Constellation updated. Sensor-color and trail-color settings are not saved by this editor.");
   };
   bind("btn-apply-constellation", applyConstellation);
   // Bus modelling is a constellation-level switch: on gives every member the default bus
@@ -991,28 +1000,21 @@ export function initClassicDesign(context: ClassicContext): void {
     if (answer === null) return;
     replaceMover({ ...asset, waypoints: parseWaypoints(answer) }, "Waypoints replaced");
   });
-  const updateWalkerHint = (): void => {
-    const hint = walkerHint(Number(input("walker-t").value));
-    const node = element("walker-limit-hint");
-    node.textContent = hint;
-    node.hidden = hint === "";
-  };
   input("walker-t").addEventListener("input", updateWalkerHint, events);
   bind("btn-generate-walker", () => {
     const asset = group();
     const mission = context.getMission();
     const request = { total: readNumber("walker-t"), planes: readNumber("walker-p"), phasing: readNumber("walker-f"), altitudeM: readNumber("walker-alt") * 1000, inclinationRad: readNumber("walker-inc") * DEG_TO_RAD, epochUnixS: startOfDayUnixS(context.getTimeUnixS()) };
     const pattern = `Walker ${request.total.toLocaleString("en-US")}/${request.planes}/${request.phasing}`;
-    const hasMembers = mission.satellites.some(item => item.groupId === asset.id) || groupPoints(mission, asset.id) !== undefined;
+    const hasMembers = mission.satellites.some(item => item.groupId === asset.id) || asset.megaconstellation !== undefined;
     // Past what full satellites handle well, say what the limits are and offer points.
-    const size = walkerSize(request.total, pointsElsewhere(mission, asset.id));
+    const size = walkerSize(request.total, megaconstellationTotal(mission, asset.id));
     if (size.kind === "too-many") throw new RangeError(size.message);
     const asPoints = size.kind !== "full" && window.confirm(size.message);
     if (size.kind === "points" && !asPoints) return;
     if (asPoints) {
-      const points = walkerPoints(asset, request);
-      const base = withoutGroupPoints({ ...mission, satellites: mission.satellites.filter(item => item.groupId !== asset.id) }, new Set([asset.id]));
-      const updated: Mission = { ...base, megaconstellations: [...(base.megaconstellations ?? []), points] };
+      const { walker: _walker, ...plain } = asset;
+      const updated: Mission = { ...mission, groups: mission.groups.map(item => item.id === asset.id ? { ...plain, megaconstellation: walkerPoints(request) } : item), satellites: mission.satellites.filter(item => item.groupId !== asset.id) };
       validateMission(updated);
       if (hasMembers && !window.confirm(`Replace every member of ${asset.name} with ${pattern} as points?`)) return;
       commit(updated, `${asset.name}: ${pattern} generated as points (circular J2 orbits). Points have no sensors, links, labels or analyses.`);
@@ -1020,7 +1022,8 @@ export function initClassicDesign(context: ClassicContext): void {
     }
     const generated = generateWalker({ ...asset, pattern: "delta", ...request, raanRad: 0 });
     const satellites = generated.satellites.map(item => ({ ...item, orbit: { ...item.orbit, eccentricity: 0.001 }, sensors: [sensor()] }));
-    const updated = withoutGroupPoints({ ...mission, satellites: [...mission.satellites.filter(item => item.groupId !== asset.id), ...satellites] }, new Set([asset.id]));
+    const { megaconstellation: _points, ...full } = asset;
+    const updated: Mission = { ...mission, groups: mission.groups.map(item => item.id === asset.id ? full : item), satellites: [...mission.satellites.filter(item => item.groupId !== asset.id), ...satellites] };
     validateMission(updated);
     if (hasMembers && !window.confirm(`Replace all satellites and sensors in ${asset.name} with Walker ${satellites.length}/${readNumber("walker-p")}/${readNumber("walker-f")}?`)) return;
     const large = updated.satellites.length > SENSOR_DISPLAY_LIMIT;
@@ -1122,7 +1125,7 @@ export function initClassicDesign(context: ClassicContext): void {
       const answer = window.prompt("Rename object:", asset.name);
       if (answer === null) return;
       const name = answer.trim();
-      commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? { ...item, name } : item), stations: mission.stations.map(item => item.id === asset.id ? { ...item, name } : item), movers: (mission.movers ?? []).map(item => item.id === asset.id ? { ...item, name } : item), satellites: mission.satellites.map(item => item.id === asset.id ? { ...item, name } : { ...item, sensors: item.sensors.map(payload => payload.id === asset.id ? { ...payload, name } : payload) }), ...(mission.megaconstellations ? { megaconstellations: mission.megaconstellations.map(item => item.groupId === asset.id ? { ...item, name } : item) } : {}) }, "Object renamed");
+      commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? { ...item, name } : item), stations: mission.stations.map(item => item.id === asset.id ? { ...item, name } : item), movers: (mission.movers ?? []).map(item => item.id === asset.id ? { ...item, name } : item), satellites: mission.satellites.map(item => item.id === asset.id ? { ...item, name } : { ...item, sensors: item.sensors.map(payload => payload.id === asset.id ? { ...payload, name } : payload) }) }, "Object renamed");
     },
     delete: () => {
       const mission = context.getMission();
@@ -1135,8 +1138,7 @@ export function initClassicDesign(context: ClassicContext): void {
         movers: (mission.movers ?? []).filter(item => !(target?.type === "mover" && item.id === target.id)),
         satellites: mission.satellites.filter(item => !(target?.type === "satellite" && item.id === target.id) && !(target?.type === "constellation" && item.groupId === target.id)).map(item => target?.type === "sensor" && item.id === target.parentId ? { ...item, sensors: item.sensors.filter(payload => payload.id !== target.id) } : item),
       };
-      const { megaconstellations: _points, ...withoutPoints } = updated;
-      commit(allSelected ? withoutPoints : target?.type === "constellation" ? withoutGroupPoints(updated, new Set([target.id])) : updated, "Deleted");
+      commit(updated, "Deleted");
       syncSelection();
       render();
     },
@@ -1151,14 +1153,7 @@ export function initClassicDesign(context: ClassicContext): void {
         const satellites = mission.satellites.filter(item => allSelected || item.groupId === selected?.id).map(item => cloneSatellite(item, item.groupId === null ? null : mapping.get(item.groupId)!));
         const stations = allSelected ? mission.stations.map(item => ({ ...item, id: id("site"), name: copyName(item.name), position: { ...item.position } })) : [];
         const movers = allSelected ? (mission.movers ?? []).map(item => ({ ...item, id: id("mover"), name: copyName(item.name), waypoints: item.waypoints.map(waypoint => ({ ...waypoint })) })) : [];
-        // A constellation's points are copied with it, under the copy.
-        const points = originals.flatMap(item => {
-          const source = groupPoints(mission, item.id);
-          const copy = groups[originals.indexOf(item)]!;
-          return source ? [{ ...source, id: `${copy.id}-points`, name: copy.name, groupId: copy.id, shells: source.shells.map(shell => ({ ...shell })) }] : [];
-        });
-        const megaconstellations = [...(mission.megaconstellations ?? []), ...points];
-        commit({ ...mission, groups: [...mission.groups, ...groups], satellites: [...mission.satellites, ...satellites], stations: [...mission.stations, ...stations], movers: [...(mission.movers ?? []), ...movers], ...(megaconstellations.length ? { megaconstellations } : {}) }, "Objects duplicated with independent IDs");
+        commit({ ...mission, groups: [...mission.groups, ...groups], satellites: [...mission.satellites, ...satellites], stations: [...mission.stations, ...stations], movers: [...(mission.movers ?? []), ...movers] }, "Objects duplicated with independent IDs");
         if (groups[0]) choose({ type: "constellation", id: groups[0].id });
       } else if (selected?.type === "target") {
         const source = mission.stations.find(item => item.id === selected?.id)!;
@@ -1190,8 +1185,7 @@ export function initClassicDesign(context: ClassicContext): void {
   bind("btn-add-mover", actions["add-mover"]!);
   bind("btn-clear-all", () => {
     if (!window.confirm("Clear all objects?")) return;
-    const { megaconstellations: _points, ...mission } = context.getMission();
-    commit({ ...mission, groups: [], satellites: [], stations: [], movers: [] }, "All objects cleared");
+    commit({ ...context.getMission(), groups: [], satellites: [], stations: [], movers: [] }, "All objects cleared");
     choose(null);
   });
   const unsubscribe = context.subscribe(event => {

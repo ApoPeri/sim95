@@ -1168,7 +1168,7 @@ export class OrbitViewer {
         : satellite.orbit.semiMajorAxisM * (1 + satellite.orbit.eccentricity);
       extent = Math.max(extent, (satellite.centralBody === "moon" ? moonDistanceM + apoapsisM : apoapsisM) / WGS84_SEMI_MAJOR_AXIS_M);
     }
-    for (const spec of mission.megaconstellations ?? []) for (const shell of spec.shells) extent = Math.max(extent, 1 + shell.altitudeM / WGS84_SEMI_MAJOR_AXIS_M);
+    for (const group of mission.groups) if (group.megaconstellation) extent = Math.max(extent, 1 + group.megaconstellation.altitudeM / WGS84_SEMI_MAJOR_AXIS_M);
     for (const station of mission.stations) extent = Math.max(extent, renderPoint(geodeticToEcef(station.position)).length());
     const halfAngle = Math.atan(Math.tan(this.camera.fov * Math.PI / 360) * Math.min(1, this.camera.aspect));
     const fitDistance = Math.max(4.4, extent * 1.12 / Math.sin(halfAngle));

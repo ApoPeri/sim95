@@ -62,7 +62,7 @@ after the scenario `epochUnixS` where a field says "offset".
 | --- | --- | --- |
 | A satellite on an orbit | `satellites[]` with `orbit` (Keplerian elements) and optional `propagator` (`twoBody`, `j2`, `numerical`) or `tle` | `groups[]` makes constellations; `sensors[]` adds payloads |
 | A Walker constellation | `groups[].walker` instead of listing the members | Members are generated; a case can sweep `walker.total` to add satellites. See [studies.md](studies.md#generated-constellations-walker) |
-| **A megaconstellation** (up to 2 million) | `megaconstellations[]` with Walker `shells` | Drawn as points and flown in bulk under J2; members are not satellites. See below |
+| **A megaconstellation** (up to 2 million) | `groups[].megaconstellation`, one Walker shell per constellation | Drawn as points and flown in bulk under J2; members are not satellites. See below |
 | **Anything flown elsewhere** | `satellites[]` with `ephemeris` instead of `orbit` | A table of positions from GMAT, STK, a script, a launch simulation. See below |
 | Ground-commanded burns and transfers | `propulsion` and `maneuvers[]` on a satellite | Impulsive, closed-form low-thrust, Q-law spirals, and low-thrust transfers to a lunar orbit. See below and [maneuvers.md](maneuvers.md) |
 | A fixed site | `stations[]` | Latitude, longitude, height, elevation mask; optional `rf` antenna |
@@ -287,41 +287,40 @@ Frames are kept with the scenario and solved by the simulator's frame graph
 ([src/core/frames/frame-graph.ts](../src/core/frames/frame-graph.ts)), but sensors, analyses and
 the viewer do not refer to them yet.
 
-## Very large constellations: `megaconstellations`
+## Very large constellations: `megaconstellation`
 
-A megaconstellation holds up to 2,000,000 members across every megaconstellation in the scenario.
-The file lists only its shells. Members fly circular orbits under the secular J2 model: the node
-regresses and the argument of latitude advances at fixed rates. This is the same motion as a
-satellite with `"propagator": "j2"` and `eccentricity: 0`. The viewer computes the positions on
-the GPU, so a million members animate as smoothly as one.
+A constellation with a `megaconstellation` block has its members drawn as points instead of
+listed as satellites. Each block is one circular Walker shell, so a design with several shells
+is several constellations. The limit is 2,000,000 points across the scenario. Points fly under the
+secular J2 model: the node regresses and the argument of latitude advances at fixed rates. This is
+the same motion as a satellite with `"propagator": "j2"` and `eccentricity: 0`. The viewer computes
+the positions on the GPU, so a million points animate as smoothly as one satellite.
 
 ```json
-"megaconstellations": [{
-  "id": "mega", "name": "Broadband", "color": "#9ad0ff",
-  "shells": [
-    { "name": "Shell 1", "planes": 72, "perPlane": 22, "phasing": 17, "altitudeM": 550000, "inclinationRad": 0.925 },
-    { "name": "Polar", "color": "#ffb36b", "planes": 36, "perPlane": 20, "altitudeM": 560000, "inclinationRad": 1.698 }
-  ]
-}]
+"groups": [
+  { "id": "shell-53", "name": "53° shell", "color": "#9ad0ff",
+    "megaconstellation": { "planes": 72, "perPlane": 22, "phasing": 17, "altitudeM": 550000, "inclinationRad": 0.925 } },
+  { "id": "shell-polar", "name": "Polar shell", "color": "#ffb36b",
+    "megaconstellation": { "planes": 36, "perPlane": 20, "altitudeM": 560000, "inclinationRad": 1.698 } }
+]
 ```
 
-- Each shell is a Walker pattern: `planes` × `perPlane` members, `phasing` F (0 to planes − 1),
-  `pattern` `delta` (planes over 360° of RAAN, the default) or `star` (over 180°), and an optional
-  first-plane `raanRad`. Slots are phased exactly as in `groups[].walker`.
-- `epochUnixS` sets when the elements hold (default: the scenario epoch). A shell's `color`
-  overrides the megaconstellation's.
-- Up to 16 megaconstellations, each with up to 64 shells.
-- `groupId` ties the points to a constellation in `groups[]`, at most one megaconstellation per
-  constellation. The app then lists them under that constellation, and deletes, copies, renames
-  and recolours them along with it.
-- In the app, select a constellation and use its **Walker Generator**. As **T** grows past
-  10,000, a note under it explains the limits. When you press **Generate Walker**, the app
-  offers to make the members as points. Past 50,000 (the most full satellites a constellation
-  can hold), points are the only option.
-- Members are not satellites. They have no ids, sensors, links, trails or labels, they cannot be
-  selected, and analyses and cases do not see them. To study a few members in detail, add them as
-  ordinary satellites (`groups[].walker` or `satellites[]`) next to the megaconstellation.
-- In code, `buildMegaconstellation` lays the members out in typed arrays.
+- The block takes `planes` × `perPlane` members, `phasing` F (0 to planes − 1), and `pattern`:
+  `delta` (planes spread over 360° of RAAN, the default) or `star` (over 180°). It also takes an
+  optional first-plane `raanRad`, and `epochUnixS`, the time the elements hold (default: the
+  scenario epoch). Slots are phased exactly as in `groups[].walker`.
+- The points use the constellation's name and colour. Deleting, copying, renaming or recolouring
+  the constellation applies to them too.
+- A constellation drawn as points lists no satellites and has no `walker` block.
+- Points are not satellites. They have no ids, sensors, links, trails or labels, they cannot be
+  selected, and analyses do not see them. To study a few members in detail, add them as ordinary
+  satellites in another constellation.
+- In the app, select a constellation and use its **Walker Generator**. For a constellation drawn
+  as points, the fields show its current pattern; change them and press **Generate Walker**. As
+  **T** grows past 10,000, a note under it explains the limits, and generating offers to make the
+  members as points. Past 50,000 (the most full satellites a constellation can hold), points are
+  the only option. Generating 10,000 or fewer turns them back into full satellites.
+- In code, `buildMegaconstellation` lays out a shell's members in typed arrays.
   `megaconstellationPositionsEci` then fills one array with every position (a million in roughly
   0.1 s on one CPU thread), and `megaconstellationMemberState` gives one member's state
   ([src/core/propagation/megaconstellation.ts](../src/core/propagation/megaconstellation.ts)).

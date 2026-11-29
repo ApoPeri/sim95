@@ -16,54 +16,59 @@
       }
     }
   ],
-  "groups": [],
-  "movers": [],
-  "megaconstellations": [
+  "groups": [
     {
-      "id": "mega",
-      "name": "Broadband 1M",
+      "id": "shell-53",
+      "name": "53° shell",
       "color": "#9ad0ff",
-      "shells": [
-        {
-          "name": "53° shell",
-          "planes": 400,
-          "perPlane": 1000,
-          "phasing": 13,
-          "altitudeM": 550000,
-          "inclinationRad": 0.925025
-        },
-        {
-          "name": "43° shell",
-          "color": "#7cf2c4",
-          "planes": 250,
-          "perPlane": 800,
-          "phasing": 7,
-          "altitudeM": 540000,
-          "inclinationRad": 0.750492
-        },
-        {
-          "name": "70° shell",
-          "color": "#d7a8ff",
-          "planes": 200,
-          "perPlane": 1000,
-          "phasing": 5,
-          "altitudeM": 570000,
-          "inclinationRad": 1.22173
-        },
-        {
-          "name": "Sun-synchronous shell",
-          "color": "#ffb36b",
-          "planes": 200,
-          "perPlane": 1000,
-          "phasing": 3,
-          "altitudeM": 560000,
-          "inclinationRad": 1.703441
-        }
-      ]
+      "megaconstellation": {
+        "planes": 400,
+        "perPlane": 1000,
+        "phasing": 13,
+        "altitudeM": 550000,
+        "inclinationRad": 0.9250245035569946
+      }
+    },
+    {
+      "id": "shell-43",
+      "name": "43° shell",
+      "color": "#7cf2c4",
+      "megaconstellation": {
+        "planes": 250,
+        "perPlane": 800,
+        "phasing": 7,
+        "altitudeM": 540000,
+        "inclinationRad": 0.7504915783575616
+      }
+    },
+    {
+      "id": "shell-70",
+      "name": "70° shell",
+      "color": "#d7a8ff",
+      "megaconstellation": {
+        "planes": 200,
+        "perPlane": 1000,
+        "phasing": 5,
+        "altitudeM": 570000,
+        "inclinationRad": 1.2217304763960306
+      }
+    },
+    {
+      "id": "shell-sso",
+      "name": "Sun-synchronous shell",
+      "color": "#ffb36b",
+      "megaconstellation": {
+        "planes": 200,
+        "perPlane": 1000,
+        "phasing": 3,
+        "altitudeM": 560000,
+        "inclinationRad": 1.7034413499464653
+      }
     }
   ],
+  "movers": [],
   "study": {
-    "summary": "One million satellites in four Walker shells, flown under secular J2 and drawn on the GPU. A showcase of the megaconstellation type: members are points, not satellites, so no analyses run on them."
+    "summary": "One million satellites in four Walker shells, one constellation per shell, flown under secular J2 and drawn on the GPU. Select a shell to see or change its Walker pattern. Points have no sensors, links or analyses."
   },
   "view": {
     "timeRate": 60

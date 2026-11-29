@@ -18,7 +18,7 @@ import { applyStudyCase, cloneStudyFields, parameterAssignment, parameterTestVal
 import { validateGroundRadio, validateLinkRf } from "../network/link-budget.ts";
 import { compactGenerated, expandGenerators, validateWalkerGeometry, walkerGeometry, walkerMemberId } from "./generators.ts";
 import { finite, inRange, positive } from "../validation.ts";
-import { cloneMegaconstellation, validateMegaconstellations } from "../propagation/megaconstellation.ts";
+import { validateMegaconstellation, validateMegaconstellationTotal } from "../propagation/megaconstellation.ts";
 
 export const MAX_STATIONS = 200;
 // Constellation sizes are uncapped; the file limit only guards the import dialog.
@@ -232,8 +232,16 @@ export function validateMission(mission: Mission): void {
   if (mission.controlLoop !== undefined) validateControlLoop(mission.controlLoop, mission);
   for (const asset of [...mission.groups, ...mission.satellites, ...mission.stations, ...(mission.movers ?? [])]) validateAssetDescription(asset, `${asset.id}`);
   validateUserFrames(mission);
-  // After every other asset, so their ids are taken; members are not assets studies can name.
-  validateMegaconstellations(mission.megaconstellations, ids, new Set(mission.groups.map(group => group.id)));
+  // Constellations drawn as points: their members are made from the block, never listed.
+  const pointGroups = new Set(mission.groups.filter(group => group.megaconstellation !== undefined).map(group => group.id));
+  for (const group of mission.groups) {
+    if (group.megaconstellation === undefined) continue;
+    validateMegaconstellation(group.megaconstellation, `Constellation ${group.id} megaconstellation`);
+    if (group.walker !== undefined) throw new RangeError(`Constellation ${group.id} cannot have both walker and megaconstellation`);
+  }
+  const listed = pointGroups.size ? mission.satellites.find(satellite => satellite.groupId !== null && pointGroups.has(satellite.groupId)) : undefined;
+  if (listed) throw new RangeError(`Constellation ${listed.groupId} is drawn as points (megaconstellation), so it cannot also list satellites such as ${listed.id}`);
+  validateMegaconstellationTotal(mission);
   validateStudy(mission, ids);
 }
 
@@ -304,7 +312,7 @@ export function cloneMission(mission: Mission): Mission {
   return {
     ...(mission.$schema !== undefined ? { $schema: mission.$schema } : {}),
     version: mission.version, name: mission.name, epochUnixS: mission.epochUnixS,
-    groups: mission.groups.map(group => ({ id: group.id, name: group.name, color: group.color, ...(group.sensorColor ? { sensorColor: group.sensorColor } : {}), ...(group.trailColor ? { trailColor: group.trailColor } : {}), ...(group.network ? { network: { ...group.network, storeForward: { ...group.network.storeForward }, interConstellationLinks: group.network.interConstellationLinks.map(link => ({ ...link })), ...(group.network.rf ? { rf: { ...group.network.rf } } : {}) } } : {}), ...(group.busModel ? { busModel: true } : {}), ...(group.walker ? { walker: JSON.parse(JSON.stringify(group.walker)) as ConstellationWalker } : {}), ...describedAsset(group) })),
+    groups: mission.groups.map(group => ({ id: group.id, name: group.name, color: group.color, ...(group.sensorColor ? { sensorColor: group.sensorColor } : {}), ...(group.trailColor ? { trailColor: group.trailColor } : {}), ...(group.network ? { network: { ...group.network, storeForward: { ...group.network.storeForward }, interConstellationLinks: group.network.interConstellationLinks.map(link => ({ ...link })), ...(group.network.rf ? { rf: { ...group.network.rf } } : {}) } } : {}), ...(group.busModel ? { busModel: true } : {}), ...(group.walker ? { walker: JSON.parse(JSON.stringify(group.walker)) as ConstellationWalker } : {}), ...(group.megaconstellation ? { megaconstellation: { ...group.megaconstellation } } : {}), ...describedAsset(group) })),
     satellites: mission.satellites.map(satellite => ({
       id: satellite.id, name: satellite.name, color: satellite.color, groupId: satellite.groupId,
       orbit: satellite.orbit ? { ...satellite.orbit } : ephemerisDisplayOrbit(satellite.ephemeris!),
@@ -323,7 +331,6 @@ export function cloneMission(mission: Mission): Mission {
     })),
     stations: mission.stations.map(station => ({ id: station.id, name: station.name, position: { ...station.position }, ...(station.rf ? { rf: { ...station.rf } } : {}), ...describedAsset(station) })),
     movers: (mission.movers ?? []).map(mover => ({ ...mover, waypoints: mover.waypoints.map(waypoint => ({ ...waypoint })) })),
-    ...(mission.megaconstellations ? { megaconstellations: mission.megaconstellations.map(cloneMegaconstellation) } : {}),
     ...(mission.controlLoop ? { controlLoop: cloneControlLoop(mission.controlLoop) } : {}),
     ...(mission.frames ? { frames: mission.frames.map(cloneUserFrame) } : {}),
     ...cloneStudyFields(mission),

@@ -245,6 +245,14 @@
             }
           ]
         },
+        "megaconstellation": {
+          "description": "Make the constellation's members as points instead of satellites: up to millions, drawn\nonly (see `Megaconstellation`). The constellation then lists no satellites and no `walker`.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/Megaconstellation"
+            }
+          ]
+        },
         "role": {
           "description": "A few words on what the asset does in this scenario.",
           "type": "string"
@@ -1318,55 +1326,9 @@
       ]
     },
     "Megaconstellation": {
-      "description": "A constellation too large to hold as satellites: up to millions of members, kept as shell\nparameters and flown in bulk by a secular-J2 propagator over typed arrays\n(src/core/propagation/megaconstellation.ts). The viewer draws the members as points moved on\nthe GPU. Members are not satellites: they carry no sensors, links or analyses.",
+      "description": "A constellation's members as points: one circular Walker shell of up to millions of members,\nflown in bulk by a secular-J2 propagator over typed arrays\n(src/core/propagation/megaconstellation.ts) and drawn as points moved on the GPU. The points\ntake the constellation's name and colour. They are not satellites: they carry no sensors,\nlinks, labels or analyses. For several shells, use one constellation per shell.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "color": {
-          "type": "string"
-        },
-        "groupId": {
-          "description": "The constellation (`groups[].id`) these points belong to, if any. The app lists them under\nthat constellation and deletes or copies them with it. At most one per constellation.",
-          "type": "string"
-        },
-        "epochUnixS": {
-          "description": "Epoch of the shells' elements. Default: the scenario epoch.",
-          "type": "number"
-        },
-        "shells": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/MegaconstellationShell"
-          }
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "color",
-        "shells"
-      ],
-      "patternProperties": {
-        "^x-": {}
-      },
-      "additionalProperties": false
-    },
-    "MegaconstellationShell": {
-      "description": "One Walker shell of a megaconstellation: `planes` × `perPlane` circular orbits.",
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "color": {
-          "description": "Default: the megaconstellation's colour.",
-          "type": "string"
-        },
         "pattern": {
           "description": "\"delta\" spreads the planes over 360° of RAAN, \"star\" over 180°. Default \"delta\".",
           "enum": [
@@ -1393,6 +1355,10 @@
         },
         "raanRad": {
           "description": "RAAN of the first plane. Default 0.",
+          "type": "number"
+        },
+        "epochUnixS": {
+          "description": "Epoch of the elements. Default: the scenario epoch.",
           "type": "number"
         }
       },
@@ -1484,13 +1450,6 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/MoverAsset"
-          }
-        },
-        "megaconstellations": {
-          "description": "Constellations of up to millions of members, flown in bulk (see `Megaconstellation`).",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Megaconstellation"
           }
         },
         "controlLoop": {

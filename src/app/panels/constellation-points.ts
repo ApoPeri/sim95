@@ -1,11 +1,12 @@
 // Large Walker constellations as points. The Walker Generator on a constellation makes full
 // satellites up to a size the app can propagate, draw and analyse one by one. Past that it
-// offers to make the constellation's members as points instead: a megaconstellation tied to
-// the constellation by `groupId` (src/core/propagation/megaconstellation.ts), flown in bulk
-// and drawn on the GPU, but without sensors, links, labels, selection or analyses.
+// offers to make the constellation's members as points instead: the constellation gets a
+// `megaconstellation` block (src/core/propagation/megaconstellation.ts) and its members are
+// flown in bulk and drawn on the GPU, without sensors, links, labels, selection or analyses.
+// One constellation is one shell; several shells are several constellations.
 import { MAX_WALKER_TOTAL } from "../../core/scenario/generators.ts";
-import { MAX_MEGACONSTELLATION_MEMBERS, megaconstellationCount } from "../../core/propagation/megaconstellation.ts";
-import type { ConstellationGroup, Megaconstellation, Mission } from "../../core/types.ts";
+import { MAX_MEGACONSTELLATION_MEMBERS } from "../../core/propagation/megaconstellation.ts";
+import type { Megaconstellation } from "../../core/types.ts";
 
 /** Past this many full satellites playback and analyses slow down noticeably. */
 export const FULL_SATELLITE_COMFORT = 10_000;
@@ -21,33 +22,12 @@ export interface WalkerRequest {
   readonly epochUnixS: number;
 }
 
-/** The points that stand in for `groupId`'s members, if it has any. */
-export function groupPoints(mission: Mission, groupId: string): Megaconstellation | undefined {
-  return mission.megaconstellations?.find(item => item.groupId === groupId);
-}
-
-/** Points held by every megaconstellation except the one belonging to `groupId`. */
-export function pointsElsewhere(mission: Mission, groupId: string): number {
-  return (mission.megaconstellations ?? []).filter(item => item.groupId !== groupId).reduce((sum, item) => sum + megaconstellationCount(item), 0);
-}
-
-/** The scenario without the points of the given constellations. */
-export function withoutGroupPoints(mission: Mission, groupIds: ReadonlySet<string>): Mission {
-  if (!mission.megaconstellations) return mission;
-  const kept = mission.megaconstellations.filter(item => item.groupId === undefined || !groupIds.has(item.groupId));
-  const { megaconstellations: _all, ...rest } = mission;
-  return kept.length ? { ...rest, megaconstellations: kept } : rest;
-}
-
-/** One Walker shell of points for `group`, replacing whatever points it had. */
-export function walkerPoints(group: ConstellationGroup, request: WalkerRequest): Megaconstellation {
+/** The `megaconstellation` block for a Walker Generator request. */
+export function walkerPoints(request: WalkerRequest): Megaconstellation {
   if (!Number.isInteger(request.total) || !Number.isInteger(request.planes) || request.planes < 1 || request.total % request.planes !== 0) {
     throw new RangeError("Walker T must be a whole multiple of P");
   }
-  return {
-    id: `${group.id}-points`, name: group.name, color: group.color, groupId: group.id, epochUnixS: request.epochUnixS,
-    shells: [{ planes: request.planes, perPlane: request.total / request.planes, phasing: request.phasing, altitudeM: request.altitudeM, inclinationRad: request.inclinationRad }],
-  };
+  return { planes: request.planes, perPlane: request.total / request.planes, phasing: request.phasing, altitudeM: request.altitudeM, inclinationRad: request.inclinationRad, epochUnixS: request.epochUnixS };
 }
 
 export type WalkerSize =

@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { parseMission, simulateMission } from "../core/scenario/mission.ts";
 import { checkSchema } from "../core/scenario/schema-check.ts";
-import { megaconstellationCount } from "../core/propagation/megaconstellation.ts";
+import { megaconstellationTotal } from "../core/propagation/megaconstellation.ts";
 import { resolveStudyCases } from "../core/study/study.ts";
 import { DEFAULT_STUDY_DURATION_S } from "../core/study/study-runner.ts";
 import { schemaPath } from "./paths.ts";
@@ -36,7 +36,7 @@ export function validateScenarioText(file: string, text: string): ValidationRepo
         report.summary = [
           `${mission.satellites.length} satellites`, `${mission.stations.length} ground sites`, `${mission.movers.length} movers`,
           `${mission.satellites.filter(item => item.ephemeris).length} from ephemeris`,
-          ...(mission.megaconstellations?.length ? [`${mission.megaconstellations.reduce((sum, item) => sum + megaconstellationCount(item), 0).toLocaleString("en-US")} in megaconstellations`] : []),
+          ...(megaconstellationTotal(mission) ? [`${megaconstellationTotal(mission).toLocaleString("en-US")} as points`] : []),
           `${cases.length} cases`, `${mission.analyses?.length ?? 0} analyses`, `${mission.events?.length ?? 0} events`,
         ].join(", ");
       } catch (error) { report.errors.push((error as Error).message); }
