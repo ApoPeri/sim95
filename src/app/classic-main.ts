@@ -9,7 +9,7 @@ import type { NetworkEdge } from "../core/network/network.ts";
 import { observeGroundStation } from "../core/environment/observation.ts";
 import { formatTle } from "../core/propagation/sgp4.ts";
 import type { Mission, MissionSnapshot } from "../core/types.ts";
-import { applyStudyCase, resolveStudyCases, STUDY_DISPLAY_KEYS, studyBase, studyCaseBaseline, type StudyDisplayKey, type StudyView } from "../core/study/study.ts";
+import { applyStudyCase, resolveStudyCases, withParameters, MAP_THEMES, STUDY_DISPLAY_KEYS, studyBase, studyCaseBaseline, type MapTheme, type StudyDisplayKey, type StudyView } from "../core/study/study.ts";
 import { initClassicAnalysis } from "./panels/classic-analysis.ts";
 import { initClassicBus } from "./panels/classic-bus.ts";
 import { initClassicManeuvers } from "./panels/classic-maneuvers.ts";
@@ -25,6 +25,7 @@ import { initClassicRepl } from "./panels/classic-repl.ts";
 import { initClassicReport } from "./panels/classic-report.ts";
 import { initClassicTle } from "./panels/classic-tle.ts";
 import { initClassicView } from "./panels/classic-view.ts";
+import { initSatelliteMenu } from "./panels/satellite-menu.ts";
 import { parseEmbedOptions, type EmbedOptions } from "./embed/embed-options.ts";
 import { checkSchema } from "../core/scenario/schema-check.ts";
 import scenarioSchemaText from "../../schema/scenario.schema.json?raw";
@@ -45,6 +46,9 @@ let viewer: OrbitViewer | undefined;
 let studyBaseline: Readonly<Record<string, unknown>> = {};
 /** Each stored mission's baseline, so undo and redo restore the right one. */
 const studyBaselines = new WeakMap<Mission, Readonly<Record<string, unknown>>>();
+/** Study parameters a reader set, applied over the active case; never saved into the file. */
+let studyParameters: Readonly<Record<string, unknown>> = {};
+const studyParameterSets = new WeakMap<Mission, Readonly<Record<string, unknown>>>();
 let view: ReturnType<typeof initClassicView> | undefined;
 let cinematic: ReturnType<typeof initClassicCinematic> | undefined;
 let cached: MissionSnapshot | undefined;
@@ -156,6 +160,25 @@ function validateForEditor(mission: Mission): void {
     if (!Number.isFinite(year) || year < 1 || year > 9999) throw new RangeError("The browser editor supports UTC years 0001–9999");
   }
 }
+/** Shows the base scenario or a case, with study parameters applied over it. */
+function showStudy(caseId: string | null, parameters: Readonly<Record<string, unknown>>): void {
+  const base = studyBase(store.mission, studyBaseline);
+  const item = caseId === null ? null : resolveStudyCases(base.cases, base.parameters).find(entry => entry.id === caseId);
+  if (item === undefined) throw new RangeError(`Unknown case: ${caseId}`);
+  const shown = withParameters(base, item, parameters);
+  const previous = { studyBaseline, studyParameters };
+  const settings = Object.entries(parameters).map(([id, value]) => `${base.parameters?.find(entry => entry.id === id)?.label ?? id} = ${typeof value === "string" ? value : JSON.stringify(value)}`);
+  // Record the baseline first: committing notifies listeners, which read the base back.
+  try {
+    studyBaseline = shown ? studyCaseBaseline(base, shown) : {};
+    studyParameters = parameters;
+    const mission = shown ? applyStudyCase(base, shown) : base;
+    context.commitMission(item ? { ...mission, activeCase: item.id } : mission, `${item ? `Showing case: ${item.name}` : "Showing the base scenario"}${settings.length ? ` (${settings.join(", ")})` : ""}`);
+  } catch (error) {
+    ({ studyBaseline, studyParameters } = previous);
+    throw error;
+  }
+}
 const context: ClassicContext = {
   signal: events.signal,
   report: shell.report, showResults: shell.showResults, registerAction: shell.registerAction, runAction: shell.runAction, showTab: shell.showTab,
@@ -168,6 +191,7 @@ const context: ClassicContext = {
     simulateMission(mission, settings?.resetTime ? mission.epochUnixS : clock.timeUnixS);
     store.commit(mission);
     studyBaselines.set(store.mission, studyBaseline);
+    studyParameterSets.set(store.mission, studyParameters);
     changed(message, settings?.resetTime);
   },
   selectAsset(kind, id) {
@@ -199,26 +223,16 @@ const context: ClassicContext = {
   },
   getStudyBase: () => studyBase(store.mission, studyBaseline),
   selectStudyCase(caseId) {
-    const base = studyBase(store.mission, studyBaseline);
-    const previous = studyBaseline;
-    // Record the baseline first: committing notifies listeners, which read the base back.
-    try {
-      if (caseId === null) {
-        studyBaseline = {};
-        context.commitMission(base, "Showing the base scenario");
-        return;
-      }
-      const item = resolveStudyCases(base.cases).find(entry => entry.id === caseId);
-      if (!item) throw new RangeError(`Unknown case: ${caseId}`);
-      studyBaseline = studyCaseBaseline(base, item);
-      context.commitMission({ ...applyStudyCase(base, item), activeCase: item.id }, `Showing case: ${item.name}`);
-    } catch (error) {
-      studyBaseline = previous;
-      throw error;
-    }
+    showStudy(caseId, studyParameters);
+  },
+  getStudyParameters: () => studyParameters,
+  setStudyParameter(id, value) {
+    const { [id]: _previous, ...rest } = studyParameters;
+    showStudy(store.mission.activeCase ?? null, value === null ? rest : { ...rest, [id]: value });
   },
   applyStudyView(next: StudyView) {
     for (const [key, on] of Object.entries(next.display ?? {}) as [StudyDisplayKey, boolean][]) setDisplay(key, on);
+    if (next.theme) setMapTheme(next.theme);
     if (next.tab) shell.showTab(next.tab);
     if (next.selectedId) {
       const kind = assetKind(next.selectedId);
@@ -248,6 +262,7 @@ const context: ClassicContext = {
       ...(selectedId ? { selectedId } : {}),
       ...(follow ? { follow } : camera ? { camera } : {}),
       display, ...(tab ? { tab } : {}),
+      ...(mapThemeState() !== "natural" ? { theme: mapThemeState() } : {}),
     };
   },
   focusAsset(kind, id) {
@@ -370,6 +385,7 @@ initClassicAnalysis(context);
 initClassicRepl(context);
 initClassicReport(context);
 view = initClassicView(context, () => viewer);
+initSatelliteMenu(context, () => viewer);
 cinematic = initClassicCinematic(context, () => viewer, async path => {
   const { url, text, mission } = await fetchScenario(new URL(path, location.href));
   if (!disposed) openScenario(mission, `${url.pathname.slice(url.pathname.lastIndexOf("/") + 1)} opened`, store.revision, text);
@@ -404,11 +420,13 @@ for (const action of ["undo", "redo"] as const) shell.registerAction(action, () 
   const previousEpoch = store.mission.epochUnixS;
   if (!store[action]()) return;
   studyBaseline = studyBaselines.get(store.mission) ?? {};
+  studyParameters = studyParameterSets.get(store.mission) ?? {};
   changed(action === "undo" ? "Undone" : "Redone", previousEpoch !== store.mission.epochUnixS);
 });
 /** What a file holds: the base scenario's values, with the active case named but not applied. */
 function fileMission(mission: Mission): Mission {
-  return mission.activeCase ? { ...studyBase(mission, studyBaseline), activeCase: mission.activeCase } : mission;
+  const base = studyBase(mission, studyBaseline);
+  return mission.activeCase ? { ...base, activeCase: mission.activeCase } : base;
 }
 function save(filename: string): void {
   const content = serializeMission(fileMission(store.mission));
@@ -457,10 +475,11 @@ function ignoredFields(text: string): string | null {
 function openScenario(next: Mission, message: string, revision = store.revision, text?: string): void {
   if ((store.revision !== revision || serializeMission(store.mission) !== savedMission) && !confirm("Open this scenario? Unsaved changes remain available through Undo.")) return;
   // A file names its active case; its own values are the base, so apply the case here.
-  const active = next.activeCase ? resolveStudyCases(next.cases).find(item => item.id === next.activeCase) : undefined;
-  const previous = studyBaseline;
+  const active = next.activeCase ? resolveStudyCases(next.cases, next.parameters).find(item => item.id === next.activeCase) : undefined;
+  const previous = { studyBaseline, studyParameters };
   studyBaseline = active ? studyCaseBaseline(next, active) : {};
-  try { context.commitMission(active ? applyStudyCase(next, active) : next, message, { resetTime: true }); } catch (error) { studyBaseline = previous; throw error; }
+  studyParameters = {};
+  try { context.commitMission(active ? applyStudyCase(next, active) : next, message, { resetTime: true }); } catch (error) { ({ studyBaseline, studyParameters } = previous); throw error; }
   savedMission = serializeMission(store.mission);
   updateTitle();
   if (next.view) {
@@ -491,6 +510,16 @@ function setDisplay(key: StudyDisplayKey, on: boolean): void {
   const box = input(control.checkbox);
   box.checked = on;
   box.dispatchEvent(new Event("change", { bubbles: true }));
+}
+function mapThemeState(): MapTheme {
+  const select = document.getElementById("map-theme");
+  return select instanceof HTMLSelectElement && (MAP_THEMES as readonly string[]).includes(select.value) ? select.value as MapTheme : "natural";
+}
+function setMapTheme(theme: MapTheme): void {
+  const select = document.getElementById("map-theme");
+  if (!(select instanceof HTMLSelectElement) || select.value === theme) return;
+  select.value = theme;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
 }
 function assetKind(id: string): "satellite" | "station" | "mover" | null {
   return store.mission.satellites.some(item => item.id === id) ? "satellite" : store.mission.stations.some(item => item.id === id) ? "station"
@@ -615,12 +644,27 @@ async function startFromUrl(options: EmbedOptions): Promise<void> {
     savedMission = serializeMission(store.mission);
     updateTitle();
   }
+  if (options.parameters) {
+    // Each parameter on its own, so one bad value does not stop the others.
+    const problems: string[] = [];
+    for (const [id, value] of Object.entries(options.parameters)) {
+      try { context.setStudyParameter(id, value); } catch (error) { problems.push(errorText(error)); }
+    }
+    if (problems.length > 0) {
+      const message = `Parameters not applied: ${problems.join("; ")}`;
+      shell.report(message);
+      if (options.embed) postEmbedError(options, message);
+    }
+    savedMission = serializeMission(store.mission);
+    updateTitle();
+  }
   const overrides: StudyView = {
     ...(options.startOffsetS !== undefined ? { startOffsetS: options.startOffsetS } : {}),
     ...(options.timeRate !== undefined ? { timeRate: options.timeRate } : {}),
     ...(options.playing !== undefined ? { playing: options.playing } : {}),
     ...(options.follow !== undefined ? { follow: options.follow } : {}),
     ...(options.selectedId !== undefined ? { selectedId: options.selectedId } : {}),
+    ...(options.theme !== undefined ? { theme: options.theme } : {}),
   };
   if (Object.keys(overrides).length > 0) context.applyStudyView(overrides);
   if (options.cinematic !== undefined) {
@@ -641,6 +685,8 @@ async function startFromUrl(options: EmbedOptions): Promise<void> {
     seek: offsetS => clockAction(() => clock.step(store.mission.epochUnixS + offsetS - clock.timeUnixS)),
     setRate: next => clockAction(() => { rate = next; clock.rate = Math.abs(rate); }),
     selectCase: caseId => context.selectStudyCase(caseId),
+    parameterValues: () => context.getStudyParameters(),
+    setParameter: (id, value) => context.setStudyParameter(id, value),
     applyView: next => context.applyStudyView(next),
     subscribe: listener => {
       const stopMission = context.subscribe(event => { if (event === "mission") listener(); });

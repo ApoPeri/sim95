@@ -6,6 +6,8 @@ import type { Mission, SatelliteAsset, Vector3 } from "../../core/types.ts";
 import { cameraPathDuration, sampleCameraPath, type CameraKeyframe } from "../viewer/camera-path.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import type { OrbitViewer, ViewerOptions } from "../viewer/viewer.ts";
+import { SKY_MODES, type SkyMode } from "../viewer/sky-dome.ts";
+import { MAP_THEMES, type MapTheme } from "../../core/study/study.ts";
 
 const TRAIL_MAX_MINUTES = 43_200;
 
@@ -33,6 +35,14 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     item.textContent = `${value ? "[x]" : "[ ]"} ${label}`;
     item.setAttribute("role", "menuitemcheckbox");
     item.setAttribute("aria-checked", String(value));
+  };
+  const skyMode = (): SkyMode => {
+    const value = (document.getElementById("sky-mode") as HTMLSelectElement | null)?.value;
+    return (SKY_MODES as readonly string[]).includes(value ?? "") ? value as SkyMode : "auto";
+  };
+  const mapTheme = (): MapTheme => {
+    const value = (document.getElementById("map-theme") as HTMLSelectElement | null)?.value;
+    return (MAP_THEMES as readonly string[]).includes(value ?? "") ? value as MapTheme : "natural";
   };
   const reportError = (error: unknown): void => context.report(error instanceof Error ? error.message : String(error));
   let showEciAxes = false;
@@ -111,7 +121,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     }
     changeTrails();
   };
-  for (const id of ["show-names", "show-satellites", "show-sensors", "show-clouds", "show-grid"]) bind(id, "change", () => context.requestDraw());
+  for (const id of ["show-names", "show-satellites", "show-sensors", "show-clouds", "show-grid", "sky-mode", "map-theme"]) bind(id, "change", () => context.requestDraw());
   const syncModelToggles = (): void => {
     const rings = document.getElementById("show-rings") as HTMLInputElement | null;
     const model = document.getElementById("show-model") as HTMLInputElement | null;
@@ -398,6 +408,28 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   register("view-reset", () => { stopCamera(); requireViewer()?.resetView(); context.requestDraw(); });
   register("view-earth", () => { stopCamera(); requireViewer()?.focusEarth(); context.requestDraw(); });
   register("view-focus-moon", () => { stopCamera(); requireViewer()?.focusOn("moon", null); context.requestDraw(); });
+  // Ground-to-space: stand at the selected ground station (or mover) and look up, following the
+  // selected satellite. Choosing it again, Escape, Reset View or Focus Earth return to orbit.
+  const toggleGroundView = (): void => {
+    const viewer = requireViewer();
+    if (!viewer) return;
+    if (viewer.groundViewState()) { viewer.exitGroundView(); context.requestDraw(); return; }
+    const mission = context.getMission();
+    const selection = context.getSelection();
+    const site = selection.kind === "mover" && selection.moverId ? { kind: "mover" as const, id: selection.moverId }
+      : selection.stationId && mission.stations.some(item => item.id === selection.stationId) ? { kind: "station" as const, id: selection.stationId }
+      : mission.stations[0] ? { kind: "station" as const, id: mission.stations[0].id }
+      : mission.movers?.[0] ? { kind: "mover" as const, id: mission.movers[0].id } : null;
+    if (!site) { context.report("Ground view needs a ground station or mover: add one first."); return; }
+    stopCamera();
+    const trackId = selection.satelliteId && mission.satellites.some(item => item.id === selection.satelliteId) ? selection.satelliteId : null;
+    if (!viewer.enterGroundView(site.kind, site.id, trackId)) { context.report("Ground view is unavailable while a cinematic plays."); return; }
+    context.requestDraw();
+  };
+  register("view-ground", toggleGroundView);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && getViewer()?.groundViewState()) { getViewer()?.exitGroundView(); context.requestDraw(); }
+  }, { signal: context.signal });
   bind("btn-camera-fullscreen", "click", () => {
     const pane = document.getElementById("viewport-pane");
     if (!pane?.requestFullscreen) { context.report("Fullscreen is unavailable in this browser."); return; }
@@ -442,6 +474,8 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       showSensors: checked("show-sensors", true),
       showClouds: checked("show-clouds"),
       showGrid: checked("show-grid"),
+      skyMode: skyMode(),
+      mapTheme: mapTheme(),
       showFootprints: checked("show-sensors", true),
       showEciAxes,
       showEcefAxes,

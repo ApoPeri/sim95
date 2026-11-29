@@ -12,10 +12,13 @@ import { cloneBus, validateBus } from "../spacecraft/bus.ts";
 import { validateVehicleShape } from "../spacecraft/vehicle-shape.ts";
 import { cloneManeuver, validateManeuvers, validatePropulsion } from "../maneuvers/propulsion.ts";
 import { validateSensor, type SensorTargetResolver } from "../sensors/sensors.ts";
-import type { ConstellationNetwork, Mission, MissionSnapshot, OrbitalElements, SatelliteAsset, Sensor, SensorAdvanced } from "../types.ts";
-import { applyStudyCase, cloneStudyFields, describedAsset, resolveStudyCases, validateAssetDescription, validateStudyAnalyses, validateStudyEvents, validateStudyInfo, validateStudyView } from "../study/study.ts";
+import { cloneUserFrame, validateUserFrames } from "../frames/frame-graph.ts";
+import type { ConstellationGroup, ConstellationNetwork, Mission, MissionSnapshot, OrbitalElements, SatelliteAsset, Sensor, SensorAdvanced, ConstellationWalker } from "../types.ts";
+import { applyStudyCase, cloneStudyFields, parameterAssignment, parameterTestValues, validateStudyParameters, describedAsset, resolveStudyCases, validateAssetDescription, validateStudyAnalyses, validateStudyEvents, validateStudyInfo, validateStudyView } from "../study/study.ts";
 import { validateGroundRadio, validateLinkRf } from "../network/link-budget.ts";
+import { compactGenerated, expandGenerators, validateWalkerGeometry, walkerGeometry, walkerMemberId } from "./generators.ts";
 import { finite, inRange, positive } from "../validation.ts";
+import { cloneMegaconstellation, validateMegaconstellations } from "../propagation/megaconstellation.ts";
 
 export const MAX_STATIONS = 200;
 // Constellation sizes are uncapped; the file limit only guards the import dialog.
@@ -179,6 +182,7 @@ export function validateMission(mission: Mission): void {
     if (group.busModel !== undefined && typeof group.busModel !== "boolean") throw new TypeError("busModel must be a boolean");
   }
   const groups = new Set(mission.groups.map(group => group.id));
+  for (const group of mission.groups) if (group.walker !== undefined) validateWalkerGroup(mission, group);
   for (const satellite of mission.satellites) {
     identity(satellite);
     validateColor(satellite.color);
@@ -227,7 +231,46 @@ export function validateMission(mission: Mission): void {
   }
   if (mission.controlLoop !== undefined) validateControlLoop(mission.controlLoop, mission);
   for (const asset of [...mission.groups, ...mission.satellites, ...mission.stations, ...(mission.movers ?? [])]) validateAssetDescription(asset, `${asset.id}`);
+  validateUserFrames(mission);
+  // After every other asset, so their ids are taken; members are not assets studies can name.
+  validateMegaconstellations(mission.megaconstellations, ids, new Set(mission.groups.map(group => group.id)));
   validateStudy(mission, ids);
+}
+
+/**
+ * A generated constellation: the block is well formed, its member template is valid, and the
+ * group's members are the ones it makes (same ids, same order). Members' other fields may have
+ * been edited.
+ */
+function validateWalkerGroup(mission: Mission, group: ConstellationGroup): void {
+  const where = `Constellation ${group.id} walker`;
+  const spec = group.walker!;
+  object(spec, where);
+  if (spec.pattern !== undefined && spec.pattern !== "delta" && spec.pattern !== "star") throw new RangeError(`${where} pattern must be delta or star`);
+  for (const key of ["total", "planes", "altitudeM", "inclinationRad"] as const) if (typeof spec[key] !== "number") throw new RangeError(`${where} needs ${key}`);
+  for (const key of ["phasing", "raanRad", "epochUnixS"] as const) if (spec[key] !== undefined && typeof spec[key] !== "number") throw new RangeError(`${where} ${key} must be a number`);
+  const geometry = walkerGeometry(spec, mission.epochUnixS);
+  validateWalkerGeometry(geometry, where);
+  const member = spec.member;
+  if (member !== undefined) {
+    object(member, `${where} member`);
+    if (member.color !== undefined) validateColor(member.color);
+    if (member.sensors !== undefined) {
+      if (!Array.isArray(member.sensors) || member.sensors.length > 16) throw new RangeError(`${where} member sensors must be an array with at most 16 payloads`);
+      const sensorIds = new Set<string>();
+      for (const sensor of member.sensors) {
+        validateSensor(sensor);
+        validateLabel(sensor.id, `${where} member sensor id`, 64);
+        if (sensorIds.has(sensor.id)) throw new RangeError(`${where} member has two sensors with id ${sensor.id}`);
+        sensorIds.add(sensor.id);
+      }
+    }
+  }
+  const members = mission.satellites.filter(satellite => satellite.groupId === group.id);
+  const mismatch = members.length !== geometry.total ? members.length : members.findIndex((satellite, index) => satellite.id !== walkerMemberId(group.id, index));
+  if (members.length !== geometry.total || mismatch !== -1) {
+    throw new RangeError(`${where} makes ${geometry.total} satellites (${walkerMemberId(group.id, 0)} … ${walkerMemberId(group.id, geometry.total - 1)}), but the constellation has ${members.length}${members.length === geometry.total ? ` and ${members[mismatch]!.id} is out of place` : ""}. Remove its satellites from the file to have them generated.`);
+  }
 }
 
 /** Study fields: prose, events, view, and cases that must each still produce a valid scenario. */
@@ -235,13 +278,24 @@ function validateStudy(mission: Mission, assetIds: ReadonlySet<string>): void {
   if (mission.study !== undefined) validateStudyInfo(mission.study);
   if (mission.events !== undefined) validateStudyEvents(mission.events, assetIds);
   if (mission.view !== undefined) validateStudyView(mission.view, assetIds);
-  const cases = resolveStudyCases(mission.cases);
+  if (mission.parameters !== undefined) validateStudyParameters(mission.parameters);
+  const cases = resolveStudyCases(mission.cases, mission.parameters);
   if (mission.activeCase !== undefined && !cases.some(item => item.id === mission.activeCase)) throw new RangeError(`activeCase names an unknown case: ${mission.activeCase}`);
   for (const item of cases) {
     let variant: Mission;
     try { variant = applyStudyCase(mission, item); } catch (error) { throw new RangeError(`case ${item.id}: ${error instanceof Error ? error.message : String(error)}`); }
-    const { cases: _cases, analyses: _analyses, activeCase: _active, ...plain } = variant;
+    const { cases: _cases, analyses: _analyses, activeCase: _active, parameters: _parameters, ...plain } = variant;
     try { validateMission(plain); } catch (error) { throw new RangeError(`case ${item.id} does not produce a valid scenario: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+  // Each choice a parameter offers (or a range's two ends) must give a valid scenario on its own.
+  for (const parameter of mission.parameters ?? []) {
+    for (const value of parameterTestValues(parameter)) {
+      const where = `parameter ${parameter.id} = ${JSON.stringify(value)}`;
+      let variant: Mission;
+      try { variant = applyStudyCase(mission, { id: parameter.id, name: parameter.label, assignments: [parameterAssignment(parameter, value)] }); } catch (error) { throw new RangeError(`${where}: ${error instanceof Error ? error.message : String(error)}`); }
+      const { cases: _cases, analyses: _analyses, activeCase: _active, parameters: _parameters, ...plain } = variant;
+      try { validateMission(plain); } catch (error) { throw new RangeError(`${where} does not produce a valid scenario: ${error instanceof Error ? error.message : String(error)}`); }
+    }
   }
   if (mission.analyses !== undefined) validateStudyAnalyses(mission.analyses, mission, new Set(cases.map(item => item.id)));
 }
@@ -250,7 +304,7 @@ export function cloneMission(mission: Mission): Mission {
   return {
     ...(mission.$schema !== undefined ? { $schema: mission.$schema } : {}),
     version: mission.version, name: mission.name, epochUnixS: mission.epochUnixS,
-    groups: mission.groups.map(group => ({ id: group.id, name: group.name, color: group.color, ...(group.sensorColor ? { sensorColor: group.sensorColor } : {}), ...(group.trailColor ? { trailColor: group.trailColor } : {}), ...(group.network ? { network: { ...group.network, storeForward: { ...group.network.storeForward }, interConstellationLinks: group.network.interConstellationLinks.map(link => ({ ...link })), ...(group.network.rf ? { rf: { ...group.network.rf } } : {}) } } : {}), ...(group.busModel ? { busModel: true } : {}), ...describedAsset(group) })),
+    groups: mission.groups.map(group => ({ id: group.id, name: group.name, color: group.color, ...(group.sensorColor ? { sensorColor: group.sensorColor } : {}), ...(group.trailColor ? { trailColor: group.trailColor } : {}), ...(group.network ? { network: { ...group.network, storeForward: { ...group.network.storeForward }, interConstellationLinks: group.network.interConstellationLinks.map(link => ({ ...link })), ...(group.network.rf ? { rf: { ...group.network.rf } } : {}) } } : {}), ...(group.busModel ? { busModel: true } : {}), ...(group.walker ? { walker: JSON.parse(JSON.stringify(group.walker)) as ConstellationWalker } : {}), ...describedAsset(group) })),
     satellites: mission.satellites.map(satellite => ({
       id: satellite.id, name: satellite.name, color: satellite.color, groupId: satellite.groupId,
       orbit: satellite.orbit ? { ...satellite.orbit } : ephemerisDisplayOrbit(satellite.ephemeris!),
@@ -269,7 +323,9 @@ export function cloneMission(mission: Mission): Mission {
     })),
     stations: mission.stations.map(station => ({ id: station.id, name: station.name, position: { ...station.position }, ...(station.rf ? { rf: { ...station.rf } } : {}), ...describedAsset(station) })),
     movers: (mission.movers ?? []).map(mover => ({ ...mover, waypoints: mover.waypoints.map(waypoint => ({ ...waypoint })) })),
+    ...(mission.megaconstellations ? { megaconstellations: mission.megaconstellations.map(cloneMegaconstellation) } : {}),
     ...(mission.controlLoop ? { controlLoop: cloneControlLoop(mission.controlLoop) } : {}),
+    ...(mission.frames ? { frames: mission.frames.map(cloneUserFrame) } : {}),
     ...cloneStudyFields(mission),
     ...extensionFields(mission),
   };
@@ -279,8 +335,11 @@ export function parseMission(text: string): Mission {
   if (typeof text !== "string" || text.length > MAX_MISSION_JSON_LENGTH) throw new RangeError("Mission JSON exceeds the size limit");
   let value: unknown;
   try { value = JSON.parse(text); } catch { throw new RangeError("Mission file is not valid JSON"); }
-  validateMission(value as Mission);
-  return migrateBusModel(cloneMission(value as Mission));
+  // A generated constellation's members are usually not in the file; make them first, so
+  // analyses, events and cases can refer to them.
+  const mission = expandGenerators(value as Mission);
+  validateMission(mission);
+  return migrateBusModel(cloneMission(mission));
 }
 
 /**
@@ -294,7 +353,7 @@ function migrateBusModel(mission: Mission): Mission {
 
 export function serializeMission(mission: Mission): string {
   validateMission(mission);
-  return JSON.stringify(cloneMission(mission), null, 2);
+  return JSON.stringify(compactGenerated(cloneMission(mission)), null, 2);
 }
 
 export function simulateMission(mission: Mission, timeUnixS: number): MissionSnapshot {

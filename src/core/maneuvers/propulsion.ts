@@ -17,7 +17,11 @@ import { EARTH_MU_M3_S2, TAU } from "../constants.ts";
 import { coplanarApsisTransfer, eciToRtn, lambertTransfer, planeChangeManeuver, rtnBasis, rtnToEci } from "./maneuvers-impulsive.ts";
 import { j2SecularRates, propagateLowThrustTransfer, propagateMeanElementsJ2, solveLowThrustTransfer, type LowThrustLaw, type LowThrustTransfer } from "./maneuvers-lowthrust.ts";
 import { elementsFromState, propagateJ2, propagateTwoBody, validateOrbitalElements } from "../propagation/orbit.ts";
-import type { CartesianState, Maneuver, OrbitalElements, PropulsionSystem, Vector3 } from "../types.ts";
+import { MOON_GM_M3_S2, MOON_RADIUS_M, moonStateEci } from "../environment/moon.ts";
+import type { CartesianState, Maneuver, OrbitalElements, PropulsionSystem, QLawTarget, QLawTolerances, QLawWeights, Vector3 } from "../types.ts";
+import { EARTH_QLAW_BODY, qLawElementsAt, qLawThrustIntervals, solveQLaw, type QLawResult } from "./maneuvers-qlaw.ts";
+import type { QLawSteeringLaw } from "./qlaw-averages.ts";
+import { MOON_SOI_RADIUS_M, solveLunarArrival } from "./qlaw-lunar.ts";
 import { finite, finiteVector, inRange, positive } from "../validation.ts";
 import { add, cross, dot, magnitude, scale, subtract } from "../vector.ts";
 
@@ -50,7 +54,40 @@ export function maneuverStartUnixS(maneuver: Maneuver): number {
     case "deltaV": return maneuver.timeUnixS;
     case "coplanarTransfer": case "planeChange": return maneuver.earliestUnixS;
     case "lambert": case "lowThrust": return maneuver.departureUnixS;
+    case "qLaw": case "lunarTransfer": return maneuver.startUnixS;
   }
+}
+
+const QLAW_ELEMENT_KEYS = ["semiMajorAxisM", "eccentricity", "inclinationRad", "raanRad", "argumentOfPeriapsisRad"] as const;
+const QLAW_WEIGHT_KEYS = ["semiMajorAxis", "eccentricity", "inclination", "raan", "argumentOfPeriapsis"] as const;
+const MAX_QLAW_DURATION_S = 5 * 365.25 * 86400;
+
+function validateQLawGoal(m: { startUnixS: number; maxDurationS: number; target: QLawTarget; weights?: QLawWeights; tolerances?: QLawTolerances; effectivity?: number; eclipses?: boolean }): void {
+  finite(m.startUnixS, "maneuver.startUnixS");
+  inRange(m.maxDurationS, 1, MAX_QLAW_DURATION_S, "maneuver.maxDurationS");
+  if (!m.target || typeof m.target !== "object") throw new RangeError("maneuver target must be an object of orbital elements");
+  const t = m.target;
+  if (t.semiMajorAxisM !== undefined) positive(t.semiMajorAxisM, "maneuver.target.semiMajorAxisM");
+  if (t.eccentricity !== undefined) inRange(t.eccentricity, 0, 0.95, "maneuver.target.eccentricity");
+  if (t.inclinationRad !== undefined) inRange(t.inclinationRad, 0, Math.PI, "maneuver.target.inclinationRad");
+  if (t.raanRad !== undefined) finite(t.raanRad, "maneuver.target.raanRad");
+  if (t.argumentOfPeriapsisRad !== undefined) finite(t.argumentOfPeriapsisRad, "maneuver.target.argumentOfPeriapsisRad");
+  if (!QLAW_ELEMENT_KEYS.some(key => t[key] !== undefined)) throw new RangeError("maneuver target must set at least one element");
+  if (m.weights !== undefined) {
+    if (typeof m.weights !== "object" || m.weights === null) throw new RangeError("maneuver weights must be an object");
+    QLAW_WEIGHT_KEYS.forEach((key, j) => {
+      const w = m.weights![key];
+      if (w === undefined) return;
+      inRange(w, 0, 1e6, `maneuver.weights.${key}`);
+      if (w > 0 && t[QLAW_ELEMENT_KEYS[j]!] === undefined) throw new RangeError(`maneuver.weights.${key} is set but the target has no ${QLAW_ELEMENT_KEYS[j]}`);
+    });
+  }
+  if (m.tolerances !== undefined) {
+    if (typeof m.tolerances !== "object" || m.tolerances === null) throw new RangeError("maneuver tolerances must be an object");
+    for (const key of QLAW_ELEMENT_KEYS) if (m.tolerances[key] !== undefined) positive(m.tolerances[key], `maneuver.tolerances.${key}`);
+  }
+  if (m.effectivity !== undefined) inRange(m.effectivity, 0, 0.99, "maneuver.effectivity");
+  if (m.eclipses !== undefined && typeof m.eclipses !== "boolean") throw new RangeError("maneuver.eclipses must be true or false");
 }
 
 export function validateManeuvers(satellite: { maneuvers?: readonly Maneuver[]; propulsion?: PropulsionSystem; tle?: unknown; propagator?: string }): void {
@@ -90,8 +127,21 @@ export function validateManeuvers(satellite: { maneuvers?: readonly Maneuver[]; 
         if (!m.target || typeof m.target !== "object") throw new RangeError("maneuver target must be orbital elements");
         validateOrbitalElements(m.target);
         break;
+      case "qLaw":
+        validateQLawGoal(m);
+        break;
+      case "lunarTransfer": {
+        validateQLawGoal(m);
+        const a = m.target.semiMajorAxisM;
+        if (a === undefined) throw new RangeError("lunarTransfer target needs semiMajorAxisM");
+        const e = m.target.eccentricity ?? 0;
+        if (a * (1 - e) <= MOON_RADIUS_M + 30e3) throw new RangeError("lunarTransfer target periapsis must be at least 30 km above the Moon");
+        if (a * (1 + e) >= 0.5 * MOON_SOI_RADIUS_M) throw new RangeError(`lunarTransfer target apoapsis must be below ${(0.5 * MOON_SOI_RADIUS_M / 1000).toFixed(0)} km`);
+        if (m !== list[list.length - 1] && list.some(other => maneuverStartUnixS(other) > m.startUnixS)) throw new RangeError("lunarTransfer must be the last maneuver");
+        break;
+      }
       default:
-        throw new RangeError("maneuver kind must be deltaV, coplanarTransfer, planeChange, lambert or lowThrust");
+        throw new RangeError("maneuver kind must be deltaV, coplanarTransfer, planeChange, lambert, lowThrust, qLaw or lunarTransfer");
     }
   }
 }
@@ -100,6 +150,12 @@ export function cloneManeuver(m: Maneuver): Maneuver {
   switch (m.kind) {
     case "deltaV": return { ...m, deltaVRtnMps: [...m.deltaVRtnMps] as unknown as Vector3 };
     case "lambert": case "lowThrust": return { ...m, target: { ...m.target } };
+    case "qLaw": case "lunarTransfer": {
+      const copy = { ...m, target: { ...m.target } };
+      if (m.weights) copy.weights = { ...m.weights };
+      if (m.tolerances) copy.tolerances = { ...m.tolerances };
+      return copy;
+    }
     default: return { ...m };
   }
 }
@@ -125,11 +181,16 @@ export interface ResolvedManeuver {
   readonly massAfterKg: number;
   readonly burns: readonly ResolvedBurn[];
   readonly lowThrust?: LowThrustTransfer;
+  /** Averaged Q-law result (qLaw maneuvers, and the Earth spiral of a lunarTransfer). */
+  readonly qLaw?: QLawResult;
 }
+
+/** Steering law in use: the closed-form laws A-E, or powered lunar capture (thrust against the Moon-relative velocity). */
+export type ThrustLaw = LowThrustLaw | QLawSteeringLaw | "capture";
 
 export interface ThrustState {
   readonly maneuverId: string;
-  readonly law: LowThrustLaw;
+  readonly law: ThrustLaw;
   readonly accelerationMps2: number;
   /** Fraction of the electric thruster's rated thrust in use. */
   readonly throttle: number;
@@ -142,10 +203,16 @@ interface Phase {
   readonly elements: OrbitalElements;
   /** Sampled mean elements during a low-thrust transfer: [a, e, i, O, w, M] per point. */
   readonly grid?: { readonly stepS: number; readonly values: Float64Array; readonly count: number };
+  /** Geocentric ECI states at increasing times (numerically flown lunar-transfer phases). */
+  readonly cartesian?: { readonly timesUnixS: Float64Array; readonly states: Float64Array; readonly count: number };
+  /** `elements` are Moon-centred (two-body about the Moon), after a lunar transfer. */
+  readonly moonCentred?: boolean;
 }
 
-interface MassKnot { readonly startUnixS: number; readonly endUnixS: number; readonly massStartKg: number; readonly massEndKg: number; readonly decayPerS: number }
-interface ThrustArc { readonly maneuverId: string; readonly startUnixS: number; readonly endUnixS: number; readonly law: LowThrustLaw; readonly accelerationMps2: number }
+/** Mass between start and end: exponential decay at decayPerS, or linear when `linear` (constant thrust). */
+interface MassKnot { readonly startUnixS: number; readonly endUnixS: number; readonly massStartKg: number; readonly massEndKg: number; readonly decayPerS: number; readonly linear?: boolean }
+/** A thrust arc. `fullThrust` arcs run the electric thruster at full rating (acceleration = thrust / mass). */
+interface ThrustArc { readonly maneuverId: string; readonly startUnixS: number; readonly endUnixS: number; readonly law: ThrustLaw; readonly accelerationMps2: number; readonly fullThrust?: boolean }
 
 const mod = (x: number, m: number): number => ((x % m) + m) % m;
 
@@ -181,6 +248,39 @@ function burnAt(el: OrbitalElements, propagator: Propagator, timeUnixS: number, 
 
 class Skip extends Error {}
 
+/** Cubic Hermite interpolation of sampled ECI states (positions with their velocities). */
+function hermiteState(c: { readonly timesUnixS: Float64Array; readonly states: Float64Array; readonly count: number }, t: number): CartesianState<"ECI"> {
+  const times = c.timesUnixS;
+  let lo = 0;
+  let hi = c.count - 1;
+  if (t <= times[0]!) hi = 0;
+  else if (t >= times[hi]!) lo = hi;
+  else {
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (times[mid]! <= t) lo = mid; else hi = mid;
+    }
+  }
+  const s = c.states;
+  if (lo === hi) {
+    const o = lo * 6;
+    return { frame: "ECI", timeUnixS: t, positionM: [s[o]!, s[o + 1]!, s[o + 2]!], velocityMps: [s[o + 3]!, s[o + 4]!, s[o + 5]!] };
+  }
+  const h = times[hi]! - times[lo]!;
+  const u = (t - times[lo]!) / h;
+  const h00 = 2 * u ** 3 - 3 * u * u + 1, h10 = u ** 3 - 2 * u * u + u, h01 = -2 * u ** 3 + 3 * u * u, h11 = u ** 3 - u * u;
+  const d00 = (6 * u * u - 6 * u) / h, d10 = 3 * u * u - 4 * u + 1, d01 = (-6 * u * u + 6 * u) / h, d11 = 3 * u * u - 2 * u;
+  const a = lo * 6;
+  const b = hi * 6;
+  const p: number[] = [];
+  const v: number[] = [];
+  for (let j = 0; j < 3; j++) {
+    p.push(h00 * s[a + j]! + h10 * h * s[a + 3 + j]! + h01 * s[b + j]! + h11 * h * s[b + 3 + j]!);
+    v.push(d00 * s[a + j]! + d10 * s[a + 3 + j]! + d01 * s[b + j]! + d11 * s[b + 3 + j]!);
+  }
+  return { frame: "ECI", timeUnixS: t, positionM: p as unknown as Vector3, velocityMps: v as unknown as Vector3 };
+}
+
 // ---------------------------------------------------------------- timeline
 export class ManeuverTimeline {
   readonly maneuvers: readonly ResolvedManeuver[];
@@ -207,6 +307,7 @@ export class ManeuverTimeline {
     let currentProp: Propagator = propagator;
     let mass = this.dryMassKg + this.initialPropellantKg;
     let lastEnd = -Infinity;
+    let afterLunar = false;
     const sorted = [...(satellite.maneuvers ?? [])].sort((p, q) => maneuverStartUnixS(p) - maneuverStartUnixS(q));
     const g0 = STANDARD_GRAVITY_MPS2;
 
@@ -217,10 +318,101 @@ export class ManeuverTimeline {
         resolved.push({ ...base, status: "skipped", message, startUnixS: start, endUnixS: start, deltaVMps: 0, propellantKg: 0, massAfterKg: mass, burns: [] });
       };
       if (!propulsion) { skip("No propulsion system"); continue; }
+      if (afterLunar) { skip("Follows a lunar transfer; maneuvers about the Moon are not supported"); continue; }
       if (start < lastEnd) { skip("Starts before the previous maneuver ends"); continue; }
       const propellantLeft = mass - this.dryMassKg;
       const chemicalUse = (dv: number, m0: number): number => m0 * (1 - Math.exp(-dv / (propulsion.chemicalIspS * g0)));
       try {
+        if (m.kind === "qLaw" || m.kind === "lunarTransfer") {
+          if (!(propulsion.electricThrustN > 0)) throw new Skip("No electric thrust available");
+          const startEl = meanAt(current, currentProp, m.startUnixS, mu);
+          const common = {
+            startUnixS: m.startUnixS, maxDurationS: m.maxDurationS, thrustN: propulsion.electricThrustN, ispS: propulsion.electricIspS,
+            initialMassKg: mass, dryMassKg: this.dryMassKg, eclipses: m.eclipses ?? true, effectivity: m.effectivity ?? 0.2,
+          };
+          const addSpiral = (result: QLawResult, propagatorUsed: Propagator): void => {
+            const span = result.endUnixS - result.startUnixS;
+            if (span > 0) {
+              const stepS = Math.max(GRID_STEP_S, span / MAX_GRID_POINTS);
+              const count = Math.ceil(span / stepS) + 1;
+              const values = new Float64Array(count * 6);
+              for (let k = 0; k < count; k++) {
+                const el = qLawElementsAt(result, Math.min(result.endUnixS, result.startUnixS + k * stepS));
+                values.set([el.semiMajorAxisM, el.eccentricity, el.inclinationRad, el.raanRad, el.argumentOfPeriapsisRad, el.meanAnomalyRad], k * 6);
+              }
+              this.phases.push({ startUnixS: result.startUnixS, propagator: propagatorUsed, elements: startEl, grid: { stepS, values, count } });
+            }
+            for (const seg of result.segments) {
+              if (seg.law === null) continue;
+              const next = result.segments[result.segments.indexOf(seg) + 1];
+              const massEnd = next ? next.massStartKg : result.finalMassKg;
+              this.massKnots.push({ startUnixS: seg.startUnixS, endUnixS: seg.startUnixS + seg.durationS, massStartKg: seg.massStartKg, massEndKg: massEnd, decayPerS: 0, linear: true });
+            }
+            for (const arc of qLawThrustIntervals(result)) {
+              this.arcs.push({ maneuverId: m.id, startUnixS: arc.startUnixS, endUnixS: arc.endUnixS, law: arc.law, accelerationMps2: 0, fullThrust: true });
+            }
+          };
+          if (m.kind === "qLaw") {
+            const body = currentProp === "j2" ? EARTH_QLAW_BODY : { ...EARTH_QLAW_BODY, j2: 0 };
+            const result = solveQLaw(startEl, { ...common, target: m.target, ...(m.weights ? { weights: m.weights } : {}), ...(m.tolerances ? { tolerances: m.tolerances } : {}), body });
+            if (result.status !== "converged") {
+              throw new Skip(result.status === "propellant" ? "Runs out of propellant before reaching the target" : result.status === "timeLimit" ? `Target not reached within ${(m.maxDurationS / 86400).toFixed(0)} days` : "Orbit left the valid range (periapsis below the surface or e >= 1)");
+            }
+            addSpiral(result, currentProp);
+            const final: OrbitalElements = { ...result.final, raanRad: mod(result.final.raanRad, TAU), argumentOfPeriapsisRad: mod(result.final.argumentOfPeriapsisRad, TAU), meanAnomalyRad: mod(result.final.meanAnomalyRad, TAU) };
+            this.phases.push({ startUnixS: result.endUnixS, propagator: currentProp, elements: final });
+            mass = result.finalMassKg;
+            current = final;
+            lastEnd = result.endUnixS;
+            const arcs = result.segments.filter(seg => seg.law !== null).length;
+            resolved.push({
+              ...base, status: "planned", message: `Electric Q-law, ${arcs} arcs over ${((result.endUnixS - result.startUnixS) / 86400).toFixed(1)} days`,
+              startUnixS: m.startUnixS, endUnixS: result.endUnixS, deltaVMps: result.deltaVMps, propellantKg: result.propellantKg, massAfterKg: mass, burns: [], qLaw: result,
+            });
+            continue;
+          }
+          // lunarTransfer
+          const result = solveLunarArrival(startEl, {
+            ...common, lunarTarget: m.target, ...(m.weights ? { lunarWeights: m.weights } : {}), ...(m.tolerances ? { lunarTolerances: m.tolerances } : {}),
+          });
+          if (result.status !== "arrived") {
+            const why: Record<string, string> = {
+              propellant: "Runs out of propellant", timeLimit: `Lunar orbit not reached within ${(m.maxDurationS / 86400).toFixed(0)} days`,
+              impact: "Trajectory hits the Moon or the Earth", escaped: "Lunar flyby throws the spacecraft out of Earth orbit", invalidOrbit: "Spiral left the valid orbit range",
+            };
+            throw new Skip(`${why[result.status] ?? result.status} (reached the ${result.mode} phase; thrust/mass ${(propulsion.electricThrustN / mass * 1000).toFixed(2)} mm/s², capture needs roughly 0.5 or more)`);
+          }
+          addSpiral(result.spiral, "j2");
+          const S = result.samples;
+          this.phases.push({ startUnixS: result.handoffUnixS, propagator: "twoBody", elements: result.spiral.final, cartesian: { timesUnixS: S.timesUnixS, states: S.states, count: S.count } });
+          let runStart = -1;
+          for (let k = 0; k < S.count; k++) {
+            const code = S.thrust[k]!;
+            const prev = k > 0 ? S.thrust[k - 1]! : 0;
+            if (code !== prev || k === S.count - 1) {
+              if (runStart >= 0 && prev !== 0) {
+                const t0 = S.timesUnixS[runStart]!;
+                const t1 = S.timesUnixS[k]!;
+                this.massKnots.push({ startUnixS: t0, endUnixS: t1, massStartKg: S.massKg[runStart]!, massEndKg: S.massKg[k]!, decayPerS: 0, linear: true });
+                this.arcs.push({ maneuverId: m.id, startUnixS: t0, endUnixS: t1, law: prev === 6 ? "capture" : (["A", "B", "C", "D", "E"] as const)[prev - 1]!, accelerationMps2: 0, fullThrust: true });
+              }
+              runStart = code !== 0 ? k : -1;
+            }
+          }
+          const lunar = result.finalLunarElements!;
+          this.phases.push({ startUnixS: result.endUnixS, propagator: "twoBody", elements: lunar, moonCentred: true });
+          mass = result.finalMassKg;
+          lastEnd = result.endUnixS;
+          afterLunar = true;
+          const days = (t: number): string => ((t - m.startUnixS) / 86400).toFixed(0);
+          resolved.push({
+            ...base, status: "planned",
+            message: `Electric, spiral ${days(result.handoffUnixS)} d, captured at day ${result.captureUnixS === null ? "?" : days(result.captureUnixS)}, lunar orbit at day ${days(result.endUnixS)}: ${(lunar.semiMajorAxisM / 1000).toFixed(0)} km, e ${lunar.eccentricity.toFixed(3)}, i ${(lunar.inclinationRad * 180 / Math.PI).toFixed(1)}°`,
+            startUnixS: m.startUnixS, endUnixS: result.endUnixS, deltaVMps: result.deltaVMps, propellantKg: result.propellantKg, massAfterKg: mass, burns: [], qLaw: result.spiral,
+          });
+          continue;
+        }
+
         // Impulsive goals produce a list of burns plus the phases they create.
         if (m.kind === "lowThrust") {
           if (currentProp !== "j2") throw new Skip("Low-thrust maneuvers need the J2 propagator");
@@ -377,6 +569,14 @@ export class ManeuverTimeline {
   /** Mean elements valid at `timeUnixS` and the propagator to apply them with. */
   elementsAt(timeUnixS: number): { elements: OrbitalElements; propagator: Propagator } {
     const phase = this.phaseAt(timeUnixS);
+    if (phase.cartesian || phase.moonCentred) {
+      // Osculating geocentric elements of the flown state; the phase's elements when unbound.
+      try {
+        return { elements: elementsFromState(this.stateAt(timeUnixS), this.mu), propagator: "twoBody" };
+      } catch {
+        return { elements: phase.elements, propagator: "twoBody" };
+      }
+    }
     if (!phase.grid) return { elements: phase.elements, propagator: phase.propagator };
     const { stepS, values, count } = phase.grid;
     const k = Math.min(count - 1, Math.max(0, Math.floor((timeUnixS - phase.startUnixS) / stepS)));
@@ -386,11 +586,18 @@ export class ManeuverTimeline {
         semiMajorAxisM: values[o]!, eccentricity: values[o + 1]!, inclinationRad: values[o + 2]!, raanRad: values[o + 3]!,
         argumentOfPeriapsisRad: values[o + 4]!, meanAnomalyRad: values[o + 5]!, epochUnixS: phase.startUnixS + k * stepS,
       },
-      propagator: "j2",
+      propagator: phase.propagator,
     };
   }
 
   stateAt(timeUnixS: number): CartesianState<"ECI"> {
+    const phase = this.phaseAt(timeUnixS);
+    if (phase.cartesian) return hermiteState(phase.cartesian, timeUnixS);
+    if (phase.moonCentred) {
+      const moon = moonStateEci(timeUnixS);
+      const rel = propagateTwoBody(phase.elements, timeUnixS, MOON_GM_M3_S2);
+      return { frame: "ECI", timeUnixS, positionM: add(moon.positionM, rel.positionM), velocityMps: add(moon.velocityMps, rel.velocityMps) };
+    }
     const { elements, propagator } = this.elementsAt(timeUnixS);
     return stateOf(elements, propagator, timeUnixS, this.mu);
   }
@@ -399,7 +606,9 @@ export class ManeuverTimeline {
     let mass = this.dryMassKg + this.initialPropellantKg;
     for (const knot of this.massKnots) {
       if (knot.startUnixS > timeUnixS) break;
-      mass = timeUnixS >= knot.endUnixS ? knot.massEndKg : knot.massStartKg * Math.exp(-knot.decayPerS * (timeUnixS - knot.startUnixS));
+      mass = timeUnixS >= knot.endUnixS ? knot.massEndKg
+        : knot.linear ? knot.massStartKg + (knot.massEndKg - knot.massStartKg) * (timeUnixS - knot.startUnixS) / (knot.endUnixS - knot.startUnixS)
+          : knot.massStartKg * Math.exp(-knot.decayPerS * (timeUnixS - knot.startUnixS));
     }
     return mass;
   }
@@ -414,6 +623,9 @@ export class ManeuverTimeline {
     for (const arc of this.arcs) {
       if (arc.startUnixS > timeUnixS) break;
       if (timeUnixS < arc.endUnixS) {
+        if (arc.fullThrust) {
+          return { maneuverId: arc.maneuverId, law: arc.law, accelerationMps2: p.electricThrustN / this.massAt(timeUnixS), throttle: 1, powerW: p.electricPowerW };
+        }
         const throttle = p.electricThrustN > 0 ? Math.min(1, this.massAt(timeUnixS) * arc.accelerationMps2 / p.electricThrustN) : 0;
         return { maneuverId: arc.maneuverId, law: arc.law, accelerationMps2: arc.accelerationMps2, throttle, powerW: throttle * p.electricPowerW };
       }

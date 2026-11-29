@@ -13,7 +13,9 @@ import { errorText } from "../dom.ts";
  * corrections, TAI−UTC), caches it in Cache Storage for a week, and switches
  * the core to IAU-76/FK5 GCRF/ITRF frames. The frame choice can be remembered;
  * View → Frames & Propagator… reopens the dialog. The propagator choice is part
- * of the mission (TLE satellites always use SGP4).
+ * of the mission (TLE satellites always use SGP4). Choosing Simple or Advanced also picks a
+ * propagator (J2 or numerical); opening the dialog shows the mission's own, so nothing changes
+ * until a choice is made and applied.
  */
 
 export const FRAMES_PREFERENCE_KEY = "sim95.frames";
@@ -101,20 +103,24 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
       </div>
       <div class="frames-dialog">
         <fieldset>
-          <legend>Coordinate frames</legend>
-          <label class="frames-choice" title="Uniform Earth rotation about a fixed pole. No download."><input type="radio" name="frames-model" value="simplified" id="frames-simplified" /><span><b>Simplified</b> <span class="cost cost-low">fast</span></span></label>
-          <label class="frames-choice" title="GCRF/ITRF via IAU-76/FK5 with UT1, polar motion, nutation corrections and leap seconds. Downloads CelesTrak EOP tables (~2.4 MB, cached a week). TLEs are converted from TEME."><input type="radio" name="frames-model" value="advanced" id="frames-advanced" /><span><b>GCRF / ITRF</b> <span class="cost cost-mid">2.4 MB download</span></span></label>
+          <legend>Accuracy</legend>
+          <label class="frames-choice frames-mode" title="Uniform Earth rotation about a fixed pole. No download."><input type="radio" name="frames-model" value="simplified" id="frames-simplified" /><span><b>Simple</b> <span class="cost cost-low">fast</span><small>Fast propagator, simplified dynamics</small></span></label>
+          <label class="frames-choice frames-mode" title="GCRF/ITRF via IAU-76/FK5 with UT1, polar motion, nutation corrections and leap seconds. Downloads CelesTrak EOP tables (~2.4 MB, cached a week). TLEs are converted from TEME."><input type="radio" name="frames-model" value="advanced" id="frames-advanced" /><span><b>Advanced</b> <span class="cost cost-mid">2.4 MB download</span><small>Slower propagator, closer to &ldquo;real&rdquo; dynamics</small></span></label>
         </fieldset>
-        <fieldset>
-          <legend>Propagator (all satellites)</legend>
-          <select id="frames-propagator" style="width: 100%">
-            <option value="twoBody">Two-body Keplerian · fastest</option>
-            <option value="j2">J2 secular · fast</option>
-            <option value="numerical">Numerical RKF7(8), EGM96 · slow</option>
-            <option value="mixed" disabled>Mixed (set per satellite)</option>
-          </select>
-          <div id="frames-propagator-note" class="frames-note"></div>
-        </fieldset>
+        <details id="frames-details" class="frames-details">
+          <summary>Current selection: <span id="frames-summary"></span></summary>
+          <div class="frames-details-body">
+            <div class="frames-detail-row"><span>Coordinate frames</span><span id="frames-detail-frames"></span></div>
+            <label class="frames-detail-label" for="frames-propagator">Propagator (all satellites)</label>
+            <select id="frames-propagator" style="width: 100%">
+              <option value="twoBody">Two-body Keplerian · fastest</option>
+              <option value="j2">J2 secular · fast</option>
+              <option value="numerical">Numerical RKF7(8), EGM96 · slow</option>
+              <option value="mixed" disabled>Mixed (set per satellite)</option>
+            </select>
+            <div id="frames-propagator-note" class="frames-note"></div>
+          </div>
+        </details>
         <div id="frames-modal-warning" class="frames-warning" role="note"></div>
         <div id="frames-modal-status" role="status" class="frames-status"></div>
         <label style="display: flex; align-items: center; gap: 4px; margin-bottom: 8px"><input type="checkbox" id="frames-modal-remember" />Don't ask on launch</label>
@@ -150,8 +156,19 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
     if (lunarCount) parts.push(`${lunarCount} Moon-centred on numerical`);
     propagatorNote.textContent = parts.join(" · ");
   };
+  const summaryText = overlay.querySelector<HTMLElement>("#frames-summary")!;
+  const detailFrames = overlay.querySelector<HTMLElement>("#frames-detail-frames")!;
+  // The collapsed line and the frames row show what the dialog's controls select now.
+  const updateSummary = (): void => {
+    const frames = advancedRadio.checked ? "GCRF/ITRF (IAU-76/FK5)" : "Simplified ECI/ECEF";
+    const propagator = propagatorSelect.disabled ? "no orbit-propagated satellites" : propagatorSelect.selectedOptions[0]?.textContent?.split(" · ")[0] ?? propagatorSelect.value;
+    summaryText.textContent = `${advancedRadio.checked ? "Advanced" : "Simple"} frames · ${propagator}`;
+    const table = getEarthOrientationModel().eop;
+    detailFrames.textContent = advancedRadio.checked && table ? `${frames}, ${describeTable(table)}` : frames;
+  };
   // One short line on what the selected options cost.
   const updateWarning = (): void => {
+    updateSummary();
     const notes: string[] = [];
     if (propagatorSelect.value === "numerical") {
       notes.push("Numerical slows playback and analysis, especially with many satellites.");
@@ -179,8 +196,14 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
     return true;
   };
   propagatorSelect.addEventListener("change", updateWarning, { signal: context.signal });
-  advancedRadio.addEventListener("change", updateWarning, { signal: context.signal });
-  simplifiedRadio.addEventListener("change", updateWarning, { signal: context.signal });
+  // Simple and Advanced each come with a propagator: J2 for Simple, numerical for Advanced. Picking
+  // one sets the drop-down under Current selection, where it can still be changed before Apply.
+  const choosePreset = (propagator: OrbitPropagator): void => {
+    if (!propagatorSelect.disabled) propagatorSelect.value = propagator;
+    updateWarning();
+  };
+  advancedRadio.addEventListener("change", () => choosePreset("numerical"), { signal: context.signal });
+  simplifiedRadio.addEventListener("change", () => choosePreset("j2"), { signal: context.signal });
   const statusBar = document.getElementById("frames-status");
   const baseStatusText = statusBar?.textContent ?? "";
   let busy: AbortController | null = null;

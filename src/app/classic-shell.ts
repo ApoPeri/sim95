@@ -37,7 +37,7 @@ export function createClassicShell(signal: AbortSignal) {
       menu.classList.remove("open");
       menu.setAttribute("aria-expanded", "false");
     }
-    element("context-menu").style.display = "none";
+    for (const menu of document.querySelectorAll<HTMLElement>(".context-menu")) menu.style.display = "none";
   };
   const registerAction = (name: string, action: () => void): void => {
     actions.set(name, action);
@@ -117,7 +117,7 @@ export function createClassicShell(signal: AbortSignal) {
     if (editing) return;
     const command = event.ctrlKey || event.metaKey;
     const action = command ? event.shiftKey && event.key.toLowerCase() === "z" ? "redo" : shortcuts[event.key.toLowerCase()]
-      : event.key === "Delete" ? "delete" : event.key === "Home" ? "view-reset" : event.key === "F1" ? "help-contents" : event.code === "Space" ? "toggle-play" : undefined;
+      : event.key === "Delete" ? "delete" : event.key === "Home" ? "view-reset" : event.key.toLowerCase() === "g" && !event.altKey ? "view-ground" : event.key === "F1" ? "help-contents" : event.code === "Space" ? "toggle-play" : undefined;
     // An embedded view is for watching: only Space (play/pause) works there.
     if (action && document.body.classList.contains("embed") && action !== "toggle-play") return;
     if (action) { event.preventDefault(); runAction(action); }

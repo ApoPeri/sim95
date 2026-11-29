@@ -31,6 +31,9 @@ vec3 surfaceEast(vec3 modelNormal) {
 }
 `;
 
+/** The equirectangular surface lookup (surfaceUv, surfaceTexture), for other globe materials. */
+export const surfaceShader = `${glslConstants}${equirectangularUv}`;
+
 // The sun direction arrives as a subsolar longitude/latitude in degrees; rotate it into the
 // model frame by the Earth rotation the scene is drawn with.
 const sunDirection = `

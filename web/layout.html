@@ -1400,6 +1400,9 @@
             <div class="menu-dropdown-item" data-action="view-focus-moon">
               Focus Moon
             </div>
+            <div class="menu-dropdown-item" data-action="view-ground">
+              Ground View from Selected Site<span class="shortcut">G</span>
+            </div>
             <div class="menu-dropdown-separator"></div>
             <div class="menu-dropdown-item" data-action="frames-settings">
               Frames &amp; Propagator…
@@ -1720,6 +1723,28 @@
         >
           <input type="checkbox" id="show-grid" />
           <span>Grid</span>
+        </label>
+        <label
+          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
+          title="Globe style: the lit natural Earth, a green phosphor vector map with country borders, or a flat gray map on white"
+        >
+          <span>Map</span>
+          <select id="map-theme" aria-label="Map theme">
+            <option value="natural" selected>Natural</option>
+            <option value="phosphor">Phosphor</option>
+            <option value="paper">Paper</option>
+          </select>
+        </label>
+        <label
+          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
+          title="Sky behind the scene. Auto: stars from space and at night, a sunlit sky from the ground by day"
+        >
+          <span>Sky</span>
+          <select id="sky-mode" aria-label="Sky">
+            <option value="auto" selected>Auto</option>
+            <option value="day">Day</option>
+            <option value="night">Night</option>
+          </select>
         </label>
         <!-- <label style="margin-left:4px;display:flex;align-items:center;gap:4px;">
                 <input type="checkbox" id="gpu-mode" >
@@ -2079,6 +2104,8 @@
                       <option value="planeChange">Impulsive plane change</option>
                       <option value="lambert">Impulsive rendezvous (Lambert)</option>
                       <option value="lowThrust">Low-thrust rendezvous (closed-form J2)</option>
+                      <option value="qLaw">Low-thrust Q-law transfer to a, e, i</option>
+                      <option value="lunarTransfer">Low-thrust transfer to a lunar orbit</option>
                     </select>
                   </div>
                   <div class="form-group">
@@ -2102,6 +2129,15 @@
                     <div class="form-group"><label for="mnv-a">a (km):</label><input type="number" id="mnv-a" step="10" min="6400" max="1000000" /></div>
                     <div class="form-group"><label for="mnv-e">e:</label><input type="number" id="mnv-e" step="0.001" min="0" max="0.99" /></div>
                     <div class="form-group"><label for="mnv-w">ω (°):</label><input type="number" id="mnv-w" step="1" /></div>
+                  </div>
+                  <div class="mnv-triple" data-mnv-kinds="qLaw lunarTransfer">
+                    <div class="form-group"><label for="mnv-q-a">a (km):</label><input type="number" id="mnv-q-a" step="10" min="1800" max="1000000" value="42164" /></div>
+                    <div class="form-group"><label for="mnv-q-e">e:</label><input type="number" id="mnv-q-e" step="0.001" min="0" max="0.95" value="0.001" /></div>
+                    <div class="form-group"><label for="mnv-q-i">i (°):</label><input type="number" id="mnv-q-i" step="0.1" min="0" max="180" value="0" /></div>
+                  </div>
+                  <div class="form-group" data-mnv-kinds="qLaw lunarTransfer">
+                    <label for="mnv-q-days">Give up after (days):</label
+                    ><input type="number" id="mnv-q-days" step="1" min="1" max="1800" value="365" />
                   </div>
                   <div class="mnv-triple" data-mnv-kinds="planeChange">
                     <div class="form-group"><label for="mnv-i">i (°):</label><input type="number" id="mnv-i" step="0.1" min="0" max="180" /></div>
@@ -3173,6 +3209,7 @@ radialAccelMps2</textarea
                     <label>Satellites:</label
                     ><span id="prop-const-satcount">0</span>
                   </div>
+                  <p id="prop-const-points-note" class="prop-ephemeris-note" hidden></p>
                   <div class="form-group">
                     <label
                       for="prop-const-bus-model"
@@ -3240,6 +3277,7 @@ radialAccelMps2</textarea
                         style="width: 100%"
                     /></label>
                   </div>
+                  <p id="walker-limit-hint" class="walker-limit-hint" role="status" hidden></p>
                   <button
                     class="btn"
                     id="btn-generate-walker"
@@ -4057,19 +4095,53 @@ radialAccelMps2</textarea
                     Use Sensor Footprints</label
                   >
                 </div>
-                <div class="form-group">
+                <div class="form-group small-sensor-option">
                   <label
-                    title="Count a sensor look at any time during each step, so narrow footprints are never stepped over. Lets the step be 30-60 s."
-                    ><input type="checkbox" id="coverage-sweep" checked />
-                    Sweep Between Samples</label
+                    title="For sensors that see only a small patch or a thin strip: follow the patch between samples, and count each grid point as the area around it."
+                    ><input type="checkbox" id="coverage-small-sensor" />
+                    Small Sensor</label
                   >
+                  <button
+                    type="button"
+                    class="btn info-btn"
+                    id="btn-coverage-small-sensors-help"
+                    title="What does Small Sensor do?"
+                    aria-label="What does Small Sensor do?"
+                    aria-expanded="false"
+                    aria-controls="coverage-small-sensors-help"
+                  >
+                    ?
+                  </button>
                 </div>
-                <div class="form-group">
-                  <label
-                    title="Each grid point stands for its cell and counts as seen when any part of the cell is. Smooths maps of sensors narrower than the grid."
-                    ><input type="checkbox" id="coverage-whole-cell" />
-                    Whole Cells</label
-                  >
+                <div id="coverage-small-sensors" class="small-sensor-note" role="status" hidden>
+                  <span id="coverage-small-sensors-text">Are you using a small sensor?</span>
+                  <button type="button" class="btn" id="btn-coverage-small-sensors">
+                    Turn On Small Sensor
+                  </button>
+                </div>
+                <div id="coverage-small-sensors-help" class="small-sensor-note small-sensor-help" hidden>
+                  <p><b>What does Small Sensor do?</b></p>
+                  <p id="coverage-small-sensors-detail" hidden></p>
+                  <p>
+                    Some sensors only see a small patch of the ground at a time. The coverage check
+                    works like a camera taking a snapshot every Step. Between two snapshots, a
+                    satellite can fly farther than its patch is long. Then the patch jumps right over
+                    places it really did see, and those places look like they were missed. Small
+                    Sensor follows the patch the whole way from one snapshot to the next, so nothing
+                    gets skipped.
+                  </p>
+                  <p>
+                    The map is also built from points spread out on a grid. If the strip a sensor sees
+                    is thinner than the space between points, some points land inside a strip and
+                    some land in the gaps. The map then looks striped, even though the area around
+                    every point was seen. Small Sensor treats each point as the square around it, and
+                    counts it as seen when any part of that square is seen. The map then shows how
+                    often each area is seen, and the Grid Res sets how big those areas are.
+                  </p>
+                  <p>
+                    It only changes how coverage is counted. It does not change the orbits or the
+                    sensors, and it lets you keep a long Step, so the check stays fast.
+                  </p>
                 </div>
                 <div class="form-group">
                   <label>Metric:</label>

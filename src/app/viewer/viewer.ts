@@ -48,7 +48,7 @@ import type { NetworkEdge } from "../../core/network/network.ts";
 import { propagateTwoBody } from "../../core/propagation/orbit.ts";
 import { ephemerisSpan, propagateEphemeris, type SatelliteEphemeris } from "../../core/propagation/ephemeris.ts";
 import { snapshotTargetResolver } from "../../core/scenario/mission.ts";
-import { boundaryDirection, cutoutDirection, intersectEarthRay, mountedSensors, sensorAzimuthCovered, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, type SensorTargetResolver } from "../../core/sensors/sensors.ts";
+import { boundaryDirection, cutoutDirection, intersectEarthRay, mountedSensors, sensorAzimuthCovered, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, sensorRayEnd, type SensorTargetResolver } from "../../core/sensors/sensors.ts";
 import { buildCoverageSurface, type CoverageSurface } from "../../core/access/coverage-surface.ts";
 import { computeCustomFootprint, computeGsdFootprint, scalarToColor, type FootprintField } from "../../core/sensors/footprint-fields.ts";
 import { computeRequiredEirpFootprint, type RequiredEirpFootprint } from "../../core/network/rf.ts";
@@ -57,10 +57,13 @@ import { add, magnitude, scale, subtract } from "../../core/vector.ts";
 import type { Frame, Mission, MissionSnapshot, SatelliteAsset, SatelliteSnapshot, Sensor, Vector3 } from "../../core/types.ts";
 import { fromRenderCoordinates, liftRenderPointAboveEarth, toRenderCoordinates } from "./render-frame.ts";
 import type { SatelliteTrail } from "../../core/view/view-trails.ts";
-import { atmosphereShader, cloudShader, dayNightShader } from "./earth-shaders.ts";
-import { loadEarthTextures } from "./earth-textures.ts";
+import { atmosphereShader, cloudShader, dayNightShader, surfaceShader } from "./earth-shaders.ts";
+import { loadWorldMap, MAP_THEME_STYLES, mapLines, themeMaterial, themeTexture, type MapTheme } from "./map-theme.ts";
+import { loadCloudTexture, loadEarthDetail, loadEarthTextures } from "./earth-textures.ts";
 import { SkyGrid, type SkyGridFrame } from "./sky-grid.ts";
-import { subsolarPoint } from "../../core/environment/sun.ts";
+import { SkyDome, type SkyMode } from "./sky-dome.ts";
+import { subsolarPoint, sunDirectionEci } from "../../core/environment/sun.ts";
+import { enuAxesEcef } from "../../core/frames/local-frames.ts";
 
 export interface ReachabilitySurface {
   readonly trianglesM: Float32Array;
@@ -71,6 +74,7 @@ import { eciToEcefMatrix, eciVectorToEcef, isSimplifiedFrames } from "../../core
 import type { AttitudeOffset } from "../../core/types.ts";
 import { SpacecraftModel, type RingKind } from "./spacecraft-model.ts";
 import { VehicleShapes } from "./vehicle-shapes.ts";
+import { MegaconstellationPoints } from "./megaconstellation-points.ts";
 import type { TrailEnds } from "./trail-set.ts";
 import { GroundPatch } from "./ground-patch.ts";
 import { vehicleShapeSpanM } from "../../core/spacecraft/vehicle-shape.ts";
@@ -78,6 +82,7 @@ import { NetworkChainOverlay, type ChainNode } from "./network-chain.ts";
 import { ManeuverOverlay, type ManeuverScenePlan } from "./maneuver-overlay.ts";
 import { MoonOverlay } from "./moon-overlay.ts";
 import { moonPositionEciM } from "../../core/environment/moon.ts";
+import { coneWallDistance } from "./near-plane.ts";
 
 export type PassTrailKind = "groundTrack" | "ecef" | "eci";
 
@@ -133,6 +138,8 @@ export interface ViewerOptions {
   readonly showClouds?: boolean;
   // The latitude/longitude graticule on the surface; off unless asked for.
   readonly showGrid?: boolean;
+  /** Globe style (default natural): see map-theme.ts. */
+  readonly mapTheme?: MapTheme;
   readonly showEciAxes?: boolean;
   readonly showEcefAxes?: boolean;
   readonly showEciTrail?: boolean;
@@ -147,6 +154,26 @@ export interface ViewerOptions {
   readonly showLagrangePoints?: boolean;
   // Rotate the inertial scene with the Earth–Moon line (Earth-centred synodic view).
   readonly earthMoonRotating?: boolean;
+  // The sky behind the scene: stars, a sunlit daytime sky, or whichever the Sun gives near the ground.
+  readonly skyMode?: SkyMode;
+}
+
+/** Eye height of the interactive ground view above its site, m (as for cinematic ground shots). */
+const GROUND_VIEW_EYE_HEIGHT_M = 200;
+/** A tracked satellite below this elevation is waited for on the horizon, radians. */
+const GROUND_VIEW_MIN_TRACK_ELEVATION_RAD = 2 * Math.PI / 180;
+const GROUND_VIEW_FOV_DEG = 60;
+
+/** The interactive ground-to-space view's site and where it is looking. */
+export interface GroundViewState {
+  readonly kind: "station" | "mover";
+  readonly id: string;
+  /** Degrees clockwise from north. */
+  readonly azimuthDeg: number;
+  readonly elevationDeg: number;
+  readonly fovDeg: number;
+  /** The satellite the view follows, if any. */
+  readonly trackId: string | null;
 }
 
 /** Distance (Earth radii) the far plane must reach to include the Moon and L3–L5 with margin. */
@@ -191,6 +218,11 @@ const surfaceOverlayScale = 1.0012;
 const atmosphereShellRadius = 1.025;
 const cloudShellRadius = 1.012;
 const activeViewers = new Set<OrbitViewer>();
+const NATURAL_BACKGROUND = "#111218";
+/** Camera height (Earth radii) below which the 4K startup maps are visibly soft and the 8K ones load. */
+const EARTH_DETAIL_HEIGHT = 1.8;
+/** Graticule colours of the natural globe: grid, equator, prime meridian. */
+const NATURAL_GRATICULE = ["#777084", "#d4c3a4", "#b9a4d5"] as const;
 
 
 function renderPoint(positionM: Vector3): ThreeVector3 {
@@ -200,9 +232,6 @@ function renderPoint(positionM: Vector3): ThreeVector3 {
 const nearAxis = new ThreeVector3(0, 1, 0);
 const nearApex = new ThreeVector3();
 const nearBase = new ThreeVector3();
-const nearSeg = new ThreeVector3();
-const nearToCam = new ThreeVector3();
-const nearClosest = new ThreeVector3();
 
 function sensorHalfAngle(geometry: SatelliteAsset["sensors"][number]["geometry"]): number {
   if (geometry.shape === "rectangular") return Math.max(geometry.alongTrackHalfAngleRad, geometry.crossTrackHalfAngleRad);
@@ -532,7 +561,17 @@ export class OrbitViewer {
   private readonly footprintRings = new LineSegments(createGeometry(2, true, true), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false }));
   private sensorVolumes = new Mesh(createSensorVolumeGeometry(1, 16), new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.1, side: DoubleSide, depthWrite: false, blending: AdditiveBlending }));
   private cloudsMesh: Mesh<SphereGeometry, ShaderMaterial> | null = null;
+  private cloudsRequested = false;
+  // The 8K Earth maps replace the 4K startup ones when the camera comes close (see earth-textures.ts).
+  private earthDetailRequested = false;
   private readonly graticule: LineSegments<BufferGeometry, LineBasicMaterial>[] = [];
+  // Map themes: the theme shown, the lit natural material, the stylized materials built so far
+  // (by theme) and the coastline/border lines they share.
+  private mapTheme: MapTheme = "natural";
+  private wantedMapTheme: MapTheme = "natural";
+  private naturalMaterial: Material | null = null;
+  private readonly themeMaterials = new Map<MapTheme, ShaderMaterial>();
+  private mapLineSets: { coastline: SegmentLine; borders: SegmentLine } | null = null;
   /** What each trail line last drew, so a body is re-uploaded only when it changes. */
   private readonly trailDrawn = new Map<SegmentLine, readonly SatelliteTrail[] | undefined>();
   private readonly eciTrailEnds = new LineSegments(createGeometry(2, true, true), this.eciTrail.material);
@@ -560,8 +599,18 @@ export class OrbitViewer {
   private readonly pointer = new Vector2();
   private readonly satelliteAssets = new Map<string, SatelliteAsset>();
   private readonly vehicleShapes = new VehicleShapes();
+  private readonly megaconstellations = new MegaconstellationPoints();
   private groundPatch: GroundPatch | null = null;
   private readonly skyGrid: SkyGrid;
+  private readonly skyDome = new SkyDome();
+  private readonly skyUp = new ThreeVector3();
+  private readonly skySun = new ThreeVector3();
+  private groundView: {
+    kind: "station" | "mover"; id: string; azimuthRad: number; elevationRad: number; fovDeg: number; trackId: string | null;
+    drag: { pointerId: number; x: number; y: number; moved: boolean } | null;
+  } | null = null;
+  private groundHud: HTMLDivElement | null = null;
+  private mission: Mission | null = null;
   /** Satellites whose true-scale shape is big enough on screen to stand in for the marker. */
   private shapesShown = new Set<string>();
   private readonly shapePoint = new ThreeVector3();
@@ -628,7 +677,7 @@ export class OrbitViewer {
     this.renderer.domElement.addEventListener("pointercancel", this.handlePointerCancel);
     this.renderer.domElement.addEventListener("pointermove", this.handlePointerMove);
     this.container.prepend(this.renderer.domElement);
-    this.scene.background = new Color("#111218");
+    this.scene.background = new Color(NATURAL_BACKGROUND);
     this.camera.position.set(3.2, 2.1, 3.4);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -689,6 +738,8 @@ export class OrbitViewer {
     this.scene.add(this.world, this.moonOverlay.rotatingTrail, this.moonOverlay.rotatingTrailEnds);
     this.skyGrid = new SkyGrid(container);
     this.scene.add(this.skyGrid.object);
+    this.scene.add(this.skyDome.object);
+    this.renderer.domElement.addEventListener("wheel", this.handleGroundWheel, { passive: false });
     const radius = WGS84_SEMI_MAJOR_AXIS_M * 1.18;
     const axes: ReadonlyArray<readonly [string, Vector3]> = [
       ["+X", [radius, 0, 0]],
@@ -698,6 +749,7 @@ export class OrbitViewer {
     this.earth.add(this.ecefAxes, this.ecefTrail, this.trailGroundTrack, this.ecefTrailEnds, this.groundTrailEnds);
     this.inertial.add(this.eciAxes, this.eciTrail, this.eciTrailEnds, this.sensorVolumes, this.footprintRings, this.rpoTrail);
     this.inertial.add(this.reachability);
+    this.inertial.add(this.megaconstellations.object);
     this.chain.attachLabels(this.container);
     this.maneuverOverlay = new ManeuverOverlay(this.container);
     this.inertial.add(this.maneuverOverlay.group);
@@ -734,7 +786,7 @@ export class OrbitViewer {
   }
 
   private async initializeEarthMaterial(): Promise<void> {
-    const { day, night, clouds, normal } = await loadEarthTextures();
+    const { day, night, normal } = await loadEarthTextures();
     if (this.disposed) return;
     // Stand-in when the normal map is missing: a flat tangent-space normal.
     const flatNormal = new DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
@@ -757,9 +809,18 @@ export class OrbitViewer {
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
     });
-    const previous = this.globe.material;
-    this.globe.material = material;
-    previous.dispose();
+    this.naturalMaterial = material;
+    if (this.mapTheme === "natural") {
+      const previous = this.globe.material;
+      this.globe.material = material;
+      previous.dispose();
+    }
+  }
+
+  /** Builds the cloud shell; called the first time clouds are shown, since the map is 11 MB. */
+  private async loadClouds(): Promise<void> {
+    const clouds = await loadCloudTexture();
+    if (this.disposed) { clouds?.dispose(); return; }
     if (clouds) {
       const cloudGeometry = new SphereGeometry(cloudShellRadius, 128, 96, 0, Math.PI * 2, 0, Math.PI);
       cloudGeometry.scale(1, WGS84_SEMI_MINOR_AXIS_M / WGS84_SEMI_MAJOR_AXIS_M, 1);
@@ -778,6 +839,83 @@ export class OrbitViewer {
       }));
       this.earth.add(this.cloudsMesh);
     }
+  }
+
+  /**
+   * Swaps in the 8K Earth maps. Each GPU upload blocks for up to ~200 ms, so they go in one per
+   * frame rather than all at once.
+   */
+  private async loadEarthDetail(): Promise<void> {
+    const detail = await loadEarthDetail();
+    if (this.disposed || !detail || !this.earthUniforms) { for (const texture of Object.values(detail ?? {})) texture.dispose(); return; }
+    const uniforms = this.earthUniforms;
+    const swaps: [{ value: Texture | null }, Texture][] = [[uniforms.dayTexture, detail.day], [uniforms.normalMap, detail.normal], [uniforms.nightTexture, detail.night]];
+    const next = (): void => {
+      const swap = swaps.shift();
+      if (!swap || this.disposed) { for (const [, texture] of [...(swap ? [swap] : []), ...swaps]) texture.dispose(); return; }
+      swap[0].value?.dispose();
+      swap[0].value = swap[1];
+      if (swap[0] === uniforms.normalMap) uniforms.normalStrength.value = 0.6;
+      requestAnimationFrame(next);
+    };
+    next();
+  }
+
+  /**
+   * Switches the globe style. A stylized theme needs the vector world map, which loads once in the
+   * background; the globe keeps its current look until it arrives.
+   */
+  private setMapTheme(theme: MapTheme): void {
+    if (theme === this.wantedMapTheme) return;
+    this.wantedMapTheme = theme;
+    if (theme === "natural") { this.showMapTheme("natural"); return; }
+    if (this.themeMaterials.has(theme)) { this.showMapTheme(theme); return; }
+    void loadWorldMap().then((map) => {
+      if (this.disposed || this.wantedMapTheme !== theme) return;
+      if (!map) { this.onFailure("The world map for this theme could not be loaded; showing the natural globe."); this.showMapTheme("natural"); return; }
+      if (!this.mapLineSets) {
+        const coastline = mapLines(map.coastline, { color: "#ffffff", opacity: 1 });
+        const borders = mapLines(map.borders, { color: "#ffffff", opacity: 1 });
+        for (const line of [coastline, borders]) { line.scale.setScalar(surfaceOverlayScale); line.visible = false; this.earth.add(line); }
+        this.mapLineSets = { coastline, borders };
+      }
+      if (!this.themeMaterials.has(theme)) {
+        const style = MAP_THEME_STYLES[theme];
+        this.themeMaterials.set(theme, themeMaterial(style, themeTexture(style, map), surfaceShader));
+      }
+      this.showMapTheme(theme);
+    });
+  }
+
+  private showMapTheme(theme: MapTheme): void {
+    this.mapTheme = theme;
+    const style = theme === "natural" ? null : MAP_THEME_STYLES[theme];
+    const material = style ? this.themeMaterials.get(theme) ?? null : this.naturalMaterial;
+    // Before the natural textures load the globe keeps its plain placeholder.
+    if (material && this.globe.material !== material) {
+      const previous = this.globe.material;
+      this.globe.material = material;
+      if (previous !== this.naturalMaterial && ![...this.themeMaterials.values()].includes(previous as ShaderMaterial)) previous.dispose();
+    }
+    (this.scene.background as Color).set(style?.background ?? NATURAL_BACKGROUND);
+    const graticuleColors = style?.graticule ?? NATURAL_GRATICULE;
+    this.graticule.forEach((line, index) => line.material.color.set(graticuleColors[index]!));
+    if (this.mapLineSets) {
+      for (const key of ["coastline", "borders"] as const) {
+        const line = this.mapLineSets[key];
+        line.visible = style !== null;
+        if (style) { line.material.color.set(style[key].color); line.material.opacity = style[key].opacity; }
+      }
+    }
+  }
+
+  private disposeMapThemes(): void {
+    for (const material of this.themeMaterials.values()) {
+      (material.uniforms.mapTexture!.value as Texture).dispose();
+      material.dispose();
+    }
+    this.themeMaterials.clear();
+    this.naturalMaterial?.dispose();
   }
 
   private addGraticule(): void {
@@ -799,7 +937,7 @@ export class OrbitViewer {
         append(longitudeDegrees === 0 ? meridian : grid, -Math.PI / 2 + index * Math.PI / 90, longitudeDegrees * Math.PI / 180, -Math.PI / 2 + (index + 1) * Math.PI / 90, longitudeDegrees * Math.PI / 180);
       }
     }
-    const colors = ["#777084", "#d4c3a4", "#b9a4d5"];
+    const colors = NATURAL_GRATICULE;
     for (let index = 0; index < grids.length; index += 1) {
       const geometry = new BufferGeometry();
       geometry.setAttribute("position", new BufferAttribute(new Float32Array(grids[index]!), 3));
@@ -842,6 +980,21 @@ export class OrbitViewer {
   }
 
   private readonly handlePointerMove = (event: PointerEvent): void => {
+    const look = this.groundView?.drag;
+    if (look && look.pointerId === event.pointerId && this.groundView) {
+      const dx = event.clientX - look.x, dy = event.clientY - look.y;
+      if (!look.moved && Math.hypot(dx, dy) < 3) return;
+      look.moved = true;
+      // Grab the sky: it moves with the pointer, one screen height spanning the field of view.
+      const radiansPerPixel = this.camera.fov * Math.PI / 180 / Math.max(1, this.height);
+      const view = this.groundView;
+      view.trackId = null;
+      view.azimuthRad -= dx * radiansPerPixel;
+      view.elevationRad = Math.max(-Math.PI / 18, Math.min(Math.PI / 2 - 1e-4, view.elevationRad + dy * radiansPerPixel));
+      look.x = event.clientX;
+      look.y = event.clientY;
+      return;
+    }
     const drag = this.ringDrag;
     if (drag && drag.pointerId === event.pointerId) {
       if (!this.setRayFromEvent(event)) return;
@@ -899,26 +1052,46 @@ export class OrbitViewer {
       }
     }
     this.pointerDown = event.isPrimary && event.button === 0 ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+    if (this.groundView && this.pointerDown && !this.cameraPlayback) {
+      this.groundView.drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+      this.renderer.domElement.setPointerCapture?.(event.pointerId);
+    }
+  };
+
+  private readonly handleGroundWheel = (event: WheelEvent): void => {
+    const view = this.groundView;
+    if (!view || this.cameraPlayback) return;
+    event.preventDefault();
+    view.fovDeg = Math.max(2, Math.min(100, view.fovDeg * Math.exp(event.deltaY * 0.001)));
   };
 
   private readonly handlePointerCancel = (): void => {
+    if (this.groundView) this.groundView.drag = null;
     this.endRingDrag(false);
     this.pointerDown = null;
   };
 
   private readonly handlePointerUp = (event: PointerEvent): void => {
     if (this.ringDrag?.pointerId === event.pointerId) { this.endRingDrag(true); return; }
+    if (this.groundView?.drag?.pointerId === event.pointerId) this.groundView.drag = null;
     const down = this.pointerDown;
     this.pointerDown = null;
     if (!this.onSelect || !down || down.id !== event.pointerId || this.disposed || this.contextLost || !this.satellites.visible || this.cameraPlayback) return;
     if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 5) return;
+    const id = this.pickSatelliteAt(event.clientX, event.clientY);
+    if (id !== null) this.onSelect(id);
+  };
+
+  /** The satellite marker under a viewport point (client pixels), or null; markers behind the Earth do not count. */
+  pickSatelliteAt(clientX: number, clientY: number): string | null {
+    if (this.disposed || this.contextLost || !this.satellites.visible || this.cameraPlayback) return null;
     const bounds = this.renderer.domElement.getBoundingClientRect();
-    if (bounds.width === 0 || bounds.height === 0) return;
-    this.pointer.set((event.clientX - bounds.left) / bounds.width * 2 - 1, 1 - (event.clientY - bounds.top) / bounds.height * 2);
+    if (bounds.width === 0 || bounds.height === 0) return null;
+    this.pointer.set((clientX - bounds.left) / bounds.width * 2 - 1, 1 - (clientY - bounds.top) / bounds.height * 2);
     this.scene.updateMatrixWorld(true);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hit = this.raycaster.intersectObject(this.satellites, false)[0];
-    if (!hit || hit.instanceId === undefined) return;
+    if (!hit || hit.instanceId === undefined) return null;
     const polarRatio = WGS84_SEMI_MINOR_AXIS_M / WGS84_SEMI_MAJOR_AXIS_M;
     this.globePickingRay.copy(this.raycaster.ray);
     this.globePickingRay.origin.y /= polarRatio;
@@ -927,11 +1100,10 @@ export class OrbitViewer {
     const globeHit = this.globePickingRay.intersectSphere(this.globePickingSphere, this.globeIntersection);
     if (globeHit) {
       globeHit.y *= polarRatio;
-      if (this.raycaster.ray.origin.distanceTo(globeHit) < hit.distance) return;
+      if (this.raycaster.ray.origin.distanceTo(globeHit) < hit.distance) return null;
     }
-    const id = this.markerSatelliteIds[hit.instanceId];
-    if (id !== undefined) this.onSelect(id);
-  };
+    return this.markerSatelliteIds[hit.instanceId] ?? null;
+  }
 
   private resize(): void {
     if (this.disposed) return;
@@ -945,6 +1117,8 @@ export class OrbitViewer {
   setMission(mission: Mission): void {
     if (this.disposed) return;
     if (!this.ringDrag) this.previewOffset = null;
+    this.mission = mission;
+    this.megaconstellations.setMission(mission);
     this.satelliteAssets.clear();
     this.satelliteColors.clear();
     this.sensorColors.clear();
@@ -994,6 +1168,7 @@ export class OrbitViewer {
         : satellite.orbit.semiMajorAxisM * (1 + satellite.orbit.eccentricity);
       extent = Math.max(extent, (satellite.centralBody === "moon" ? moonDistanceM + apoapsisM : apoapsisM) / WGS84_SEMI_MAJOR_AXIS_M);
     }
+    for (const spec of mission.megaconstellations ?? []) for (const shell of spec.shells) extent = Math.max(extent, 1 + shell.altitudeM / WGS84_SEMI_MAJOR_AXIS_M);
     for (const station of mission.stations) extent = Math.max(extent, renderPoint(geodeticToEcef(station.position)).length());
     const halfAngle = Math.atan(Math.tan(this.camera.fov * Math.PI / 360) * Math.min(1, this.camera.aspect));
     const fitDistance = Math.max(4.4, extent * 1.12 / Math.sin(halfAngle));
@@ -1699,8 +1874,8 @@ export class OrbitViewer {
   setCameraPlayback(active: boolean): void {
     if (this.disposed) return;
     this.cameraPlayback = active;
-    if (active) { this.follow = null; this.focusAnimation = null; }
-    this.controls.enabled = !active;
+    if (active) { this.follow = null; this.focusAnimation = null; this.leaveGroundView(); }
+    this.controls.enabled = !active && !this.groundView;
     if (!active) { this.skyGrid.set(null); this.setFov(DEFAULT_FOV_DEG); }
     const damping = this.controls.enableDamping;
     this.controls.enableDamping = false;
@@ -1736,7 +1911,119 @@ export class OrbitViewer {
     this.skyGrid.set(frame);
   }
 
+  /**
+   * Stands at a ground station or mover and looks up: drag to look round, scroll to zoom. With
+   * a satellite id the view follows it (waiting on the horizon while it is below). Returns false
+   * when the site is not in the scenario or a cinematic is playing.
+   */
+  enterGroundView(kind: "station" | "mover", id: string, trackId: string | null = null): boolean {
+    if (this.disposed || this.contextLost || this.cameraPlayback) return false;
+    const exists = kind === "station" ? this.mission?.stations.some(item => item.id === id) : this.mission?.movers?.some(item => item.id === id);
+    if (exists === false) return false;
+    this.follow = null;
+    this.focusAnimation = null;
+    this.groundView = { kind, id, azimuthRad: 0, elevationRad: Math.PI / 6, fovDeg: GROUND_VIEW_FOV_DEG, trackId, drag: null };
+    this.controls.enabled = false;
+    if (!this.groundHud) {
+      const hud = document.createElement("div");
+      hud.className = "ground-view-hud";
+      hud.setAttribute("role", "status");
+      hud.style.cssText = "position:absolute;left:50%;top:8px;transform:translateX(-50%);max-width:92%;pointer-events:none;font:11px monospace;color:#cfe8ff;background:rgba(0,0,0,.55);padding:3px 8px;border-radius:3px;text-align:center;white-space:pre-line;z-index:2;";
+      this.container.append(hud);
+      this.groundHud = hud;
+    }
+    return true;
+  }
+
+  /** Leaves the ground view for the usual orbit camera, looking down at the site it stood on. */
+  exitGroundView(): void {
+    const view = this.groundView;
+    if (!view) return;
+    this.leaveGroundView();
+    if (this.cameraPlayback) return;
+    this.focusAnimation = {
+      kind: view.kind, id: view.id, startMs: performance.now(),
+      fromPosition: this.camera.position.clone(), fromTarget: this.controls.target.clone(), distance: 2,
+    };
+  }
+
+  /** The ground view's site and pointing, or null when the orbit camera is in use. */
+  groundViewState(): GroundViewState | null {
+    const view = this.groundView;
+    if (!view) return null;
+    return { kind: view.kind, id: view.id, azimuthDeg: ((view.azimuthRad * 180 / Math.PI) % 360 + 360) % 360, elevationDeg: view.elevationRad * 180 / Math.PI, fovDeg: view.fovDeg, trackId: view.trackId };
+  }
+
+  /** How daylit the sky is in the last frame, 0 (stars) to 1 (full daylight). */
+  skyDaylight(): number {
+    return this.skyDome.daylight;
+  }
+
+  private leaveGroundView(): void {
+    if (!this.groundView) return;
+    this.groundView = null;
+    this.skyGrid.set(null);
+    this.setFov(DEFAULT_FOV_DEG);
+    this.controls.enabled = !this.cameraPlayback;
+    this.groundHud?.remove();
+    this.groundHud = null;
+  }
+
+  private updateGroundView(snapshot: MissionSnapshot, frame: Frame): void {
+    const view = this.groundView!;
+    const site = view.kind === "station" ? snapshot.stations.find(item => item.id === view.id) : snapshot.movers.find(item => item.id === view.id);
+    if (!site) { this.leaveGroundView(); return; }
+    const geodetic = ecefToGeodetic(site.ecefPositionM);
+    const eyeEcef = geodeticToEcef({ ...geodetic, heightM: geodetic.heightM + GROUND_VIEW_EYE_HEIGHT_M });
+    const earthMatrix = this.earth.matrixWorld;
+    const eye = new ThreeVector3(...toRenderCoordinates(eyeEcef)).applyMatrix4(earthMatrix);
+    const axes = enuAxesEcef(geodetic.latitudeRad, geodetic.longitudeRad);
+    const direction = (vector: Vector3): ThreeVector3 => new ThreeVector3(vector[0], vector[2], -vector[1]).transformDirection(earthMatrix);
+    const east = direction(axes.east), north = direction(axes.north), up = direction(axes.up);
+    if (view.trackId !== null) {
+      const target = this.focusTarget(snapshot, frame, "satellite", view.trackId);
+      if (!target) view.trackId = null;
+      else {
+        const toTarget = target.sub(eye);
+        view.azimuthRad = Math.atan2(toTarget.dot(east), toTarget.dot(north));
+        view.elevationRad = Math.max(GROUND_VIEW_MIN_TRACK_ELEVATION_RAD, Math.asin(Math.max(-1, Math.min(1, toTarget.normalize().dot(up)))));
+      }
+    }
+    const cosEl = Math.cos(view.elevationRad);
+    const look = new ThreeVector3()
+      .addScaledVector(north, cosEl * Math.cos(view.azimuthRad))
+      .addScaledVector(east, cosEl * Math.sin(view.azimuthRad))
+      .addScaledVector(up, Math.sin(view.elevationRad));
+    this.camera.position.copy(eye);
+    this.controls.target.copy(eye).addScaledVector(look, 0.05);
+    // Keep the horizon level; straight up, north is at the top of the frame.
+    this.camera.up.copy(Math.abs(look.dot(up)) > 0.9999 ? north : up);
+    this.camera.lookAt(this.controls.target);
+    this.camera.updateMatrixWorld();
+    this.setFov(view.fovDeg);
+    this.skyGrid.set({ origin: [eye.x, eye.y, eye.z], east: [east.x, east.y, east.z], north: [north.x, north.y, north.z], up: [up.x, up.y, up.z] });
+    if (this.groundHud) {
+      const name = (view.kind === "station" ? this.mission?.stations.find(item => item.id === view.id)?.name : this.mission?.movers?.find(item => item.id === view.id)?.name) ?? view.id;
+      const state = this.groundViewState()!;
+      const tracking = view.trackId !== null ? ` · tracking ${this.satelliteAssets.get(view.trackId)?.name ?? view.trackId}` : "";
+      this.groundHud.textContent = `Ground view · ${name} · Az ${state.azimuthDeg.toFixed(1)}° El ${state.elevationDeg.toFixed(1)}° · FOV ${view.fovDeg.toFixed(0)}°${tracking}\nDrag to look · scroll to zoom · click a satellite to track · Esc to exit`;
+    }
+  }
+
+  private updateSky(snapshot: MissionSnapshot, mode: SkyMode): void {
+    const position = this.camera.position;
+    const heightM = ecefToGeodetic(fromRenderCoordinates([position.x, position.y, position.z])).heightM;
+    // The local vertical at the camera: geocentric is close enough for the sky's colours.
+    this.skyUp.copy(position).normalize();
+    if (this.skyUp.lengthSq() === 0) this.skyUp.set(0, 1, 0);
+    const sun = sunDirectionEci(snapshot.timeUnixS);
+    this.inertial.updateMatrixWorld();
+    this.skySun.set(sun[0], sun[2], -sun[1]).transformDirection(this.inertial.matrixWorld);
+    this.skyDome.update(this.camera, mode, this.skyUp, this.skySun, this.inertial.matrixWorld, heightM, this.renderer.getPixelRatio());
+  }
+
   resetView(): void {
+    this.leaveGroundView();
     this.follow = null;
     this.focusAnimation = null;
     this.setCameraPlayback(false);
@@ -1744,6 +2031,7 @@ export class OrbitViewer {
   }
 
   focusEarth(): void {
+    this.leaveGroundView();
     this.follow = null;
     this.focusAnimation = null;
     this.setCameraPlayback(false);
@@ -1755,6 +2043,9 @@ export class OrbitViewer {
 
   focusOn(kind: "satellite" | "station" | "mover" | "earth" | "moon", id: string | null): void {
     if (this.disposed || this.contextLost || this.cameraPlayback) return;
+    // From the ground, picking a satellite turns the view to follow it; anything else leaves.
+    if (this.groundView && kind === "satellite" && id !== null) { this.groundView.trackId = id; return; }
+    if (this.groundView) this.leaveGroundView();
     this.follow = (kind === "satellite" || kind === "mover") && id !== null ? { kind, id } : kind === "moon" ? { kind, id: null } : null;
     this.followPrevious.set(0, 0, 0);
     this.focusAnimation = {
@@ -1875,13 +2166,12 @@ export class OrbitViewer {
         const basis = sensorBasis(sensor, satellite.eci, resolveTarget);
         const apex = satellite.eci.positionM;
         const boresight = basis.z;
-        const apexRadius = magnitude(apex);
-        const horizonRange = Math.sqrt(Math.max(0, apexRadius * apexRadius - WGS84_SEMI_MAJOR_AXIS_M * WGS84_SEMI_MAJOR_AXIS_M));
+        // A ray that misses the Earth (a sensor turned off the limb, or out to space) is drawn
+        // as a beam into space, so the volume follows the sensor past the limb instead of
+        // staying pinned to it.
         const surfaceHit = (direction: Vector3): { point: Vector3; hit: boolean } => {
-          const hit = intersectEarthRay(apex, direction);
-          if (hit) return { point: hit, hit: true };
-          const limb = add(apex, scale(direction, horizonRange / magnitude(direction)));
-          return { point: scale(limb, WGS84_SEMI_MAJOR_AXIS_M / magnitude(limb)), hit: false };
+          const end = sensorRayEnd(apex, direction);
+          return { point: end.pointM, hit: end.hit };
         };
         const angleBetween = (first: Vector3, second: Vector3): number => Math.acos(Math.max(-1, Math.min(1, (first[0] * second[0] + first[1] * second[1] + first[2] * second[2]) / (magnitude(first) * magnitude(second)))));
         const ringColor = this.ringColor.copy(color).lerp(this.ringHighlight, 0.5);
@@ -1915,6 +2205,8 @@ export class OrbitViewer {
           for (let index = 0; index < samples; index += 1) {
             // Empty sectors are not drawn, so their cells must not widen the surface lift.
             if (emptySector[index] === true) continue;
+            // Only cells on the ground are lifted; cells out in space need no clearance.
+            if (!points[index]!.hit || !points[(index + 1) % samples]!.hit) continue;
             // Measured against the previous ring, or the cap's inner edge for the first one.
             // The apex is not a surface point, so the hole's inner edge stands in for it.
             const previous = ring === 1 ? (holeRad > 0 ? surfaceHit(innerDirs[index]!).point : center) : rings[ring - 2]![index]!.point;
@@ -1927,12 +2219,13 @@ export class OrbitViewer {
         setCapCentreFan(this.sensorVolumes.geometry, sensorIndex, samples, holeRad <= 0);
         writeRenderPoint(positions, base, apex);
         colors.setXYZ(base, color.r, color.g, color.b);
-        writeRenderPoint(positions, base + 1, holeRad > 0 ? center : scale(center, lift));
+        writeRenderPoint(positions, base + 1, holeRad > 0 || !surfaceHit(boresight).hit ? center : scale(center, lift));
         colors.setXYZ(base + 1, color.r, color.g, color.b);
         for (let ring = 1; ring <= sensorCapRings; ring += 1) {
           for (let index = 0; index < samples; index += 1) {
             const vertexIndex = base + 2 + (ring - 1) * samples + index;
-            writeRenderPoint(positions, vertexIndex, emptySector[index] === true ? apex : scale(rings[ring - 1]![index]!.point, lift));
+            const point = rings[ring - 1]![index]!;
+            writeRenderPoint(positions, vertexIndex, emptySector[index] === true ? apex : point.hit ? scale(point.point, lift) : point.point);
             colors.setXYZ(vertexIndex, color.r, color.g, color.b);
           }
         }
@@ -2214,10 +2507,15 @@ export class OrbitViewer {
     }
     this.world.updateMatrixWorld(true);
     const moonScene = options.showMoon !== false || options.showLagrangePoints === true || rotating;
+    this.megaconstellations.update(snapshot.timeUnixS, this.renderer.getPixelRatio());
     this.moonOverlay.update(snapshot.timeUnixS, { showMoon: options.showMoon !== false, showLagrangePoints: options.showLagrangePoints === true });
     const cameraRadius = this.camera.position.length();
-    this.atmosphereMesh.visible = cameraRadius > atmosphereShellRadius;
-    if (this.cloudsMesh) this.cloudsMesh.visible = options.showClouds !== false && cameraRadius > cloudShellRadius;
+    this.setMapTheme(options.mapTheme ?? "natural");
+    const natural = this.mapTheme === "natural";
+    this.atmosphereMesh.visible = natural && cameraRadius > atmosphereShellRadius;
+    if (this.cloudsMesh) this.cloudsMesh.visible = natural && options.showClouds !== false && cameraRadius > cloudShellRadius;
+    else if (natural && options.showClouds !== false && !this.cloudsRequested) { this.cloudsRequested = true; void this.loadClouds(); }
+    if (natural && this.earthUniforms && !this.earthDetailRequested && cameraRadius - 1 < EARTH_DETAIL_HEIGHT) { this.earthDetailRequested = true; void this.loadEarthDetail(); }
     for (const line of this.graticule) line.visible = options.showGrid === true;
     const subsolar = subsolarPoint(snapshot.timeUnixS);
     const sunLng = subsolar.longitudeRad / DEG_TO_RAD;
@@ -2260,7 +2558,8 @@ export class OrbitViewer {
     this.footprintRings.visible = sensorsVisible;
     this.setRpoTrail(options.rpoTrail ?? null);
     this.updateTrails(options.trails, options.trailEnds, options.selectedSatelliteId ?? null);
-    if (!this.cameraPlayback) {
+    if (this.groundView && !this.cameraPlayback) this.updateGroundView(snapshot, frame);
+    else if (!this.cameraPlayback) {
       const animation = this.focusAnimation;
       if (animation) {
         const target = this.focusTarget(snapshot, frame, animation.kind, animation.id);
@@ -2351,11 +2650,11 @@ export class OrbitViewer {
         const hit = intersectEarthRay(satellite.eci.positionM, basis.z);
         const centerM = hit ?? add(satellite.eci.positionM, scale(basis.z, WGS84_SEMI_MAJOR_AXIS_M * 0.4));
         const center = nearBase.set(...toRenderCoordinates(centerM)).applyAxisAngle(nearAxis, frameRotation).applyQuaternion(worldQuaternion);
-        const axis = nearSeg.subVectors(center, apex);
-        const lengthSq = axis.lengthSq();
-        const t = lengthSq > 1e-12 ? Math.max(0, Math.min(1, nearToCam.subVectors(this.camera.position, apex).dot(axis) / lengthSq)) : 0;
-        const baseRadius = Math.sqrt(lengthSq) * Math.tan(sensorHalfAngle(sensor.geometry));
-        nearest = Math.min(nearest, this.camera.position.distanceTo(nearClosest.copy(apex).addScaledVector(axis, t)) - baseRadius);
+        // A rectangular sensor's widest reach is its corner, wider than either half-angle.
+        const geometry = sensor.geometry;
+        const halfAngle = geometry.shape === "rectangular" ? Math.atan(Math.hypot(Math.tan(geometry.alongTrackHalfAngleRad), Math.tan(geometry.crossTrackHalfAngleRad))) : sensorHalfAngle(geometry);
+        const camera = this.camera.position;
+        nearest = Math.min(nearest, coneWallDistance([camera.x, camera.y, camera.z], [apex.x, apex.y, apex.z], [center.x, center.y, center.z], halfAngle));
       }
     }
     // Ground sites and movers: their markers are drawn a little above or around their position.
@@ -2372,6 +2671,9 @@ export class OrbitViewer {
       this.camera.far = far;
       this.camera.updateProjectionMatrix();
     }
+    this.updateSky(snapshot, options.skyMode ?? "auto");
+    // Stylized maps sit on their own flat background, without stars or a daylight sky.
+    this.skyDome.object.visible = this.mapTheme === "natural";
     const pixelSize = (position: ThreeVector3): number => {
       const depth = Math.max(this.camera.near, this.shapePoint.copy(position).applyQuaternion(this.world.quaternion).sub(this.camera.position).dot(this.cameraForward));
       return 2 * depth * Math.tan(this.camera.fov * Math.PI / 360) / this.height;
@@ -2414,8 +2716,13 @@ export class OrbitViewer {
     this.maneuverOverlay?.dispose();
     this.moonOverlay.dispose();
     this.vehicleShapes.dispose();
+    this.megaconstellations.dispose();
     this.groundPatch?.dispose();
     this.skyGrid.dispose();
+    this.skyDome.dispose();
+    this.disposeMapThemes();
+    this.groundHud?.remove();
+    this.renderer.domElement.removeEventListener("wheel", this.handleGroundWheel);
     this.pointerDown = null;
     const geometries = new Set<BufferGeometry>();
     const materials = new Set<Material>();

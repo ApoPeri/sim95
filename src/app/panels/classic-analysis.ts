@@ -15,6 +15,7 @@ import { subsolarPoint } from "../../core/environment/sun.ts";
 import { readConstellationNetwork } from "./classic-design.ts";
 import { renderRouteDiagram, type RouteDiagramNode } from "./route-diagram.ts";
 import { openCoverageMap } from "../viewer/coverage-map.ts";
+import { findSmallSensors } from "../../core/access/small-sensors.ts";
 import { controlLoopChartSpec, controlLoopReport } from "./control-loop-report.ts";
 import { StripChart } from "./strip-chart.ts";
 import type { ControlLoopComparison } from "../../core/maneuvers/control-loop.ts";
@@ -457,7 +458,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       latitudeMinRad: bounds[0]! * DEG_TO_RAD, latitudeMaxRad: bounds[1]! * DEG_TO_RAD,
       longitudeMinRad: bounds[2]! * DEG_TO_RAD, longitudeMaxRad: bounds[3]! * DEG_TO_RAD,
       minimumElevationRad: readNumber("coverage-min-elev") * DEG_TO_RAD, useSensors: input("coverage-use-sensors").checked,
-      sweep: input("coverage-sweep").checked, wholeCell: input("coverage-whole-cell").checked };
+      sweep: input("coverage-small-sensor").checked, wholeCell: input("coverage-small-sensor").checked };
     startJob({ jobId: ++nextJobId, kind: "coverage", mission: context.getMission(), options: settings });
   }
   function toggleCoverage(): void {
@@ -806,7 +807,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
   bind("btn-clear-coverage", clearAllCoverage);
   for (const [name, action] of [["run-contact", runContacts], ["run-coverage", runCoverage], ["run-access", runAccess], ["run-lighting", runLighting], ["toggle-coverage", toggleCoverage], ["clear-coverage", clearAllCoverage], ["run-network", () => runNetwork(true)], ["run-dop", runDop], ["run-gsd", runGsd]] as const) context.registerAction(name, () => attempt(action));
   attempt(syncControlLoop);
-  for (const id of ["coverage-region", "coverage-duration", "coverage-step", "coverage-lat-min", "coverage-lat-max", "coverage-lon-min", "coverage-lon-max", "coverage-resolution", "coverage-min-elev", "coverage-use-sensors"]) {
+  for (const id of ["coverage-region", "coverage-duration", "coverage-step", "coverage-lat-min", "coverage-lat-max", "coverage-lon-min", "coverage-lon-max", "coverage-resolution", "coverage-min-elev", "coverage-use-sensors", "coverage-small-sensor"]) {
     element(id).addEventListener("change", () => {
       element("coverage-custom-bounds").style.display = select("coverage-region").value === "custom" ? "block" : "none";
       if (activeJob?.request.kind === "coverage") cancelJob("Coverage inputs changed; job cancelled.");
@@ -853,6 +854,40 @@ export function initClassicAnalysis(context: ClassicContext): void {
     attempt(() => runNetwork(false));
   }, eventOptions);
   for (const id of ["links-show-isl", "links-show-downlinks", "links-show-mover", "links-show-route", "links-show-lengths"]) document.getElementById(id)?.addEventListener("change", () => attempt(() => refreshLiveNetwork(true)), eventOptions);
+  // Small Sensor: one option for sweep + whole cells, a question when the scenario seems to need
+  // it, and a "?" explanation that names the sensor that prompted the question.
+  const updateSmallSensorNote = (): void => {
+    let findings: ReturnType<typeof findSmallSensors> = [];
+    try {
+      if (input("coverage-use-sensors").checked) findings = findSmallSensors(context.getMission(), readNumber("coverage-step"), readNumber("coverage-resolution") * DEG_TO_RAD);
+    } catch { findings = []; }
+    element("coverage-small-sensors").hidden = findings.length === 0 || input("coverage-small-sensor").checked;
+    const detail = element("coverage-small-sensors-detail");
+    detail.hidden = findings.length === 0;
+    if (detail.hidden) return;
+    const first = findings[0]!;
+    const km = (value: number): string => format(value, value < 100 ? 1 : 0);
+    const size = first.steppedOver && first.narrowerThanCell ? `a strip about ${km(first.alongTrackKm)} km long and ${km(first.acrossTrackKm)} km wide`
+      : first.steppedOver ? `a patch about ${km(first.alongTrackKm)} km long` : `a strip about ${km(first.acrossTrackKm)} km wide`;
+    const why = [
+      first.steppedOver ? `the satellite moves about ${km(first.stepTravelKm)} km between samples` : "",
+      first.narrowerThanCell ? `grid points are about ${km(first.cellKm)} km apart` : "",
+    ].filter(Boolean).join(", and ");
+    const others = findings.length > 1 ? ` ${findings.length - 1} more sensor${findings.length > 2 ? "s are" : " is"} small too.` : "";
+    detail.textContent = `In this scenario, ${first.sensorName} on ${first.satelliteName} sees ${size}, but ${why}.${others}`;
+  };
+  bind("btn-coverage-small-sensors", () => {
+    const box = input("coverage-small-sensor");
+    if (!box.checked) { box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true })); }
+    context.report("Small Sensor is on. Run coverage again to use it.");
+  });
+  bind("btn-coverage-small-sensors-help", () => {
+    const help = element("coverage-small-sensors-help");
+    help.hidden = !help.hidden;
+    element("btn-coverage-small-sensors-help").setAttribute("aria-expanded", String(!help.hidden));
+  });
+  for (const id of ["coverage-step", "coverage-resolution", "coverage-use-sensors", "coverage-small-sensor"]) element(id).addEventListener("change", updateSmallSensorNote, eventOptions);
+  updateSmallSensorNote();
   const unsubscribe = context.subscribe(event => {
     if (context.signal.aborted) return;
     if (event === "mission") {
@@ -867,6 +902,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       attempt(() => refreshLiveNetwork(true));
       populateSelection();
       attempt(syncControlLoop);
+      updateSmallSensorNote();
     } else if (event === "selection") {
       if (activeJob?.request.kind === "contacts") cancelJob("Selection changed; contact job cancelled.");
       clearReport("Selection changed. Run analysis again.");

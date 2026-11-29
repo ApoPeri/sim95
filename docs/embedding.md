@@ -25,9 +25,9 @@ files next to its articles. If the simulator is on a different origin from the s
 file's server must allow cross-origin reads (CORS).
 
 Attributes: `data-sim95-cinematic` (a cinematic script to play, below), `data-case`, `data-t`, `data-rate`, `data-play`, `data-follow`, `data-select`,
-`data-title`, `data-controls` (the URL options below), plus `data-height` (pixels or any CSS
-length; default 480px) and `data-label` (the iframe's accessible name). Frames load lazily as they
-scroll into view.
+`data-title`, `data-controls`, `data-params` (the URL options below), `data-param-<id>` (a study
+parameter to start with, below), plus `data-height` (pixels or any CSS length; default 480px) and
+`data-label` (the iframe's accessible name). Frames load lazily as they scroll into view.
 
 ### Controlling it from the page
 
@@ -37,6 +37,7 @@ The script puts a controller on the element (`element.sim95`), also returned by
 ```js
 const sim = document.getElementById("sim").sim95;
 sim.setCase("high");          // a case id from the file; null shows the base scenario
+sim.setParam("sats", 24);     // a study parameter, in its own units; null goes back to the file's value
 sim.seek(2656);               // seconds after the scenario epoch
 sim.setRate(5);
 sim.follow("imaging-20-sat-9");   // an asset id, "earth" or "moon"
@@ -50,8 +51,38 @@ sim.on("error", error => console.log(error.message));
 ```
 
 Commands sent before the frame is ready are queued. `state` holds `name`, `epochUnixS`, `t`
-(seconds after the epoch), `playing`, `activeCase`, `cases` (`{ id, name }`), the file's
-`events` and `cinematic` (below). A page can build its own timeline or case picker from these.
+(seconds after the epoch), `playing`, `activeCase`, `cases` (`{ id, name }`), `parameters`
+(below), the file's `events` and `cinematic` (below). A page can build its own timeline, case
+picker or sliders from these.
+
+### Parameters: sliders for the reader
+
+A study can name settings a reader may change, such as how many satellites a constellation has
+or how wide a camera is (see [studies.md](studies.md#parameters)). An embed can set them from
+the start, show a control for each over the view, and take new values from the page:
+
+```html
+<div data-sim95-scenario="studies/coverage.json" data-params="1" data-param-sats="24" data-param-fov="15"></div>
+```
+
+```js
+Sim95.embed("#sim", { scenario: "studies/coverage.json", params: true, parameters: { sats: 24, fov: 15 } });
+sim.setParam("fov", 20);
+sim.on("state", state => console.log(state.parameters));
+```
+
+- `data-params="1"` (URL `params=1`) shows the controls: a list for a parameter with `values`, a
+  slider for one with `min` and `max`. The scenario is rebuilt when a slider is let go.
+- `data-param-<id>` (URL `param.<id>=`) sets a parameter once the scenario opens. Numbers and
+  `true`/`false` are read as such. HTML makes attribute names lower case, so for an id with
+  capitals use the `parameters` option or `setParam`.
+- Each entry of `state.parameters` is `{ id, label, unit?, description?, values }` or
+  `{ id, label, unit?, description?, min, max, step? }`, plus `value` (now, in the parameter's
+  units) and `set` (whether the reader set it, rather than the case or the file).
+- Parameters apply on top of the active case, and stay set when the case changes. A value the
+  parameter does not allow is refused and reported as an `error` event; the scene stays as it was.
+- Only the parameters the file declares can be set. A host page cannot change anything else in
+  the scenario.
 
 ### Cinematics
 
@@ -94,6 +125,8 @@ with `/?cinematic=cinematics/lunar-eclipse-relay.json`.
 | `scenario=` | Scenario file URL, relative to the simulator page. The build's own examples are at `scenarios/<file>.json` |
 | `cinematic=` | Cinematic script URL, relative to the simulator page; plays once the scenario is open |
 | `case=` | Study case to show instead of the file's `activeCase`; `case=base` shows the base scenario |
+| `param.<id>=` | A study parameter's value, in its own units (see Parameters above) |
+| `params=1` | Show a control for each study parameter over the view |
 | `t=` | Start time, seconds after the scenario epoch |
 | `rate=` | Time acceleration (negative runs backwards) |
 | `play=1` / `play=0` | Start running or paused |
@@ -119,7 +152,7 @@ frame.contentWindow.postMessage({ sim95: "seek", t: 3600 }, "https://sim.example
 ```
 
 The commands are `play`, `pause`, `seek` (`t`), `rate` (`rate`), `case` (`id`, or `null` for the
-base), `follow` (`id`), `select` (`id`), `cinematic` (`url`, or `script` with the script object),
+base), `param` (`id`, `value`; `null` resets it), `follow` (`id`), `select` (`id`), `cinematic` (`url`, or `script` with the script object),
 `stopCinematic` and `getState`. The frame posts back `{ sim95: "ready" | "state", ...state }`,
 and `{ sim95: "error", message }` when a command or the scenario load fails.
 

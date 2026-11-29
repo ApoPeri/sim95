@@ -16,8 +16,12 @@ export interface ClassicContext extends WorkbenchContext {
   getFieldFootprintStats(kind: "gsd" | "custom"): { minValue: number; maxValue: number; samples: number } | null;
   /** The open study with no case applied (what the analyses run on). */
   getStudyBase(): Mission;
-  /** Applies one of the study's cases, or the base scenario for null. */
+  /** Applies one of the study's cases, or the base scenario for null. Parameters set stay set. */
   selectStudyCase(caseId: string | null): void;
+  /** Parameter values set on top of the case (id → value in the parameter's units). */
+  getStudyParameters(): Readonly<Record<string, unknown>>;
+  /** Sets a study parameter; null goes back to the value the case or base gives it. */
+  setStudyParameter(id: string, value: unknown): void;
   applyStudyView(view: StudyView): void;
   captureStudyView(): StudyView;
 }

@@ -2,7 +2,7 @@ import type { ControlLoopConfig } from "./maneuvers/control-loop.ts";
 import type { SatelliteEphemeris } from "./propagation/ephemeris.ts";
 import type { VehicleShape } from "./spacecraft/vehicle-shape.ts";
 import type { ExtensionFields } from "./scenario/extension-fields.ts";
-import type { AssetDescription, StudyAnalysis, StudyCase, StudyEvent, StudyInfo, StudyView } from "./study/study.ts";
+import type { AssetDescription, StudyAnalysis, StudyCase, StudyEvent, StudyInfo, StudyParameter, StudyView } from "./study/study.ts";
 export type Vector3 = readonly [number, number, number];
 export type Frame = "ECI" | "ECEF";
 
@@ -311,7 +311,78 @@ export type ManeuverGoal =
   | { readonly kind: "coplanarTransfer"; readonly earliestUnixS: number; readonly semiMajorAxisM: number; readonly eccentricity: number; readonly argumentOfPeriapsisRad: number }
   | { readonly kind: "planeChange"; readonly earliestUnixS: number; readonly inclinationRad: number; readonly raanRad: number }
   | { readonly kind: "lambert"; readonly departureUnixS: number; readonly arrivalUnixS: number; readonly target: OrbitalElements }
-  | { readonly kind: "lowThrust"; readonly departureUnixS: number; readonly arrivalUnixS: number; readonly target: OrbitalElements };
+  | { readonly kind: "lowThrust"; readonly departureUnixS: number; readonly arrivalUnixS: number; readonly target: OrbitalElements }
+  | QLawManeuverGoal
+  | LunarTransferManeuverGoal;
+
+/** Orbital elements a Q-law drives toward. Leave an element out to leave it free. Metres, radians. */
+export interface QLawTarget {
+  readonly semiMajorAxisM?: number;
+  readonly eccentricity?: number;
+  readonly inclinationRad?: number;
+  readonly raanRad?: number;
+  readonly argumentOfPeriapsisRad?: number;
+}
+
+/** Relative importance of each targeted element in the Q-law (default 1 for every element in the target). */
+export interface QLawWeights {
+  readonly semiMajorAxis?: number;
+  readonly eccentricity?: number;
+  readonly inclination?: number;
+  readonly raan?: number;
+  readonly argumentOfPeriapsis?: number;
+}
+
+/** How close each targeted element must come for the Q-law to finish. Metres, radians. */
+export interface QLawTolerances {
+  readonly semiMajorAxisM?: number;
+  readonly eccentricity?: number;
+  readonly inclinationRad?: number;
+  readonly raanRad?: number;
+  readonly argumentOfPeriapsisRad?: number;
+}
+
+/**
+ * Electric-thruster orbit transfer with orbit-averaged Q-law guidance: each revolution flies whichever
+ * fixed steering law (transverse, anti-apse, out-of-plane or apse-rotating) lowers the Q-law's distance
+ * to the target fastest. No arrival time: it ends when every targeted element is within tolerance.
+ */
+export interface QLawManeuverGoal {
+  readonly kind: "qLaw";
+  readonly startUnixS: number;
+  /** Give up (and skip the maneuver) if the target is not reached within this long, s. */
+  readonly maxDurationS: number;
+  /** Geocentric mean elements to reach. */
+  readonly target: QLawTarget;
+  readonly weights?: QLawWeights;
+  /** Defaults: 1 km, 0.001, 0.001 rad, 0.001 rad, 0.01 rad. */
+  readonly tolerances?: QLawTolerances;
+  /** Thrust only in the most effective parts of each orbit: 0 (thrust whenever it helps) to below 1. Default 0.2. Higher saves propellant and takes longer. */
+  readonly effectivity?: number;
+  /** Thruster off in Earth's shadow (default true). */
+  readonly eclipses?: boolean;
+}
+
+/**
+ * Electric-thruster transfer from the current Earth orbit to a lunar orbit: an orbit-averaged Q-law spiral
+ * phased with the Moon, an encounter flown under Earth, Moon and Sun gravity, powered capture, then the
+ * Q-law around the Moon. Must be the satellite's last maneuver.
+ */
+export interface LunarTransferManeuverGoal {
+  readonly kind: "lunarTransfer";
+  readonly startUnixS: number;
+  /** Give up (and skip the maneuver) if the lunar orbit is not reached within this long, s. */
+  readonly maxDurationS: number;
+  /** Moon-centred elements to reach (axes parallel to ECI). semiMajorAxisM is required. */
+  readonly target: QLawTarget;
+  readonly weights?: QLawWeights;
+  /** Defaults: 20 km, 0.01, 0.01 rad, 0.01 rad, 0.02 rad. */
+  readonly tolerances?: QLawTolerances;
+  /** Q-law effectivity cutoff, 0 to below 1 (default 0.2). */
+  readonly effectivity?: number;
+  /** Thruster off in Earth's or the Moon's shadow (default true). */
+  readonly eclipses?: boolean;
+}
 
 export type Maneuver = { readonly id: string; readonly name: string } & ManeuverGoal;
 
@@ -388,6 +459,83 @@ export interface ConstellationGroup extends AssetDescription {
    * satellites are low-complexity point masses with sensors unless their constellation opts in.
    */
   readonly busModel?: boolean;
+  /**
+   * Generate the constellation's members as a Walker pattern instead of listing them. The
+   * members get ids `<group id>-sat-1` … `<group id>-sat-<total>`, and are regenerated whenever
+   * a case changes this block, so a case can sweep `groups[<id>].walker.total` to add satellites.
+   * See src/core/scenario/generators.ts.
+   */
+  readonly walker?: ConstellationWalker;
+}
+
+/**
+ * A constellation too large to hold as satellites: up to millions of members, kept as shell
+ * parameters and flown in bulk by a secular-J2 propagator over typed arrays
+ * (src/core/propagation/megaconstellation.ts). The viewer draws the members as points moved on
+ * the GPU. Members are not satellites: they carry no sensors, links or analyses.
+ */
+export interface Megaconstellation extends ExtensionFields {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+  /**
+   * The constellation (`groups[].id`) these points belong to, if any. The app lists them under
+   * that constellation and deletes or copies them with it. At most one per constellation.
+   */
+  readonly groupId?: string;
+  /** Epoch of the shells' elements. Default: the scenario epoch. */
+  readonly epochUnixS?: number;
+  readonly shells: readonly MegaconstellationShell[];
+}
+
+/** One Walker shell of a megaconstellation: `planes` × `perPlane` circular orbits. */
+export interface MegaconstellationShell {
+  readonly name?: string;
+  /** Default: the megaconstellation's colour. */
+  readonly color?: string;
+  /** "delta" spreads the planes over 360° of RAAN, "star" over 180°. Default "delta". */
+  readonly pattern?: "delta" | "star";
+  readonly planes: number;
+  readonly perPlane: number;
+  /** Relative phasing F between adjacent planes, 0 to planes − 1. Default 0. */
+  readonly phasing?: number;
+  /** Altitude above the WGS84 equatorial radius. */
+  readonly altitudeM: number;
+  readonly inclinationRad: number;
+  /** RAAN of the first plane. Default 0. */
+  readonly raanRad?: number;
+}
+
+/** A Walker constellation: `total` satellites in `planes` evenly spaced circular planes. */
+export interface ConstellationWalker {
+  /** "delta" spreads the planes over 360° of RAAN, "star" over 180°. Default "delta". */
+  readonly pattern?: "delta" | "star";
+  /** Number of satellites; must be a multiple of `planes`. */
+  readonly total: number;
+  readonly planes: number;
+  /** Relative phasing F between adjacent planes, 0 to planes − 1. Default 0. */
+  readonly phasing?: number;
+  /** Altitude above the WGS84 equatorial radius. */
+  readonly altitudeM: number;
+  readonly inclinationRad: number;
+  /** RAAN of the first plane. Default 0. */
+  readonly raanRad?: number;
+  /** Epoch of the generated elements. Default: the scenario epoch. */
+  readonly epochUnixS?: number;
+  /** What every member carries. Sensor ids are prefixed with the member id to stay unique. */
+  readonly member?: ConstellationWalkerMember;
+}
+
+/** The fields every member of a generated constellation shares. */
+export interface ConstellationWalkerMember {
+  /** Default: the constellation's color. */
+  readonly color?: string;
+  readonly sensors?: readonly Sensor[];
+  readonly propagator?: OrbitPropagator;
+  readonly forceModel?: NumericalForceModel;
+  readonly shape?: VehicleShape;
+  readonly bus?: SatelliteBus;
+  readonly propulsion?: PropulsionSystem;
 }
 
 export interface MoverWaypoint {
@@ -409,6 +557,57 @@ export interface MoverAsset extends AssetDescription {
   readonly waypoints: readonly MoverWaypoint[];
 }
 
+/**
+ * A direction a user frame's axis can be aimed at, seen from the frame's origin: the centre of
+ * the Sun, Moon or Earth; a satellite, station or mover (`{ "object": id }`); or an axis of
+ * another frame (`{ "frame": id, "axis": [x, y, z] }`).
+ */
+export type FrameTarget =
+  | "sun" | "moon" | "earth"
+  | { readonly object: string }
+  | { readonly frame: string; readonly axis: Vector3 };
+
+/** Intrinsic Euler (or Tait–Bryan) rotation order: about the first axis, then the new second, then the new third. */
+export type EulerSequence = "XYZ" | "XZY" | "YXZ" | "YZX" | "ZXY" | "ZYX" | "XYX" | "XZX" | "YXY" | "YZY" | "ZXZ" | "ZYZ";
+
+export interface FrameEulerAngles {
+  readonly sequence: EulerSequence;
+  /** The three rotation angles, radians, in sequence order. Positive angles turn right-handed about each axis. */
+  readonly anglesRad: Vector3;
+}
+
+/**
+ * How a user frame's axes are set.
+ * - fixed: a constant rotation from the parent's axes, as a unit quaternion [x, y, z, w] that
+ *   maps frame vectors to parent vectors (the attitude convention), or as Euler angles. Give one.
+ * - table: a time-tagged quaternion table, rows [t, x, y, z, w] with t in seconds after the
+ *   table's epochUnixS, strictly increasing. Interpolated along the shortest arc (slerp); before
+ *   the first row and after the last, the end rows hold.
+ * - alignConstrain: primaryAxis points at primaryTarget, and the frame turns about it to bring
+ *   secondaryAxis as close as possible to secondaryTarget. These axes are set from the targets
+ *   alone; the parent places only the origin.
+ */
+export type FrameOrientation =
+  | { readonly type: "fixed"; readonly quaternion?: readonly [number, number, number, number]; readonly euler?: FrameEulerAngles }
+  | { readonly type: "table"; readonly epochUnixS: number; readonly rows: readonly (readonly number[])[] }
+  | { readonly type: "alignConstrain"; readonly primaryAxis: Vector3; readonly primaryTarget: FrameTarget; readonly secondaryAxis: Vector3; readonly secondaryTarget: FrameTarget };
+
+/** A coordinate frame of the author's own, placed relative to another frame. */
+export interface UserFrame extends ExtensionFields {
+  /** Unique among all frames, including the built-in ones and each object's (such as "sat-1/body"). */
+  readonly id: string;
+  readonly name?: string;
+  /**
+   * The frame this one is placed in: ECI, ECEF, MOON, MOON_FIXED; an object's frame
+   * ("<satellite>/lvlh", "<satellite>/body", "<satellite>/<sensor>", "<station or mover>/enu");
+   * or another frame in the list.
+   */
+  readonly parent: string;
+  /** The origin in the parent's coordinates, metres. Defaults to the parent's origin. */
+  readonly originM?: Vector3;
+  readonly orientation: FrameOrientation;
+}
+
 export interface Mission extends ExtensionFields {
   /** Optional JSON Schema reference for editors (schema/scenario.schema.json); kept on save. */
   readonly $schema?: string;
@@ -419,6 +618,8 @@ export interface Mission extends ExtensionFields {
   readonly stations: readonly GroundAsset[];
   readonly groups: readonly ConstellationGroup[];
   readonly movers: readonly MoverAsset[];
+  /** Constellations of up to millions of members, flown in bulk (see `Megaconstellation`). */
+  readonly megaconstellations?: readonly Megaconstellation[];
   /** Optional closed control loop: followers holding a standoff on a manoeuvring target (src/core/maneuvers/control-loop.ts). */
   readonly controlLoop?: ControlLoopConfig;
   /** What the study is for: prose shown in the Report tab and written into reports (src/core/study/study.ts). */
@@ -427,12 +628,16 @@ export interface Mission extends ExtensionFields {
   readonly events?: readonly StudyEvent[];
   /** How the scene looks when the file opens. */
   readonly view?: StudyView;
+  /** Named settings a reader can change, e.g. from an embedded page (src/core/study/study.ts). */
+  readonly parameters?: readonly StudyParameter[];
   /** Variants of this scenario that the study compares. */
   readonly cases?: readonly StudyCase[];
   /** The case currently applied (the file's own values are the base when absent). */
   readonly activeCase?: string;
   /** Analyses that produce the study's results, run for every case. */
   readonly analyses?: readonly StudyAnalysis[];
+  /** Coordinate frames of the author's own (docs/authoring.md, "Coordinate frames"). */
+  readonly frames?: readonly UserFrame[];
 }
 
 export interface SatelliteSnapshot {

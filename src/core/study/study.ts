@@ -1,6 +1,7 @@
 // A scenario file can carry the study around its assets: what it is for, the cases it
 // compares, the analyses that produce its results, notable events and how to present it.
 // Everything here is optional; a file without it is a plain scenario.
+import { regenerateChanged } from "../scenario/generators.ts";
 import { extensionFields, validateExtensionFields, type ExtensionFields } from "../scenario/extension-fields.ts";
 import { validateMetric, type MetricFields } from "./metric.ts";
 import type { Mission, Vector3 } from "../types.ts";
@@ -41,6 +42,10 @@ export const STUDY_DISPLAY_KEYS = [
 ] as const;
 export type StudyDisplayKey = typeof STUDY_DISPLAY_KEYS[number];
 
+/** Globe styles: the lit photographic Earth, a green phosphor vector map, or a flat gray map on white. */
+export const MAP_THEMES = ["natural", "phosphor", "paper"] as const;
+export type MapTheme = typeof MAP_THEMES[number];
+
 export const STUDY_TABS: readonly string[] = ["properties", "links", "analysis", "coord", "report"];
 
 /** How the scene looks when the file opens. */
@@ -57,6 +62,8 @@ export interface StudyView {
   /** A camera pose captured with View > Save View to Scenario (scene units, Earth radii). */
   readonly camera?: { readonly position: Vector3; readonly target: Vector3; readonly up: Vector3 };
   readonly display?: Partial<Record<StudyDisplayKey, boolean>>;
+  /** Globe style: natural (default), phosphor or paper. */
+  readonly theme?: MapTheme;
   /** Side-panel tab to show: properties, links, analysis, coord or report. */
   readonly tab?: string;
 }
@@ -72,7 +79,32 @@ export interface StudyCase {
   readonly name: string;
   readonly description?: string;
   readonly set?: Readonly<Record<string, unknown>>;
-  readonly sweep?: { readonly path: string; readonly values: readonly unknown[] };
+  /**
+   * One case per value. Give a `path` and its `values`, or name a `parameter`: its values are
+   * then in the parameter's units, and default to all of the parameter's choices.
+   */
+  readonly sweep?: { readonly path?: string; readonly parameter?: string; readonly values?: readonly unknown[] };
+}
+
+/**
+ * A named setting a reader can change, for example from a slider in an embedded page. It sets
+ * the value at `path` (as a case does). Give either `values` (a list of choices) or `min` and
+ * `max` (a range, with an optional `step`). Values are in the parameter's own units; the
+ * scenario stores `value × scale`, so a parameter can be shown in degrees and stored in radians.
+ */
+export interface StudyParameter {
+  readonly id: string;
+  readonly label: string;
+  readonly path: string;
+  /** Shown after the value, e.g. "deg" or "km". */
+  readonly unit?: string;
+  readonly description?: string;
+  readonly values?: readonly unknown[];
+  readonly min?: number;
+  readonly max?: number;
+  readonly step?: number;
+  /** What the scenario stores per unit shown. Default 1. */
+  readonly scale?: number;
 }
 
 interface AnalysisBase {
@@ -87,7 +119,12 @@ interface AnalysisBase {
 }
 
 export type StudyAnalysis =
-  | AnalysisBase & { readonly kind: "contacts"; readonly satelliteIds?: readonly string[]; readonly stationIds?: readonly string[] }
+  | AnalysisBase & {
+    readonly kind: "contacts";
+    /** Satellite or constellation ids; a constellation stands for all its members. */
+    readonly satelliteIds?: readonly string[];
+    readonly stationIds?: readonly string[];
+  }
   | AnalysisBase & {
     readonly kind: "coverage";
     readonly latitudeMinRad?: number; readonly latitudeMaxRad?: number;
@@ -98,7 +135,12 @@ export type StudyAnalysis =
     /** Sensor coverage: a grid point counts as seen when any part of its cell is. */
     readonly wholeCell?: boolean;
   }
-  | AnalysisBase & { readonly kind: "sensorContacts"; readonly observerIds: readonly string[]; readonly targetIds: readonly string[] }
+  | AnalysisBase & {
+    readonly kind: "sensorContacts";
+    /** Satellite or constellation ids; a constellation stands for all its members. */
+    readonly observerIds: readonly string[];
+    readonly targetIds: readonly string[];
+  }
   | AnalysisBase & { readonly kind: "network"; readonly fromId: string; readonly toId: string }
   | AnalysisBase & { readonly kind: "lighting"; readonly stationIds?: readonly string[] }
   | AnalysisBase & { readonly kind: "controlLoop" }
@@ -194,12 +236,16 @@ export function validateStudyView(view: StudyView, assetIds: ReadonlySet<string>
       if (typeof value !== "boolean") throw new RangeError(`view.display.${key} must be a boolean`);
     }
   }
+  if (view.theme !== undefined && !(MAP_THEMES as readonly string[]).includes(view.theme)) throw new RangeError(`view.theme must be one of ${MAP_THEMES.join(", ")}`);
   if (view.tab !== undefined && !STUDY_TABS.includes(view.tab)) throw new RangeError(`view.tab must be one of ${STUDY_TABS.join(", ")}`);
 }
 
 export function validateStudyAnalyses(analyses: readonly StudyAnalysis[], mission: Mission, caseIds: ReadonlySet<string>): void {
   if (!Array.isArray(analyses) || analyses.length > 64) throw new RangeError("analyses must be an array of at most 64 analyses");
   const satellites = new Set(mission.satellites.map(item => item.id));
+  // Where a list names satellites, a constellation id stands for its members, so the list
+  // still fits when a case changes how many members a generated constellation has.
+  const satellitesOrGroups = new Set([...satellites, ...mission.groups.map(item => item.id)]);
   const stations = new Set(mission.stations.map(item => item.id));
   const movers = new Set((mission.movers ?? []).map(item => item.id));
   const nodes = new Set([...satellites, ...stations, ...movers]);
@@ -218,7 +264,7 @@ export function validateStudyAnalyses(analyses: readonly StudyAnalysis[], missio
     const where = `analysis ${analysis.id}`;
     switch (analysis.kind) {
       case "contacts":
-        idList(analysis.satelliteIds, `${where} satelliteIds`, satellites);
+        idList(analysis.satelliteIds, `${where} satelliteIds`, satellitesOrGroups);
         idList(analysis.stationIds, `${where} stationIds`, stations);
         break;
       case "coverage":
@@ -230,7 +276,7 @@ export function validateStudyAnalyses(analyses: readonly StudyAnalysis[], missio
         break;
       case "sensorContacts":
         if (!Array.isArray(analysis.observerIds) || analysis.observerIds.length === 0) throw new RangeError(`${where} needs observerIds`);
-        idList(analysis.observerIds, `${where} observerIds`, satellites);
+        idList(analysis.observerIds, `${where} observerIds`, satellitesOrGroups);
         if (!Array.isArray(analysis.targetIds) || analysis.targetIds.length === 0) throw new RangeError(`${where} needs targetIds`);
         idList(analysis.targetIds, `${where} targetIds`, nodes);
         break;
@@ -248,6 +294,104 @@ export function validateStudyAnalyses(analyses: readonly StudyAnalysis[], missio
         break;
     }
   }
+}
+
+// ---- Parameters ----------------------------------------------------------------------------
+
+export const MAX_STUDY_PARAMETERS = 32;
+const MAX_CHOICES = 32;
+
+export function validateStudyParameters(parameters: readonly StudyParameter[]): void {
+  if (!Array.isArray(parameters) || parameters.length > MAX_STUDY_PARAMETERS) throw new RangeError(`parameters must be an array of at most ${MAX_STUDY_PARAMETERS} parameters`);
+  const ids = new Set<string>();
+  for (const parameter of parameters) {
+    plainObject(parameter, "parameter");
+    if (typeof parameter.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(parameter.id)) throw new RangeError("Each parameter needs an id of letters, digits, _ or -");
+    if (ids.has(parameter.id)) throw new RangeError(`Duplicate parameter id: ${parameter.id}`);
+    ids.add(parameter.id);
+    const where = `parameter ${parameter.id}`;
+    text(parameter.label, `${where} label`, 200);
+    if (typeof parameter.path !== "string") throw new RangeError(`${where} needs a path`);
+    parseStudyPath(parameter.path);
+    optionalText(parameter.unit, `${where} unit`, 40);
+    optionalText(parameter.description, `${where} description`);
+    if (parameter.scale !== undefined) { finite(parameter.scale, `${where} scale`); if (parameter.scale === 0) throw new RangeError(`${where} scale must not be zero`); }
+    const range = parameter.min !== undefined || parameter.max !== undefined || parameter.step !== undefined;
+    if ((parameter.values === undefined) === !range) throw new RangeError(`${where} needs either values or min and max`);
+    if (parameter.values !== undefined) {
+      if (!Array.isArray(parameter.values) || parameter.values.length === 0 || parameter.values.length > MAX_CHOICES) throw new RangeError(`${where} values must list 1–${MAX_CHOICES} choices`);
+      if (parameter.scale !== undefined && parameter.values.some((value: unknown) => typeof value !== "number")) throw new RangeError(`${where}: a scale needs numeric values`);
+    } else {
+      if (typeof parameter.min !== "number" || typeof parameter.max !== "number") throw new RangeError(`${where} needs both min and max`);
+      finite(parameter.min, `${where} min`);
+      finite(parameter.max, `${where} max`);
+      if (parameter.max <= parameter.min) throw new RangeError(`${where} max must be greater than min`);
+      if (parameter.step !== undefined) positive(parameter.step, `${where} step`);
+    }
+  }
+}
+
+/** Every value a parameter allows, when it has a short list of them (values, or a stepped range). */
+export function parameterChoices(parameter: StudyParameter): readonly unknown[] | null {
+  if (parameter.values) return parameter.values;
+  if (parameter.step === undefined) return null;
+  const count = Math.floor((parameter.max! - parameter.min!) / parameter.step + 1e-9) + 1;
+  if (count > MAX_CHOICES) return null;
+  return Array.from({ length: count }, (_, index) => Number((parameter.min! + index * parameter.step!).toPrecision(12)));
+}
+
+/** The values that must each give a valid scenario: every choice, or a range's two ends. */
+export function parameterTestValues(parameter: StudyParameter): readonly unknown[] {
+  return parameterChoices(parameter) ?? [parameter.min!, parameter.max!];
+}
+
+/** Checks a value a reader chose and returns the case assignment it makes. */
+export function parameterAssignment(parameter: StudyParameter, value: unknown): readonly [string, unknown] {
+  const where = `parameter ${parameter.id}`;
+  if (parameter.values) {
+    if (!parameter.values.some(choice => JSON.stringify(choice) === JSON.stringify(value))) throw new RangeError(`${where} must be one of ${parameter.values.map(valueLabel).join(", ")}`);
+  } else {
+    if (typeof value !== "number" || !Number.isFinite(value)) throw new RangeError(`${where} must be a number`);
+    if (value < parameter.min! - 1e-9 || value > parameter.max! + 1e-9) throw new RangeError(`${where} must be between ${parameter.min} and ${parameter.max}`);
+    if (parameter.step !== undefined) {
+      const steps = (value - parameter.min!) / parameter.step;
+      if (Math.abs(steps - Math.round(steps)) > 1e-6) throw new RangeError(`${where} must be ${parameter.min} plus a multiple of ${parameter.step}`);
+    }
+  }
+  return [parameter.path, typeof value === "number" && parameter.scale !== undefined ? value * parameter.scale : value];
+}
+
+/** The parameter's value in a scenario, in the parameter's units. */
+export function parameterValue(mission: Mission, parameter: StudyParameter): unknown {
+  const stored = getStudyPath(mission, parameter.path);
+  return typeof stored === "number" && parameter.scale !== undefined ? Number((stored / parameter.scale).toPrecision(12)) : stored;
+}
+
+/**
+ * A case that applies `values` (parameter id → value, in the parameters' units) after the
+ * assignments of `item`, or on the base when `item` is null. Parameters win over the case.
+ */
+export function withParameters(mission: Mission, item: ResolvedCase | null, values: Readonly<Record<string, unknown>>): ResolvedCase | null {
+  const entries = Object.entries(values);
+  if (entries.length === 0) return item;
+  const parameters = mission.parameters ?? [];
+  const assignments = entries.map(([id, value]) => {
+    const parameter = parameters.find(entry => entry.id === id);
+    if (!parameter) throw new RangeError(`Unknown parameter: ${id}`);
+    return parameterAssignment(parameter, value);
+  });
+  return { id: item?.id ?? "parameters", name: item?.name ?? "Parameters", assignments: [...(item?.assignments ?? []), ...assignments] };
+}
+
+/** Satellite ids from a list that may also name constellations, without repeats. */
+export function satelliteIdsOf(mission: Mission, ids: readonly string[]): string[] {
+  const groups = new Set(mission.groups.map(item => item.id));
+  const out = new Set<string>();
+  for (const id of ids) {
+    if (groups.has(id)) { for (const satellite of mission.satellites) if (satellite.groupId === id) out.add(satellite.id); }
+    else out.add(id);
+  }
+  return [...out];
 }
 
 // ---- Cases ---------------------------------------------------------------------------------
@@ -277,7 +421,7 @@ export function parseStudyPath(path: string): readonly Segment[] {
   }
   if (pattern.lastIndex !== path.length || expectKey) throw new RangeError(`Malformed case path: ${path}`);
   const root = (segments[0] as { key?: string }).key;
-  if (root === "version" || root === "cases" || root === "analyses") throw new RangeError(`A case cannot change ${root}`);
+  if (root === "version" || root === "cases" || root === "analyses" || root === "parameters") throw new RangeError(`A case cannot change ${root}`);
   return segments;
 }
 
@@ -315,7 +459,7 @@ function valueLabel(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-export function resolveStudyCases(cases: readonly StudyCase[] | undefined): readonly ResolvedCase[] {
+export function resolveStudyCases(cases: readonly StudyCase[] | undefined, parameters: readonly StudyParameter[] = []): readonly ResolvedCase[] {
   if (cases === undefined) return [];
   if (!Array.isArray(cases) || cases.length > 64) throw new RangeError("cases must be an array of at most 64 cases");
   const out: ResolvedCase[] = [];
@@ -331,12 +475,26 @@ export function resolveStudyCases(cases: readonly StudyCase[] | undefined): read
       continue;
     }
     plainObject(item.sweep, `case ${item.id} sweep`);
-    parseStudyPath(item.sweep.path);
-    if (!Array.isArray(item.sweep.values) || item.sweep.values.length === 0 || item.sweep.values.length > 32) throw new RangeError(`case ${item.id} sweep needs 1–32 values`);
-    item.sweep.values.forEach((value: unknown, index: number) => out.push({
-      id: `${item.id}.${index + 1}`, name: `${item.name}: ${item.sweep!.path.split(".").pop()} = ${valueLabel(value)}`,
+    const sweep = item.sweep;
+    if ((sweep.path === undefined) === (sweep.parameter === undefined)) throw new RangeError(`case ${item.id} sweep needs a path or a parameter`);
+    let steps: { label: string; assignment: readonly [string, unknown] }[];
+    if (sweep.parameter !== undefined) {
+      const parameter = parameters.find(entry => entry.id === sweep.parameter);
+      if (!parameter) throw new RangeError(`case ${item.id} sweep names an unknown parameter: ${String(sweep.parameter)}`);
+      const values = sweep.values ?? parameterChoices(parameter);
+      if (!values) throw new RangeError(`case ${item.id} sweep needs values: parameter ${parameter.id} has no short list of choices`);
+      if (!Array.isArray(values) || values.length === 0 || values.length > 32) throw new RangeError(`case ${item.id} sweep needs 1–32 values`);
+      steps = values.map((value: unknown) => ({ label: `${parameter.label} = ${valueLabel(value)}${parameter.unit ? ` ${parameter.unit}` : ""}`, assignment: parameterAssignment(parameter, value) }));
+    } else {
+      if (typeof sweep.path !== "string") throw new RangeError(`case ${item.id} sweep path must be a string`);
+      parseStudyPath(sweep.path);
+      if (!Array.isArray(sweep.values) || sweep.values.length === 0 || sweep.values.length > 32) throw new RangeError(`case ${item.id} sweep needs 1–32 values`);
+      steps = sweep.values.map((value: unknown) => ({ label: `${sweep.path!.split(".").pop()} = ${valueLabel(value)}`, assignment: [sweep.path!, value] as const }));
+    }
+    steps.forEach(({ label, assignment }, index) => out.push({
+      id: `${item.id}.${index + 1}`, name: `${item.name}: ${label}`,
       ...(item.description ? { description: item.description } : {}),
-      assignments: [...assignments, [item.sweep!.path, value]],
+      assignments: [...assignments, assignment],
     }));
   }
   const ids = new Set<string>();
@@ -353,8 +511,21 @@ export function resolveStudyCases(cases: readonly StudyCase[] | undefined): read
  * produce a valid scenario (the caller validates).
  */
 export function applyStudyCase<T extends Mission>(mission: T, resolved: ResolvedCase): T {
+  return withGenerators(mission, resolved.assignments, (value, path, next) => setStudyPath(value, path, next));
+}
+
+/**
+ * Applies path assignments, remaking the members of any generated constellation whose `walker`
+ * changed. Assignments to `satellites…` go last, so a case can both resize a constellation and
+ * adjust one of its new members.
+ */
+function withGenerators<T extends Mission>(mission: T, assignments: Iterable<readonly [string, unknown]>, apply: (value: unknown, path: string, next: unknown) => unknown): T {
+  const list = [...assignments];
+  const onSatellites = ([path]: readonly [string, unknown]): boolean => path === "satellites" || path.startsWith("satellites[") || path.startsWith("satellites.");
   let value: unknown = mission;
-  for (const [path, next] of resolved.assignments) value = setStudyPath(value, path, next);
+  for (const [path, next] of list.filter(item => !onSatellites(item))) value = apply(value, path, next);
+  value = regenerateChanged(mission, value as T);
+  for (const [path, next] of list.filter(onSatellites)) value = apply(value, path, next);
   return value as T;
 }
 
@@ -363,6 +534,7 @@ export function cloneStudyFields(mission: Mission): Partial<Mission> {
     ...(mission.study ? { study: jsonClone(mission.study) } : {}),
     ...(mission.events ? { events: jsonClone(mission.events) } : {}),
     ...(mission.view ? { view: jsonClone(mission.view) } : {}),
+    ...(mission.parameters ? { parameters: jsonClone(mission.parameters) } : {}),
     ...(mission.cases ? { cases: jsonClone(mission.cases) } : {}),
     ...(mission.analyses ? { analyses: jsonClone(mission.analyses) } : {}),
     ...(mission.activeCase !== undefined ? { activeCase: mission.activeCase } : {}),
@@ -392,9 +564,8 @@ export function getStudyPath(value: unknown, path: string): unknown {
  * or, without one, returns the scenario as stored.
  */
 export function studyBase<T extends Mission>(mission: T, baseline?: Readonly<Record<string, unknown>>): T {
-  let value: unknown = mission;
-  if (baseline) for (const [path, original] of Object.entries(baseline)) value = original === undefined ? removeStudyPath(value, path) : setStudyPath(value, path, original);
-  const { activeCase: _active, ...rest } = value as T;
+  const value = baseline ? withGenerators(mission, Object.entries(baseline), (node, path, original) => original === undefined ? removeStudyPath(node, path) : setStudyPath(node, path, original)) : mission;
+  const { activeCase: _active, ...rest } = value;
   return rest as T;
 }
 

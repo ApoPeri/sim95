@@ -51,6 +51,15 @@
 .tab-page fieldset.folded { padding-bottom: 0; }
 .tab-page fieldset.folded > :not(legend) { display: none !important; }
 .frames-choice { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
+.frames-mode { align-items: flex-start; padding: 3px 0; }
+.frames-mode input { margin-top: 2px; }
+.frames-mode small { display: block; color: #333; font-size: 10px; }
+.frames-details { margin: 0 0 8px; }
+.frames-details summary { cursor: pointer; padding: 2px 0; }
+.frames-details-body { margin-top: 4px; padding: 6px 8px; border: 2px groove var(--win95-bg); }
+.frames-detail-row { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.frames-detail-row > span:last-child { text-align: right; }
+.frames-detail-label { display: block; margin-bottom: 2px; }
 .frames-note { color: #444; font-size: 10px; margin-top: 3px; }
 .frames-dialog .cost { font-size: 10px; padding: 0 4px; border: 1px solid currentColor; margin-left: 4px; }
 .frames-dialog .cost-low { color: #0a6a2a; }
@@ -167,8 +176,41 @@ body.embed.embed-no-controls .time-controls { display: none; }
 .embed-title[hidden] { display: none; }
 .embed-error { position: absolute; left: 12px; right: 12px; top: 40%; z-index: 5; padding: 10px; background: #c0c0c0; color: #800000;
   border: 2px solid; border-color: #fff #000 #000 #fff; font: 12px Tahoma, sans-serif; }
+/* params=1: one control per study parameter, over the top right of the view. */
+.embed-params { position: absolute; top: 30px; right: 8px; z-index: 4; display: grid; grid-template-columns: auto minmax(80px, 160px) auto;
+  gap: 4px 8px; align-items: center; max-width: calc(100% - 16px); padding: 6px 8px; font-size: 11px; color: #000; background: #c0c0c0;
+  border: 2px outset #fff; box-shadow: 1px 1px 0 #000; }
+.embed-params[hidden] { display: none; }
+.embed-param { display: contents; }
+.embed-param-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
+.embed-param-input { width: 100%; min-width: 0; margin: 0; font-size: 11px; }
+select.embed-param-input { grid-column: span 2; }
+.embed-param-value { min-width: 5ch; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.embed-param-value[hidden] { display: none; }
+@media (max-width: 480px) { .embed-params { top: auto; bottom: 34px; left: 8px; right: 8px; grid-template-columns: auto 1fr auto; } }
 @media (max-width: 480px) { body.embed .time-controls > span:not(:first-of-type), body.embed #time-rate { display: none; } }
 
 /* Properties panel: a satellite flown from an ephemeris table */
 .prop-ephemeris-note { margin: 4px 0 6px; padding: 4px 6px; background: #ffffe1; border: 1px solid #808080; font-size: 11px; line-height: 1.35; }
 .prop-ephemeris-note[hidden] { display: none; }
+/* Walker Generator: what a large T will become (src/app/panels/constellation-points.ts). */
+.walker-limit-hint { margin: 4px 0 0; padding: 3px 6px; background: #ffffe1; border: 1px solid #808080; font-size: 11px; line-height: 1.35; }
+.walker-limit-hint[hidden] { display: none; }
+
+/* Coverage panel: Small Sensor option, notice and explanation */
+.small-sensor-option { display: flex; align-items: center; gap: 6px; }
+.small-sensor-option label { flex: 1; min-width: 0; }
+.small-sensor-option .info-btn { flex: none; min-width: 0; width: 18px; height: 18px; padding: 0; font-weight: bold; line-height: 1; }
+.small-sensor-note { margin: 2px 0 6px; padding: 4px 5px; background: #ffffe1; color: #000; border: 1px solid #000; font-size: 11px; line-height: 1.35; }
+.small-sensor-note[hidden], .small-sensor-help p[hidden] { display: none; }
+#btn-coverage-small-sensors { margin-top: 4px; width: 100%; }
+.small-sensor-help p { margin: 0 0 5px; }
+.small-sensor-help p:last-child { margin-bottom: 0; }
+
+/* Satellite right-click menu (3D view and object tree) */
+.satellite-menu { position: fixed; min-width: 190px; padding: 2px; }
+.satellite-menu .context-menu-title { padding: 3px 8px 4px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; border-bottom: 1px solid var(--win95-dark, #808080); margin-bottom: 2px; }
+.satellite-menu .context-menu-item { padding-left: 22px; position: relative; white-space: nowrap; }
+.satellite-menu .context-menu-item[aria-checked="true"]::before { content: "✓"; position: absolute; left: 7px; }
+.satellite-menu .context-menu-item[aria-disabled="true"] { color: #808080; cursor: default; }
+.satellite-menu .context-menu-item[aria-disabled="true"]:hover { background: none; color: #808080; }

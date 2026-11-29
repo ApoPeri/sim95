@@ -50,7 +50,7 @@ test.beforeEach(async ({ page }) => {
       runAction: name => { actions.get(name)?.(); },
       showResults: () => {}, showTab: () => {}, requestDraw: () => {}, setCoverage: () => {}, setFoldEnabled: () => 0, setNetworkEdges: () => {}, focusAsset: () => {}, getRfFootprintStats: () => null,
       getFieldFootprintStats: () => null, setSimulationTime: () => {}, setTargetPasses: () => {},
-      getStudyBase: () => store.mission, selectStudyCase: () => {}, applyStudyView: () => {}, captureStudyView: () => ({}),
+      getStudyBase: () => store.mission, selectStudyCase: () => {}, getStudyParameters: () => ({}), setStudyParameter: () => {}, applyStudyView: () => {}, captureStudyView: () => ({}),
     };
     initClassicDesign(context);
   });

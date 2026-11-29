@@ -74,6 +74,8 @@ test("a failed download keeps the simplified frames and explains why", async ({ 
 test("the same dialog switches every orbit-propagated satellite's propagator", async ({ page }) => {
   await serveEop(page);
   await page.goto("/");
+  // The propagator is under the expandable current selection.
+  await page.locator("#frames-details summary").click();
   const select = page.locator("#frames-propagator");
   await expect(select).toHaveValue("j2");
   await expect(page.locator("#frames-modal-warning")).toBeHidden();
@@ -82,6 +84,26 @@ test("the same dialog switches every orbit-propagated satellite's propagator", a
   await page.locator("#frames-apply").click();
   await expect(page.locator("#frames-modal")).toBeHidden();
   await expect(page.locator("#classic-status")).toContainText("Propagator set to Numerical");
+  await page.locator('[data-menu="view"]').click();
+  await page.locator('[data-menu="view"] [data-action="frames-settings"]').click();
+  await expect(select).toHaveValue("numerical");
+});
+
+test("Simple and Advanced each pick a propagator, which applies to the mission", async ({ page }) => {
+  await serveEop(page);
+  await page.goto("/");
+  await page.locator("#frames-details summary").click();
+  const select = page.locator("#frames-propagator");
+  await expect(select).toHaveValue("j2");
+  await page.locator("#frames-advanced").check();
+  await expect(select).toHaveValue("numerical");
+  await expect(page.locator("#frames-summary")).toHaveText("Advanced frames · Numerical RKF7(8), EGM96");
+  await page.locator("#frames-simplified").check();
+  await expect(select).toHaveValue("j2");
+  await page.locator("#frames-advanced").check();
+  await page.locator("#frames-apply").click();
+  await expect(page.locator("#frames-modal")).toBeHidden();
+  await expect(page.locator("#frames-status")).toContainText("GCRF/ITRF");
   await page.locator('[data-menu="view"]').click();
   await page.locator('[data-menu="view"] [data-action="frames-settings"]').click();
   await expect(select).toHaveValue("numerical");

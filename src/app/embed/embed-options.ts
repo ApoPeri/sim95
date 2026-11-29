@@ -1,5 +1,6 @@
 // URL options for opening the simulator on a scenario, embedded or full screen.
 // Kept free of DOM and app imports so it can be unit tested on its own.
+import { MAP_THEMES, type MapTheme } from "../../core/study/study.ts";
 
 export interface EmbedOptions {
   /** `embed=1`: the 3D view and clock only, for an iframe in another page. */
@@ -26,6 +27,12 @@ export interface EmbedOptions {
   readonly showControls: boolean;
   /** `origin=`: the only page origin allowed to control this frame and receive its messages. */
   readonly origin?: string;
+  /** `param.<id>=<value>`: study parameters to set once the scenario is open. */
+  readonly parameters?: Readonly<Record<string, unknown>>;
+  /** `params=1`: show a control for each study parameter over the view. */
+  readonly showParameters: boolean;
+  /** `theme=`: globe style, natural, phosphor or paper (overrides the scenario's view.theme). */
+  readonly theme?: MapTheme;
 }
 
 const MAX_TIME_RATE = 36000;
@@ -48,6 +55,11 @@ function id(name: string, value: string | null): string | undefined {
   if (value === null || value === "") return undefined;
   if (value.length > 200) throw new RangeError(`${name} is too long`);
   return value;
+}
+
+/** A parameter value from a link: JSON where it parses (numbers, true, null), otherwise text. */
+function parameterValue(text: string): unknown {
+  try { return JSON.parse(text) as unknown; } catch { return text; }
 }
 
 /**
@@ -84,10 +96,26 @@ export function parseEmbedOptions(search: string): { readonly options: EmbedOpti
   const follow = read(() => id("follow", params.get("follow")));
   const selectedId = read(() => id("select", params.get("select")));
   const playing = read(() => flag(params.get("play")));
+  const theme = read(() => {
+    const value = params.get("theme");
+    if (value === null || value === "") return undefined;
+    if (!(MAP_THEMES as readonly string[]).includes(value)) throw new RangeError(`theme must be one of ${MAP_THEMES.join(", ")}, got "${value.slice(0, 40)}"`);
+    return value as MapTheme;
+  });
+  const parameters: Record<string, unknown> = {};
+  for (const [key, value] of params) {
+    if (!key.startsWith("param.")) continue;
+    const name = key.slice("param.".length);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) { problems.push(`${key} is not a parameter id`); continue; }
+    if (value.length > 2000) { problems.push(`${key} is too long`); continue; }
+    parameters[name] = parameterValue(value);
+  }
   const options: EmbedOptions = {
     embed: read(() => flag(params.get("embed"))) ?? false,
     showTitle: read(() => flag(params.get("title"))) ?? true,
     showControls: read(() => flag(params.get("controls"))) ?? true,
+    showParameters: read(() => flag(params.get("params"))) ?? false,
+    ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
     ...(scenario !== undefined ? { scenario } : {}),
     ...(cinematic !== undefined ? { cinematic } : {}),
     ...(caseParam !== undefined ? { caseId: caseParam === "base" ? null : caseParam } : {}),
@@ -97,6 +125,7 @@ export function parseEmbedOptions(search: string): { readonly options: EmbedOpti
     ...(follow !== undefined ? { follow } : {}),
     ...(selectedId !== undefined ? { selectedId } : {}),
     ...(origin !== undefined ? { origin } : {}),
+    ...(theme !== undefined ? { theme } : {}),
   };
   return { options, problems };
 }
@@ -110,6 +139,8 @@ export type EmbedCommand =
   | { readonly sim95: "case"; readonly id: string | null }
   | { readonly sim95: "follow"; readonly id: string }
   | { readonly sim95: "select"; readonly id: string }
+  /** Sets a study parameter; `value: null` goes back to the value the case or base gives it. */
+  | { readonly sim95: "param"; readonly id: string; readonly value: unknown }
   | { readonly sim95: "getState" }
   /** Plays a cinematic script: `url` to fetch, or the `script` itself. */
   | { readonly sim95: "cinematic"; readonly url: string }
@@ -128,6 +159,7 @@ export function readEmbedCommand(data: unknown): EmbedCommand | null {
     case "seek": return typeof message.t === "number" && Number.isFinite(message.t) ? { sim95: "seek", t: message.t } : null;
     case "rate": return typeof message.rate === "number" && Number.isFinite(message.rate) && message.rate !== 0 && Math.abs(message.rate) <= MAX_TIME_RATE ? { sim95: "rate", rate: message.rate } : null;
     case "case": return message.id === null || typeof message.id === "string" ? { sim95: "case", id: message.id } : null;
+    case "param": return typeof message.id === "string" && message.id !== "" && message.id.length <= 64 && "value" in message ? { sim95: "param", id: message.id, value: message.value } : null;
     case "follow": case "select": return typeof message.id === "string" && message.id !== "" ? { sim95: message.sim95, id: message.id } : null;
     default: return null;
   }

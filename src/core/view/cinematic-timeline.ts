@@ -3,6 +3,7 @@ import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "../constants.ts";
 import { ecefToEci } from "../frames/frames.ts";
 import { MOON_RADIUS_M, moonPositionEciM, moonStateEci } from "../environment/moon.ts";
 import { geodeticToEcef, liftAboveEllipsoid } from "../frames/geodesy.ts";
+import { enuAxesEci } from "../frames/local-frames.ts";
 import type { Mission, MissionSnapshot, Vector3 } from "../types.ts";
 import { add, cross, dot, magnitude, scale, subtract } from "../vector.ts";
 
@@ -191,12 +192,9 @@ export function groundSkyFrame(id: ObjectId, mission: Mission, snapshot: Mission
   const site = groundObserver(id, mission, snapshot);
   const at = (latitudeRad: number, heightM: number): Vector3 => surfacePointEci(latitudeRad, site.longitudeRad, heightM, snapshot.timeUnixS);
   const originM = liftAboveEllipsoid(at(site.latitudeRad, site.heightM + GROUND_EYE_HEIGHT_M), MINIMUM_CAMERA_ALTITUDE_M);
-  const up = unit(subtract(at(site.latitudeRad, site.heightM + GROUND_EYE_HEIGHT_M + 1000), at(site.latitudeRad, site.heightM + GROUND_EYE_HEIGHT_M)));
-  // A step north along the meridian (south at the north pole), squared up against the vertical.
-  const step = site.latitudeRad > Math.PI / 2 - 1e-4 ? -1e-5 : 1e-5;
-  const towards = subtract(at(site.latitudeRad + step, site.heightM + GROUND_EYE_HEIGHT_M), originM);
-  const north = perpendicularUp(up, step > 0 ? towards : scale(towards, -1));
-  return { originM, east: unit(cross(north, up)), north, up };
+  // The site's east-north-up frame (frame-graph's "<id>/enu"); at a pole, north runs along the site's meridian.
+  const axes = enuAxesEci(site.latitudeRad, site.longitudeRad, snapshot.timeUnixS);
+  return { originM, east: axes.x, north: axes.y, up: axes.z };
 }
 
 function resolveGroundShot(shot: GroundShot, shotElapsedS: number, mission: Mission, snapshot: MissionSnapshot): CameraPose {

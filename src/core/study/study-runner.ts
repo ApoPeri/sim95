@@ -13,7 +13,7 @@ import { linkBudget } from "../network/link-budget.ts";
 import { routeNetwork } from "../network/network.ts";
 import { runMetric } from "./metric-run.ts";
 import { findSensorContacts, type ContactTargetRef } from "../access/sensor-contacts.ts";
-import { applyStudyCase, resolveStudyCases, type ResolvedCase, type StudyAnalysis } from "./study.ts";
+import { applyStudyCase, resolveStudyCases, satelliteIdsOf, type ResolvedCase, type StudyAnalysis } from "./study.ts";
 import type { Mission } from "../types.ts";
 
 export type StudyCell = string | number | boolean | null;
@@ -67,7 +67,7 @@ export function analysisTitle(analysis: StudyAnalysis): string {
 
 /** The cases each analysis runs on: its own list, every case, or the base scenario. */
 export function studyRunPlan(mission: Mission, caseIds?: readonly string[]): readonly { readonly analysis: StudyAnalysis; readonly item: ResolvedCase | null }[] {
-  const cases = resolveStudyCases(mission.cases).filter(item => !caseIds || caseIds.includes(item.id));
+  const cases = resolveStudyCases(mission.cases, mission.parameters).filter(item => !caseIds || caseIds.includes(item.id));
   const plan: { analysis: StudyAnalysis; item: ResolvedCase | null }[] = [];
   for (const analysis of mission.analyses ?? []) {
     const chosen = analysis.cases ? cases.filter(item => analysis.cases!.includes(item.id)) : cases;
@@ -151,7 +151,7 @@ function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?:
   const endUnixS = span.startUnixS + span.durationS;
   switch (analysis.kind) {
     case "contacts": {
-      const satellites = analysis.satelliteIds ?? mission.satellites.map(item => item.id);
+      const satellites = analysis.satelliteIds ? satelliteIdsOf(mission, analysis.satelliteIds) : mission.satellites.map(item => item.id);
       const stations = analysis.stationIds ?? mission.stations.map(item => item.id);
       const stepS = Math.max(span.stepS, span.durationS / 9990);
       const rows: StudyCell[][] = [];
@@ -200,7 +200,7 @@ function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?:
     }
     case "sensorContacts": {
       const kind = (id: string): ContactTargetRef["kind"] => mission.satellites.some(item => item.id === id) ? "satellite" : mission.stations.some(item => item.id === id) ? "station" : "mover";
-      const run = findSensorContacts(mission, analysis.observerIds, analysis.targetIds.map(id => ({ kind: kind(id), id })), span);
+      const run = findSensorContacts(mission, satelliteIdsOf(mission, analysis.observerIds), analysis.targetIds.map(id => ({ kind: kind(id), id })), span);
       let next = run.next();
       while (!next.done) next = run.next();
       // Revisit is a property of each target over the whole constellation, so group by target.

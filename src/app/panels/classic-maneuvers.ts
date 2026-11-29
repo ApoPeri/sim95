@@ -22,6 +22,7 @@ const CHART_REFRESH_MS = 1000;
 const SOC_SPAN_LIMIT_S = 2 * 86400;
 const KIND_LABEL: Record<Maneuver["kind"], string> = {
   deltaV: "Δv burn", coplanarTransfer: "Transfer", planeChange: "Plane change", lambert: "Lambert rdv", lowThrust: "Low-thrust rdv",
+  qLaw: "Q-law transfer", lunarTransfer: "Lunar transfer",
 };
 
 function propagateMeanElementsJ2Or(phase: { elements: OrbitalElements; propagator: "j2" | "twoBody" }, timeUnixS: number): OrbitalElements {
@@ -79,6 +80,8 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
       planeChange: "One chemical burn at the line of nodes; keeps a and e.",
       lambert: "Two chemical burns; meets the target's position and velocity at arrival.",
       lowThrust: "Electric thruster, closed-form J2 transfer (B, C, A, coast + E, C, A arcs). Needs days to weeks.",
+      qLaw: "Electric thruster, Q-law: each orbit flies the fixed steering law that closes on the target a, e, i fastest; off in eclipse. Ends when the target is reached.",
+      lunarTransfer: "Electric thruster: Q-law spiral phased with the Moon, encounter and capture under Earth-Moon-Sun gravity, then Q-law to the lunar orbit above (Moon-centred a, e, i). Needs about 0.5 mm/s² or more.",
     };
     element("mnv-hint").textContent = hints[kind] ?? "";
   }
@@ -215,6 +218,11 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
         const arrival = start + readNumber("mnv-duration") * 3600;
         return { id, name, kind, departureUnixS: start, arrivalUnixS: arrival, target: readTarget(asset, start) };
       }
+      case "qLaw": case "lunarTransfer":
+        return {
+          id, name, kind, startUnixS: start, maxDurationS: readNumber("mnv-q-days") * 86400,
+          target: { semiMajorAxisM: readNumber("mnv-q-a") * 1000, eccentricity: readNumber("mnv-q-e"), inclinationRad: readNumber("mnv-q-i") * DEG },
+        };
     }
   }
 
@@ -308,7 +316,7 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
       row("Mass", `${mass.toFixed(2)} kg (dry ${timeline.dryMassKg.toFixed(1)})`),
       row("Propellant", `${propellant.toFixed(2)} kg (${(fraction * 100).toFixed(1)}%)`, fraction < 0.1),
       row("Δv left", `${dvChem.toFixed(0)} m/s chemical or ${dvElec.toFixed(0)} m/s electric`),
-      row("Thruster", thrust ? `Electric, law ${thrust.law}, throttle ${(thrust.throttle * 100).toFixed(0)}%, ${thrust.powerW.toFixed(0)} W` : "Off"),
+      row("Thruster", thrust ? `Electric, ${thrust.law === "capture" ? "lunar capture" : `law ${thrust.law}`}, throttle ${(thrust.throttle * 100).toFixed(0)}%, ${thrust.powerW.toFixed(0)} W` : "Off"),
       row("Next maneuver", next ? (next.startUnixS > now ? `${next.name} in ${duration(next.startUnixS - now)}` : `${next.name} in progress, ends in ${duration(next.endUnixS - now)}`) : "None"),
       row("Plan total", `${planned.reduce((s, m) => s + m.deltaVMps, 0).toFixed(1)} m/s, ${planned.reduce((s, m) => s + m.propellantKg, 0).toFixed(2)} kg`),
     ];

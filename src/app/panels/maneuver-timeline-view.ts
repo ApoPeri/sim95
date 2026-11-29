@@ -18,9 +18,11 @@ import type { OrbitViewer } from "../viewer/viewer.ts";
 const LEAD_S = 60;
 const KIND_COLOR: Record<Maneuver["kind"], string> = {
   deltaV: "#e07000", coplanarTransfer: "#d0a000", planeChange: "#00a0c0", lambert: "#e03070", lowThrust: "#a040ff",
+  qLaw: "#6060ff", lunarTransfer: "#c0c0c0",
 };
 const KIND_LABEL: Record<Maneuver["kind"], string> = {
   deltaV: "Δv burn", coplanarTransfer: "Transfer", planeChange: "Plane change", lambert: "Lambert rendezvous", lowThrust: "Low-thrust rendezvous",
+  qLaw: "Q-law transfer", lunarTransfer: "Lunar transfer",
 };
 
 // ---------------------------------------------------------------- chart overlays
@@ -107,7 +109,7 @@ export function maneuverScenePlan(satellite: SatelliteAsset, timeline: ManeuverT
     });
     if (m.burns.length >= 2) {
       arcs.push(sampleArc(timeline, m.burns[0]!.timeUnixS, m.burns[m.burns.length - 1]!.timeUnixS, TRANSFER_SAMPLES, color));
-    } else if (m.kind === "lowThrust" && m.endUnixS > m.startUnixS) {
+    } else if ((m.kind === "lowThrust" || m.kind === "qLaw" || m.kind === "lunarTransfer") && m.endUnixS > m.startUnixS) {
       const period = orbitalPeriod(timeline.elementsAt(m.startUnixS).elements.semiMajorAxisM);
       const count = Math.min(MAX_SPIRAL_SAMPLES, Math.max(TRANSFER_SAMPLES, Math.ceil((m.endUnixS - m.startUnixS) / period * 48)));
       arcs.push(sampleArc(timeline, m.startUnixS, m.endUnixS, count, color));
@@ -192,7 +194,7 @@ function drawTimeline(
     g.moveTo(Math.round(xe) + 0.5, mid - barH / 2); g.lineTo(Math.round(xe) + 0.5, mid + barH / 2);
     g.stroke();
     // Electric arcs inside a low-thrust maneuver.
-    if (m.kind === "lowThrust") {
+    if (m.kind === "lowThrust" || m.kind === "qLaw" || m.kind === "lunarTransfer") {
       g.fillStyle = color;
       for (const arc of electric) if (arc.startUnixS >= m.startUnixS - 1 && arc.endUnixS <= m.endUnixS + 1) {
         g.fillRect(x(arc.startUnixS), mid - barH / 2, Math.max(1, x(arc.endUnixS) - x(arc.startUnixS)), barH);

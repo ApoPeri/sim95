@@ -71,7 +71,7 @@ export function initClassicReport(context: ClassicContext): void {
   }
 
   function renderCases(mission: Mission): boolean {
-    const cases = resolveStudyCases(mission.cases);
+    const cases = resolveStudyCases(mission.cases, mission.parameters);
     const box = element("report-cases-box");
     if (!cases.length) { box.hidden = true; return false; }
     const select = element("report-case") as HTMLSelectElement;

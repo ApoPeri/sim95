@@ -1,5 +1,6 @@
 import { TAU, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../constants.ts";
-import { applyAttitudeOffset, bodyAxesEci, bodyToEci, eciToBody } from "../spacecraft/attitude.ts";
+import { applyAttitudeOffset, bodyAxesEci } from "../spacecraft/attitude.ts";
+import { lvlhAxes, vectorFromAxes, vectorToAxes } from "../frames/local-frames.ts";
 import { solarIlluminationFraction } from "../environment/eclipse.ts";
 import { earthAngularVelocityRadS, ecefVectorToEci, eciVectorToEcef } from "../frames/frames.ts";
 import { moonPositionEciM } from "../environment/moon.ts";
@@ -203,7 +204,8 @@ export function sensorBasis(sensor: Sensor, state: CartesianState<"ECI">, resolv
   if (!mount || (mount.offset.azimuthRad === 0 && mount.offset.elevationRad === 0)) return basis;
   const nominal = bodyAxesEci(mount.attitude, state);
   const turned = applyAttitudeOffset(nominal, mount.offset);
-  const rotate = (vector: Vector3): Vector3 => bodyToEci(turned, eciToBody(nominal, vector));
+  // The sensor is fixed in the body: its axes keep their body coordinates as the body turns.
+  const rotate = (vector: Vector3): Vector3 => vectorFromAxes(turned, vectorToAxes(nominal, vector));
   return { x: rotate(basis.x), y: rotate(basis.y), z: rotate(basis.z) };
 }
 
@@ -228,12 +230,7 @@ function pointingBasis(sensor: Sensor, state: CartesianState<"ECI">, resolveTarg
   finite(state.timeUnixS, "timeUnixS");
   finiteVector(state.positionM, "positionM");
   finiteVector(state.velocityMps, "velocityMps");
-  const z = scale(unit(state.positionM, "geocentric radius"), -1);
-  const velocity = unit(state.velocityMps, "velocityMps");
-  const momentum = cross(z, velocity);
-  if (magnitude(momentum) <= angularRoundoffTolerance) throw new RangeError("angular momentum is zero or numerically unresolved");
-  const x = unit(cross(momentum, z), "horizontal inertial velocity");
-  const y = unit(cross(z, x), "angular momentum");
+  const { x, y, z } = lvlhAxes(state);
   const pointing = resolveSlewPointing(sensor, state.timeUnixS);
   switch (pointing.mode) {
     case "nadir":
@@ -243,6 +240,7 @@ function pointingBasis(sensor: Sensor, state: CartesianState<"ECI">, resolveTarg
     case "zenith":
       return { x: scale(x, -1), y, z: scale(z, -1) };
     case "velocity": {
+      const velocity = unit(state.velocityMps, "velocityMps");
       const velocityX = unit(cross(y, velocity), "velocity-pointing X");
       return { x: velocityX, y: unit(cross(velocity, velocityX), "velocity-pointing Y"), z: velocity };
     }
@@ -491,6 +489,23 @@ export function intersectEarthRay(originM: Vector3, direction: Vector3): Vector3
   const offset = nearRoot >= 0 ? -halfChord : halfChord;
   const closest = cross(scaledDirection, perpendicular);
   return ellipsoidSurfaceM(add(closest, scale(scaledDirection, offset)));
+}
+
+// The shortest beam drawn for a sensor ray that misses the Earth, for satellites so low that
+// their horizon is close by.
+const MINIMUM_SPACE_BEAM_M = 2_000e3;
+
+/**
+ * Where a sensor ray from `originM` ends when drawn: on the Earth where it hits, otherwise out
+ * in space at the horizon distance (where a ray grazing the limb meets the Earth, so the beam
+ * runs on smoothly as the ray leaves the limb), and never shorter than MINIMUM_SPACE_BEAM_M.
+ */
+export function sensorRayEnd(originM: Vector3, direction: Vector3): { readonly pointM: Vector3; readonly hit: boolean } {
+  const hit = intersectEarthRay(originM, direction);
+  if (hit) return { pointM: hit, hit: true };
+  const radius = magnitude(originM);
+  const horizonRange = Math.sqrt(Math.max(0, radius * radius - WGS84_SEMI_MAJOR_AXIS_M * WGS84_SEMI_MAJOR_AXIS_M));
+  return { pointM: add(originM, scale(unit(direction, "ray direction"), Math.max(horizonRange, MINIMUM_SPACE_BEAM_M))), hit: false };
 }
 
 export function boundaryDirection(geometry: SensorGeometry, fraction: number): Vector3 {

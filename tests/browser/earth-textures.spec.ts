@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { pauseAtStart, pinWallClock } from "./fixtures.ts";
 
-test("the globe loads the four Earth maps and wires them into the shaders", async ({ page }) => {
+test("the globe starts on the light Earth maps and leaves clouds and 8K maps for later", async ({ page }) => {
   const errors: string[] = [];
   const responses = new Map<string, number>();
   page.on("pageerror", error => errors.push(error.message));
@@ -28,17 +28,17 @@ test("the globe loads the four Earth maps and wires them into the shaders", asyn
     const earth = viewer().earthUniforms!;
     return {
       day: size(earth.dayTexture), night: size(earth.nightTexture), normal: size(earth.normalMap),
-      clouds: size(viewer().cloudsUniforms?.cloudTexture), normalStrength: (earth.normalStrength as unknown as { value: number }).value,
+      normalStrength: (earth.normalStrength as unknown as { value: number }).value,
     };
   });
   for (const [name, dimensions] of Object.entries(maps)) {
     if (name === "normalStrength") continue;
-    // The colour maps stay 8K; the normal map only modulates shading, so it is 4K.
-    expect(dimensions, name).toBe(name === "normal" ? "4096x2048" : "8192x4096");
+    // Startup maps are 4K colour and a 2K normal map: 8K uploads froze the first frames.
+    expect(dimensions, name).toBe(name === "normal" ? "2048x1024" : "4096x2048");
   }
   expect(maps.normalStrength).toBeGreaterThan(0);
   expect([...responses.entries()].sort()).toEqual([
-    ["earth-clouds.jpg", 200], ["earth-day.jpg", 200], ["earth-night.jpg", 200], ["earth-normal.jpg", 200],
+    ["earth-day-4k.jpg", 200], ["earth-night-4k.jpg", 200], ["earth-normal-2k.jpg", 200],
   ]);
   expect(errors).toEqual([]);
 });
@@ -54,14 +54,14 @@ test("the Clouds toggle owns the only cloud shell in the scene", async ({ page }
   const shells = async (): Promise<{ total: number; visible: number; controlled: number }> => page.evaluate(async () => {
     interface Object3D { readonly visible: boolean; readonly material?: { readonly uniforms?: Record<string, unknown> }; traverse(visit: (object: Object3D) => void): void }
     const viewer = (window as unknown as { __viewer: { scene: Object3D; cloudsMesh: Object3D | null } }).__viewer;
-    for (let attempt = 0; attempt < 100 && viewer.cloudsMesh === null; attempt += 1) await new Promise(resolve => setTimeout(resolve, 100));
     const found: Object3D[] = [];
     viewer.scene.traverse(object => { if (object.material?.uniforms?.["cloudTexture"] !== undefined) found.push(object); });
     return { total: found.length, visible: found.filter(object => object.visible).length, controlled: found.filter(object => object === viewer.cloudsMesh).length };
   });
-  expect(await shells()).toEqual({ total: 1, visible: 0, controlled: 1 });
+  // The 11 MB cloud map loads the first time clouds are turned on.
+  expect(await shells()).toEqual({ total: 0, visible: 0, controlled: 0 });
   await page.locator("#show-clouds").check();
-  await expect.poll(async () => (await shells()).visible).toBe(1);
+  await expect.poll(async () => shells(), { timeout: 10_000 }).toEqual({ total: 1, visible: 1, controlled: 1 });
   await page.locator("#show-clouds").uncheck();
   await expect.poll(async () => (await shells()).visible).toBe(0);
 });

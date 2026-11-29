@@ -1,0 +1,198 @@
+import { BufferAttribute, BufferGeometry, CanvasTexture, Color, LinearFilter, LinearMipmapLinearFilter, LineBasicMaterial, LineSegments, RepeatWrapping, ShaderMaterial, SRGBColorSpace, type Texture } from "three";
+import { geodeticToEcef } from "../../core/frames/geodesy.ts";
+import { toRenderCoordinates } from "./render-frame.ts";
+import type { MapTheme } from "../../core/study/study.ts";
+
+export type { MapTheme };
+
+/**
+ * The stylized map themes. "natural" is the photographic globe (Natural Earth III imagery, lit by
+ * the Sun); the others are flat vector maps built from the Natural Earth 1:50m land, coastline and
+ * country-border data in web/public/maps/world-50m.json (see tools/generate/make-world-map.mjs).
+ */
+export interface MapThemeStyle {
+  /** Scene background behind the globe. */
+  readonly background: string;
+  readonly ocean: string;
+  readonly land: string;
+  readonly coastline: { readonly color: string; readonly opacity: number };
+  readonly borders: { readonly color: string; readonly opacity: number };
+  /** Lat/lon graticule: grid, equator, prime meridian. */
+  readonly graticule: readonly [string, string, string];
+  /** Colour the globe's edge fades to (a thin outline on the limb). */
+  readonly rim: string;
+  readonly rimStrength: number;
+  /** Phosphor bloom drawn into the surface texture around coastlines and borders, px. */
+  readonly glow: number;
+  /** CRT scanline strength, 0 for none. */
+  readonly scanlines: number;
+}
+
+export const MAP_THEME_STYLES: Readonly<Record<Exclude<MapTheme, "natural">, MapThemeStyle>> = {
+  phosphor: {
+    background: "#000300",
+    ocean: "#010802",
+    land: "#06260e",
+    coastline: { color: "#4dff7a", opacity: 0.95 },
+    borders: { color: "#2fd85a", opacity: 0.7 },
+    graticule: ["#0f6a28", "#2fbf55", "#2fbf55"],
+    rim: "#3dff6e",
+    rimStrength: 0.9,
+    glow: 6,
+    scanlines: 0.18,
+  },
+  paper: {
+    background: "#ffffff",
+    ocean: "#f3f4f6",
+    land: "#c4c6ca",
+    coastline: { color: "#8e9196", opacity: 0.9 },
+    borders: { color: "#ffffff", opacity: 1 },
+    graticule: ["#d9dbdf", "#b5b8bd", "#b5b8bd"],
+    rim: "#9a9da3",
+    rimStrength: 1,
+    glow: 0,
+    scanlines: 0,
+  },
+};
+
+/** Flat paths of [lon, lat, lon, lat, ...] in degrees. */
+export interface WorldMap {
+  readonly land: readonly (readonly number[])[];
+  readonly coastline: readonly (readonly number[])[];
+  readonly borders: readonly (readonly number[])[];
+}
+
+let worldMap: Promise<WorldMap | null> | null = null;
+
+/** The vector world map, fetched once; null if it cannot be loaded. */
+export function loadWorldMap(): Promise<WorldMap | null> {
+  worldMap ??= fetch(new URL("maps/world-50m.json", document.baseURI))
+    .then(response => response.ok ? response.json() as Promise<WorldMap> : null)
+    .catch(() => null);
+  return worldMap;
+}
+
+const TEXTURE_WIDTH = 8192;
+const TEXTURE_HEIGHT = 4096;
+
+/** An equirectangular surface texture for a theme: ocean, filled land, and any phosphor bloom. */
+export function themeTexture(style: MapThemeStyle, map: WorldMap): Texture {
+  const canvas = document.createElement("canvas");
+  canvas.width = TEXTURE_WIDTH;
+  canvas.height = TEXTURE_HEIGHT;
+  const g = canvas.getContext("2d")!;
+  const x = (lon: number): number => (lon + 180) / 360 * TEXTURE_WIDTH;
+  const y = (lat: number): number => (90 - lat) / 180 * TEXTURE_HEIGHT;
+  const trace = (paths: readonly (readonly number[])[], close: boolean): void => {
+    for (const path of paths) {
+      g.moveTo(x(path[0]!), y(path[1]!));
+      for (let index = 2; index < path.length; index += 2) g.lineTo(x(path[index]!), y(path[index + 1]!));
+      if (close) g.closePath();
+    }
+  };
+  g.fillStyle = style.ocean;
+  g.fillRect(0, 0, TEXTURE_WIDTH, TEXTURE_HEIGHT);
+  g.beginPath();
+  trace(map.land, true);
+  g.fillStyle = style.land;
+  g.fill("evenodd");
+  if (style.glow > 0) {
+    // Phosphor bloom: the vector lines on the globe are one pixel wide, so the soft halo around
+    // them lives in the texture, where it scales with the view like the land does.
+    g.lineJoin = "round";
+    g.shadowColor = style.coastline.color;
+    g.shadowBlur = style.glow * 2;
+    for (const [paths, line] of [[map.coastline, style.coastline], [map.borders, style.borders]] as const) {
+      g.beginPath();
+      trace(paths, false);
+      g.strokeStyle = line.color;
+      g.globalAlpha = 0.35 * line.opacity;
+      g.lineWidth = style.glow * 0.5;
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+    g.shadowBlur = 0;
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.wrapS = RepeatWrapping;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+/** Longest step between line vertices before it is split, so chords stay above the globe, degrees. */
+const MAX_STEP_DEG = 0.5;
+
+/** Map paths as line segments on the ellipsoid (render coordinates), split into short chords. */
+export function mapLineGeometry(paths: readonly (readonly number[])[]): BufferGeometry {
+  const out: number[] = [];
+  const point = (lon: number, lat: number): void => {
+    out.push(...toRenderCoordinates(geodeticToEcef({ latitudeRad: lat * Math.PI / 180, longitudeRad: lon * Math.PI / 180, heightM: 0 })));
+  };
+  for (const path of paths) {
+    for (let index = 2; index < path.length; index += 2) {
+      const lon0 = path[index - 2]!, lat0 = path[index - 1]!, lon1 = path[index]!, lat1 = path[index + 1]!;
+      const steps = Math.max(1, Math.ceil(Math.max(Math.abs(lon1 - lon0), Math.abs(lat1 - lat0)) / MAX_STEP_DEG));
+      for (let step = 0; step < steps; step += 1) {
+        point(lon0 + (lon1 - lon0) * step / steps, lat0 + (lat1 - lat0) * step / steps);
+        point(lon0 + (lon1 - lon0) * (step + 1) / steps, lat0 + (lat1 - lat0) * (step + 1) / steps);
+      }
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(out), 3));
+  return geometry;
+}
+
+export function mapLines(paths: readonly (readonly number[])[], line: { readonly color: string; readonly opacity: number }): LineSegments<BufferGeometry, LineBasicMaterial> {
+  const lines = new LineSegments(mapLineGeometry(paths), new LineBasicMaterial({ color: line.color, transparent: true, opacity: line.opacity, depthWrite: false }));
+  lines.frustumCulled = false;
+  return lines;
+}
+
+/** The unlit globe material for a stylized theme: the map texture, a limb outline and optional scanlines. */
+export function themeMaterial(style: MapThemeStyle, texture: Texture, surfaceShader: string): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: {
+      mapTexture: { value: texture },
+      rimColor: { value: new Color(style.rim) },
+      rimStrength: { value: style.rimStrength },
+      scanlines: { value: style.scanlines },
+    },
+    vertexShader: `
+varying vec3 vModelNormal;
+varying vec3 vViewNormal;
+varying vec3 vViewPosition;
+void main() {
+    vModelNormal = normalize(normal);
+    vViewNormal = normalize(normalMatrix * normal);
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    vViewPosition = -mvPosition.xyz;
+    gl_Position = projectionMatrix * mvPosition;
+}`,
+    fragmentShader: `
+uniform sampler2D mapTexture;
+uniform vec3 rimColor;
+uniform float rimStrength;
+uniform float scanlines;
+varying vec3 vModelNormal;
+varying vec3 vViewNormal;
+varying vec3 vViewPosition;
+${surfaceShader}
+void main() {
+    vec3 color = surfaceTexture(mapTexture, surfaceUv(normalize(vModelNormal))).rgb;
+    gl_FragColor = vec4(color, 1.0);
+    #include <colorspace_fragment>
+    // A thin outline on the limb, so the globe reads against any background.
+    float facing = abs(dot(normalize(vViewNormal), normalize(vViewPosition)));
+    float edge = 1.0 - smoothstep(0.0, 0.12 + 0.6 * fwidth(facing), facing);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, rimColor, edge * rimStrength);
+    if (scanlines > 0.0) gl_FragColor.rgb *= 1.0 - scanlines * step(0.5, fract(gl_FragCoord.y * 0.5));
+}`,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  });
+}

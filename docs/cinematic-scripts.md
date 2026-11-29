@@ -140,6 +140,8 @@ Defaults: `rangeKm` `2000`, `azimuthDeg` `180`, `elevationDeg` `20`, `spinDegPer
 
 A grid marks the horizon, the 30° and 60° elevation rings, azimuth lines every 30° and the compass points. Set `skyGrid` to `false` to hide it.
 
+The sky behind the shot follows the viewer's **Sky** setting on the toolbar. With the default, `Auto`, a ground view shows a blue daytime sky while the Sun is up at the site and stars once it has set (about 6° below the horizon), so choose `simTime` to get the sky you want. `Day` and `Night` force one or the other. Outside a script, **View > Ground View from Selected Site** (key `G`) opens the same view by hand.
+
 ```json
 { "type": "ground", "from": "djibouti", "target": "iss" }
 { "type": "ground", "from": "djibouti", "target": "iss", "fovDeg": 25 }

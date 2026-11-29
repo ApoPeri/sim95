@@ -61,7 +61,10 @@ after the scenario `epochUnixS` where a field says "offset".
 | To model | Use | Notes |
 | --- | --- | --- |
 | A satellite on an orbit | `satellites[]` with `orbit` (Keplerian elements) and optional `propagator` (`twoBody`, `j2`, `numerical`) or `tle` | `groups[]` makes constellations; `sensors[]` adds payloads |
+| A Walker constellation | `groups[].walker` instead of listing the members | Members are generated; a case can sweep `walker.total` to add satellites. See [studies.md](studies.md#generated-constellations-walker) |
+| **A megaconstellation** (up to 2 million) | `megaconstellations[]` with Walker `shells` | Drawn as points and flown in bulk under J2; members are not satellites. See below |
 | **Anything flown elsewhere** | `satellites[]` with `ephemeris` instead of `orbit` | A table of positions from GMAT, STK, a script, a launch simulation. See below |
+| Ground-commanded burns and transfers | `propulsion` and `maneuvers[]` on a satellite | Impulsive, closed-form low-thrust, Q-law spirals, and low-thrust transfers to a lunar orbit. See below and [maneuvers.md](maneuvers.md) |
 | A fixed site | `stations[]` | Latitude, longitude, height, elevation mask; optional `rf` antenna |
 | A ship, aircraft, vehicle or UAV | `movers[]` | Timed waypoints |
 | Inter-satellite and ground links | `groups[].network` | Range limits, store-and-forward, RF link budgets |
@@ -70,6 +73,7 @@ after the scenario `epochUnixS` where a field says "offset".
 | **Questions in your own terms** | `analyses[]` with `"kind": "metric"` | A formula over ranges, angles, visibility and lighting. See below |
 | Built-in questions | `analyses[]`: `contacts`, `sensorContacts`, `coverage`, `network`, `lighting`, `controlLoop` | See [studies.md](studies.md) |
 | What a vehicle looks like up close | `shape` on a satellite | A rocket, cylinder or box at true size. See below |
+| Coordinate frames of your own | `frames[]` | An antenna, gimbal or instrument frame, placed in any other frame. See below |
 | Story and presentation | `study`, `events`, `view`, `role`/`notes` on any object | Shown on the Report tab and to embedding pages |
 | **Anything else** | Fields named `x-…` on the scenario or any object | Kept through open, edit and save; never read by the simulator |
 
@@ -113,6 +117,30 @@ satellite does: drawing, follow camera, sensors, contacts, networks, and every a
 
 `tools/generate/make-sounding-rocket.ts` builds such a table from a few lines of physics. Any tool that
 writes JSON can do the same.
+
+## Electric spirals: `qLaw` and `lunarTransfer` maneuvers
+
+To use these goals, give the satellite `propulsion` with `electricThrustN` and `electricIspS`. The orbit must use the `twoBody` or `j2` propagator.
+
+```json
+"maneuvers": [
+  { "id": "raise", "name": "GTO to GEO", "kind": "qLaw",
+    "startUnixS": 1772323200, "maxDurationS": 25920000,
+    "target": { "semiMajorAxisM": 42164000, "eccentricity": 0.001, "inclinationRad": 0 } }
+]
+```
+
+`qLaw` thrusts at full rating toward the target mean elements. Its `target` takes any of `semiMajorAxisM`, `eccentricity`, `inclinationRad`, `raanRad` and `argumentOfPeriapsisRad`. Elements left out are free to drift.
+
+Optional fields:
+- `weights`: by default 1 for each targeted element.
+- `tolerances`: by default 1 km, 1e-3, 1e-3 rad, 1e-3 rad and 1e-2 rad.
+- `effectivity`: from 0 to 0.99, default 0.2. Higher values coast more and save propellant.
+- `eclipses`: default `true`, which turns the thruster off in Earth's shadow.
+
+If the target is not reached within `maxDurationS` (at most 5 years), the maneuver is skipped and the timeline shows why.
+
+`"kind": "lunarTransfer"` has the same fields, but its `target` is a **Moon-centred** orbit. `semiMajorAxisM` is required, the periapsis must be more than 30 km above the surface, and the apoapsis must be below about 33,000 km. The transfer must be the last maneuver. It spirals out, phases with the Moon, captures, and then shapes the lunar orbit. It needs roughly 5e-4 m/s² of thrust per unit mass or more: 1 N works on a 1000 kg spacecraft. For the method, see [maneuvers.md](maneuvers.md#q-law-guidance-maneuvers-qlawts-qlaw-averagests).
 
 ## Close-ups: `shape`
 
@@ -202,10 +230,106 @@ Results:
 
 Like every analysis, a metric runs once per case and is compared across cases on the Report tab.
 
+## Coordinate frames: `frames`
+
+Every scenario has a set of named frames, rooted at ECI:
+
+| Frame | Origin | Axes |
+| --- | --- | --- |
+| `ECI` | Earth's centre | Inertial |
+| `ECEF` | Earth's centre | Earth-fixed |
+| `MOON` | Moon's centre | ECI's axes |
+| `MOON_FIXED` | Moon's centre | Moon-fixed (IAU 2009) |
+| `<satellite>/lvlh` | The satellite | +Z nadir, +X along track, +Y against the orbit normal |
+| `<satellite>/body` | The satellite | Its bus attitude, offset included (satellites with a bus) |
+| `<satellite>/<sensor>` | The satellite | The sensor's axes, +Z along the boresight |
+| `<station>/enu`, `<mover>/enu` | The site | x east, y north, z up |
+
+`frames[]` adds your own. Each one has an `id` (unique among all frames), a `parent` (any frame
+above, or another of yours), an optional `originM` (the origin in the parent's coordinates,
+metres), and an `orientation` of one of three types:
+
+```json
+"frames": [
+  { "id": "ka-antenna", "name": "Ka-band antenna", "parent": "sat-1/body", "originM": [0.4, 0, -0.6],
+    "orientation": { "type": "fixed", "euler": { "sequence": "ZYX", "anglesRad": [0.52, -0.26, 0] } } },
+  { "id": "gimbal", "parent": "sat-1/body",
+    "orientation": { "type": "table", "epochUnixS": 1789430400,
+                     "rows": [[0, 0, 0, 0, 1], [600, 0, 0.1305, 0, 0.9914]] } },
+  { "id": "relay-pointing", "parent": "sat-1/lvlh",
+    "orientation": { "type": "alignConstrain", "primaryAxis": [0, 0, 1], "primaryTarget": { "object": "relay-a" },
+                     "secondaryAxis": [0, 1, 0], "secondaryTarget": "sun" } }
+]
+```
+
+- **`fixed`**: a constant rotation from the parent's axes. Give either a unit `quaternion`
+  `[x, y, z, w]` (scalar last; it maps frame vectors to parent vectors, as the `inertial` attitude
+  does) or `euler` angles. Euler sequences are intrinsic: `"ZYX"` turns about Z, then the new Y,
+  then the new X. All twelve sequences are accepted. Positive angles turn right-handed.
+- **`table`**: a quaternion that changes with time. Rows are `[t, x, y, z, w]`, with `t` in seconds
+  after `epochUnixS` and strictly increasing. Between rows the rotation turns along the shortest
+  arc (slerp). Before the first row and after the last, the end rows hold. Quaternions in a table
+  need not be unit length; they are normalised.
+- **`alignConstrain`**: `primaryAxis` points at `primaryTarget`, and the frame turns about it to
+  bring `secondaryAxis` as close as it can to `secondaryTarget`. This is the same construction as
+  the bus attitude. A target is `"sun"`, `"moon"` or `"earth"` (the body's centre, seen from the
+  frame's origin), `{ "object": id }` (a satellite, station or mover), or `{ "frame": id, "axis":
+  [x, y, z] }` (an axis of another frame, such as ECI's pole). The axes come from the targets
+  alone: the parent only places the origin. If the two targets line up, ECI's +Z (or +X) settles
+  the turn about the primary axis.
+
+The validator checks every frame: the shapes above, unique ids, parents and targets that exist,
+and no frame that depends on itself through its parents or targets. A frame can hang off an object
+frame such as `sat-1/body`, so removing that satellite's bus in a case makes the case invalid,
+and the validator says so.
+
+Frames are kept with the scenario and solved by the simulator's frame graph
+([src/core/frames/frame-graph.ts](../src/core/frames/frame-graph.ts)), but sensors, analyses and
+the viewer do not refer to them yet.
+
+## Very large constellations: `megaconstellations`
+
+A megaconstellation holds up to 2,000,000 members across every megaconstellation in the scenario.
+The file lists only its shells. Members fly circular orbits under the secular J2 model: the node
+regresses and the argument of latitude advances at fixed rates. This is the same motion as a
+satellite with `"propagator": "j2"` and `eccentricity: 0`. The viewer computes the positions on
+the GPU, so a million members animate as smoothly as one.
+
+```json
+"megaconstellations": [{
+  "id": "mega", "name": "Broadband", "color": "#9ad0ff",
+  "shells": [
+    { "name": "Shell 1", "planes": 72, "perPlane": 22, "phasing": 17, "altitudeM": 550000, "inclinationRad": 0.925 },
+    { "name": "Polar", "color": "#ffb36b", "planes": 36, "perPlane": 20, "altitudeM": 560000, "inclinationRad": 1.698 }
+  ]
+}]
+```
+
+- Each shell is a Walker pattern: `planes` × `perPlane` members, `phasing` F (0 to planes − 1),
+  `pattern` `delta` (planes over 360° of RAAN, the default) or `star` (over 180°), and an optional
+  first-plane `raanRad`. Slots are phased exactly as in `groups[].walker`.
+- `epochUnixS` sets when the elements hold (default: the scenario epoch). A shell's `color`
+  overrides the megaconstellation's.
+- Up to 16 megaconstellations, each with up to 64 shells.
+- `groupId` ties the points to a constellation in `groups[]`, at most one megaconstellation per
+  constellation. The app then lists them under that constellation, and deletes, copies, renames
+  and recolours them along with it.
+- In the app, select a constellation and use its **Walker Generator**. As **T** grows past
+  10,000, a note under it explains the limits. When you press **Generate Walker**, the app
+  offers to make the members as points. Past 50,000 (the most full satellites a constellation
+  can hold), points are the only option.
+- Members are not satellites. They have no ids, sensors, links, trails or labels, they cannot be
+  selected, and analyses and cases do not see them. To study a few members in detail, add them as
+  ordinary satellites (`groups[].walker` or `satellites[]`) next to the megaconstellation.
+- In code, `buildMegaconstellation` lays the members out in typed arrays.
+  `megaconstellationPositionsEci` then fills one array with every position (a million in roughly
+  0.1 s on one CPU thread), and `megaconstellationMemberState` gives one member's state
+  ([src/core/propagation/megaconstellation.ts](../src/core/propagation/megaconstellation.ts)).
+
 ## Your own data: `x-` fields
 
 Any field whose name starts with `x-`, on the scenario or on any constellation, satellite, sensor,
-ground site or mover, belongs to you. It can hold any JSON value up to 1 MB per object. The
+ground site, mover or frame, belongs to you. It can hold any JSON value up to 1 MB per object. The
 simulator keeps it through open, edit and save, and never interprets it:
 
 ```json

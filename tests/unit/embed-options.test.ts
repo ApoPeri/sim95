@@ -3,14 +3,14 @@ import { test } from "node:test";
 import { parseEmbedOptions, readEmbedCommand } from "../../src/app/embed/embed-options.ts";
 
 test("embed options default to the full app with nothing to open", () => {
-  assert.deepEqual(parseEmbedOptions(""), { options: { embed: false, showTitle: true, showControls: true }, problems: [] });
+  assert.deepEqual(parseEmbedOptions(""), { options: { embed: false, showTitle: true, showControls: true, showParameters: false }, problems: [] });
 });
 
 test("embed options read every link setting", () => {
   const { options, problems } = parseEmbedOptions("?embed=1&scenario=scenarios/a.json&case=high&t=2656&rate=-5&play=1&follow=sat-9&select=sat-9&title=0&controls=false&origin=https://example.com");
   assert.deepEqual(problems, []);
   assert.deepEqual(options, {
-    embed: true, showTitle: false, showControls: false, scenario: "scenarios/a.json", caseId: "high", startOffsetS: 2656,
+    embed: true, showTitle: false, showControls: false, showParameters: false, scenario: "scenarios/a.json", caseId: "high", startOffsetS: 2656,
     timeRate: -5, playing: true, follow: "sat-9", selectedId: "sat-9", origin: "https://example.com",
   });
   assert.equal(parseEmbedOptions("?case=base").options.caseId, null);
@@ -49,4 +49,19 @@ test("an embed can name a cinematic, and the host can start and stop one", () =>
   for (const bad of [{ sim95: "cinematic" }, { sim95: "cinematic", url: "" }, { sim95: "cinematic", url: "x".repeat(2001) }, { sim95: "cinematic", script: "text" }, { sim95: "cinematic", script: null }]) {
     assert.equal(readEmbedCommand(bad), null, JSON.stringify(bad).slice(0, 80));
   }
+});
+
+test("an embed can start with study parameters and show their controls", () => {
+  const { options, problems } = parseEmbedOptions("?embed=1&params=1&param.sats=24&param.fov=2.5&param.mode=wide&param.on=true&param.bad%20id=1");
+  assert.equal(options.showParameters, true);
+  assert.deepEqual(options.parameters, { sats: 24, fov: 2.5, mode: "wide", on: true });
+  assert.deepEqual(problems, ["param.bad id is not a parameter id"]);
+  assert.equal(parseEmbedOptions("?embed=1").options.parameters, undefined);
+});
+
+test("the host can set and reset a study parameter", () => {
+  assert.deepEqual(readEmbedCommand({ sim95: "param", id: "sats", value: 24 }), { sim95: "param", id: "sats", value: 24 });
+  assert.deepEqual(readEmbedCommand({ sim95: "param", id: "sats", value: null }), { sim95: "param", id: "sats", value: null });
+  assert.equal(readEmbedCommand({ sim95: "param", id: "sats" }), null);
+  assert.equal(readEmbedCommand({ sim95: "param", id: "", value: 1 }), null);
 });

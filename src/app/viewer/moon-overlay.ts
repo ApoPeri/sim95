@@ -63,10 +63,13 @@ function flatNormalTexture(): DataTexture {
  * NASA SVS CGI Moon Kit maps (app/public/textures/CREDITS.md): LROC colour and a LOLA-derived
  * normal map, both equirectangular with longitude 0 (the near side) at u = 0.5.
  */
-function loadMoonMaps(onLoad: (color: Texture, normal: Texture) => void): void {
+function loadMoonMaps(detail: boolean, onLoad: (color: Texture, normal: Texture) => void): void {
   if (typeof document === "undefined") return;
   const load = (path: string): Promise<Texture> => new Promise((resolve, reject) => new TextureLoader().load(path, resolve, undefined, reject));
-  Promise.all([load("textures/moon-color.jpg"), load("textures/moon-normal.jpg")]).then(([color, normal]) => {
+  // Startup uses 2K/1K maps (the 8K colour map alone blocked the page ~230 ms going to the GPU);
+  // the full maps load once the Moon is big on screen.
+  const [colorPath, normalPath] = detail ? ["textures/moon-color.jpg", "textures/moon-normal.jpg"] : ["textures/moon-color-2k.jpg", "textures/moon-normal-1k.jpg"];
+  Promise.all([load(colorPath), load(normalPath)]).then(([color, normal]) => {
     color.colorSpace = SRGBColorSpace;
     normal.colorSpace = NoColorSpace;
     for (const texture of [color, normal]) { texture.wrapS = RepeatWrapping; texture.anisotropy = 8; }
@@ -149,6 +152,7 @@ export class MoonOverlay {
   private readonly zAxis = new ThreeVector3();
   private lastTimeUnixS = Number.NaN;
   private disposed = false;
+  private detailRequested = false;
   private trailKey: readonly SatelliteTrail[] | undefined | null = null;
 
   constructor(container: HTMLElement) {
@@ -159,16 +163,7 @@ export class MoonOverlay {
       fragmentShader: moonFragmentShader,
     }));
     this.moon.name = "moon";
-    loadMoonMaps((color, normal) => {
-      const uniforms = this.moon.material.uniforms;
-      if (this.disposed) { color.dispose(); normal.dispose(); return; }
-      (uniforms.map!.value as Texture | null)?.dispose();
-      (uniforms.normalMap!.value as Texture).dispose();
-      uniforms.map!.value = color;
-      uniforms.normalMap!.value = normal;
-      // True slopes at ~2.7 km per texel are gentle; exaggerate so relief reads at globe scale.
-      uniforms.normalStrength!.value = 3;
-    });
+    loadMoonMaps(false, (color, normal) => this.applyMaps(color, normal));
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(new Float32Array(LAGRANGE_POINT_NAMES.length * 3), 3));
     this.lagrange = new Points(geometry, new PointsMaterial({ color: "#ffd166", size: 7, sizeAttenuation: false, depthWrite: false }));
@@ -301,9 +296,26 @@ export class MoonOverlay {
   /** Clears the cached trail so the next updateRotatingTrail call rebuilds it. */
   invalidateTrail(): void { this.trailKey = null; }
 
+  private applyMaps(color: Texture, normal: Texture): void {
+    const uniforms = this.moon.material.uniforms;
+    if (this.disposed) { color.dispose(); normal.dispose(); return; }
+    (uniforms.map!.value as Texture | null)?.dispose();
+    (uniforms.normalMap!.value as Texture).dispose();
+    uniforms.map!.value = color;
+    uniforms.normalMap!.value = normal;
+    // True slopes at ~2.7 km per texel are gentle; exaggerate so relief reads at globe scale.
+    uniforms.normalStrength!.value = 3;
+  }
+
   placeLabels(camera: PerspectiveCamera, width: number, height: number): void {
     const positions = this.lagrange.geometry.getAttribute("position") as BufferAttribute;
     this.moon.getWorldPosition(this.moonWorld);
+    // Load the full maps once the Moon is more than ~400 px across: on a 2x screen the 2K map turns soft there.
+    if (!this.detailRequested && this.moon.visible) {
+      const distance = this.moonWorld.distanceTo(camera.position);
+      const pixels = 2 * this.moonRadiusRender / Math.max(distance, 1e-9) / (2 * Math.tan(camera.fov * Math.PI / 360)) * height;
+      if (pixels > 400) { this.detailRequested = true; loadMoonMaps(true, (color, normal) => this.applyMaps(color, normal)); }
+    }
     LAGRANGE_POINT_NAMES.forEach((name, index) => {
       const label = this.labels.get(name)!;
       if (!this.lagrange.visible) { label.hidden = true; return; }

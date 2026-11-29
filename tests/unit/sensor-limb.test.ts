@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { earthLimbOffNadirRad, sensorBasis, validateSensor } from "../../src/core/sensors/sensors.ts";
+import { earthLimbOffNadirRad, sensorBasis, sensorRayEnd, validateSensor } from "../../src/core/sensors/sensors.ts";
 import type { CartesianState, Sensor, Vector3 } from "../../src/core/types.ts";
+import { magnitude, subtract } from "../../src/core/vector.ts";
 
 const deg = Math.PI / 180;
 const sensor = (aboveLimbDeg: number, azimuthDeg = 0): Sensor => ({
@@ -39,4 +40,35 @@ test("off-limb azimuth follows the custom-pointing convention and is validated",
   const custom = sensorBasis({ ...sensor(0), pointing: { mode: "custom", offNadirRad: earthLimbOffNadirRad(s.positionM) + 5 * deg, azimuthRad: 90 * deg } }, s).z;
   for (let i = 0; i < 3; i += 1) assert.ok(Math.abs(limb[i]! - custom[i]!) < 1e-12);
   assert.throws(() => validateSensor(sensor(120)), /aboveLimbRad/);
+});
+
+test("a drawn sensor ray that misses the Earth runs on into space past the limb instead of stopping on it", () => {
+  const altitude = 31_459e3;
+  const apex: Vector3 = [WGS84_SEMI_MAJOR_AXIS_M + altitude, 0, 0];
+  const limbRad = earthLimbOffNadirRad(apex);
+  const ray = (offNadirDeg: number): Vector3 => [-Math.cos(offNadirDeg * deg), Math.sin(offNadirDeg * deg), 0];
+  const horizon = Math.sqrt(magnitude(apex) ** 2 - WGS84_SEMI_MAJOR_AXIS_M ** 2);
+
+  const onEarth = sensorRayEnd(apex, ray(limbRad / deg - 1));
+  assert.equal(onEarth.hit, true);
+  assert.ok(Math.abs(magnitude(onEarth.pointM) - WGS84_SEMI_MAJOR_AXIS_M) < 25e3, "ends on the surface");
+
+  for (const offNadirDeg of [limbRad / deg + 0.01, limbRad / deg + 5, 60, 90, 180]) {
+    const end = sensorRayEnd(apex, ray(offNadirDeg));
+    assert.equal(end.hit, false, `misses at ${offNadirDeg}°`);
+    assert.ok(Math.abs(magnitude(subtract(end.pointM, apex)) - horizon) < 1, "drawn out to the horizon distance");
+    // It points where the sensor points, not back at the limb.
+    const direction = subtract(end.pointM, apex);
+    const along = (direction[0] * ray(offNadirDeg)[0] + direction[1] * ray(offNadirDeg)[1]) / magnitude(direction);
+    assert.ok(along > 0.999999, `follows the ray at ${offNadirDeg}°`);
+  }
+  // Just past the limb, the beam ends next to where the grazing ray met the Earth: no jump
+  // beyond the ~√(2·R·miss) a near-tangent chord already spans (about 90 km here).
+  const grazing = sensorRayEnd(apex, ray(limbRad / deg - 0.001)).pointM;
+  const past = sensorRayEnd(apex, ray(limbRad / deg + 0.001)).pointM;
+  assert.ok(magnitude(subtract(grazing, past)) < 150e3, `jump of ${magnitude(subtract(grazing, past)) / 1e3} km at the limb`);
+
+  // A satellite just above the ground still gets a visible beam.
+  const low = sensorRayEnd([WGS84_SEMI_MAJOR_AXIS_M + 1e3, 0, 0], [1, 0, 0]);
+  assert.ok(magnitude(subtract(low.pointM, [WGS84_SEMI_MAJOR_AXIS_M + 1e3, 0, 0])) >= 2_000e3);
 });

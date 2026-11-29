@@ -1,0 +1,71 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "version": 1,
+  "name": "Million-satellite megaconstellation",
+  "epochUnixS": 1780272000,
+  "satellites": [],
+  "stations": [
+    {
+      "id": "evanston",
+      "name": "Evanston",
+      "position": {
+        "latitudeRad": 0.733825,
+        "longitudeRad": -1.530439,
+        "heightM": 180,
+        "minimumElevationRad": 0.174533
+      }
+    }
+  ],
+  "groups": [],
+  "movers": [],
+  "megaconstellations": [
+    {
+      "id": "mega",
+      "name": "Broadband 1M",
+      "color": "#9ad0ff",
+      "shells": [
+        {
+          "name": "53° shell",
+          "planes": 400,
+          "perPlane": 1000,
+          "phasing": 13,
+          "altitudeM": 550000,
+          "inclinationRad": 0.925025
+        },
+        {
+          "name": "43° shell",
+          "color": "#7cf2c4",
+          "planes": 250,
+          "perPlane": 800,
+          "phasing": 7,
+          "altitudeM": 540000,
+          "inclinationRad": 0.750492
+        },
+        {
+          "name": "70° shell",
+          "color": "#d7a8ff",
+          "planes": 200,
+          "perPlane": 1000,
+          "phasing": 5,
+          "altitudeM": 570000,
+          "inclinationRad": 1.22173
+        },
+        {
+          "name": "Sun-synchronous shell",
+          "color": "#ffb36b",
+          "planes": 200,
+          "perPlane": 1000,
+          "phasing": 3,
+          "altitudeM": 560000,
+          "inclinationRad": 1.703441
+        }
+      ]
+    }
+  ],
+  "study": {
+    "summary": "One million satellites in four Walker shells, flown under secular J2 and drawn on the GPU. A showcase of the megaconstellation type: members are points, not satellites, so no analyses run on them."
+  },
+  "view": {
+    "timeRate": 60
+  }
+}

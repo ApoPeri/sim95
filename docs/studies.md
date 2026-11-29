@@ -84,7 +84,8 @@ Path syntax:
 - A case may set a whole object (`"satellites[hub].orbit": {...}`). It cannot change `version`,
   `cases` or `analyses`.
 
-A **sweep** expands one case into several, one per value. The ids become `id.1`, `id.2`, …:
+A **sweep** expands one case into several, one per value (or one per choice of a
+[parameter](#parameters)). The ids become `id.1`, `id.2`, …:
 
 ```json
 { "id": "processing", "name": "Ground processing", "set": { "controlLoop.pathId": "ground" },
@@ -92,6 +93,72 @@ A **sweep** expands one case into several, one per value. The ids become `id.1`,
 ```
 
 Every case is checked when the file opens: each must produce a valid scenario.
+
+### Parameters
+
+A parameter is a named setting a reader can change: a list for an embedded page, a slider, or a
+`?param.<id>=` link. It sets the value at a path, the way a case does:
+
+```json
+"parameters": [
+  { "id": "sats", "label": "Satellites", "path": "groups[imagers].walker.total", "values": [6, 12, 24, 48] },
+  { "id": "fov", "label": "Camera half-angle", "unit": "deg", "min": 5, "max": 60, "step": 5,
+    "path": "groups[imagers].walker.member.sensors[0].geometry.halfAngleRad", "scale": 0.0174533 }
+]
+```
+
+- Give either `values` (a list of choices) or `min` and `max`, with an optional `step`.
+- Values are in the parameter's own units. The scenario stores `value × scale`, so the camera
+  above is set in degrees and stored in radians. `unit` is shown after the value.
+- `description` is shown as a tooltip on the control.
+- Each choice (or both ends of a range) must give a valid scenario. This is checked when the file
+  opens.
+- A parameter set by a reader applies on top of the active case, and wins where both set the
+  same value. It is never saved into the file.
+- A case can sweep a parameter: `"sweep": { "parameter": "sats" }` makes one case per choice.
+  Give `values` to sweep a range, or a subset of the choices, in the parameter's units. The cases
+  are named after the parameter (`Size: Satellites = 24`).
+
+See [embedding.md](embedding.md#parameters-sliders-for-the-reader) for how an embedded page sets
+them.
+
+### Generated constellations: `walker`
+
+To sweep how many satellites a constellation has, generate its members instead of listing
+them. A group with a `walker` block needs no entries in `satellites`:
+
+```json
+"groups": [{
+  "id": "imagers", "name": "Imager", "color": "#33aaff",
+  "walker": {
+    "total": 12, "planes": 3, "phasing": 1, "altitudeM": 550000, "inclinationRad": 0.925,
+    "member": { "sensors": [{ "id": "cam", "name": "Camera", "geometry": { "shape": "cone", "halfAngleRad": 0.05 }, "pointing": { "mode": "nadir" } }] }
+  }
+}],
+"cases": [
+  { "id": "size", "name": "Constellation size", "sweep": { "path": "groups[imagers].walker.total", "values": [6, 12, 24, 48] } }
+]
+```
+
+- `total` satellites go in `planes` evenly spaced circular planes. `total` must be a multiple of
+  `planes`. `phasing` (F, default 0) offsets adjacent planes. `pattern` is `delta` (planes spread
+  over 360° of RAAN, the default) or `star` (180°). `raanRad` (default 0) places the first plane,
+  and `epochUnixS` defaults to the scenario epoch.
+- Every member gets what `member` gives it: `sensors`, `color` (default: the constellation's),
+  `propagator`, `forceModel`, `shape`, `bus` and `propulsion`. A member's sensor ids are prefixed
+  with its id, so sensor `cam` on `imagers-sat-3` becomes `imagers-sat-3-cam`.
+- Members get the ids `imagers-sat-1` … `imagers-sat-12` and names like `Imager 2.1` (plane 2,
+  slot 1). Events, the view and cases can refer to them by those ids.
+- When a case changes anything in the `walker` block, the members are made again. A case can
+  also set a member's fields (`"satellites[imagers-sat-24].color"`). Those assignments apply after
+  the members are made, so they can name a member that only the case creates.
+- To make an analysis follow the constellation as it changes size, name the constellation
+  rather than its members: `contacts` `satelliteIds` and `sensorContacts` `observerIds` accept
+  constellation ids, which stand for every member.
+- Saving leaves the members out while they are exactly what the generator makes. If you edit a
+  member in the app, every member of that constellation is written out, so the edit is kept. The
+  ids must still match the `walker` block. A case that changes the block makes the members again,
+  and edits to individual members are then lost.
 
 The file's own values are the **base scenario**. `activeCase` names the case the app shows when
 the file opens. Pick another case, or the base, on the Report tab. Saving writes the base values
@@ -106,8 +173,8 @@ no cases, each runs once on the base. Every kind accepts `id` (required, unique)
 
 | `kind` | Extra fields | Results |
 | --- | --- | --- |
-| `contacts` | `satelliteIds`, `stationIds` (default all) | Passes, contact time and longest gap per satellite–station pair; worst gap with no station |
-| `sensorContacts` | `observerIds` (satellites), `targetIds` (satellites, stations or movers) | Per target: windows, time, mean revisit, longest gap |
+| `contacts` | `satelliteIds` (satellites or constellations), `stationIds` (default all) | Passes, contact time and longest gap per satellite–station pair; worst gap with no station |
+| `sensorContacts` | `observerIds` (satellites or constellations), `targetIds` (satellites, stations or movers) | Per target: windows, time, mean revisit, longest gap |
 | `coverage` | `latitudeMinRad`, `latitudeMaxRad`, `longitudeMinRad`, `longitudeMaxRad`, `gridStepRad` (default 5°), `minimumElevationRad` (10°), `useSensors`, `sweep`, `wholeCell` | Area-weighted time covered, area seen, mean and worst revisit gap, by latitude band |
 | `network` | `fromId`, `toId` (any satellite, station or mover) | Route availability, latency mean/p95/max, hops, outages, worst link margin |
 | `lighting` | `stationIds` | Daylight fraction and sunrises/sunsets per site |
@@ -135,8 +202,11 @@ of equal revisit form a patchwork. `wholeCell` gives the revisit of an area inst
 spacing sets the size of that area. Choose the spacing to match the area you care about, for
 example a 1° cell for a city-sized region.
 
-The Analysis tab's coverage panel has the same two options, **Sweep Between Samples** (on by
-default) and **Whole Cells**.
+The Analysis tab's coverage panel joins the two into one option, **Small Sensor**, which turns
+both on (it is off by default). When the scenario has a sensor small enough for either problem (a
+footprint shorter than the ground covered in one step, or a swath narrower than the grid spacing),
+the panel asks "Are you using a small sensor?" and offers to turn it on. The **?** beside the
+option names that sensor and explains what the option does in plain terms.
 
 The `network` analysis uses the live network as drawn: each constellation's `network` settings,
 inter-constellation links, ground links, and Earth and Moon blocking.

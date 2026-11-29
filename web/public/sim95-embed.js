@@ -12,7 +12,7 @@
   "use strict";
   var script = document.currentScript;
   var simulatorUrl = new URL("index.html", script ? script.src : location.href);
-  var OPTIONS = { case: "case", t: "t", rate: "rate", play: "play", follow: "follow", select: "select", title: "title", controls: "controls" };
+  var OPTIONS = { case: "case", t: "t", rate: "rate", play: "play", follow: "follow", select: "select", title: "title", controls: "controls", params: "params" };
 
   function embed(target, options) {
     var element = typeof target === "string" ? document.querySelector(target) : target;
@@ -30,6 +30,12 @@
     Object.keys(OPTIONS).forEach(function (key) {
       var value = options[key];
       if (value !== undefined && value !== null && value !== "") src.searchParams.set(OPTIONS[key], String(value === true ? 1 : value === false ? 0 : value));
+    });
+    // Study parameters to start with: { sats: 24, fov: 2.5 } becomes param.sats=24&param.fov=2.5.
+    var parameters = options.parameters || {};
+    Object.keys(parameters).forEach(function (id) {
+      var value = parameters[id];
+      if (value !== undefined) src.searchParams.set("param." + id, typeof value === "string" ? value : JSON.stringify(value));
     });
 
     var frame = document.createElement("iframe");
@@ -60,7 +66,7 @@
 
     var controller = {
       iframe: frame,
-      /** The latest state the simulator reported: name, t, playing, activeCase, cases, events, cinematic. */
+      /** The latest state the simulator reported: name, t, playing, activeCase, cases, parameters, events, cinematic. */
       get state() { return state; },
       play: function () { send({ sim95: "play" }); },
       pause: function () { send({ sim95: "pause" }); },
@@ -69,6 +75,8 @@
       setRate: function (rate) { send({ sim95: "rate", rate: Number(rate) }); },
       /** Shows a study case by id; null shows the base scenario. */
       setCase: function (id) { send({ sim95: "case", id: id }); },
+      /** Sets a study parameter by id, in the parameter's units; null goes back to the scenario's own value. */
+      setParam: function (id, value) { send({ sim95: "param", id: id, value: value === undefined ? null : value }); },
       follow: function (id) { send({ sim95: "follow", id: id }); },
       select: function (id) { send({ sim95: "select", id: id }); },
       /** Plays a cinematic: a script URL (resolved against this page) or the script object itself. */
@@ -93,6 +101,13 @@
     Object.keys(OPTIONS).forEach(function (key) {
       var value = element.getAttribute("data-" + key);
       if (value !== null) options[key] = value;
+    });
+    // data-param-<id>="value": a study parameter to start with. Numbers and true/false are read as such.
+    Array.prototype.forEach.call(element.attributes, function (attribute) {
+      if (attribute.name.indexOf("data-param-") !== 0) return;
+      var value = attribute.value;
+      try { value = JSON.parse(value); } catch (error) { /* plain text */ }
+      (options.parameters = options.parameters || {})[attribute.name.slice("data-param-".length)] = value;
     });
     ["height", "label"].forEach(function (key) {
       var value = element.getAttribute("data-" + key);

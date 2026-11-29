@@ -6,6 +6,7 @@
 // (BodyAlignmentVector/BodyConstraintVector) and STK's Aligned and Constrained
 // profile. The attitude is a function of the ECI state and time only: there are no
 // actuators, rates or slew limits, so the commanded attitude is achieved exactly.
+import { vectorFromAxes, vectorToAxes, type FrameAxes } from "../frames/local-frames.ts";
 import { sunPositionEciM } from "../environment/sun.ts";
 import type { AttitudeOffset, AttitudeProfile, AttitudeTarget, CartesianState, Vector3 } from "../types.ts";
 import { finite, finiteVector } from "../validation.ts";
@@ -14,11 +15,7 @@ import { cross, dot, magnitude, scale, subtract } from "../vector.ts";
 export const ATTITUDE_TARGETS: readonly AttitudeTarget[] = ["nadir", "zenith", "velocity", "antiVelocity", "orbitNormal", "antiOrbitNormal", "sun", "antiSun"];
 
 // Body axes expressed in ECI: column i of the body→ECI rotation matrix.
-export interface BodyAxes {
-  readonly x: Vector3;
-  readonly y: Vector3;
-  readonly z: Vector3;
-}
+export type BodyAxes = FrameAxes;
 
 const parallelTolerance = 1e-9;
 
@@ -77,7 +74,8 @@ function perpendicular(a: Vector3): Vector3 {
   return unit(subtract(axis, scale(a, dot(axis, a))), "perpendicular");
 }
 
-function quaternionAxes(q: readonly [number, number, number, number]): BodyAxes {
+/** The axes of a frame given by a unit quaternion [x, y, z, w] that maps frame vectors to parent vectors. */
+export function quaternionAxes(q: readonly [number, number, number, number]): BodyAxes {
   const [x, y, z, w] = q;
   return {
     x: [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
@@ -96,9 +94,18 @@ export function bodyAxesEci(attitude: AttitudeProfile, state: CartesianState<"EC
   if (attitude.mode === "inertial") return quaternionAxes(attitude.quaternion);
   const reference = attitudeTargetDirection(attitude.primaryTarget, state);
   const constraint = attitudeTargetDirection(attitude.secondaryTarget, state);
-  const bodyTriad = triad(attitude.primaryBody, attitude.secondaryBody);
+  return alignConstrainAxes(attitude.primaryBody, reference, attitude.secondaryBody, constraint, attitudeTargetDirection("orbitNormal", state));
+}
+
+/**
+ * The two-vector (TRIAD) construction: the axes, in the directions' frame, that put
+ * `primaryBody` along `reference` and turn about it to bring `secondaryBody` as close as
+ * possible to `constraint`. When the constraint is parallel to the reference, `fallback`
+ * stands in for it (then any perpendicular), so the result is always defined.
+ */
+export function alignConstrainAxes(primaryBody: Vector3, reference: Vector3, secondaryBody: Vector3, constraint: Vector3, fallback: Vector3): BodyAxes {
+  const bodyTriad = triad(primaryBody, secondaryBody);
   if (!bodyTriad) throw new RangeError("attitude primaryBody and secondaryBody must not be parallel");
-  const fallback = attitudeTargetDirection("orbitNormal", state);
   const eciTriad = triad(reference, constraint) ?? triad(reference, fallback) ?? triad(reference, perpendicular(reference))!;
   // R = Σ eci_i ⊗ body_i maps body vectors to ECI; its columns are the body axes.
   const column = (axis: 0 | 1 | 2): Vector3 => {
@@ -114,16 +121,14 @@ export function bodyAxesEci(attitude: AttitudeProfile, state: CartesianState<"EC
   return { x: column(0), y: column(1), z: column(2) };
 }
 
+/** A body-frame vector in ECI. */
 export function bodyToEci(axes: BodyAxes, vector: Vector3): Vector3 {
-  return [
-    axes.x[0] * vector[0] + axes.y[0] * vector[1] + axes.z[0] * vector[2],
-    axes.x[1] * vector[0] + axes.y[1] * vector[1] + axes.z[1] * vector[2],
-    axes.x[2] * vector[0] + axes.y[2] * vector[1] + axes.z[2] * vector[2],
-  ];
+  return vectorFromAxes(axes, vector);
 }
 
+/** An ECI vector in body coordinates. */
 export function eciToBody(axes: BodyAxes, vector: Vector3): Vector3 {
-  return [dot(axes.x, vector), dot(axes.y, vector), dot(axes.z, vector)];
+  return vectorToAxes(axes, vector);
 }
 
 export function validateAttitudeOffset(offset: AttitudeOffset): void {

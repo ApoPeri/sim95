@@ -237,6 +237,14 @@
           "description": "Model each member's bus (attitude, solar arrays, battery, radiator). Off by default:\nsatellites are low-complexity point masses with sensors unless their constellation opts in.",
           "type": "boolean"
         },
+        "walker": {
+          "description": "Generate the constellation's members as a Walker pattern instead of listing them. The\nmembers get ids `<group id>-sat-1` … `<group id>-sat-<total>`, and are regenerated whenever\na case changes this block, so a case can sweep `groups[<id>].walker.total` to add satellites.\nSee src/core/scenario/generators.ts.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/ConstellationWalker"
+            }
+          ]
+        },
         "role": {
           "description": "A few words on what the asset does in this scenario.",
           "type": "string"
@@ -340,6 +348,98 @@
         "storeForward",
         "interConstellationLinks"
       ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "ConstellationWalker": {
+      "description": "A Walker constellation: `total` satellites in `planes` evenly spaced circular planes.",
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "description": "\"delta\" spreads the planes over 360° of RAAN, \"star\" over 180°. Default \"delta\".",
+          "enum": [
+            "delta",
+            "star"
+          ]
+        },
+        "total": {
+          "description": "Number of satellites; must be a multiple of `planes`.",
+          "type": "number"
+        },
+        "planes": {
+          "type": "number"
+        },
+        "phasing": {
+          "description": "Relative phasing F between adjacent planes, 0 to planes − 1. Default 0.",
+          "type": "number"
+        },
+        "altitudeM": {
+          "description": "Altitude above the WGS84 equatorial radius.",
+          "type": "number"
+        },
+        "inclinationRad": {
+          "type": "number"
+        },
+        "raanRad": {
+          "description": "RAAN of the first plane. Default 0.",
+          "type": "number"
+        },
+        "epochUnixS": {
+          "description": "Epoch of the generated elements. Default: the scenario epoch.",
+          "type": "number"
+        },
+        "member": {
+          "description": "What every member carries. Sensor ids are prefixed with the member id to stay unique.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/ConstellationWalkerMember"
+            }
+          ]
+        }
+      },
+      "required": [
+        "total",
+        "planes",
+        "altitudeM",
+        "inclinationRad"
+      ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "ConstellationWalkerMember": {
+      "description": "The fields every member of a generated constellation shares.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Default: the constellation's color.",
+          "type": "string"
+        },
+        "sensors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Sensor"
+          }
+        },
+        "propagator": {
+          "$ref": "#/$defs/OrbitPropagator"
+        },
+        "forceModel": {
+          "$ref": "#/$defs/NumericalForceModel"
+        },
+        "shape": {
+          "$ref": "#/$defs/VehicleShape"
+        },
+        "bus": {
+          "$ref": "#/$defs/SatelliteBus"
+        },
+        "propulsion": {
+          "$ref": "#/$defs/PropulsionSystem"
+        }
+      },
       "patternProperties": {
         "^x-": {}
       },
@@ -467,6 +567,245 @@
         "^x-": {}
       },
       "additionalProperties": false
+    },
+    "EulerSequence": {
+      "description": "Intrinsic Euler (or Tait–Bryan) rotation order: about the first axis, then the new second, then the new third.",
+      "enum": [
+        "XYZ",
+        "XZY",
+        "YXZ",
+        "YZX",
+        "ZXY",
+        "ZYX",
+        "XYX",
+        "XZX",
+        "YXY",
+        "YZY",
+        "ZXZ",
+        "ZYZ"
+      ]
+    },
+    "FrameEulerAngles": {
+      "type": "object",
+      "properties": {
+        "sequence": {
+          "$ref": "#/$defs/EulerSequence"
+        },
+        "anglesRad": {
+          "description": "The three rotation angles, radians, in sequence order. Positive angles turn right-handed about each axis.",
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "sequence",
+        "anglesRad"
+      ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "FrameOrientation": {
+      "description": "How a user frame's axes are set.\n- fixed: a constant rotation from the parent's axes, as a unit quaternion [x, y, z, w] that\n  maps frame vectors to parent vectors (the attitude convention), or as Euler angles. Give one.\n- table: a time-tagged quaternion table, rows [t, x, y, z, w] with t in seconds after the\n  table's epochUnixS, strictly increasing. Interpolated along the shortest arc (slerp); before\n  the first row and after the last, the end rows hold.\n- alignConstrain: primaryAxis points at primaryTarget, and the frame turns about it to bring\n  secondaryAxis as close as possible to secondaryTarget. These axes are set from the targets\n  alone; the parent places only the origin.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "fixed"
+            },
+            "quaternion": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "euler": {
+              "$ref": "#/$defs/FrameEulerAngles"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "patternProperties": {
+            "^x-": {}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "table"
+            },
+            "epochUnixS": {
+              "type": "number"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "epochUnixS",
+            "rows"
+          ],
+          "patternProperties": {
+            "^x-": {}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "alignConstrain"
+            },
+            "primaryAxis": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "primaryTarget": {
+              "$ref": "#/$defs/FrameTarget"
+            },
+            "secondaryAxis": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "secondaryTarget": {
+              "$ref": "#/$defs/FrameTarget"
+            }
+          },
+          "required": [
+            "type",
+            "primaryAxis",
+            "primaryTarget",
+            "secondaryAxis",
+            "secondaryTarget"
+          ],
+          "patternProperties": {
+            "^x-": {}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "FrameTarget": {
+      "description": "A direction a user frame's axis can be aimed at, seen from the frame's origin: the centre of\nthe Sun, Moon or Earth; a satellite, station or mover (`{ \"object\": id }`); or an axis of\nanother frame (`{ \"frame\": id, \"axis\": [x, y, z] }`).",
+      "anyOf": [
+        {
+          "const": "earth"
+        },
+        {
+          "const": "moon"
+        },
+        {
+          "const": "sun"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "object": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "object"
+          ],
+          "patternProperties": {
+            "^x-": {}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "frame": {
+              "type": "string"
+            },
+            "axis": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "minItems": 3,
+              "maxItems": 3
+            }
+          },
+          "required": [
+            "frame",
+            "axis"
+          ],
+          "patternProperties": {
+            "^x-": {}
+          },
+          "additionalProperties": false
+        }
+      ]
     },
     "GainPattern": {
       "type": "object",
@@ -855,8 +1194,218 @@
             "^x-": {}
           },
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "qLaw"
+            },
+            "startUnixS": {
+              "type": "number"
+            },
+            "maxDurationS": {
+              "description": "Give up (and skip the maneuver) if the target is not reached within this long, s.",
+              "type": "number"
+            },
+            "target": {
+              "description": "Geocentric mean elements to reach.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/QLawTarget"
+                }
+              ]
+            },
+            "weights": {
+              "$ref": "#/$defs/QLawWeights"
+            },
+            "tolerances": {
+              "description": "Defaults: 1 km, 0.001, 0.001 rad, 0.001 rad, 0.01 rad.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/QLawTolerances"
+                }
+              ]
+            },
+            "effectivity": {
+              "description": "Thrust only in the most effective parts of each orbit: 0 (thrust whenever it helps) to below 1. Default 0.2. Higher saves propellant and takes longer.",
+              "type": "number"
+            },
+            "eclipses": {
+              "description": "Thruster off in Earth's shadow (default true).",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "kind",
+            "startUnixS",
+            "maxDurationS",
+            "target"
+          ],
+          "patternProperties": {
+            "^x-": {}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "lunarTransfer"
+            },
+            "startUnixS": {
+              "type": "number"
+            },
+            "maxDurationS": {
+              "description": "Give up (and skip the maneuver) if the lunar orbit is not reached within this long, s.",
+              "type": "number"
+            },
+            "target": {
+              "description": "Moon-centred elements to reach (axes parallel to ECI). semiMajorAxisM is required.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/QLawTarget"
+                }
+              ]
+            },
+            "weights": {
+              "$ref": "#/$defs/QLawWeights"
+            },
+            "tolerances": {
+              "description": "Defaults: 20 km, 0.01, 0.01 rad, 0.01 rad, 0.02 rad.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/QLawTolerances"
+                }
+              ]
+            },
+            "effectivity": {
+              "description": "Q-law effectivity cutoff, 0 to below 1 (default 0.2).",
+              "type": "number"
+            },
+            "eclipses": {
+              "description": "Thruster off in Earth's or the Moon's shadow (default true).",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "kind",
+            "startUnixS",
+            "maxDurationS",
+            "target"
+          ],
+          "patternProperties": {
+            "^x-": {}
+          },
+          "additionalProperties": false
         }
       ]
+    },
+    "Megaconstellation": {
+      "description": "A constellation too large to hold as satellites: up to millions of members, kept as shell\nparameters and flown in bulk by a secular-J2 propagator over typed arrays\n(src/core/propagation/megaconstellation.ts). The viewer draws the members as points moved on\nthe GPU. Members are not satellites: they carry no sensors, links or analyses.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "groupId": {
+          "description": "The constellation (`groups[].id`) these points belong to, if any. The app lists them under\nthat constellation and deletes or copies them with it. At most one per constellation.",
+          "type": "string"
+        },
+        "epochUnixS": {
+          "description": "Epoch of the shells' elements. Default: the scenario epoch.",
+          "type": "number"
+        },
+        "shells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MegaconstellationShell"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "color",
+        "shells"
+      ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "MegaconstellationShell": {
+      "description": "One Walker shell of a megaconstellation: `planes` × `perPlane` circular orbits.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "color": {
+          "description": "Default: the megaconstellation's colour.",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "\"delta\" spreads the planes over 360° of RAAN, \"star\" over 180°. Default \"delta\".",
+          "enum": [
+            "delta",
+            "star"
+          ]
+        },
+        "planes": {
+          "type": "number"
+        },
+        "perPlane": {
+          "type": "number"
+        },
+        "phasing": {
+          "description": "Relative phasing F between adjacent planes, 0 to planes − 1. Default 0.",
+          "type": "number"
+        },
+        "altitudeM": {
+          "description": "Altitude above the WGS84 equatorial radius.",
+          "type": "number"
+        },
+        "inclinationRad": {
+          "type": "number"
+        },
+        "raanRad": {
+          "description": "RAAN of the first plane. Default 0.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "planes",
+        "perPlane",
+        "altitudeM",
+        "inclinationRad"
+      ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
     },
     "MetricQuantity": {
       "description": "One named input to the formula. Units: m, m/s, radians; lineOfSight is 1 or 0 (Earth and Moon\nblock); sunlit is the lit fraction 0..1 (Earth and Moon shadow); elevation and azimuth are\nseen from `from`, which must be a ground site or mover. routeLatency (s) and routeHops are the\nfastest route between two nodes through the live network as drawn (constellation crosslinks,\nground and mobile links, links between constellations), and Infinity when there is none.",
@@ -937,6 +1486,13 @@
             "$ref": "#/$defs/MoverAsset"
           }
         },
+        "megaconstellations": {
+          "description": "Constellations of up to millions of members, flown in bulk (see `Megaconstellation`).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Megaconstellation"
+          }
+        },
         "controlLoop": {
           "description": "Optional closed control loop: followers holding a standoff on a manoeuvring target (src/core/maneuvers/control-loop.ts).",
           "allOf": [
@@ -968,6 +1524,13 @@
             }
           ]
         },
+        "parameters": {
+          "description": "Named settings a reader can change, e.g. from an embedded page (src/core/study/study.ts).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StudyParameter"
+          }
+        },
         "cases": {
           "description": "Variants of this scenario that the study compares.",
           "type": "array",
@@ -984,6 +1547,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/StudyAnalysis"
+          }
+        },
+        "frames": {
+          "description": "Coordinate frames of the author's own (docs/authoring.md, \"Coordinate frames\").",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UserFrame"
           }
         }
       },
@@ -1248,6 +1818,81 @@
         "electricIspS",
         "electricPowerW"
       ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "QLawTarget": {
+      "description": "Orbital elements a Q-law drives toward. Leave an element out to leave it free. Metres, radians.",
+      "type": "object",
+      "properties": {
+        "semiMajorAxisM": {
+          "type": "number"
+        },
+        "eccentricity": {
+          "type": "number"
+        },
+        "inclinationRad": {
+          "type": "number"
+        },
+        "raanRad": {
+          "type": "number"
+        },
+        "argumentOfPeriapsisRad": {
+          "type": "number"
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "QLawTolerances": {
+      "description": "How close each targeted element must come for the Q-law to finish. Metres, radians.",
+      "type": "object",
+      "properties": {
+        "semiMajorAxisM": {
+          "type": "number"
+        },
+        "eccentricity": {
+          "type": "number"
+        },
+        "inclinationRad": {
+          "type": "number"
+        },
+        "raanRad": {
+          "type": "number"
+        },
+        "argumentOfPeriapsisRad": {
+          "type": "number"
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "QLawWeights": {
+      "description": "Relative importance of each targeted element in the Q-law (default 1 for every element in the target).",
+      "type": "object",
+      "properties": {
+        "semiMajorAxis": {
+          "type": "number"
+        },
+        "eccentricity": {
+          "type": "number"
+        },
+        "inclination": {
+          "type": "number"
+        },
+        "raan": {
+          "type": "number"
+        },
+        "argumentOfPeriapsis": {
+          "type": "number"
+        }
+      },
       "patternProperties": {
         "^x-": {}
       },
@@ -2326,6 +2971,7 @@
               "const": "contacts"
             },
             "satelliteIds": {
+              "description": "Satellite or constellation ids; a constellation stands for all its members.",
               "type": "array",
               "items": {
                 "type": "string"
@@ -2449,6 +3095,7 @@
               "const": "sensorContacts"
             },
             "observerIds": {
+              "description": "Satellite or constellation ids; a constellation stands for all its members.",
               "type": "array",
               "items": {
                 "type": "string"
@@ -2699,9 +3346,13 @@
           "additionalProperties": {}
         },
         "sweep": {
+          "description": "One case per value. Give a `path` and its `values`, or name a `parameter`: its values are\nthen in the parameter's units, and default to all of the parameter's choices.",
           "type": "object",
           "properties": {
             "path": {
+              "type": "string"
+            },
+            "parameter": {
               "type": "string"
             },
             "values": {
@@ -2709,10 +3360,6 @@
               "items": {}
             }
           },
-          "required": [
-            "path",
-            "values"
-          ],
           "patternProperties": {
             "^x-": {}
           },
@@ -2805,6 +3452,54 @@
           "type": "number"
         }
       },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "StudyParameter": {
+      "description": "A named setting a reader can change, for example from a slider in an embedded page. It sets\nthe value at `path` (as a case does). Give either `values` (a list of choices) or `min` and\n`max` (a range, with an optional `step`). Values are in the parameter's own units; the\nscenario stores `value × scale`, so a parameter can be shown in degrees and stored in radians.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "unit": {
+          "description": "Shown after the value, e.g. \"deg\" or \"km\".",
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "values": {
+          "type": "array",
+          "items": {}
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number"
+        },
+        "scale": {
+          "description": "What the scenario stores per unit shown. Default 1.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "path"
+      ],
       "patternProperties": {
         "^x-": {}
       },
@@ -2977,6 +3672,14 @@
           },
           "additionalProperties": false
         },
+        "theme": {
+          "description": "Globe style: natural (default), phosphor or paper.",
+          "enum": [
+            "natural",
+            "phosphor",
+            "paper"
+          ]
+        },
         "tab": {
           "description": "Side-panel tab to show: properties, links, analysis, coord or report.",
           "type": "string"
@@ -3053,6 +3756,52 @@
       "required": [
         "line1",
         "line2"
+      ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "UserFrame": {
+      "description": "A coordinate frame of the author's own, placed relative to another frame.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Unique among all frames, including the built-in ones and each object's (such as \"sat-1/body\").",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "description": "The frame this one is placed in: ECI, ECEF, MOON, MOON_FIXED; an object's frame\n(\"<satellite>/lvlh\", \"<satellite>/body\", \"<satellite>/<sensor>\", \"<station or mover>/enu\");\nor another frame in the list.",
+          "type": "string"
+        },
+        "originM": {
+          "description": "The origin in the parent's coordinates, metres. Defaults to the parent's origin.",
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "orientation": {
+          "$ref": "#/$defs/FrameOrientation"
+        }
+      },
+      "required": [
+        "id",
+        "parent",
+        "orientation"
       ],
       "patternProperties": {
         "^x-": {}
