@@ -109,7 +109,7 @@ const chosenPlanes = 10;
 const chosenPhasing = 0;
 
 const noNetwork = {
-  linksEnabled: false, linkColor: "#7cf2c4", downlinkColor: "#ffd166", minimumRangeM: 0, maximumRangeM: 5000e3,
+  linksEnabled: false, linkColor: "#14a06a", downlinkColor: "#e08a00", minimumRangeM: 0, maximumRangeM: 5000e3,
   topology: "none", maxIslPerSatellite: 0, linkCapacityGbps: 10, linkType: "optical", updateRateS: 60, role: "access",
   maxCrossLinks: 0, maxDownlinks: 2, downlinkMinimumElevationRad: 10 * deg,
   storeForward: { enabled: false, windowS: 3600, stepS: 60, objective: "latency" }, interConstellationLinks: [],
@@ -151,7 +151,7 @@ const step1 = {
   cases: [{ id: "alt", name: "Altitude", description: "One case per altitude.", sweep: { parameter: "altitude" } }],
   activeCase: `alt.${altitudesKm.indexOf(chosenAltitudeKm) + 1}`,
   analyses: [{ id: "revisit", kind: "sensorContacts", name: "Looks at each chokepoint", observerIds: ["imagers"], targetIds, stepS: 15 }],
-  view: { timeRate: 60, playing: true, follow: "imagers-sat-1", selectedId: "imagers-sat-1", display: { sensors: true, trails: true, names: false } },
+  view: { theme: "paper", timeRate: 60, playing: true, follow: "imagers-sat-1", selectedId: "imagers-sat-1", display: { sensors: true, trails: true, names: false } },
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -183,7 +183,7 @@ const step2 = {
   })),
   activeCase: patternId({ planes: chosenPlanes, phasing: chosenPhasing }),
   analyses: [{ id: "revisit", kind: "sensorContacts", name: "Looks at each chokepoint", observerIds: ["imagers"], targetIds, stepS: 15 }],
-  view: { timeRate: 120, playing: true, display: { sensors: true, trails: true, names: false } },
+  view: { theme: "paper", timeRate: 120, playing: true, display: { sensors: true, trails: true, names: false } },
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -327,7 +327,7 @@ const step4 = {
       condition: Object.keys(meshQuantities).map(k => `isFinite(${k})`).join(" && "), cases: ["crosslinks", "crosslinks-f2"],
     },
   ],
-  view: { timeRate: 60, playing: true, display: { sensors: false, trails: false, isl: true, downlinks: true, names: false } },
+  view: { theme: "paper", timeRate: 60, playing: true, display: { sensors: false, trails: false, isl: true, downlinks: true, names: false } },
 };
 
 // ---------------------------------------------------------------------------------------------

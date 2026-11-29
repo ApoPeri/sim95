@@ -11,8 +11,8 @@
       "sensorColor": "#8ad6ff",
       "network": {
         "linksEnabled": true,
-        "linkColor": "#7cf2c4",
-        "downlinkColor": "#ffd166",
+        "linkColor": "#14a06a",
+        "downlinkColor": "#e08a00",
         "minimumRangeM": 0,
         "maximumRangeM": 4620000,
         "topology": "greedy",
@@ -173,6 +173,7 @@
     "durationS": 86400
   },
   "view": {
+    "theme": "paper",
     "timeRate": 60,
     "playing": true,
     "display": {
@@ -196,8 +197,8 @@
       "set": {
         "groups[imagers].network": {
           "linksEnabled": true,
-          "linkColor": "#7cf2c4",
-          "downlinkColor": "#ffd166",
+          "linkColor": "#14a06a",
+          "downlinkColor": "#e08a00",
           "minimumRangeM": 0,
           "maximumRangeM": 4620000,
           "topology": "none",

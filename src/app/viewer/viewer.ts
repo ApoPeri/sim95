@@ -998,6 +998,8 @@ export class OrbitViewer {
       if (previous !== this.naturalMaterial && ![...this.themeMaterials.values()].includes(previous as ShaderMaterial)) previous.dispose();
     }
     (this.scene.background as Color).set(style?.background ?? NATURAL_BACKGROUND);
+    // The followed satellite's Earth-fixed trail is bright yellow, which vanishes on white.
+    this.ecefTrail.material.color.set(theme === "paper" ? "#b38600" : "#ffff00");
     this.applySensorStyle(style?.sensors ?? DEFAULT_SENSOR_STYLE);
     const graticuleColors = style?.graticule ?? NATURAL_GRATICULE;
     this.graticule.forEach((line, index) => line.material.color.set(graticuleColors[index]!));

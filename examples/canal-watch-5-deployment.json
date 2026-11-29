@@ -10,8 +10,8 @@
       "color": "#4ec9ff",
       "network": {
         "linksEnabled": false,
-        "linkColor": "#7cf2c4",
-        "downlinkColor": "#ffd166",
+        "linkColor": "#14a06a",
+        "downlinkColor": "#e08a00",
         "minimumRangeM": 0,
         "maximumRangeM": 5000000,
         "topology": "none",
