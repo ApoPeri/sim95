@@ -204,6 +204,21 @@ export function createClassicShell(signal: AbortSignal) {
   registerAction("help-shortcuts", () => alert("Keyboard Shortcuts:\n\nSpace - Play/Pause\nHome - Reset View\nDel - Delete selected\nCtrl+N - New scenario\nCtrl+S - Save scenario\nCtrl+O - Open scenario\nCtrl+D - Duplicate selected\nCtrl+Z / Ctrl+Y - Undo / Redo"));
   registerAction("help-contents", () => alert("oldreliable Help\n\n• Add constellations and satellites using Insert menu\n• Add ground targets to analyze coverage\n• Use Analysis menu to run contact analysis\n• Drag to rotate view, scroll to zoom\n• Use View menu to toggle axes and trails"));
   bind("btn-tutorial", () => openModal("tutorial-modal"));
+  const layersButton = document.getElementById("btn-layers");
+  const layersPanel = document.getElementById("layers-panel");
+  if (layersButton && layersPanel) {
+    const setLayersOpen = (open: boolean): void => {
+      layersPanel.hidden = !open;
+      layersButton.setAttribute("aria-expanded", String(open));
+    };
+    layersButton.addEventListener("click", () => setLayersOpen(layersPanel.hidden), eventOptions);
+    document.addEventListener("pointerdown", event => {
+      if (!layersPanel.hidden && !document.getElementById("layers-dropdown")?.contains(event.target as Node)) setLayersOpen(false);
+    }, eventOptions);
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !layersPanel.hidden) { setLayersOpen(false); layersButton.focus(); }
+    }, eventOptions);
+  }
   bind("prop-sensor-adv-custom-vars", () => openModal("custom-vars-modal"));
   const tourSteps = [
     { selector: ".toolbar", title: "Toolbar", body: "Use the toolbar for quick actions like adding a constellation, stepping time, opening analysis, and launching helpers like this tutorial.", placement: "bottom" },

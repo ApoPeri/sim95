@@ -224,6 +224,87 @@
         font-size: 10px;
         color: #444;
       }
+      .toolbar-spacer {
+        flex: 1 1 auto;
+      }
+      .toolbar-dropdown {
+        position: relative;
+      }
+      .toolbar-text-btn {
+        height: 22px;
+        padding: 0 8px;
+        font: inherit;
+        font-size: 11px;
+        color: #000;
+        background: var(--win95-bg);
+        border: 2px solid;
+        border-color: var(--win95-light) var(--win95-darker) var(--win95-darker)
+          var(--win95-light);
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+      }
+      .toolbar-text-btn .caret {
+        font-size: 8px;
+      }
+      .toolbar-text-btn[aria-expanded="true"],
+      .toolbar-text-btn:active {
+        border-color: var(--win95-darker) var(--win95-light) var(--win95-light)
+          var(--win95-darker);
+      }
+      .toolbar-popover {
+        position: absolute;
+        top: calc(100% + 2px);
+        right: 0;
+        z-index: 1000;
+        min-width: 170px;
+        padding: 6px;
+        background: var(--win95-bg);
+        border: 2px solid;
+        border-color: var(--win95-light) var(--win95-darker) var(--win95-darker)
+          var(--win95-light);
+        box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .toolbar-popover[hidden] {
+        display: none;
+      }
+      .toolbar-popover fieldset {
+        margin: 0;
+        padding: 2px 6px 4px;
+        border: 1px solid var(--win95-dark);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .toolbar-popover legend {
+        padding: 0 3px;
+        font-size: 10px;
+      }
+      .toolbar-popover label {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .toolbar-popover label.indent {
+        padding-left: 16px;
+      }
+      .toolbar-popover label:has(input:disabled) {
+        color: var(--win95-dark);
+        cursor: default;
+      }
+      .toolbar-popover label.select-row {
+        justify-content: space-between;
+        margin-top: 2px;
+      }
+      .toolbar-popover select {
+        width: 90px;
+      }
       .toolbar-separator {
         width: 2px;
         height: 20px;
@@ -1634,13 +1715,6 @@
             <line x1="6" y1="20" x2="6" y2="14" />
           </svg>
         </div>
-        <div class="toolbar-btn" id="btn-tutorial" title="Tutorial">
-          <img
-            src="textures/earthy.png"
-            alt="Tutorial"
-            style="width: 16px; height: 16px; image-rendering: auto"
-          />
-        </div>
         <div class="toolbar-btn" id="btn-toggle-repl" title="Toggle REPL">
           <svg
             width="16"
@@ -1674,82 +1748,60 @@
             <circle cx="12" cy="12" r="3" />
           </svg>
         </div>
-        <label
-          style="margin-left: 8px; display: flex; align-items: center; gap: 4px"
-        >
-          <input type="checkbox" id="show-trails" />
-          <span>Trails</span>
-        </label>
-        <label
-          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
-        >
-          <input type="checkbox" id="show-names" checked />
-          <span>Names</span>
-        </label>
-        <label
-          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
-        >
-          <input type="checkbox" id="show-sensors" checked />
-          <span>Sensors</span>
-        </label>
-        <label
-          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
-        >
-          <input type="checkbox" id="show-satellites" checked />
-          <span>Satellites</span>
-        </label>
-        <label
-          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
-          title="Show the selected satellite's 3D bus model"
-        >
-          <input type="checkbox" id="show-model" />
-          <span>Model</span>
-        </label>
-        <label
-          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
-          title="Show drag rings on the model to offset its attitude (turns the sensors too)"
-        >
-          <input type="checkbox" id="show-rings" disabled />
-          <span>Rings</span>
-        </label>
-        <label
-          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
-        >
-          <input type="checkbox" id="show-clouds" />
-          <span>Clouds</span>
-        </label>
-        <label
-          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
-        >
-          <input type="checkbox" id="show-grid" />
-          <span>Grid</span>
-        </label>
-        <label
-          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
-          title="Globe style: the lit natural Earth, a green phosphor vector map with country borders, or a flat gray map on white"
-        >
-          <span>Map</span>
-          <select id="map-theme" aria-label="Map theme">
-            <option value="natural" selected>Natural</option>
-            <option value="phosphor">Phosphor</option>
-            <option value="paper">Paper</option>
-          </select>
-        </label>
-        <label
-          style="margin-left: 4px; display: flex; align-items: center; gap: 4px"
-          title="Sky behind the scene. Auto: stars from space and at night, a sunlit sky from the ground by day"
-        >
-          <span>Sky</span>
-          <select id="sky-mode" aria-label="Sky">
-            <option value="auto" selected>Auto</option>
-            <option value="day">Day</option>
-            <option value="night">Night</option>
-          </select>
-        </label>
-        <!-- <label style="margin-left:4px;display:flex;align-items:center;gap:4px;">
-                <input type="checkbox" id="gpu-mode" >
-                <span>GPU</span>
-            </label> -->
+        <div class="toolbar-spacer"></div>
+        <div class="toolbar-dropdown" id="layers-dropdown">
+          <button
+            type="button"
+            class="toolbar-text-btn"
+            id="btn-layers"
+            title="Display layers, map and sky"
+            aria-haspopup="true"
+            aria-expanded="false"
+            aria-controls="layers-panel"
+          >
+            Layers <span class="caret">&#9662;</span>
+          </button>
+          <div class="toolbar-popover" id="layers-panel" role="group" aria-label="Display layers" hidden>
+            <fieldset>
+              <legend>Objects</legend>
+              <label><input type="checkbox" id="show-satellites" checked /> Satellites</label>
+              <label><input type="checkbox" id="show-names" checked /> Names</label>
+              <label><input type="checkbox" id="show-trails" /> Trails</label>
+              <label><input type="checkbox" id="show-sensors" checked /> Sensors</label>
+              <label title="Show the selected satellite's 3D bus model"><input type="checkbox" id="show-model" /> 3D model</label>
+              <label class="indent" title="Show drag rings on the model to offset its attitude (turns the sensors too)"><input type="checkbox" id="show-rings" disabled /> Attitude rings</label>
+            </fieldset>
+            <fieldset>
+              <legend>Globe</legend>
+              <label><input type="checkbox" id="show-clouds" /> Clouds</label>
+              <label><input type="checkbox" id="show-grid" /> Lat/lon grid</label>
+              <label title="Atmospheric haze and aberration in views from the ground: the horizon hazes over, stars and satellites fade and redden low in the sky, colours separate and the image shimmers near the horizon"><input type="checkbox" id="show-haze" checked /> Ground haze</label>
+              <label class="select-row" title="Globe style: the lit natural Earth, a green phosphor vector map with country borders, or a flat gray map on white">
+                <span>Map</span>
+                <select id="map-theme" aria-label="Map theme">
+                  <option value="natural" selected>Natural</option>
+                  <option value="phosphor">Phosphor</option>
+                  <option value="paper">Paper</option>
+                </select>
+              </label>
+              <label class="select-row" title="Sky behind the scene. Auto: stars from space and at night, a sunlit sky from the ground by day">
+                <span>Sky</span>
+                <select id="sky-mode" aria-label="Sky">
+                  <option value="auto" selected>Auto</option>
+                  <option value="day">Day</option>
+                  <option value="night">Night</option>
+                </select>
+              </label>
+            </fieldset>
+          </div>
+        </div>
+        <div class="toolbar-btn" id="btn-tutorial" title="Tutorial">
+          <img
+            src="textures/earthy.png"
+            alt="Tutorial"
+            style="width: 16px; height: 16px; image-rendering: auto"
+          />
+        </div>
       </div>
       <div id="tour-overlay" class="tour-overlay">
         <div class="tour-backdrop"></div>

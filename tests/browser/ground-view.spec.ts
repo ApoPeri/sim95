@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { pauseAtStart, pinWallClock, skipFramesPrompt } from "./fixtures.ts";
+import { openLayers, pauseAtStart, pinWallClock, skipFramesPrompt } from "./fixtures.ts";
 
 interface GroundViewState { readonly kind: string; readonly id: string; readonly azimuthDeg: number; readonly elevationDeg: number; readonly fovDeg: number; readonly trackId: string | null }
 interface ViewerHandle {
@@ -23,6 +23,7 @@ test("ground view looks up from the selected site, and the sky follows the Sky s
     return { state: handle.groundViewState(), daylight: handle.skyDaylight(), hud: document.querySelector(".ground-view-hud")?.textContent ?? null };
   });
   const sky = async (mode: string): Promise<void> => {
+    await openLayers(page);
     await page.locator("#sky-mode").selectOption(mode);
   };
 

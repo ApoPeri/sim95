@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { pauseAtStart, pinWallClock } from "./fixtures.ts";
+import { openLayers, pauseAtStart, pinWallClock } from "./fixtures.ts";
 
 test("the globe starts on the light Earth maps and leaves clouds and 8K maps for later", async ({ page }) => {
   const errors: string[] = [];
@@ -60,6 +60,7 @@ test("the Clouds toggle owns the only cloud shell in the scene", async ({ page }
   });
   // The 11 MB cloud map loads the first time clouds are turned on.
   expect(await shells()).toEqual({ total: 0, visible: 0, controlled: 0 });
+  await openLayers(page);
   await page.locator("#show-clouds").check();
   await expect.poll(async () => shells(), { timeout: 10_000 }).toEqual({ total: 1, visible: 1, controlled: 1 });
   await page.locator("#show-clouds").uncheck();
@@ -78,6 +79,7 @@ test("the surface grid is off by default and follows the Grid toggle", async ({ 
   });
   await expect(page.locator("#show-grid")).not.toBeChecked();
   await expect.poll(visibleGridLines).toBe(0);
+  await openLayers(page);
   await page.locator("#show-grid").check();
   // Grid, equator and prime meridian.
   await expect.poll(visibleGridLines).toBe(3);

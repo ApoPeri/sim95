@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { pinWallClock } from "./fixtures.ts";
+import { openLayers, pinWallClock } from "./fixtures.ts";
 
 async function action(page: Page, menu: string, name: string): Promise<void> {
   await page.locator(`[data-menu="${menu}"]`).click();
@@ -58,7 +58,7 @@ test("Help menu shows the legacy help and shortcut dialogs; Edit > Delete needs 
   await expect(page.locator("#object-tree .tree-item").filter({ hasText: "Sat-8" })).toHaveCount(0);
 });
 
-test("the toolbar Clouds checkbox shows and hides the cloud layer", async ({ page }) => {
+test("the toolbar Layers Clouds checkbox shows and hides the cloud layer", async ({ page }) => {
   const cloudsVisible = async (): Promise<boolean | null> => page.evaluate(() => {
     const viewer = (window as unknown as { __viewer: { cloudsMesh: { visible: boolean } | null } }).__viewer;
     return viewer.cloudsMesh === null ? null : viewer.cloudsMesh.visible;
@@ -66,6 +66,7 @@ test("the toolbar Clouds checkbox shows and hides the cloud layer", async ({ pag
   // The cloudless day map is the basemap, so the separate cloud layer starts off.
   await expect(page.locator("#show-clouds")).not.toBeChecked();
   await expect.poll(cloudsVisible).toBe(false);
+  await openLayers(page);
   await page.locator("#show-clouds").check();
   await expect.poll(cloudsVisible).toBe(true);
   await page.locator("#show-clouds").uncheck();

@@ -15,3 +15,8 @@ export async function pauseAtStart(page: Page): Promise<void> {
   await page.locator("#btn-pause").click();
   await page.locator("#btn-reset").click();
 }
+
+/** Opens the toolbar's Layers dropdown (display checkboxes, map and sky) if it is closed. */
+export async function openLayers(page: Page): Promise<void> {
+  if (await page.locator("#layers-panel").isHidden()) await page.locator("#btn-layers").click();
+}
