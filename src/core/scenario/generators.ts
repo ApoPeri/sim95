@@ -10,6 +10,7 @@
 import { TAU, WGS84_SEMI_MAJOR_AXIS_M } from "../constants.ts";
 import type { ConstellationGroup, Mission, OrbitalElements, SatelliteAsset, ConstellationWalker } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
+import { moveSatelliteToBody } from "./central-body.ts";
 
 /** Generated constellations are capped so a sweep typo cannot freeze the page. */
 export const MAX_WALKER_TOTAL = 50000;
@@ -82,7 +83,7 @@ export function walkerMembers(group: ConstellationGroup, missionEpochUnixS: numb
   const spec = group.walker;
   if (!spec) return [];
   const member = spec.member ?? {};
-  return walkerElements(walkerGeometry(spec, missionEpochUnixS)).map(({ plane, slot, orbit }, index): SatelliteAsset => {
+  const members = walkerElements(walkerGeometry(spec, missionEpochUnixS)).map(({ plane, slot, orbit }, index): SatelliteAsset => {
     const id = walkerMemberId(group.id, index);
     return {
       id, name: `${group.name} ${plane + 1}.${slot + 1}`, color: member.color ?? group.color, groupId: group.id, orbit,
@@ -94,6 +95,8 @@ export function walkerMembers(group: ConstellationGroup, missionEpochUnixS: numb
       ...(member.propulsion ? { propulsion: jsonClone(member.propulsion) } : {}),
     };
   });
+  // Around the Moon `altitudeM` is above the Moon's surface, and members fly numerically.
+  return group.centralBody === "moon" ? members.map(item => moveSatelliteToBody(item, "moon", item.orbit.epochUnixS)) : members;
 }
 
 /** Replaces the members of the named groups with freshly generated ones, in place in the list. */

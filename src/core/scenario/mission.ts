@@ -19,6 +19,7 @@ import { validateGroundRadio, validateLinkRf } from "../network/link-budget.ts";
 import { compactGenerated, expandGenerators, validateWalkerGeometry, walkerGeometry, walkerMemberId } from "./generators.ts";
 import { finite, inRange, positive } from "../validation.ts";
 import { validateMegaconstellation, validateMegaconstellationTotal } from "../propagation/megaconstellation.ts";
+import { BODY_NAME, groupBody, MAX_LUNAR_CONSTELLATION, migrateConstellationBodies, satelliteBody } from "./central-body.ts";
 
 export const MAX_STATIONS = 200;
 // Constellation sizes are uncapped; the file limit only guards the import dialog.
@@ -239,6 +240,21 @@ export function validateMission(mission: Mission): void {
     validateMegaconstellation(group.megaconstellation, `Constellation ${group.id} megaconstellation`);
     if (group.walker !== undefined) throw new RangeError(`Constellation ${group.id} cannot have both walker and megaconstellation`);
   }
+  // A constellation's members orbit its body.
+  const bodies = new Map(mission.groups.map(group => [group.id, groupBody(group)]));
+  const lunarCounts = new Map<string, number>();
+  for (const group of mission.groups) {
+    if (group.centralBody !== undefined && group.centralBody !== "earth" && group.centralBody !== "moon") throw new RangeError(`Constellation ${group.id} centralBody must be earth or moon`);
+    if (group.centralBody === "moon" && group.megaconstellation !== undefined) throw new RangeError(`Constellation ${group.id} is drawn as points, and points orbit Earth only`);
+  }
+  for (const satellite of mission.satellites) {
+    // A trajectory table flies where its frame says; it is not held to the constellation's body.
+    if (satellite.groupId === null || satellite.ephemeris) continue;
+    const body = bodies.get(satellite.groupId);
+    if (body === "moon") lunarCounts.set(satellite.groupId, (lunarCounts.get(satellite.groupId) ?? 0) + 1);
+    if (body !== undefined && satelliteBody(satellite) !== body) throw new RangeError(`Satellite ${satellite.id} orbits ${BODY_NAME[satelliteBody(satellite)]}, but its constellation ${satellite.groupId} orbits ${BODY_NAME[body]}`);
+  }
+  for (const [groupId, count] of lunarCounts) if (count > MAX_LUNAR_CONSTELLATION) throw new RangeError(`Constellation ${groupId} has ${count} satellites around the Moon; the limit is ${MAX_LUNAR_CONSTELLATION}`);
   const listed = pointGroups.size ? mission.satellites.find(satellite => satellite.groupId !== null && pointGroups.has(satellite.groupId)) : undefined;
   if (listed) throw new RangeError(`Constellation ${listed.groupId} is drawn as points (megaconstellation), so it cannot also list satellites such as ${listed.id}`);
   validateMegaconstellationTotal(mission);
@@ -312,7 +328,7 @@ export function cloneMission(mission: Mission): Mission {
   return {
     ...(mission.$schema !== undefined ? { $schema: mission.$schema } : {}),
     version: mission.version, name: mission.name, epochUnixS: mission.epochUnixS,
-    groups: mission.groups.map(group => ({ id: group.id, name: group.name, color: group.color, ...(group.sensorColor ? { sensorColor: group.sensorColor } : {}), ...(group.trailColor ? { trailColor: group.trailColor } : {}), ...(group.network ? { network: { ...group.network, storeForward: { ...group.network.storeForward }, interConstellationLinks: group.network.interConstellationLinks.map(link => ({ ...link })), ...(group.network.rf ? { rf: { ...group.network.rf } } : {}) } } : {}), ...(group.busModel ? { busModel: true } : {}), ...(group.walker ? { walker: JSON.parse(JSON.stringify(group.walker)) as ConstellationWalker } : {}), ...(group.megaconstellation ? { megaconstellation: { ...group.megaconstellation } } : {}), ...describedAsset(group) })),
+    groups: mission.groups.map(group => ({ id: group.id, name: group.name, color: group.color, ...(group.sensorColor ? { sensorColor: group.sensorColor } : {}), ...(group.trailColor ? { trailColor: group.trailColor } : {}), ...(group.network ? { network: { ...group.network, storeForward: { ...group.network.storeForward }, interConstellationLinks: group.network.interConstellationLinks.map(link => ({ ...link })), ...(group.network.rf ? { rf: { ...group.network.rf } } : {}) } } : {}), ...(group.busModel ? { busModel: true } : {}), ...(group.walker ? { walker: JSON.parse(JSON.stringify(group.walker)) as ConstellationWalker } : {}), ...(group.megaconstellation ? { megaconstellation: { ...group.megaconstellation } } : {}), ...(group.centralBody === "moon" ? { centralBody: group.centralBody } : {}), ...describedAsset(group) })),
     satellites: mission.satellites.map(satellite => ({
       id: satellite.id, name: satellite.name, color: satellite.color, groupId: satellite.groupId,
       orbit: satellite.orbit ? { ...satellite.orbit } : ephemerisDisplayOrbit(satellite.ephemeris!),
@@ -344,7 +360,7 @@ export function parseMission(text: string): Mission {
   try { value = JSON.parse(text); } catch { throw new RangeError("Mission file is not valid JSON"); }
   // A generated constellation's members are usually not in the file; make them first, so
   // analyses, events and cases can refer to them.
-  const mission = expandGenerators(value as Mission);
+  const mission = migrateConstellationBodies(expandGenerators(value as Mission));
   validateMission(mission);
   return migrateBusModel(cloneMission(mission));
 }

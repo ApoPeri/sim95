@@ -471,6 +471,12 @@ export interface ConstellationGroup extends AssetDescription {
    * only (see `Megaconstellation`). The constellation then lists no satellites and no `walker`.
    */
   readonly megaconstellation?: Megaconstellation;
+  /**
+   * The body every member orbits. Default Earth. Members around the Moon fly on the numerical
+   * propagator, so a lunar constellation holds at most 200 satellites and cannot be points.
+   * See src/core/scenario/central-body.ts.
+   */
+  readonly centralBody?: CentralBody;
 }
 
 /**

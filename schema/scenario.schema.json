@@ -253,6 +253,14 @@
             }
           ]
         },
+        "centralBody": {
+          "description": "The body every member orbits. Default Earth. Members around the Moon fly on the numerical\npropagator, so a lunar constellation holds at most 200 satellites and cannot be points.\nSee src/core/scenario/central-body.ts.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/CentralBody"
+            }
+          ]
+        },
         "role": {
           "description": "A few words on what the asset does in this scenario.",
           "type": "string"

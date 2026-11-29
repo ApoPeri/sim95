@@ -6,6 +6,8 @@
 #classic-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .statusbar-item { min-width: 0; }
 .tree-item:focus-visible, .toolbar-btn:focus-visible, .menu-item:focus-visible, .menu-dropdown-item:focus-visible, .panel-tab:focus-visible { outline: 1px dotted #000; outline-offset: -2px; }
+/* Drag a constellation or satellite onto Earth, the Moon or a constellation (classic-design.ts). */
+.tree-item.drop-target { outline: 1px dashed #000080; outline-offset: -1px; background: #c0d8ff; }
 @media (max-width: 560px) {
   .time-controls { flex-wrap: wrap; }
   .time-display { font-size: 10px; }

@@ -62,6 +62,7 @@ after the scenario `epochUnixS` where a field says "offset".
 | --- | --- | --- |
 | A satellite on an orbit | `satellites[]` with `orbit` (Keplerian elements) and optional `propagator` (`twoBody`, `j2`, `numerical`) or `tle` | `groups[]` makes constellations; `sensors[]` adds payloads |
 | A Walker constellation | `groups[].walker` instead of listing the members | Members are generated; a case can sweep `walker.total` to add satellites. See [studies.md](studies.md#generated-constellations-walker) |
+| **Satellites or constellations around the Moon** | `centralBody: "moon"` on a satellite or on a constellation in `groups[]` | Numerical propagator with Moon gravity; up to 200 per lunar constellation. See below |
 | **A megaconstellation** (up to 2 million) | `groups[].megaconstellation`, one Walker shell per constellation | Drawn as points and flown in bulk under J2; members are not satellites. See below |
 | **Anything flown elsewhere** | `satellites[]` with `ephemeris` instead of `orbit` | A table of positions from GMAT, STK, a script, a launch simulation. See below |
 | Ground-commanded burns and transfers | `propulsion` and `maneuvers[]` on a satellite | Impulsive, closed-form low-thrust, Q-law spirals, and low-thrust transfers to a lunar orbit. See below and [maneuvers.md](maneuvers.md) |
@@ -286,6 +287,39 @@ and the validator says so.
 Frames are kept with the scenario and solved by the simulator's frame graph
 ([src/core/frames/frame-graph.ts](../src/core/frames/frame-graph.ts)), but sensors, analyses and
 the viewer do not refer to them yet.
+
+## Around the Moon: `centralBody`
+
+A satellite with `"centralBody": "moon"` has orbital elements referred to the Moon, with axes
+parallel to ECI. It flies on the numerical propagator with Moon gravity on. A constellation has a
+body too: `groups[].centralBody` (Earth by default), and every member must orbit it. Members flown
+from an ephemeris table are the exception: they fly wherever their table's frame says.
+
+```json
+{ "id": "relays", "name": "Lunar relays", "color": "#c0c0ff", "centralBody": "moon",
+  "walker": { "total": 6, "planes": 3, "altitudeM": 100000, "inclinationRad": 1.5 } }
+```
+
+- A lunar constellation can have at most 200 satellites. Numerical propagation is cheap during
+  playback, but each satellite costs about 8 ms per simulated day whenever the clock jumps.
+- A `walker` block around the Moon measures `altitudeM` above the Moon's surface. Constellations
+  drawn as points (`megaconstellation`) orbit Earth only.
+- Files written before constellations had a body still open as before: a constellation whose
+  members all orbit the Moon becomes a lunar constellation.
+
+In the app:
+
+- **Satellite:** set **Central body** in its properties. It moves at the same altitude and on the
+  same shape of orbit, restarting at the current time. If its constellation orbits the other body,
+  it leaves that constellation.
+- **Constellation:** set **Central body** in its properties to move it and every member. The
+  **Walker Generator** then builds around that body.
+- **Drag and drop** in the Scenario Objects tree:
+  - Drag a constellation onto **Earth** (or the **Constellations** folder) or onto **Moon** to move it.
+  - Drag a satellite onto a constellation to join it, taking that constellation's body.
+  - Drag a satellite onto Earth, the Moon or **Ungrouped Satellites** to leave its constellation
+    and orbit that body on its own.
+- Lunar constellations and lone lunar satellites are listed under **Moon** in the tree.
 
 ## Very large constellations: `megaconstellation`
 

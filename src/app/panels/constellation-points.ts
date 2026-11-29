@@ -6,6 +6,7 @@
 // One constellation is one shell; several shells are several constellations.
 import { MAX_WALKER_TOTAL } from "../../core/scenario/generators.ts";
 import { MAX_MEGACONSTELLATION_MEMBERS } from "../../core/propagation/megaconstellation.ts";
+import { MAX_LUNAR_CONSTELLATION } from "../../core/scenario/central-body.ts";
 import type { Megaconstellation } from "../../core/types.ts";
 
 /** Past this many full satellites playback and analyses slow down noticeably. */
@@ -62,7 +63,8 @@ export function walkerSize(total: number, elsewhere: number): WalkerSize {
 }
 
 /** A one-line note under the Walker T field as the count grows; empty when nothing to say. */
-export function walkerHint(total: number): string {
+export function walkerHint(total: number, body: "earth" | "moon" = "earth"): string {
+  if (body === "moon") return `Around the Moon: altitude above the Moon, numerical propagation, up to ${MAX_LUNAR_CONSTELLATION} satellites.`;
   if (!Number.isFinite(total) || total <= FULL_SATELLITE_COMFORT) return "";
   if (total > MAX_MEGACONSTELLATION_MEMBERS) return `Over the ${count(MAX_MEGACONSTELLATION_MEMBERS)} limit, even as points.`;
   if (total > MAX_WALKER_TOTAL) return `Over ${count(MAX_WALKER_TOTAL)}: generated as points only (no sensors, links or analyses), up to ${count(MAX_MEGACONSTELLATION_MEMBERS)}.`;
