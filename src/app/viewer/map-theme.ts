@@ -26,6 +26,39 @@ export interface MapThemeStyle {
   readonly glow: number;
   /** CRT scanline strength, 0 for none. */
   readonly scanlines: number;
+  /** How sensor cones and footprints are drawn on this map (DEFAULT_SENSOR_STYLE if absent). */
+  readonly sensors?: SensorStyle;
+}
+
+/**
+ * Sensor drawing. On a dark map the cones glow (additive) and their edges are lightened; additive
+ * blending can only brighten, so on a light map it vanishes: there the cones are a normal tinted
+ * fill and every sensor colour is darkened to an ink of at most `inkLightness`.
+ */
+export interface SensorStyle {
+  readonly blend: "additive" | "normal";
+  readonly fillOpacity: number;
+  readonly edgeOpacity: number;
+  /** Mix of white into the footprint edge: 0.5 lightens it on a dark map, 0 keeps the ink. */
+  readonly edgeHighlight: number;
+  /** Cap on sRGB HSL lightness for sensor colours, null to draw them as given. */
+  readonly inkLightness: number | null;
+  /** Floor on HSL saturation when inking, so pastel colours keep their hue. */
+  readonly inkSaturation: number;
+}
+
+export const DEFAULT_SENSOR_STYLE: SensorStyle = { blend: "additive", fillOpacity: 0.1, edgeOpacity: 0.9, edgeHighlight: 0.5, inkLightness: null, inkSaturation: 0 };
+
+/** A sensor colour as drawn under `style`: unchanged, or darkened to a readable ink. */
+export function sensorInk(color: Color, style: SensorStyle, out: Color): Color {
+  out.copy(color);
+  if (style.inkLightness === null) return out;
+  const hsl = { h: 0, s: 0, l: 0 };
+  // In sRGB, so the lightness cap matches what the eye sees (three's default is linear).
+  out.getHSL(hsl, SRGBColorSpace);
+  // Greys stay grey: only colours with a real hue get the saturation floor.
+  const saturation = hsl.s < 0.05 ? hsl.s : Math.max(hsl.s, style.inkSaturation);
+  return out.setHSL(hsl.h, saturation, Math.min(hsl.l, style.inkLightness), SRGBColorSpace);
 }
 
 export const MAP_THEME_STYLES: Readonly<Record<Exclude<MapTheme, "natural">, MapThemeStyle>> = {
@@ -52,6 +85,7 @@ export const MAP_THEME_STYLES: Readonly<Record<Exclude<MapTheme, "natural">, Map
     rimStrength: 1,
     glow: 0,
     scanlines: 0,
+    sensors: { blend: "normal", fillOpacity: 0.25, edgeOpacity: 1, edgeHighlight: 0, inkLightness: 0.34, inkSaturation: 0.6 },
   },
 };
 

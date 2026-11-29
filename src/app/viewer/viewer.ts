@@ -19,6 +19,7 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  NormalBlending,
   CanvasTexture,
   PerspectiveCamera,
   Points,
@@ -57,7 +58,7 @@ import { add, magnitude, scale, subtract } from "../../core/vector.ts";
 import type { Frame, Mission, MissionSnapshot, SatelliteAsset, SatelliteSnapshot, Sensor, Vector3 } from "../../core/types.ts";
 import { fromRenderCoordinates, liftRenderPointAboveEarth, toRenderCoordinates } from "./render-frame.ts";
 import { atmosphereShader, cloudShader, dayNightShader, surfaceShader } from "./earth-shaders.ts";
-import { loadWorldMap, MAP_THEME_STYLES, mapLines, themeMaterial, themeTexture, type MapTheme } from "./map-theme.ts";
+import { DEFAULT_SENSOR_STYLE, loadWorldMap, MAP_THEME_STYLES, mapLines, sensorInk, themeMaterial, themeTexture, type MapTheme, type SensorStyle } from "./map-theme.ts";
 import { loadCloudTexture, loadEarthDetail, loadEarthTextures } from "./earth-textures.ts";
 import { SkyGrid, type SkyGridFrame } from "./sky-grid.ts";
 import { SkyDome, type SkyMode } from "./sky-dome.ts";
@@ -595,6 +596,8 @@ export class OrbitViewer {
   private readonly markerMatrix = new Matrix4();
   private readonly ringColor = new Color();
   private readonly ringHighlight = new Color("#ffffff");
+  private sensorStyle: SensorStyle = DEFAULT_SENSOR_STYLE;
+  private readonly sensorInkColor = new Color();
   private readonly passColor = new Color();
   private readonly moverUp = new ThreeVector3();
   private readonly moverNorth = new ThreeVector3();
@@ -912,6 +915,7 @@ export class OrbitViewer {
       if (previous !== this.naturalMaterial && ![...this.themeMaterials.values()].includes(previous as ShaderMaterial)) previous.dispose();
     }
     (this.scene.background as Color).set(style?.background ?? NATURAL_BACKGROUND);
+    this.applySensorStyle(style?.sensors ?? DEFAULT_SENSOR_STYLE);
     const graticuleColors = style?.graticule ?? NATURAL_GRATICULE;
     this.graticule.forEach((line, index) => line.material.color.set(graticuleColors[index]!));
     if (this.mapLineSets) {
@@ -921,6 +925,19 @@ export class OrbitViewer {
         if (style) { line.material.color.set(style[key].color); line.material.opacity = style[key].opacity; }
       }
     }
+  }
+
+  private applySensorStyle(style: SensorStyle): void {
+    if (style === this.sensorStyle) return;
+    this.sensorStyle = style;
+    const fill = this.sensorVolumes.material;
+    fill.blending = style.blend === "additive" ? AdditiveBlending : NormalBlending;
+    fill.opacity = style.fillOpacity;
+    fill.needsUpdate = true;
+    this.footprintRings.material.opacity = style.edgeOpacity;
+    // Sensor colours are baked into the geometry: redraw both on the next frame.
+    this.lastSensorTimeUnixS = Number.NaN;
+    this.lastFootprintSatelliteId = null;
   }
 
   private disposeMapThemes(): void {
@@ -1636,7 +1653,7 @@ export class OrbitViewer {
         }
       }
     }
-    this.footprints.material.color.copy(this.sensorColors.get(selected.id) ?? this.satelliteColors.get(selected.id)!);
+    sensorInk(this.sensorColors.get(selected.id) ?? this.satelliteColors.get(selected.id)!, this.sensorStyle, this.footprints.material.color);
     uploadGeometry(this.footprints.geometry, vertex);
     this.lastFootprintSatelliteId = selected.id;
     this.lastFootprintTimeUnixS = selected.eci.timeUnixS;
@@ -2161,8 +2178,9 @@ export class OrbitViewer {
     let vertex = 0;
     for (const satellite of snapshot.satellites) {
       const asset = this.satelliteAssets.get(satellite.id);
-      const color = this.sensorColors.get(satellite.id);
-      if (!asset || !color) continue;
+      const rawColor = this.sensorColors.get(satellite.id);
+      if (!asset || !rawColor) continue;
+      const color = sensorInk(rawColor, this.sensorStyle, this.sensorInkColor);
       for (const sensor of this.sensorsOf(asset)) {
         const basis = sensorBasis(sensor, satellite.eci, resolveTarget);
         const apex = satellite.eci.positionM;
@@ -2175,7 +2193,7 @@ export class OrbitViewer {
           return { point: end.pointM, hit: end.hit };
         };
         const angleBetween = (first: Vector3, second: Vector3): number => Math.acos(Math.max(-1, Math.min(1, (first[0] * second[0] + first[1] * second[1] + first[2] * second[2]) / (magnitude(first) * magnitude(second)))));
-        const ringColor = this.ringColor.copy(color).lerp(this.ringHighlight, 0.5);
+        const ringColor = this.ringColor.copy(color).lerp(this.ringHighlight, this.sensorStyle.edgeHighlight);
         // A central hole (an axe blade's cutout, or a SAR's near-range exclusion) makes the
         // cap an annulus: the rings run from the hole's edge out to the boundary instead of
         // from the boresight, and the centre fan is removed (setCapCentreFan) so nothing is
