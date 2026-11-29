@@ -69,7 +69,7 @@
                   "mirrorDiameterMm": 250,
                   "sensorWidthMm": 56.400000000000006,
                   "pixelCountX": 12000,
-                  "resolutionDeg": 0.25,
+                  "resolutionDeg": 0.1,
                   "colorScale": "rdylgn",
                   "minGsd": 2,
                   "maxGsd": 4,

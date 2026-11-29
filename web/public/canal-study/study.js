@@ -274,7 +274,7 @@
   $("step4Text").innerHTML = `
     <p>Without crosslinks a satellite can see one of the three stations only ${fmt(downShare, 1)}% of the day, in passes of a few minutes. With crosslinks it has a route ${fmt(crossShare, 1)}% of the time, about ${Math.round(crossShare / downShare)} times as often, and the median satellite's longest wait drops from ${fmt(median(net.down.map(s => s.gapH)), 1)} h to ${fmt(median(net.cross.map(s => s.gapH)), 1)} h. The delay along the route, a few tens of milliseconds, is negligible next to these waits.</p>
     <p>The network is not complete. The two groups of ten satellites that 20/10/0 creates stay linked inside each group, but the groups join into one network only ${fmt(percentOf(summaryValue(mesh, "Condition holds")), 0)}% of the day. A group with no station in view has to wait, which is where the remaining ${fmt(100 - crossShare, 0)}% comes from.</p>
-    <p>The phasing chosen in step 2 matters here too. The last column is 20/10/2, the second-best pattern for revisit. With F=2 the satellites in neighbouring planes are spread along the orbit instead of lined up, so they are rarely within 5,000 km of each other. On average only ${fmt(parseFloat(summaryValue(meshF2, "Mean")), 1)} satellites can reach satellite 1, against ${fmt(parseFloat(summaryValue(mesh, "Mean")), 1)} with F=0, and the share of time with a route falls to ${fmt(mean(net.f2.map(s => s.share)), 0)}%.</p>
+    <p>The phasing chosen in step 2 matters here too. The last column is 20/10/2, the second-best pattern for revisit. With F=2 the satellites in neighbouring planes are spread along the orbit instead of lined up, so they are rarely within ${data.design.islRangeKm.toLocaleString("en-US")} km of each other. On average only ${fmt(parseFloat(summaryValue(meshF2, "Mean")), 1)} satellites can reach satellite 1, against ${fmt(parseFloat(summaryValue(mesh, "Mean")), 1)} with F=0, and the share of time with a route falls to ${fmt(mean(net.f2.map(s => s.share)), 0)}%.</p>
     <div class="callout"><p><strong>Keep the crosslinks.</strong> They cost ${Math.round(60 * (1 + pw.marginFraction))} W per satellite and roughly multiply by ${Math.round(crossShare / downShare)} the time each satellite can deliver data. Closing the remaining gaps would take either a ground station in each large gap (Africa, the Americas) or more satellites per group.</p></div>`;
 
   // ---------------------------------------------------------------- Step 5
@@ -321,7 +321,7 @@
     ["Revisit, three days", `longest gap ${fmt(best.worstGapH, 2)} h (${worstSite[0]}), mean revisit ${fmt(best.meanRevisitH, 2)} h over the five sites`],
     ["Power", `${pw.designLoadW} W orbit average; ${fmt(pw.arrayAreaM2, 1)} m² arrays, ${pw.batteryWh} Wh battery`],
     ["Thermal", `${fmt(pw.radiatorAreaM2, 2)} m² radiator on +Y; ${pw.raisingHeaterW} W of heaters while the payload is off`],
-    ["Network", `up to 4 optical crosslinks, 5,000 km; route to ground ${fmt(crossShare, 0)}% of the time vs ${fmt(downShare, 0)}% without`],
+    ["Network", `up to 4 optical crosslinks, ${data.design.islRangeKm.toLocaleString("en-US")} km; route to ground ${fmt(crossShare, 0)}% of the time vs ${fmt(downShare, 0)}% without`],
     ["Deployment", `${dep.dropAltitudeKm} km drop-off, 13 mN Hall thruster; in place after ${fmt(days(Bs.endS), 1)} days on ${fmt(A.propellantKg * 1000, 0)} g of xenon each`],
   ].map(([k, v]) => `<tr><td>${k}</td><td style="text-align:left;white-space:normal">${v}</td></tr>`).join("");
   $("summaryText").innerHTML = `

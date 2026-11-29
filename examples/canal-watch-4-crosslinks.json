@@ -14,7 +14,7 @@
         "linkColor": "#7cf2c4",
         "downlinkColor": "#ffd166",
         "minimumRangeM": 0,
-        "maximumRangeM": 5000000,
+        "maximumRangeM": 4620000,
         "topology": "greedy",
         "maxIslPerSatellite": 4,
         "linkCapacityGbps": 10,
@@ -68,7 +68,7 @@
                   "mirrorDiameterMm": 250,
                   "sensorWidthMm": 56.400000000000006,
                   "pixelCountX": 12000,
-                  "resolutionDeg": 0.25,
+                  "resolutionDeg": 0.1,
                   "colorScale": "rdylgn",
                   "minGsd": 2,
                   "maxGsd": 4,
@@ -148,14 +148,14 @@
   ],
   "movers": [],
   "study": {
-    "summary": "A satellite that images a canal can only send the picture down when it can see a ground station, or when it can pass the data along crosslinks to a satellite that can. This step gives every satellite two optical terminals' worth of links (up to four links, 5,000 km range, line of sight clear of the Earth) and compares how long each satellite waits for a route to one of three ground stations: Lisbon, Singapore and Hawaii.",
+    "summary": "A satellite that images a canal can only send the picture down when it can see a ground station, or when it can pass the data along crosslinks to a satellite that can. This step gives every satellite two optical terminals' worth of links (up to four links, 4,620 km range, so that every link passes at least 100 km above the surface) and compares how long each satellite waits for a route to one of three ground stations: Lisbon, Singapore and Hawaii.",
     "objective": "Show how much crosslinks shorten the wait between taking an image and getting it to the ground.",
     "questions": [
       "What fraction of the time does a satellite have a route to the ground, with and without crosslinks?",
       "What is the longest any satellite waits?"
     ],
     "assumptions": [
-      "Links form between the nearest satellites in range with a clear line of sight (greedy topology, up to four per satellite, recomputed every minute).",
+      "Links form between the nearest satellites in range (greedy topology, up to four per satellite, recomputed every minute). The range limit keeps every link at least 100 km above the surface, out of the dense atmosphere.",
       "Downlinks need 10° elevation at the ground station.",
       "Walker 20/10/0 at 500 km, from steps 1 and 2."
     ],
@@ -199,7 +199,7 @@
           "linkColor": "#7cf2c4",
           "downlinkColor": "#ffd166",
           "minimumRangeM": 0,
-          "maximumRangeM": 5000000,
+          "maximumRangeM": 4620000,
           "topology": "none",
           "maxIslPerSatellite": 0,
           "linkCapacityGbps": 10,

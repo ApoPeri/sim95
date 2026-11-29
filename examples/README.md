@@ -244,7 +244,7 @@ server, or `dist/canal-study/` after a build).
    every satellite, with and without the crosslink load.
 4. **Crosslinks** — up to four optical links per satellite against downlink-only operation, and
    against the same links on 20/10/2. With crosslinks each satellite has a route to one of three
-   ground stations about 59% of the day instead of 6%.
+   ground stations about 57% of the day instead of 6%.
 5. **Deployment** — each plane's pair is dropped at 450 km and climbs to 500 km on a 13 mN Hall
    thruster. The second satellite starts three days later and ends up 180° ahead.
 

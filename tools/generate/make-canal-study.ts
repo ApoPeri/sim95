@@ -73,7 +73,7 @@ const imager = {
     maskByPointing: true, renderMode: "mesh",
     gsd: {
       enabled: true, usePixelParams: true, wavelengthNm: 550, focalLengthMm, mirrorDiameterMm: 250,
-      sensorWidthMm: pixelPitchUm * 1e-3 * pixelCount, pixelCountX: pixelCount, resolutionDeg: 0.25,
+      sensorWidthMm: pixelPitchUm * 1e-3 * pixelCount, pixelCountX: pixelCount, resolutionDeg: 0.1,
       colorScale: "rdylgn", minGsd: 2, maxGsd: 4, steps: 4,
     },
     rf: {
@@ -276,8 +276,13 @@ const step3 = {
 // ---------------------------------------------------------------------------------------------
 // Step 4: crosslinks
 
+// An optical link must stay above the dense atmosphere, not just above the ground. Between two
+// satellites at the same altitude, the line between them is lowest at its midpoint, so a range
+// limit sets the lowest point: 2·√(a² − (Re + h_min)²). Round down to 10 km.
+const islMinimumHeightM = 100e3;
+const islRangeM = Math.floor(2 * Math.sqrt(a ** 2 - (Re + islMinimumHeightM) ** 2) / 10e3) * 10e3;
 const crosslinkNetwork = {
-  ...noNetwork, linksEnabled: true, topology: "greedy", maxIslPerSatellite: 4, maxCrossLinks: 4, maximumRangeM: 5000e3,
+  ...noNetwork, linksEnabled: true, topology: "greedy", maxIslPerSatellite: 4, maxCrossLinks: 4, maximumRangeM: islRangeM,
 };
 const downlinkOnly = { ...crosslinkNetwork, topology: "none", maxIslPerSatellite: 0 };
 const satIds = Array.from({ length: totalSatellites }, (_, k) => `imagers-sat-${k + 1}`);
@@ -291,11 +296,11 @@ const step4 = {
   ...common,
   name: "Canal watch 4: crosslink network",
   study: {
-    summary: `A satellite that images a canal can only send the picture down when it can see a ground station, or when it can pass the data along crosslinks to a satellite that can. This step gives every satellite two optical terminals' worth of links (up to four links, 5,000 km range, line of sight clear of the Earth) and compares how long each satellite waits for a route to one of three ground stations: Lisbon, Singapore and Hawaii.`,
+    summary: `A satellite that images a canal can only send the picture down when it can see a ground station, or when it can pass the data along crosslinks to a satellite that can. This step gives every satellite two optical terminals' worth of links (up to four links, ${(islRangeM / 1000).toLocaleString("en-US")} km range, so that every link passes at least ${islMinimumHeightM / 1000} km above the surface) and compares how long each satellite waits for a route to one of three ground stations: Lisbon, Singapore and Hawaii.`,
     objective: "Show how much crosslinks shorten the wait between taking an image and getting it to the ground.",
     questions: ["What fraction of the time does a satellite have a route to the ground, with and without crosslinks?", "What is the longest any satellite waits?"],
     assumptions: [
-      "Links form between the nearest satellites in range with a clear line of sight (greedy topology, up to four per satellite, recomputed every minute).",
+      "Links form between the nearest satellites in range (greedy topology, up to four per satellite, recomputed every minute). The range limit keeps every link at least 100 km above the surface, out of the dense atmosphere.",
       "Downlinks need 10° elevation at the ground station.",
       "Walker 20/10/0 at 500 km, from steps 1 and 2.",
     ],
@@ -413,7 +418,7 @@ const step5 = {
     { timeOffsetS: Math.round(leaderEnd.endUnixS - epochUnixS), label: `Satellites A reach ${chosenAltitudeKm} km`, assetId: "canal-1a" },
     { timeOffsetS: Math.round(followerStart - epochUnixS), label: "Satellites B start raising", assetId: "canal-1b", notes: "B starts the same climb as A, three days later." },
     { timeOffsetS: Math.round(followerEnd - epochUnixS), label: `Satellites B reach ${chosenAltitudeKm} km`, assetId: "canal-1b" },
-  ] as { timeOffsetS: number }[]).sort((p, q) => p.timeOffsetS - q.timeOffsetS),
+  ] as { timeOffsetS: number; label: string; assetId?: string; notes?: string }[]).sort((p, q) => p.timeOffsetS - q.timeOffsetS),
   view: { timeRate: 1800, playing: true, follow: "earth", display: { trails: true, names: false } },
 };
 
@@ -480,6 +485,7 @@ const data = {
   design: {
     inclinationDeg, totalSatellites, altitudeKm: chosenAltitudeKm, planes: chosenPlanes, phasing: chosenPhasing,
     focalLengthMm, pixelPitchUm, ifovUrad: ifovRad * 1e6, fieldOfRegardDeg, gsdRequirementM,
+    islRangeKm: islRangeM / 1000, islMinimumHeightKm: islMinimumHeightM / 1000,
   },
   altitudes: altitudesKm.map((km, k) => ({ km, caseId: `alt.${k + 1}`, nadirGsdM: Number(gsdAt(km * 1000, 0).toFixed(2)), edgeGsdM: Number(gsdAt(km * 1000, fieldOfRegardDeg).toFixed(2)), reachKm: Math.round(reachKm(km * 1000, fieldOfRegardDeg)) })),
   patterns: patterns.map(p => ({ ...p, caseId: patternId(p) })),

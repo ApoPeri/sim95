@@ -5,7 +5,10 @@ import {
   BufferGeometry,
   Color,
   ConeGeometry,
+  ClampToEdgeWrapping,
   DataTexture,
+  LinearFilter,
+  NearestFilter,
   DoubleSide,
   DynamicDrawUsage,
   Group,
@@ -256,11 +259,76 @@ function writeRenderPoint(attribute: BufferAttribute, index: number, positionM: 
 // Earth's own mesh and vanish at grazing angles near the footprint's rim.
 const FIELD_LIFT_M = 2000;
 
-function fieldContourMaterial(): MeshBasicMaterial {
-  return new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, side: DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+/** How a sampled field's values map onto colours (the arguments of scalarToColor). */
+export interface FieldScale {
+  readonly minValue: number;
+  readonly maxValue: number;
+  readonly colorScale: string;
+  readonly steps: number;
+  readonly logarithmic: boolean;
 }
 
-interface FieldSample { readonly latitudeRad: number; readonly longitudeRad: number; readonly color: { r: number; g: number; b: number } }
+/**
+ * Where a value sits on its colour scale, 0 to 1, or −1 where it has no colour. The same
+ * mapping as scalarToColor before quantisation: the colour is applied per pixel, not per vertex.
+ */
+export function fieldUnit(value: number, scale: FieldScale): number {
+  if (!Number.isFinite(value) || (scale.logarithmic && value <= 0)) return -1;
+  const map = (v: number): number => scale.logarithmic ? Math.log10(Math.max(v, 1e-12)) : v;
+  const low = map(scale.minValue);
+  const span = Math.max(map(scale.maxValue) - low, 1e-6);
+  return Math.min(Math.max((map(value) - low) / span, 0), 1);
+}
+
+// A colour scale as a 1-D texture. A banded scale is sampled nearest-neighbour, so each band edge
+// falls exactly on its threshold of the interpolated value; a continuous one is filtered linearly.
+const RAMP_TEXELS = 256;
+const rampTextures = new Map<string, DataTexture>();
+function fieldRampTexture(colorScale: string, steps: number): DataTexture {
+  const key = `${colorScale}|${steps}`;
+  let texture = rampTextures.get(key);
+  if (texture) return texture;
+  const data = new Uint8Array(RAMP_TEXELS * 4);
+  for (let index = 0; index < RAMP_TEXELS; index += 1) {
+    const color = scalarToColor((index + 0.5) / RAMP_TEXELS, 0, 1, colorScale, steps);
+    data.set([Math.round(color.r * 255), Math.round(color.g * 255), Math.round(color.b * 255), 255], index * 4);
+  }
+  texture = new DataTexture(data, RAMP_TEXELS, 1);
+  texture.colorSpace = NoColorSpace;
+  texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
+  texture.magFilter = texture.minFilter = steps >= 1 ? NearestFilter : LinearFilter;
+  texture.needsUpdate = true;
+  rampTextures.set(key, texture);
+  return texture;
+}
+
+// Sensor fields are drawn by interpolating the value across each triangle and looking its
+// colour up per pixel. Interpolating vertex colours instead blurs bands into gradients and
+// leaves band edges stair-stepped along the triangle edges.
+function fieldContourMaterial(): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { ramp: { value: null }, opacity: { value: 0.72 } },
+    vertexShader: `
+      attribute float fieldUnit;
+      varying float vUnit;
+      void main() {
+        vUnit = fieldUnit;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform sampler2D ramp;
+      uniform float opacity;
+      varying float vUnit;
+      void main() {
+        vec3 color = vUnit < -0.5 ? vec3(0.3) : texture2D(ramp, vec2(clamp(vUnit, 0.0, 1.0), 0.5)).rgb;
+        gl_FragColor = vec4(color, opacity);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true, side: DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+}
+
+interface FieldSample { readonly latitudeRad: number; readonly longitudeRad: number; readonly unit: number }
 
 // Smallest positive spacing in a list of coordinates (the grid step), or 0.
 function gridStep(values: readonly number[]): number {
@@ -279,7 +347,7 @@ export function fieldContourGeometry(samples: readonly FieldSample[]): BufferGeo
   let lat0 = Infinity, lon0 = Infinity;
   for (const sample of samples) { lat0 = Math.min(lat0, sample.latitudeRad); lon0 = Math.min(lon0, sample.longitudeRad); }
   const positions = new Float32Array(samples.length * 3);
-  const colors = new Float32Array(samples.length * 3);
+  const units = new Float32Array(samples.length);
   const slots = new Map<number, number>();
   const stride = 1 << 16;
   samples.forEach((sample, index) => {
@@ -288,7 +356,7 @@ export function fieldContourGeometry(samples: readonly FieldSample[]): BufferGeo
     slots.set(row * stride + column, index);
     const [x, y, z] = toRenderCoordinates(geodeticToEcef({ latitudeRad: sample.latitudeRad, longitudeRad: sample.longitudeRad, heightM: FIELD_LIFT_M }));
     positions[index * 3] = x; positions[index * 3 + 1] = y; positions[index * 3 + 2] = z;
-    colors[index * 3] = sample.color.r; colors[index * 3 + 1] = sample.color.g; colors[index * 3 + 2] = sample.color.b;
+    units[index] = sample.unit;
   });
   const indices: number[] = [];
   for (const [key, a] of slots) {
@@ -302,9 +370,24 @@ export function fieldContourGeometry(samples: readonly FieldSample[]): BufferGeo
     else if (c !== undefined && d !== undefined) indices.push(a, d, c);
   }
   geometry.setAttribute("position", new BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new BufferAttribute(colors, 3));
+  geometry.setAttribute("fieldUnit", new BufferAttribute(units, 1));
   geometry.setIndex(indices);
   return geometry;
+}
+
+/**
+ * An Earth-fixed basis that rides with a satellite, in render coordinates: x up through the
+ * sub-satellite point, y along the ground track, z completing the right-handed set. Turning a
+ * footprint by basis(now) · basis(then)ᵀ carries it rigidly along the ground with the satellite.
+ */
+export function groundTrackBasis(positionEcefM: Vector3, velocityEcefMps: Vector3, out: Matrix4): Matrix4 {
+  const up = new ThreeVector3(...toRenderCoordinates(positionEcefM)).normalize();
+  const along = new ThreeVector3(...toRenderCoordinates(velocityEcefMps));
+  along.addScaledVector(up, -along.dot(up));
+  if (!(along.lengthSq() > 0)) along.set(0, 1, 0).addScaledVector(up, -up.y);
+  if (!(along.lengthSq() > 0)) along.set(1, 0, 0).addScaledVector(up, -up.x);
+  along.normalize();
+  return out.makeBasis(up, along, new ThreeVector3().crossVectors(up, along));
 }
 
 /** A field already meshed up to its footprint's edge (see core/sensors/footprint-grid.ts). */
@@ -312,14 +395,14 @@ export function fieldMeshGeometry(vertices: readonly FieldSample[], triangles: r
   const geometry = new BufferGeometry();
   if (vertices.length < 3 || triangles.length < 3) return geometry;
   const positions = new Float32Array(vertices.length * 3);
-  const colors = new Float32Array(vertices.length * 3);
+  const units = new Float32Array(vertices.length);
   vertices.forEach((vertex, index) => {
     const [x, y, z] = toRenderCoordinates(geodeticToEcef({ latitudeRad: vertex.latitudeRad, longitudeRad: vertex.longitudeRad, heightM: FIELD_LIFT_M }));
     positions[index * 3] = x; positions[index * 3 + 1] = y; positions[index * 3 + 2] = z;
-    colors[index * 3] = vertex.color.r; colors[index * 3 + 1] = vertex.color.g; colors[index * 3 + 2] = vertex.color.b;
+    units[index] = vertex.unit;
   });
   geometry.setAttribute("position", new BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new BufferAttribute(colors, 3));
+  geometry.setAttribute("fieldUnit", new BufferAttribute(units, 1));
   geometry.setIndex([...triangles]);
   return geometry;
 }
@@ -1433,24 +1516,27 @@ export class OrbitViewer {
       this.rfFootprint.visible = false;
       return;
     }
-    const sample = (point: RequiredEirpFootprint["points"][number]) => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, color: scalarToColor(point.requiredEirpDbm, minDbm, maxDbm, colorScale, steps) });
+    const scale: FieldScale = { minValue: minDbm, maxValue: maxDbm, colorScale, steps, logarithmic: false };
+    const sample = (point: RequiredEirpFootprint["points"][number]) => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, unit: fieldUnit(point.requiredEirpDbm, scale) });
     const geometry = result.mesh ? fieldMeshGeometry(result.mesh.vertices.map(sample), result.mesh.triangles) : fieldContourGeometry(result.points.map(sample));
+    (this.rfFootprint.material as ShaderMaterial).uniforms.ramp!.value = fieldRampTexture(colorScale, steps);
     this.rfFootprint.geometry.dispose();
     this.rfFootprint.geometry = geometry;
     this.rfFootprint.visible = true;
     this.rfFootprint.userData = { minEirpDbm: result.minEirpDbm, maxEirpDbm: result.maxEirpDbm, samples: result.points.length };
   }
 
-  private setFieldFootprint(layer: Mesh, result: FootprintField | null, colorAt: (value: number) => { r: number; g: number; b: number }): void {
+  private setFieldFootprint(layer: Mesh, result: FootprintField | null, scale?: FieldScale): void {
     if (this.disposed) return;
     layer.geometry.dispose();
-    if (result === null || result.points.length === 0) {
+    if (result === null || result.points.length === 0 || !scale) {
       layer.geometry = new BufferGeometry();
       layer.visible = false;
       layer.userData = {};
       return;
     }
-    const sample = (point: { latitudeRad: number; longitudeRad: number; value: number }) => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, color: colorAt(point.value) });
+    const sample = (point: { latitudeRad: number; longitudeRad: number; value: number }) => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, unit: fieldUnit(point.value, scale) });
+    (layer.material as ShaderMaterial).uniforms.ramp!.value = fieldRampTexture(scale.colorScale, scale.steps);
     layer.geometry = result.mesh ? fieldMeshGeometry(result.mesh.vertices.map(sample), result.mesh.triangles) : fieldContourGeometry(result.points.map(sample));
     layer.visible = true;
     layer.userData = { minValue: result.minValue, maxValue: result.maxValue, samples: result.points.length };
@@ -1605,8 +1691,8 @@ export class OrbitViewer {
       this.footprints.geometry.setDrawRange(0, 0);
       this.lastFootprintSatelliteId = null;
       if (this.lastRfKey) this.setRfFootprint(null, "rdylgn", 0, 1);
-      if (this.lastGsdKey) this.setFieldFootprint(this.gsdFootprint, null, () => ({ r: 0, g: 0, b: 0 }));
-      if (this.lastCustomKey) this.setFieldFootprint(this.customFootprint, null, () => ({ r: 0, g: 0, b: 0 }));
+      if (this.lastGsdKey) this.setFieldFootprint(this.gsdFootprint, null);
+      if (this.lastCustomKey) this.setFieldFootprint(this.customFootprint, null);
       this.lastRfKey = this.lastGsdKey = this.lastCustomKey = "";
       return;
     }
@@ -1663,19 +1749,37 @@ export class OrbitViewer {
     this.updateRfFootprint(selected, asset, resolveTarget);
     this.updateFieldFootprints(selected, asset, resolveTarget);
     if (this.fieldComputedThisFrame) this.lastFieldComputeMs = performance.now();
+    this.carryFieldFootprints(selected);
+  }
+
+  // A coloured field is sampled only every few frames, but the outline is redrawn every frame.
+  // Between samples, each field is turned about the Earth's centre so it moves with the
+  // satellite instead of standing still on the ground and jumping at the next sample.
+  private readonly fieldAnchors = new Map<Mesh, { geometry: BufferGeometry; satelliteId: string; inverse: Matrix4 }>();
+  private readonly fieldBasis = new Matrix4();
+  private readonly fieldMotion = new Matrix4();
+  private carryFieldFootprints(selected: SatelliteSnapshot): void {
+    const basis = groundTrackBasis(selected.ecef.positionM, selected.ecef.velocityMps, this.fieldBasis);
+    for (const layer of [this.rfFootprint, this.gsdFootprint, this.customFootprint]) {
+      let anchor = this.fieldAnchors.get(layer);
+      if (!anchor || anchor.geometry !== layer.geometry || anchor.satelliteId !== selected.id) {
+        anchor = { geometry: layer.geometry, satelliteId: selected.id, inverse: basis.clone().transpose() };
+        this.fieldAnchors.set(layer, anchor);
+      }
+      layer.quaternion.setFromRotationMatrix(this.fieldMotion.multiplyMatrices(basis, anchor.inverse));
+    }
   }
 
   private lastGsdKey = "";
   private lastCustomKey = "";
   private fieldsPending = false;
   private lastFieldComputeMs = 0;
-  // Cache key for a sampled footprint field. Fields used to be keyed on a 5 s time
-  // bucket, so during a slew (or simply as the satellite moved) the coloured contour
-  // trailed the outline. Keying on where the boresight meets the ground, quantised to
-  // half a grid cell, makes the field follow pointing changes. A slow 30 s bucket
-  // still refreshes time-dependent variables (lighting, local time).
+  // Cache key for a sampled footprint field: where the boresight meets the ground, quantised
+  // to one grid cell, so a slew re-samples the field. Motion along the ground between samples
+  // is handled by carryFieldFootprints, so a resample only refreshes the values. A slow 30 s
+  // bucket still refreshes time-dependent variables (lighting, local time).
   private fieldKey(sensor: Sensor, selected: SatelliteSnapshot, resolveTarget: SensorTargetResolver, resolutionDeg: number): string {
-    const cell = Math.max(0.02, resolutionDeg / 2);
+    const cell = Math.max(0.05, resolutionDeg);
     let anchor: string;
     try {
       const boresight = sensorBasis(sensor, selected.eci, resolveTarget).z;
@@ -1701,7 +1805,7 @@ export class OrbitViewer {
   private markFieldComputed(): void { this.fieldComputedThisFrame = true; }
   private updateFieldFootprints(selected: SatelliteSnapshot, asset: SatelliteAsset, resolveTarget: SensorTargetResolver): void {
     const gsdSensor = this.sensorsOf(asset).find(item => item.advanced?.gsd.enabled);
-    if (!gsdSensor?.advanced) { if (this.lastGsdKey) this.setFieldFootprint(this.gsdFootprint, null, () => ({ r: 0, g: 0, b: 0 })); this.lastGsdKey = ""; }
+    if (!gsdSensor?.advanced) { if (this.lastGsdKey) this.setFieldFootprint(this.gsdFootprint, null); this.lastGsdKey = ""; }
     else {
       const gsd = gsdSensor.advanced.gsd;
       const key = this.fieldKey(gsdSensor, selected, resolveTarget, gsd.resolutionDeg);
@@ -1709,11 +1813,11 @@ export class OrbitViewer {
         this.lastGsdKey = key;
         this.markFieldComputed();
         const field = computeGsdFootprint(gsdSensor, selected.eci, gsd, resolveTarget);
-        this.setFieldFootprint(this.gsdFootprint, field, value => scalarToColor(value, gsd.minGsd, gsd.maxGsd, gsd.colorScale, gsd.steps, true));
+        this.setFieldFootprint(this.gsdFootprint, field, { minValue: gsd.minGsd, maxValue: gsd.maxGsd, colorScale: gsd.colorScale, steps: gsd.steps, logarithmic: true });
       }
     }
     const customSensor = this.sensorsOf(asset).find(item => item.advanced?.custom.enabled && item.advanced.custom.expression.trim());
-    if (!customSensor?.advanced) { if (this.lastCustomKey) this.setFieldFootprint(this.customFootprint, null, () => ({ r: 0, g: 0, b: 0 })); this.lastCustomKey = ""; return; }
+    if (!customSensor?.advanced) { if (this.lastCustomKey) this.setFieldFootprint(this.customFootprint, null); this.lastCustomKey = ""; return; }
     const custom = customSensor.advanced.custom;
     const key = this.fieldKey(customSensor, selected, resolveTarget, custom.resolutionDeg);
     if (key === this.lastCustomKey || this.fieldThrottled()) return;
@@ -1721,7 +1825,7 @@ export class OrbitViewer {
     this.markFieldComputed();
     let field: FootprintField | null = null;
     try { field = computeCustomFootprint(customSensor, selected.eci, custom, resolveTarget); } catch { field = null; }
-    this.setFieldFootprint(this.customFootprint, field, value => scalarToColor(value, custom.minValue, custom.maxValue, custom.colorScale, custom.steps));
+    this.setFieldFootprint(this.customFootprint, field, { minValue: custom.minValue, maxValue: custom.maxValue, colorScale: custom.colorScale, steps: custom.steps, logarithmic: false });
   }
 
   private lastRfKey = "";
