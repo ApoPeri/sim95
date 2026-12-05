@@ -67,7 +67,9 @@ export function ttMinusUtcS(utcUnixS: number): number {
 
 /** Days of TT since J2000.0 (2000-01-01 12:00:00 TT) at a UTC instant. */
 export function daysSinceJ2000Tt(utcUnixS: number): number {
-  return (utcUnixS + ttMinusUtcS(utcUnixS)) / 86400 + JD_AT_UNIX_EPOCH - JD_J2000;
+  // The epoch offset is combined first (exactly −10957.5 d): adding the small day count to the
+  // Julian date near 2.4e6 and subtracting J2000 afterwards would round at ~5e-10 d (40 µs).
+  return (utcUnixS + ttMinusUtcS(utcUnixS)) / 86400 + (JD_AT_UNIX_EPOCH - JD_J2000);
 }
 
 /** Julian centuries of TT since J2000.0 at a UTC instant. */

@@ -34,7 +34,8 @@ test("ground view looks up from the selected site, and the sky follows the Sky s
   await expect.poll(async () => (await viewer()).state?.kind).toBe("station");
   const entered = await viewer();
   expect(entered.state?.trackId).not.toBeNull();
-  expect(entered.hud).toContain("Ground view");
+  // The HUD is drawn on the frame after the view changes, so wait for its text.
+  await expect.poll(async () => (await viewer()).hud).toContain("Ground view");
   // Daytime at the site: the automatic sky lights up.
   await expect.poll(async () => (await viewer()).daylight).toBeGreaterThan(0.9);
 

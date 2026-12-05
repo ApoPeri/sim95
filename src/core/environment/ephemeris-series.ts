@@ -304,7 +304,6 @@ export const SUN_LONGITUDE_TERMS: readonly number[] = [
   4, 3, 2, -0.5464, 0.1065,
 ];
 export const SUN_LATITUDE_TERMS: readonly number[] = [
-,
 ];
 export const SUN_DISTANCE_TERMS: readonly number[] = [
   0, 1, 0, -0.000000602, -0.016706575,

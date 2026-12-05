@@ -276,6 +276,11 @@ function readSensorAdvanced(): SensorAdvanced {
     },
   };
 }
+/** A longitude typed past a half turn (200°) is the same place as -160°: keep it in [-180, 180). */
+function wrapLongitudeDeg(degrees: number): number {
+  return ((degrees + 180) % 360 + 360) % 360 - 180;
+}
+
 export function readConstellationNetwork(interConstellationLinks: ConstellationNetwork["interConstellationLinks"] = []): ConstellationNetwork {
   return {
     linksEnabled: input("prop-const-links-enabled").checked,
@@ -818,7 +823,7 @@ export function initClassicDesign(context: ClassicContext): void {
     if (!asset) throw new RangeError("Select a ground target first");
     const lunar = select("prop-target-body").value === "moon";
     const { body: _body, ...rest } = asset;
-    const updated = { ...rest, ...(lunar ? { body: "moon" as const } : {}), position: { ...asset.position, latitudeRad: readNumber("prop-lat") * DEG_TO_RAD, longitudeRad: readNumber("prop-lon") * DEG_TO_RAD } };
+    const updated = { ...rest, ...(lunar ? { body: "moon" as const } : {}), position: { ...asset.position, latitudeRad: readNumber("prop-lat") * DEG_TO_RAD, longitudeRad: wrapLongitudeDeg(readNumber("prop-lon")) * DEG_TO_RAD } };
     commit({ ...mission, stations: mission.stations.map(item => item.id === asset.id ? updated : item) }, lunar ? "Ground target position updated (selenographic, on the Moon)" : "Ground target position updated (WGS84)");
   };
   bind("btn-apply-target", applyTarget);
@@ -855,7 +860,7 @@ export function initClassicDesign(context: ClassicContext): void {
     set("prop-sensor-adv-custom-min", example.minValue);
     set("prop-sensor-adv-custom-max", example.maxValue);
     updateCompileStatus();
-    applySensor();
+    attempt(applySensor);
   }, events);
   renderVariablesTable();
   const legendSpec = {

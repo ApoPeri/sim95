@@ -75,7 +75,7 @@ test("a satellite joins or leaves constellations, taking the right body", () => 
 test("older files with all-lunar constellations open as lunar constellations", () => {
   const lunar = moveConstellationToBody(walkerMission(), "w", "moon", epoch);
   const { centralBody: _body, ...plain } = lunar.groups.find(item => item.id === "w")!;
-  const old = { ...lunar, groups: lunar.groups.map(item => item.id === "w" ? plain : item) };
+  const old: typeof lunar = { ...lunar, groups: lunar.groups.map(item => item.id === "w" ? plain : item) };
   assert.equal(migrateConstellationBodies(old).groups.find(item => item.id === "w")!.centralBody, "moon");
   // A scenario with no all-lunar constellation comes back as it was.
   const earth = walkerMission();

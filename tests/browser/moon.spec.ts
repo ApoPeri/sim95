@@ -58,17 +58,18 @@ test("a satellite can be made Moon-centred from the property panel", async ({ pa
   await pauseAtStart(page);
   await page.locator("#prop-central-body").selectOption("moon");
   await expect(page.locator("#prop-propagator")).toHaveValue("numerical");
-  await expect(page.locator("#prop-sma")).toHaveValue("1837.4");
+  // The satellite keeps its altitude: GEO's 35 744 km perigee altitude plus the Moon's 1737 km radius.
+  await expect(page.locator("#prop-sma")).toHaveValue(/^37518\./);
   await expect(page.locator("#prop-fm-moon")).toBeChecked();
   const distanceKm = (): Promise<number> => page.evaluate(() => {
     const eci = JSON.parse(document.getElementById("canvas-container")!.dataset.eci!) as { positionM: number[] };
     return Math.hypot(eci.positionM[0]!, eci.positionM[1]!, eci.positionM[2]!) / 1000;
   });
-  // In lunar orbit: within the Moon's perigee–apogee range of Earth, plus the 1837 km orbit radius.
-  await expect.poll(distanceKm).toBeGreaterThan(354000);
-  expect(await distanceKm()).toBeLessThan(409000);
-  // A constellation member stays under its constellation; the Moon row lists only ungrouped lunar satellites.
+  // In lunar orbit: within the Moon's perigee–apogee range of Earth, give or take the 37 519 km orbit radius.
+  await expect.poll(distanceKm).toBeGreaterThan(354000 - 37600);
+  expect(await distanceKm()).toBeLessThan(409000 + 37600);
+  // A satellite made lunar leaves its constellation (which stays around Earth) and is listed under the Moon row.
   const moonRow = page.locator('#object-tree .tree-item[data-key="moon"]');
-  await expect(moonRow).not.toContainText("orbiting");
+  await expect(moonRow).toContainText("1 orbiting");
   await expect(page.locator('#object-tree .tree-item[data-type=satellite][data-id="satellite-1"]')).toHaveCount(1);
 });

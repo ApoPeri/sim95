@@ -22,7 +22,7 @@ import { parseCinematicScript } from "../../src/core/view/cinematic-script.ts";
 import { resolveCameraShot } from "../../src/core/view/cinematic-timeline.ts";
 import {
   add, altitude, ASCENT, bodiesAt, coast, cross, dot, earthSpin, flyAscent, flyEntry, gravity, measureFlyby, norm, rk4, row, scale,
-  shifted, sub, tliBurn, unit, VEHICLE_HALF_LENGTH_M, type Row, type State,
+  sub, tliBurn, unit, type Row, type State,
 } from "./free-return.ts";
 
 const deg = DEG_TO_RAD;

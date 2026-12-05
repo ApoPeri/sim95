@@ -14,10 +14,18 @@ export function format(value: number, digits = 3): string {
 }
 export function utc(timeUnixS: number): string { return new Date(timeUnixS * 1000).toISOString(); }
 
+/** The field's visible label ("SMA (km)"), falling back to its element id. */
+function fieldName(node: HTMLInputElement): string {
+  // Most panel fields put a bare <label> just before the input (no for=), so look there too.
+  const owner = node.labels?.[0] ?? (node.previousElementSibling instanceof HTMLLabelElement ? node.previousElementSibling : node.closest(".form-group")?.querySelector("label"));
+  const label = owner?.textContent?.replace(/\s+/g, " ").replace(/:\s*$/, "").trim();
+  return label || node.id;
+}
+
 export function readNumber(id: string): number {
   const node = input(id);
   const value = node.valueAsNumber;
-  if (node.value.trim() === "" || !Number.isFinite(value)) throw new RangeError(`${id}: enter a finite number`);
+  if (node.value.trim() === "" || !Number.isFinite(value)) throw new RangeError(`${fieldName(node)}: enter a finite number`);
   const minimum = node.min === "" ? -Infinity : Number(node.min);
   const maximum = node.max === "" ? Infinity : Number(node.max);
   const clipped = Math.min(maximum, Math.max(minimum, value));

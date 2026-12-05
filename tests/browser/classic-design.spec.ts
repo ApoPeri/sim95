@@ -110,7 +110,7 @@ test("constellation creation, strict Walker generation, bulk sensors, rename, du
   const before = await page.evaluate(() => window.designHarness.commits);
   await page.locator("#btn-generate-walker").click();
   expect(await page.evaluate(() => window.designHarness.commits)).toBe(before);
-  expect(await page.evaluate(() => window.designHarness.report)).toContain("divisible");
+  expect(await page.evaluate(() => window.designHarness.report)).toContain("multiple of planes");
   await page.locator("#prop-const-sensor-halfangle").fill("20");
   await page.locator("#btn-apply-const-sensors").click();
   const angles = await page.evaluate(() => window.designHarness.mission().satellites.filter(item => item.groupId !== null && item.groupId !== "group-1").map(item => item.sensors[0]!.geometry));

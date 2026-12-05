@@ -63,9 +63,10 @@ test("the toolbar Layers Clouds checkbox shows and hides the cloud layer", async
     const viewer = (window as unknown as { __viewer: { cloudsMesh: { visible: boolean } | null } }).__viewer;
     return viewer.cloudsMesh === null ? null : viewer.cloudsMesh.visible;
   });
-  // The cloudless day map is the basemap, so the separate cloud layer starts off.
+  // The cloudless day map is the basemap, so the separate cloud layer starts off. Its 11 MB map
+  // loads the first time the layer is shown, so until then there is no mesh at all (null).
   await expect(page.locator("#show-clouds")).not.toBeChecked();
-  await expect.poll(cloudsVisible).toBe(false);
+  expect(await cloudsVisible()).not.toBe(true);
   await openLayers(page);
   await page.locator("#show-clouds").check();
   await expect.poll(cloudsVisible).toBe(true);

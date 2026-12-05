@@ -194,7 +194,9 @@ export function createClassicShell(signal: AbortSignal) {
   }
   bind("results-modal-clear", () => { text("analysis-output", "Ready."); text("results-modal-output", "Ready."); });
   const copy = (id: string): void => {
-    void navigator.clipboard.writeText(element(id).textContent ?? "").then(() => report("Copied to clipboard"), error => report(errorText(error)));
+    const failed = (error: unknown): void => report(`Could not copy: the browser blocked clipboard access (${errorText(error)}). Select the text in the box and copy it by hand.`);
+    if (!navigator.clipboard?.writeText) { failed("clipboard unavailable"); return; }
+    void navigator.clipboard.writeText(element(id).textContent ?? "").then(() => report("Copied to clipboard"), failed);
   };
   bind("results-modal-copy", () => copy("results-modal-output"));
   bind("csv-modal-copy", () => copy("csv-modal-output"));

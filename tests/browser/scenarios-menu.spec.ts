@@ -8,6 +8,9 @@ const examples = readdirSync(new URL("../../examples/", import.meta.url)).filter
   .map(file => ({ file, name: (JSON.parse(readFileSync(new URL(`../../examples/${file}`, import.meta.url), "utf8")) as { name: string }).name }));
 
 test("the Scenarios menu opens every example scenario and the default demo", async ({ page }) => {
+  // Each example is opened in turn (a couple of seconds apiece under software rendering), so the
+  // budget grows with the folder instead of sitting at the 30 s default.
+  test.setTimeout(30_000 + examples.length * 5_000);
   await pinWallClock(page);
   await page.goto("/");
   await expect(page.locator(".orbit-canvas")).toBeVisible();
