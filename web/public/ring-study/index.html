@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Staggered Rings Constellation Study</title>
+  <meta name="description" content="A parametric family of constellations built from phase-locked crosslink rings, studied with live sim95 embeds: coverage, collisions, crosslinks and real-time downlink." />
+  <style>
+    :root {
+      --ink: #1d232b; --muted: #5b6673; --line: #dde2e8; --bg: #fbfbf9; --card: #ffffff;
+      --accent: #1f5fae; --accent-soft: #e8f0fa; --good: #1e7a4c; --bad: #a33a2b;
+      --series-a: #1f6fc4; --series-b: #c46a1f; --grid: #e6e9ed;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) { --ink: #e6e9ed; --muted: #9aa5b1; --line: #2c333c; --bg: #12161b; --card: #191e25; --accent: #7fb0ec; --accent-soft: #1d2a3a; --good: #6fcf9d; --bad: #f08a7b; --series-a: #6fb0f0; --series-b: #f0a86f; --grid: #252c35; }
+    }
+    :root[data-theme="dark"] { --ink: #e6e9ed; --muted: #9aa5b1; --line: #2c333c; --bg: #12161b; --card: #191e25; --accent: #7fb0ec; --accent-soft: #1d2a3a; --good: #6fcf9d; --bad: #f08a7b; --series-a: #6fb0f0; --series-b: #f0a86f; --grid: #252c35; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 Georgia, "Iowan Old Style", serif; }
+    header, main, footer { max-width: 780px; margin: 0 auto; padding: 0 16px; }
+    header { padding-top: 56px; }
+    .kicker { font: 600 12px/1 system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+    h1 { font-size: 2.2rem; line-height: 1.15; margin: 12px 0 10px; }
+    .dek { font-size: 1.12rem; color: var(--muted); margin: 0 0 8px; }
+    h2 { font: 700 1.4rem/1.3 system-ui, sans-serif; margin: 56px 0 6px; }
+    h2 .step { display: inline-block; font-size: .8rem; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 2px 8px; margin-right: 8px; vertical-align: 3px; }
+    h3 { font: 700 1.05rem/1.3 system-ui, sans-serif; margin: 28px 0 6px; }
+    p, li { max-width: 70ch; }
+    .figure { margin: 24px -16px 8px; }
+    @media (min-width: 960px) { .figure { margin-left: -100px; margin-right: -100px; } }
+    .sim { border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: #000; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 16px 0; font: 14px system-ui, sans-serif; }
+    @media (min-width: 960px) { .bar, .status, figcaption { margin-left: 0; margin-right: 0; } }
+    .bar .label { color: var(--muted); margin-right: 4px; }
+    button.chip { font: 600 13px system-ui, sans-serif; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+    button.chip:hover { border-color: var(--accent); }
+    button.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .status { font: 13px ui-monospace, Menlo, monospace; color: var(--muted); margin: 6px 16px 0; min-height: 1.4em; }
+    figcaption { font: 14px/1.5 system-ui, sans-serif; color: var(--muted); margin: 6px 16px 0; }
+    .table-wrap { overflow-x: auto; margin: 16px 0; }
+    table { width: 100%; border-collapse: collapse; font: 14px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+    th, td { text-align: right; padding: 7px 9px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { color: var(--muted); font-weight: 600; }
+    tr.pick td { background: var(--accent-soft); font-weight: 700; }
+    tr.clickable { cursor: pointer; }
+    tr.clickable:hover td { background: var(--accent-soft); }
+    td.fail { color: var(--bad); }
+    td.ok { color: var(--good); }
+    table.grid td.cell { cursor: pointer; text-align: center; min-width: 52px; }
+    table.grid td.cell:hover { outline: 2px solid var(--accent); outline-offset: -2px; }
+    table.grid td.cell.active { outline: 2px solid var(--ink); outline-offset: -2px; }
+    table.grid td.na { color: var(--line); text-align: center; }
+    table.grid th { text-align: center; }
+    .callout { background: var(--accent-soft); border-left: 4px solid var(--accent); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 20px 0; }
+    .callout p { margin: 0; }
+    .eq { font: 15px/1.5 ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; overflow-x: auto; margin: 14px 0; }
+    .chart { width: 100%; height: auto; display: block; font: 12px system-ui, sans-serif; }
+    .chart text { fill: var(--muted); }
+    .chart .axis { stroke: var(--line); }
+    .chart .gridline { stroke: var(--grid); }
+    .chart .cursor { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 3 3; }
+    .chart .limit { stroke: var(--bad); stroke-dasharray: 5 4; stroke-width: 1.2; }
+    .chart-card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 12px 4px; margin: 16px 0; }
+    .chart-card .title { font: 600 13px system-ui, sans-serif; margin: 0 0 4px 4px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; font: 12px system-ui, sans-serif; color: var(--muted); margin: 2px 4px 6px; }
+    .legend span::before { content: ""; display: inline-block; width: 14px; height: 3px; border-radius: 2px; background: currentColor; vertical-align: 3px; margin-right: 6px; }
+    .legend .a { color: var(--series-a); } .legend .b { color: var(--series-b); }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 16px 0; }
+    .stat { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-family: system-ui, sans-serif; }
+    .stat .v { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .stat .k { font-size: 12px; color: var(--muted); }
+    ol.steps { padding-left: 1.2em; }
+    footer { color: var(--muted); font: 13px system-ui, sans-serif; padding-top: 40px; padding-bottom: 60px; }
+    a { color: var(--accent); }
+    code { font-size: .88em; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="kicker">Mission design study · constellation type</div>
+    <h1>Staggered rings: two crosslinked rings that sweep the world every quarter orbit</h1>
+    <p class="dek">A Walker 20/10/0 at 70° and 550 km turns into two rings of ten satellites, each a permanent crosslink chain. This study defines the type parametrically, tests a proposed 15° stagger on alternate satellites, and shows which knob actually fixes the equator.</p>
+  </header>
+
+  <main>
+    <h2>The idea</h2>
+    <p>Put 20 satellites in 10 planes, two per plane, half an orbit apart, with phasing <em>F</em> = 0. Every plane's first satellite then has the same argument of latitude <em>u</em> at every instant, so those ten satellites always sit at the same latitude, spread around the globe. They form <strong>ring A</strong>. The second satellites, half an orbit behind, form <strong>ring B</strong>. In one quarter orbit (23.9 min) each ring moves from the equator to its turning latitude of 70°, ring A in the north and ring B in the south. It comes back in the next quarter.</p>
+    <p>Because neighbours in a ring stay in step, their spacing changes slowly, smoothly and predictably. Each ring is a crosslink chain that never has to re-target a link. Anything one member sees can reach the ground through whichever member is passing over a station.</p>
+    <div class="figure">
+      <div class="sim" id="sim1" data-sim95-scenario="../scenarios/staggered-rings.json" data-case="walker" data-t="0" data-rate="60" data-height="520" data-label="Simulation: the two rings and their crosslinks"></div>
+      <div class="bar" id="bar1"><span class="label">Jump to</span>
+        <button class="chip" data-t="0">Both rings at the equator</button>
+        <button class="chip" data-t="1435">Quarter orbit: rings at ±70°</button>
+        <button class="chip" data-t="2870">Half orbit: equator again</button>
+      </div>
+      <div class="status" id="status1" aria-live="polite">Loading the simulation…</div>
+      <figcaption>The plain 20/10/0, drawn on the paper map. Ink lines are ring crosslinks and downlink routes. Cones show where each satellite's receiver reaches the ground at 10° elevation.</figcaption>
+    </div>
+
+    <h2>The type, defined parametrically</h2>
+    <p>Call it a <strong>ring constellation</strong> <em>R</em>(<em>P</em>, <em>h</em>, <em>i</em>; δu, <em>S</em>, δΩ). It has <em>P</em> planes and 2<em>P</em> satellites. Plane <em>k</em> = 0 … <em>P</em>−1 and slot <em>s</em> ∈ {1, 2}:</p>
+    <div class="eq">Ω<sub>k</sub> = Ω<sub>0</sub> + k·360°/P + [k odd]·δΩ<br>u<sub>k,s</sub>(t) = u<sub>0</sub> + (s−1)·180° + [k odd ∧ s ∈ S]·δu + n·t<br>circular, altitude h, inclination i, n = √(μ/a³), a = R<sub>E</sub> + h</div>
+    <p>With δu = δΩ = 0 this is exactly Walker 2<em>P</em>/<em>P</em>/0. The stagger moves every other plane (the 2nd, 4th, …): slots in <em>S</em> move ahead along track by δu, and the whole plane turns by δΩ. Your proposal is <em>R</em>(10, 550 km, 70°; 15°, {1}, 0): ring A's alternate members move 15° ahead.</p>
+    <p>sim95's <code>walker</code> block now takes the stagger directly, so every number on this page comes from that one definition:</p>
+    <div class="eq">"walker": { "total": 20, "planes": 10, "phasing": 0, "altitudeM": 550000, "inclinationRad": 1.2217,<br>&nbsp;&nbsp;"stagger": { "phaseRad": 0.2618, "slots": [1], "raanRad": 0 } }</div>
+    <h3>What follows from the parameters</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Quantity</th><th>Formula</th><th>R(10, 550, 70°)</th></tr></thead>
+      <tbody>
+        <tr><td>Ring sweep, equator to turning latitude</td><td>T<sub>orb</sub>/4</td><td>23.9 min</td></tr>
+        <tr><td>Ring latitude at time t</td><td>φ = asin(sin i · sin u(t))</td><td>0° → ±70°</td></tr>
+        <tr><td>Ring link length, at the equator</td><td>2a·sin(180°/P)</td><td>4,282 km</td></tr>
+        <tr><td>Ring link length, at the turning latitude</td><td>2a·cos i·sin(180°/P)</td><td>1,464 km</td></tr>
+        <tr><td>Longest link that clears h<sub>min</sub> = 100 km</td><td>2√(a² − (R<sub>E</sub>+h<sub>min</sub>)²)</td><td>4,912 km → P ≥ 9</td></tr>
+        <tr><td>Distinct equator crossings</td><td>P if P even, 2P if P odd</td><td>10, 36° apart</td></tr>
+        <tr><td>Node conjunctions</td><td>P even and slot 2 not staggered with slot 1</td><td>yes: 0 km, twice an orbit</td></tr>
+        <tr><td>Equator revisit floor</td><td>T<sub>orb</sub>/2 unless δu ≈ 90°</td><td>47.8 min</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2>Does the world get scanned every quarter orbit?</h2>
+    <p>The ring only scans continuously if the footprints of neighbouring members touch. At the equator, members are 360°/<em>P</em> = 36° apart in longitude, about 4,000 km. Each satellite would need to reach 2,000 km to the side. At 550 km that is past the horizon for any camera, and still only just reachable by a receiver that hears down to about 5° elevation. <strong>So the concept suits wide-area RF payloads (AIS, ADS-B, RF geolocation), not imagers.</strong> An imager with a 55° cone gave a worst gap of 2.3 h in every layout tested.</p>
+    <p>With a horizon receiver, the answer depends on latitude. The chart shows the longest gap in each 15° latitude band over six hours, for a receiver that hears down to the selected elevation mask.</p>
+    <div class="bar" id="maskBar"><span class="label">Elevation mask</span>
+      <button class="chip" data-mask="coverage-5">5°</button>
+      <button class="chip" data-mask="coverage-10" aria-pressed="true">10°</button>
+    </div>
+    <div class="chart-card"><div class="title">Longest revisit gap by latitude (h)</div>
+      <div class="legend" id="covLegend"></div>
+      <svg class="chart" id="covChart" viewBox="0 0 720 300" role="img" aria-label="Longest revisit gap against latitude for each case"></svg>
+    </div>
+    <div class="table-wrap"><table id="covTable"><thead></thead><tbody></tbody></table></div>
+    <div class="callout"><p><strong>Mid-latitudes do get a quarter-orbit scan; the equator gets half an orbit at best.</strong> At 30–45° with a 5° mask, 20/10/0 revisits every 0.34–0.37 h, inside the 0.40 h quarter orbit. At the equator both rings cross at the same instant every half orbit, so no point there can wait much less than half an orbit (0.80 h) between rings. <strong>The 15° stagger on ring A changes nothing measurable</strong>: worst gap 1.47 h against 1.46 h at 10°. Moving a satellite 15° along its orbit makes it cross the equator 4 minutes later, and the Earth turns only 1° in that time. Where an orbit crosses the equator is fixed by its plane's RAAN, not its phase.</p></div>
+    <p>Two changes do fill the equator:</p>
+    <ul>
+      <li><strong>Odd P (22/11/0).</strong> Each descending node falls halfway between two ascending nodes, so the rings cross the equator at 22 longitudes 16.4° apart instead of 10 that are 36° apart. With a 10° mask the worst gap halves, from 1.46 h to 0.74 h, and the rings stay intact. It costs two more satellites.</li>
+      <li><strong>Whole planes staggered 90° (quadrature).</strong> Alternate planes cross the equator while the others turn at ±70°. This is the only along-track stagger that helps: 0.33 h mean revisit with a 5° mask, better than a quarter orbit. But ring neighbours are then a quarter orbit apart, and the links grow to 11,108 km, straight through the Earth. The rings no longer exist.</li>
+    </ul>
+    <div class="figure">
+      <div class="sim" id="sim2" data-sim95-scenario="../scenarios/staggered-rings.json" data-case="odd-11" data-t="0" data-rate="60" data-height="480" data-label="Simulation: compare layouts"></div>
+      <div class="bar" id="bar2"><span class="label">Layout</span></div>
+      <div class="status" id="status2" aria-live="polite">Loading the simulation…</div>
+      <figcaption>Pick a layout. At T+0 every layout but quadrature has both rings on the equator; watch where the cones fall between the crossings.</figcaption>
+    </div>
+
+    <h2>Collisions at the nodes</h2>
+    <p>With <em>P</em> even, plane <em>k</em>'s descending node is plane <em>k</em>+<em>P</em>/2's ascending node. With <em>F</em> = 0, slot 2 of the first and slot 1 of the second reach that point at the same moment. In 20/10/0 that is <strong>ten pairs on the same point, twice an orbit</strong>. The simulation measures 0 km at T+0. Real satellites would be held apart by small eccentricity and inclination offsets, but the nominal design should not depend on that.</p>
+    <p>A ring-A-only stagger cannot fix this. A pair always involves one ring-A satellite and one ring-B satellite, and because <em>P</em>/2 = 5 is odd, half of the ring-A satellites in those pairs are in unstaggered planes. Staggering both slots of a plane does fix it:</p>
+    <div class="chart-card"><div class="title">Closest approach between any two satellites, against stagger (km)</div>
+      <div class="legend"><span class="a">Whole planes (both slots)</span><span class="b">Ring A only (slot 1)</span></div>
+      <svg class="chart" id="sepChart" viewBox="0 0 720 240" role="img" aria-label="Closest approach against stagger"></svg>
+    </div>
+    <p>Watch for the near miss at 12–14°. At 13° adjacent planes come within 37 km where they cross at high latitude. The proposed 15° gives 268 km. <strong>9° gives 372 km</strong> and keeps every ring link out of the atmosphere (next section). 22/11/0 needs no stagger at all: its closest approach is 1,335 km.</p>
+    <div class="figure">
+      <div class="sim" id="sim3" data-sim95-scenario="../scenarios/staggered-rings.json" data-case="walker" data-t="0" data-rate="5" data-play="0" data-follow="rings-sat-6" data-select="rings-sat-6" data-height="440" data-label="Simulation: a node conjunction"></div>
+      <div class="bar" id="bar3"><span class="label">Case</span></div>
+      <div class="status" id="status3" aria-live="polite">Loading the simulation…</div>
+      <figcaption>Following satellite 3.2 (ring B, plane 3) at T+0. In 20/10/0 and with the ring-A stagger, satellite 8.1 sits on top of it.</figcaption>
+    </div>
+
+    <h2>Ring links and the atmosphere</h2>
+    <p>The stagger stretches the links. Neighbours are no longer at the same phase, and the gap is widest where the planes are furthest apart, at the equator. An optical link should stay above about 100 km, which at 550 km means links no longer than 4,910 km.</p>
+    <div class="chart-card"><div class="title">Lowest point of the longest ring link, against stagger (km above the surface)</div>
+      <svg class="chart" id="linkChart" viewBox="0 0 720 220" role="img" aria-label="Lowest link height against stagger"></svg>
+    </div>
+    <div class="table-wrap"><table id="linkTable"><thead><tr><th>Case</th><th>Ring A longest</th><th>Ring A in range</th><th>Ring B longest</th><th>Ring B in range</th><th>Closest approach</th></tr></thead><tbody></tbody></table></div>
+    <p>At 15° the longest ring-A link reaches 5,124 km and dips to 59 km altitude. It is out of range for 22% of the time, in three windows of up to 11 minutes per two hours, all near the equator. A ring with one broken link is still a chain, so no satellite is cut off, but a second break would split it. Staggers up to 11° keep every link above 100 km.</p>
+
+    <h2>Real-time downlink</h2>
+    <p>Every member of a ring can reach the ground whenever <em>any</em> member is over a station, so what matters is which <strong>latitudes</strong> have stations, not which longitudes. Seven stations spread from 78° N to 72° S give these figures for the fraction of six hours that a satellite has a route to the ground:</p>
+    <div class="table-wrap"><table id="reachTable"><thead></thead><tbody></tbody></table></div>
+    <p>The gaps come when a ring is at a latitude with no station near any of its members. The longest is about 14 minutes, while a ring crosses the low latitudes and its members are 4,000 km apart. A station network designed for the ring would put stations at about every 20° of latitude, with longitude free.</p>
+
+    <h2>Advantages beyond the quarter-orbit scan</h2>
+    <ol class="steps">
+      <li><strong>A static network topology.</strong> Each satellite keeps the same two neighbours for life, and the range to each swings smoothly between 1,464 and 4,282 km once per half orbit. Pointing changes slowly and predictably. There are no link handovers or reacquisitions, and routing tables never change. That makes optical terminals cheaper: smaller gimbals and no fast acquisition.</li>
+      <li><strong>A closed loop is redundant.</strong> Ten links in a ring means any single link or satellite can fail and every other member stays connected.</li>
+      <li><strong>Ground stations are sited by latitude, not longitude.</strong> Because the whole ring sits at one latitude, a station anywhere at that latitude serves all ten satellites. A short north–south chain of stations does the work of a worldwide network. The two rings mirror each other, so stations pair north and south.</li>
+      <li><strong>A synchronous global snapshot.</strong> All ten members of a ring look at the same latitude at the same moment. A whole latitude circle is observed in one instant and the band is swept monotonically. Moving targets such as ships and aircraft are neither counted twice nor missed between swaths, which matters for AIS and ADS-B track building.</li>
+      <li><strong>Deterministic revisit.</strong> Every point is passed at times set by its latitude alone, the same every orbit. Tasking, downlink scheduling and data products can be planned as a fixed timetable.</li>
+      <li><strong>Inter-ring handover at the equator.</strong> Ring A and ring B meet at the equator every half orbit (dangerously so without a stagger). With a whole-plane stagger they pass a few hundred kilometres apart, a natural moment to sync the two rings over short links. Otherwise they are separate networks.</li>
+      <li><strong>Uniform deployment.</strong> F = 0 means every plane gets an identical pair, 180° apart. One deployment recipe (such as the low-thrust phasing in the canal-watch study) serves every launch, and the stagger is a small extra phasing drift for alternate planes.</li>
+    </ol>
+
+    <h2>Recommendation</h2>
+    <div class="callout"><p><strong>Drop the 15° ring-A stagger.</strong> It does not improve equator coverage, leaves the node collisions in place, and pushes ring-A links into the atmosphere for a fifth of each orbit. If you need 20 satellites, <strong>stagger whole alternate planes by 9°</strong>: no collisions (372 km minimum), links above 133 km, and coverage the same as 20/10/0. If the equator matters, <strong>go to 22/11/0</strong>, which halves the worst equatorial gap at a 10° mask, avoids collisions by geometry, and keeps the rings intact.</p></div>
+
+    <h2>Try it yourself</h2>
+    <p>The sliders change the stagger (applied to the ring-A slots, as in your proposal), the cone drawn for each receiver, and the inclination. The scenario rebuilds when you let go.</p>
+    <div class="figure">
+      <div class="sim" id="sim4" data-sim95-scenario="../scenarios/staggered-rings.json" data-case="ring-a" data-params="1" data-rate="60" data-height="520" data-label="Simulation: the staggered ring constellation with sliders"></div>
+      <div class="status" id="status4" aria-live="polite">Loading the simulation…</div>
+    </div>
+  </main>
+
+  <footer>
+    Generated by <code>tools/generate/make-ring-study.ts</code> from <code>examples/staggered-rings.json</code>. J2 propagation, geometric visibility only; no link budgets, lighting, drag or station keeping. Coverage on a 3° grid over six hours at 20 s steps.
+  </footer>
+  <script src="../sim95-embed.js"></script>
+  <script src="study.js"></script>
+</body>
+</html>

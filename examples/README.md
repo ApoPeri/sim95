@@ -251,3 +251,13 @@ server, or `dist/canal-study/` after a build).
 Regenerate the files and the page's `results.json` with `node tools/generate/make-canal-study.ts`
 (about two minutes; `--no-run` writes the scenarios only).
 
+## `staggered-rings.json`
+
+Walker 20/10/0 at 70° and 550 km: slot 1 of every plane forms ring A, slot 2 forms ring B, and
+each ring is a permanent crosslink chain (`"topology": "ring"`). The study compares the plain
+pattern, ring A's alternate members staggered 15° along track, whole planes staggered 15°, 9° and
+90°, and 22/11/0. It measures revisit by latitude for a wide-area receiver at 5° and 10°
+elevation masks, node conjunctions, ring link lengths against a 100 km atmosphere clearance, and
+real-time routes to seven ground stations. The article page is `web/public/ring-study/`.
+
+Regenerate with `node tools/generate/make-ring-study.ts` (about 40 seconds).

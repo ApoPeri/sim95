@@ -1,0 +1,712 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "version": 1,
+  "name": "Staggered rings: Walker 20/10/0 at 70°",
+  "epochUnixS": 1780272000,
+  "groups": [
+    {
+      "id": "rings",
+      "name": "Ring",
+      "color": "#4ec9ff",
+      "sensorColor": "#8ad6ff",
+      "network": {
+        "linksEnabled": true,
+        "linkColor": "#14a06a",
+        "downlinkColor": "#e08a00",
+        "minimumRangeM": 0,
+        "maximumRangeM": 4910000,
+        "topology": "ring",
+        "maxIslPerSatellite": 4,
+        "linkCapacityGbps": 10,
+        "linkType": "optical",
+        "updateRateS": 30,
+        "role": "access",
+        "maxCrossLinks": 4,
+        "maxDownlinks": 4,
+        "downlinkMinimumElevationRad": 0.17453292519943295,
+        "storeForward": {
+          "enabled": false,
+          "windowS": 3600,
+          "stepS": 60,
+          "objective": "latency"
+        },
+        "interConstellationLinks": []
+      },
+      "walker": {
+        "total": 20,
+        "planes": 10,
+        "phasing": 0,
+        "altitudeM": 550000,
+        "inclinationRad": 1.2217304763960306,
+        "stagger": {
+          "phaseRad": 0.2617993877991494,
+          "slots": [
+            1
+          ]
+        },
+        "member": {
+          "propagator": "j2",
+          "sensors": [
+            {
+              "id": "scanner",
+              "name": "Wide-area receiver (10° elevation)",
+              "geometry": {
+                "shape": "cone",
+                "halfAngleRad": 1.1344640137963142
+              },
+              "pointing": {
+                "mode": "nadir"
+              }
+            }
+          ]
+        }
+      },
+      "role": "Scanning constellation",
+      "notes": "Slot 1 of each plane is ring A, slot 2 is ring B."
+    }
+  ],
+  "satellites": [],
+  "stations": [
+    {
+      "id": "gs-svalbard",
+      "name": "Svalbard",
+      "position": {
+        "latitudeRad": 1.365371073835164,
+        "longitudeRad": 0.2686061718819273,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Downlink ground station"
+    },
+    {
+      "id": "gs-inuvik",
+      "name": "Inuvik",
+      "position": {
+        "latitudeRad": 1.1931070766633236,
+        "longitudeRad": -2.3338542757668175,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Downlink ground station"
+    },
+    {
+      "id": "gs-hawaii",
+      "name": "Hawaii",
+      "position": {
+        "latitudeRad": 0.34592425774527613,
+        "longitudeRad": -2.713463388075584,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Downlink ground station"
+    },
+    {
+      "id": "gs-singapore",
+      "name": "Singapore",
+      "position": {
+        "latitudeRad": 0.02356194490192345,
+        "longitudeRad": 1.8120008294205128,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Downlink ground station"
+    },
+    {
+      "id": "gs-hartebeesthoek",
+      "name": "Hartebeesthoek",
+      "position": {
+        "latitudeRad": -0.45186574334133195,
+        "longitudeRad": 0.48328166987722987,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Downlink ground station"
+    },
+    {
+      "id": "gs-punta-arenas",
+      "name": "Punta Arenas",
+      "position": {
+        "latitudeRad": -0.923977306005798,
+        "longitudeRad": -1.2365657750379824,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Downlink ground station"
+    },
+    {
+      "id": "gs-troll",
+      "name": "Troll",
+      "position": {
+        "latitudeRad": -1.256811594361117,
+        "longitudeRad": 0.044331363000655974,
+        "heightM": 0,
+        "minimumElevationRad": 0.17453292519943295
+      },
+      "role": "Downlink ground station"
+    }
+  ],
+  "movers": [],
+  "study": {
+    "summary": "Twenty satellites in ten planes at 550 km and 70°, two per plane, phasing F = 0. Slot 1 of every plane shares one argument of latitude, so those ten satellites form a ring (ring A) that sweeps from the equator to 70° north and back while slot 2 (ring B) does the same in the south. Neighbours in a ring hold a slowly changing geometry, so each ring is a permanent crosslink chain, and a quarter orbit (23.9 min) carries each ring from the equator to its turning latitude. The study adds a 15° along-track stagger to alternate planes, either to ring A only or to whole planes, and measures what it does to coverage, collisions and the crosslinks.",
+    "objective": "Decide whether to stagger alternate planes, which slots, and by how much.",
+    "questions": [
+      "How long is the longest gap between looks at each latitude, with and without the stagger?",
+      "How close do satellites in opposite planes come to each other?",
+      "How long are the ring links, and do they stay above the atmosphere?",
+      "What fraction of the time does a satellite have a real-time route to a ground station?"
+    ],
+    "assumptions": [
+      "A wide-area receiver on every satellite (AIS, ADS-B or RF geolocation). A point counts as seen when a satellite is above 10° elevation from it (and, in the second coverage analysis, 5°). The 65° cone drawn in the view reaches the ground at 10°.",
+      "Ring crosslinks (topology \"ring\"): each satellite links to the same slot in the neighbouring planes, up to 4,910 km, so every link passes at least 100 km above the surface.",
+      "Seven downlink stations at 10° elevation, spread in latitude rather than longitude: Svalbard, Inuvik, Hawaii, Singapore, Hartebeesthoek, Punta Arenas, Troll.",
+      "J2 propagation. Six hours for coverage and links, one orbit is enough for the conjunction geometry since F = 0 repeats every orbit."
+    ],
+    "limitations": [
+      "Geometric only: no link budgets, data volume, lighting or cloud.",
+      "No drag or station keeping: the stagger is held exactly."
+    ],
+    "author": "sim95 worked example",
+    "tags": [
+      "LEO",
+      "constellation design",
+      "crosslinks",
+      "Walker"
+    ],
+    "durationS": 21600
+  },
+  "view": {
+    "theme": "paper",
+    "timeRate": 60,
+    "playing": true,
+    "camera": {
+      "position": [
+        2,
+        3.4,
+        2
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ]
+    },
+    "display": {
+      "sensors": true,
+      "trails": false,
+      "isl": true,
+      "downlinks": true,
+      "names": false
+    }
+  },
+  "parameters": [
+    {
+      "id": "stagger",
+      "label": "Stagger",
+      "unit": "deg",
+      "min": -30,
+      "max": 30,
+      "step": 1,
+      "scale": 0.017453292519943295,
+      "path": "groups[rings].walker.stagger.phaseRad",
+      "description": "How far the staggered satellites of every other plane move ahead along the orbit."
+    },
+    {
+      "id": "fov",
+      "label": "Receiver half-angle",
+      "unit": "deg",
+      "min": 30,
+      "max": 66,
+      "step": 1,
+      "scale": 0.017453292519943295,
+      "path": "groups[rings].walker.member.sensors[0].geometry.halfAngleRad",
+      "description": "Half-angle of each satellite's nadir cone, as drawn. The coverage analyses use the elevation mask."
+    },
+    {
+      "id": "inclination",
+      "label": "Inclination",
+      "unit": "deg",
+      "min": 50,
+      "max": 90,
+      "step": 5,
+      "scale": 0.017453292519943295,
+      "path": "groups[rings].walker.inclinationRad",
+      "description": "The rings' turning latitude."
+    }
+  ],
+  "cases": [
+    {
+      "id": "walker",
+      "name": "Plain 20/10/0",
+      "description": "No stagger.",
+      "set": {
+        "groups[rings].walker.stagger.phaseRad": 0
+      }
+    },
+    {
+      "id": "ring-a",
+      "name": "Ring A staggered 15°",
+      "description": "Slot 1 of every other plane moved ahead: the proposed design."
+    },
+    {
+      "id": "planes",
+      "name": "Planes staggered 15°",
+      "description": "Both slots of every other plane moved ahead.",
+      "set": {
+        "groups[rings].walker.stagger": {
+          "phaseRad": 0.2617993877991494
+        }
+      }
+    },
+    {
+      "id": "planes-9",
+      "name": "Planes staggered 9°",
+      "description": "Both slots, by the stagger that keeps the most clearance between satellites while every ring link stays above 100 km.",
+      "set": {
+        "groups[rings].walker.stagger": {
+          "phaseRad": 0.15707963267948966
+        }
+      }
+    },
+    {
+      "id": "odd-11",
+      "name": "22/11/0",
+      "description": "Eleven planes instead of ten: descending nodes fall between ascending ones.",
+      "set": {
+        "groups[rings].walker.total": 22,
+        "groups[rings].walker.planes": 11,
+        "groups[rings].walker.stagger": {}
+      }
+    },
+    {
+      "id": "quadrature",
+      "name": "Planes staggered 90°",
+      "description": "Alternate planes a quarter orbit ahead: one set of rings is at the equator while the other turns.",
+      "set": {
+        "groups[rings].walker.stagger": {
+          "phaseRad": 1.5707963267948966
+        }
+      }
+    }
+  ],
+  "analyses": [
+    {
+      "id": "coverage-10",
+      "kind": "coverage",
+      "name": "Revisit by latitude, 10° mask",
+      "useSensors": false,
+      "minimumElevationRad": 0.17453292519943295,
+      "gridStepRad": 0.05235987755982989,
+      "latitudeMinRad": -1.4660765716752369,
+      "latitudeMaxRad": 1.4660765716752369,
+      "stepS": 20
+    },
+    {
+      "id": "coverage-5",
+      "kind": "coverage",
+      "name": "Revisit by latitude, 5° mask",
+      "useSensors": false,
+      "minimumElevationRad": 0.08726646259971647,
+      "gridStepRad": 0.05235987755982989,
+      "latitudeMinRad": -1.4660765716752369,
+      "latitudeMaxRad": 1.4660765716752369,
+      "stepS": 20
+    },
+    {
+      "id": "conjunction",
+      "kind": "metric",
+      "cases": [
+        "walker",
+        "ring-a",
+        "planes",
+        "planes-9",
+        "quadrature"
+      ],
+      "name": "Closest approach, opposite planes",
+      "durationS": 5739,
+      "stepS": 2,
+      "quantities": {
+        "c1": {
+          "of": "range",
+          "from": "rings-sat-2",
+          "to": "rings-sat-11"
+        },
+        "c2": {
+          "of": "range",
+          "from": "rings-sat-4",
+          "to": "rings-sat-13"
+        },
+        "c3": {
+          "of": "range",
+          "from": "rings-sat-6",
+          "to": "rings-sat-15"
+        },
+        "c4": {
+          "of": "range",
+          "from": "rings-sat-8",
+          "to": "rings-sat-17"
+        },
+        "c5": {
+          "of": "range",
+          "from": "rings-sat-10",
+          "to": "rings-sat-19"
+        },
+        "c6": {
+          "of": "range",
+          "from": "rings-sat-12",
+          "to": "rings-sat-1"
+        },
+        "c7": {
+          "of": "range",
+          "from": "rings-sat-14",
+          "to": "rings-sat-3"
+        },
+        "c8": {
+          "of": "range",
+          "from": "rings-sat-16",
+          "to": "rings-sat-5"
+        },
+        "c9": {
+          "of": "range",
+          "from": "rings-sat-18",
+          "to": "rings-sat-7"
+        },
+        "c10": {
+          "of": "range",
+          "from": "rings-sat-20",
+          "to": "rings-sat-9"
+        }
+      },
+      "expression": "min(c1, c2, c3, c4, c5, c6, c7, c8, c9, c10) / 1000",
+      "unit": "km",
+      "condition": "min(c1, c2, c3, c4, c5, c6, c7, c8, c9, c10) < 10000"
+    },
+    {
+      "id": "ring-a-links",
+      "kind": "metric",
+      "cases": [
+        "walker",
+        "ring-a",
+        "planes",
+        "planes-9",
+        "quadrature"
+      ],
+      "name": "Longest ring A link",
+      "durationS": 7200,
+      "stepS": 10,
+      "quantities": {
+        "r1": {
+          "of": "range",
+          "from": "rings-sat-1",
+          "to": "rings-sat-3"
+        },
+        "r2": {
+          "of": "range",
+          "from": "rings-sat-3",
+          "to": "rings-sat-5"
+        },
+        "r3": {
+          "of": "range",
+          "from": "rings-sat-5",
+          "to": "rings-sat-7"
+        },
+        "r4": {
+          "of": "range",
+          "from": "rings-sat-7",
+          "to": "rings-sat-9"
+        },
+        "r5": {
+          "of": "range",
+          "from": "rings-sat-9",
+          "to": "rings-sat-11"
+        },
+        "r6": {
+          "of": "range",
+          "from": "rings-sat-11",
+          "to": "rings-sat-13"
+        },
+        "r7": {
+          "of": "range",
+          "from": "rings-sat-13",
+          "to": "rings-sat-15"
+        },
+        "r8": {
+          "of": "range",
+          "from": "rings-sat-15",
+          "to": "rings-sat-17"
+        },
+        "r9": {
+          "of": "range",
+          "from": "rings-sat-17",
+          "to": "rings-sat-19"
+        },
+        "r10": {
+          "of": "range",
+          "from": "rings-sat-19",
+          "to": "rings-sat-1"
+        }
+      },
+      "expression": "max(r1, r2, r3, r4, r5, r6, r7, r8, r9, r10) / 1000",
+      "unit": "km",
+      "condition": "max(r1, r2, r3, r4, r5, r6, r7, r8, r9, r10) <= 4910000"
+    },
+    {
+      "id": "ring-b-links",
+      "kind": "metric",
+      "cases": [
+        "walker",
+        "ring-a",
+        "planes",
+        "planes-9",
+        "quadrature"
+      ],
+      "name": "Longest ring B link",
+      "durationS": 7200,
+      "stepS": 10,
+      "quantities": {
+        "r1": {
+          "of": "range",
+          "from": "rings-sat-2",
+          "to": "rings-sat-4"
+        },
+        "r2": {
+          "of": "range",
+          "from": "rings-sat-4",
+          "to": "rings-sat-6"
+        },
+        "r3": {
+          "of": "range",
+          "from": "rings-sat-6",
+          "to": "rings-sat-8"
+        },
+        "r4": {
+          "of": "range",
+          "from": "rings-sat-8",
+          "to": "rings-sat-10"
+        },
+        "r5": {
+          "of": "range",
+          "from": "rings-sat-10",
+          "to": "rings-sat-12"
+        },
+        "r6": {
+          "of": "range",
+          "from": "rings-sat-12",
+          "to": "rings-sat-14"
+        },
+        "r7": {
+          "of": "range",
+          "from": "rings-sat-14",
+          "to": "rings-sat-16"
+        },
+        "r8": {
+          "of": "range",
+          "from": "rings-sat-16",
+          "to": "rings-sat-18"
+        },
+        "r9": {
+          "of": "range",
+          "from": "rings-sat-18",
+          "to": "rings-sat-20"
+        },
+        "r10": {
+          "of": "range",
+          "from": "rings-sat-20",
+          "to": "rings-sat-2"
+        }
+      },
+      "expression": "max(r1, r2, r3, r4, r5, r6, r7, r8, r9, r10) / 1000",
+      "unit": "km",
+      "condition": "max(r1, r2, r3, r4, r5, r6, r7, r8, r9, r10) <= 4910000"
+    },
+    {
+      "id": "reach-1",
+      "kind": "metric",
+      "name": "Satellite 1.1 (ring A) routed to the ground",
+      "stepS": 30,
+      "quantities": {
+        "svalbard": {
+          "of": "routeLatency",
+          "from": "rings-sat-1",
+          "to": "gs-svalbard"
+        },
+        "inuvik": {
+          "of": "routeLatency",
+          "from": "rings-sat-1",
+          "to": "gs-inuvik"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "rings-sat-1",
+          "to": "gs-hawaii"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "rings-sat-1",
+          "to": "gs-singapore"
+        },
+        "hartebeesthoek": {
+          "of": "routeLatency",
+          "from": "rings-sat-1",
+          "to": "gs-hartebeesthoek"
+        },
+        "puntaarenas": {
+          "of": "routeLatency",
+          "from": "rings-sat-1",
+          "to": "gs-punta-arenas"
+        },
+        "troll": {
+          "of": "routeLatency",
+          "from": "rings-sat-1",
+          "to": "gs-troll"
+        }
+      },
+      "expression": "min(svalbard, inuvik, hawaii, singapore, hartebeesthoek, puntaarenas, troll) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(svalbard, inuvik, hawaii, singapore, hartebeesthoek, puntaarenas, troll))"
+    },
+    {
+      "id": "reach-3",
+      "kind": "metric",
+      "name": "Satellite 2.1 (ring A) routed to the ground",
+      "stepS": 30,
+      "quantities": {
+        "svalbard": {
+          "of": "routeLatency",
+          "from": "rings-sat-3",
+          "to": "gs-svalbard"
+        },
+        "inuvik": {
+          "of": "routeLatency",
+          "from": "rings-sat-3",
+          "to": "gs-inuvik"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "rings-sat-3",
+          "to": "gs-hawaii"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "rings-sat-3",
+          "to": "gs-singapore"
+        },
+        "hartebeesthoek": {
+          "of": "routeLatency",
+          "from": "rings-sat-3",
+          "to": "gs-hartebeesthoek"
+        },
+        "puntaarenas": {
+          "of": "routeLatency",
+          "from": "rings-sat-3",
+          "to": "gs-punta-arenas"
+        },
+        "troll": {
+          "of": "routeLatency",
+          "from": "rings-sat-3",
+          "to": "gs-troll"
+        }
+      },
+      "expression": "min(svalbard, inuvik, hawaii, singapore, hartebeesthoek, puntaarenas, troll) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(svalbard, inuvik, hawaii, singapore, hartebeesthoek, puntaarenas, troll))"
+    },
+    {
+      "id": "reach-2",
+      "kind": "metric",
+      "name": "Satellite 1.2 (ring B) routed to the ground",
+      "stepS": 30,
+      "quantities": {
+        "svalbard": {
+          "of": "routeLatency",
+          "from": "rings-sat-2",
+          "to": "gs-svalbard"
+        },
+        "inuvik": {
+          "of": "routeLatency",
+          "from": "rings-sat-2",
+          "to": "gs-inuvik"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "rings-sat-2",
+          "to": "gs-hawaii"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "rings-sat-2",
+          "to": "gs-singapore"
+        },
+        "hartebeesthoek": {
+          "of": "routeLatency",
+          "from": "rings-sat-2",
+          "to": "gs-hartebeesthoek"
+        },
+        "puntaarenas": {
+          "of": "routeLatency",
+          "from": "rings-sat-2",
+          "to": "gs-punta-arenas"
+        },
+        "troll": {
+          "of": "routeLatency",
+          "from": "rings-sat-2",
+          "to": "gs-troll"
+        }
+      },
+      "expression": "min(svalbard, inuvik, hawaii, singapore, hartebeesthoek, puntaarenas, troll) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(svalbard, inuvik, hawaii, singapore, hartebeesthoek, puntaarenas, troll))"
+    },
+    {
+      "id": "reach-4",
+      "kind": "metric",
+      "name": "Satellite 2.2 (ring B) routed to the ground",
+      "stepS": 30,
+      "quantities": {
+        "svalbard": {
+          "of": "routeLatency",
+          "from": "rings-sat-4",
+          "to": "gs-svalbard"
+        },
+        "inuvik": {
+          "of": "routeLatency",
+          "from": "rings-sat-4",
+          "to": "gs-inuvik"
+        },
+        "hawaii": {
+          "of": "routeLatency",
+          "from": "rings-sat-4",
+          "to": "gs-hawaii"
+        },
+        "singapore": {
+          "of": "routeLatency",
+          "from": "rings-sat-4",
+          "to": "gs-singapore"
+        },
+        "hartebeesthoek": {
+          "of": "routeLatency",
+          "from": "rings-sat-4",
+          "to": "gs-hartebeesthoek"
+        },
+        "puntaarenas": {
+          "of": "routeLatency",
+          "from": "rings-sat-4",
+          "to": "gs-punta-arenas"
+        },
+        "troll": {
+          "of": "routeLatency",
+          "from": "rings-sat-4",
+          "to": "gs-troll"
+        }
+      },
+      "expression": "min(svalbard, inuvik, hawaii, singapore, hartebeesthoek, puntaarenas, troll) * 1000",
+      "unit": "ms",
+      "condition": "isFinite(min(svalbard, inuvik, hawaii, singapore, hartebeesthoek, puntaarenas, troll))"
+    }
+  ],
+  "activeCase": "ring-a"
+}

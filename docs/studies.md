@@ -147,7 +147,7 @@ them. A group with a `walker` block needs no entries in `satellites`:
 - `stagger` moves every other plane (the 2nd, 4th, …): `phaseRad` moves the slots listed in
   `slots` (numbered from 1; default every slot) ahead along the orbit, and `raanRad` turns the
   whole plane east. With `phasing` 0, each slot's satellites share one argument of latitude and
-  form a ring; a stagger zigzags it, for example
+  form a ring; a stagger zigzags it. `examples/staggered-rings.json` studies this:
   `"stagger": { "phaseRad": 0.2618, "slots": [1] }`.
 - Every member gets what `member` gives it: `sensors`, `color` (default: the constellation's),
   `propagator`, `forceModel`, `shape`, `bus` and `propulsion`. A member's sensor ids are prefixed
