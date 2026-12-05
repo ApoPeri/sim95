@@ -36,6 +36,25 @@ test("editing after undo clears redo and identical commits do not add history", 
   assert.equal(store.undo(), false);
 });
 
+test("commits sharing a coalesce key make one undo step", () => {
+  const store = new MissionStore(createDefaultMission());
+  const original = store.mission.name;
+  store.commit({ ...store.mission, name: "Before" });
+  for (const name of ["Drag 1", "Drag 2", "Drag 3"]) store.commit({ ...store.mission, name }, { coalesce: "orbit:1" });
+  assert.equal(store.mission.name, "Drag 3");
+  store.commit({ ...store.mission, name: "Next gesture" }, { coalesce: "orbit:2" });
+  assert.equal(store.undo(), true);
+  assert.equal(store.mission.name, "Drag 3");
+  assert.equal(store.undo(), true);
+  assert.equal(store.mission.name, "Before");
+  // After an undo the same key starts a new step rather than overwriting history.
+  store.commit({ ...store.mission, name: "Again" }, { coalesce: "orbit:1" });
+  assert.equal(store.undo(), true);
+  assert.equal(store.mission.name, "Before");
+  assert.equal(store.undo(), true);
+  assert.equal(store.mission.name, original);
+});
+
 test("CSV output quotes separators and escapes formula-like labels without altering numeric signs", () => {
   const csv = toCsv(["Name", "Value"], [["comma, and \"quotes\"", -1.2], ["=SUM(A1)", 3], [" +cmd", null], ["two\nlines", 0]]);
   assert.equal(csv, 'Name,Value\r\n"comma, and ""quotes""",-1.2\r\n\'=SUM(A1),3\r\n\' +cmd,\r\n"two\nlines",0\r\n');

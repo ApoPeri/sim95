@@ -8,7 +8,8 @@
 // per frame. The short end pieces that join each run to the vehicle's exact positions at the
 // window's edges change every frame and are drawn on their own.
 import { TrailCache, trailBend, trailGridS, trailPeriodS, trailPoint, type TrailPoint } from "../../core/view/trail-cache.ts";
-import type { Mission, SatelliteAsset } from "../../core/types.ts";
+import { satelliteBody } from "../../core/scenario/central-body.ts";
+import type { CentralBody, Mission, SatelliteAsset } from "../../core/types.ts";
 
 export type TrailKind = "eci" | "ecef" | "ground";
 export const TRAIL_KINDS: readonly TrailKind[] = ["eci", "ecef", "ground"];
@@ -29,6 +30,8 @@ export interface TrailSpan {
   readonly satelliteId: string;
   readonly color: string;
   readonly cache: TrailCache;
+  /** The body the satellite orbits: a lunar satellite's ground track lies Moon-fixed on the Moon. */
+  readonly body: CentralBody;
   readonly first: number;
   readonly last: number;
 }
@@ -36,6 +39,7 @@ export interface TrailSpan {
 export interface TrailEnds {
   readonly satelliteId: string;
   readonly color: string;
+  readonly body: CentralBody;
   /** Pieces from an exact window edge to the cells (or edge to edge when there are none). */
   readonly pairs: readonly (readonly [TrailPoint, TrailPoint])[];
 }
@@ -144,7 +148,8 @@ export class TrailSet {
         const wanted = Math.ceil(startUnixS / grid);
         const first = Math.min(last, Math.max(wanted, cache.reached));
         const filled = cache.reached <= wanted;
-        spans[kind].push({ satelliteId: satellite.id, color: satellite.color, cache, first, last });
+        const body = satelliteBody(satellite);
+        spans[kind].push({ satelliteId: satellite.id, color: satellite.color, cache, body, first, last });
         const pairs: (readonly [TrailPoint, TrailPoint])[] = [];
         let start = entry.starts.get(kind);
         if (filled && start?.t !== startUnixS) {
@@ -158,7 +163,7 @@ export class TrailSet {
           if (filled && startUnixS < firstPoint.t) pairs.push([start!, firstPoint]);
           if (end.t > lastPoint.t) pairs.push([lastPoint, end]);
         }
-        ends[kind].push({ satelliteId: satellite.id, color: satellite.color, pairs });
+        ends[kind].push({ satelliteId: satellite.id, color: satellite.color, body, pairs });
       }
     }
     // Unchanged when every kind's spans cover the same cells as last frame.

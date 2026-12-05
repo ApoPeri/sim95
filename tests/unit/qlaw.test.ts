@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { solarIlluminationFraction } from "../../src/core/environment/eclipse.ts";
 import { moonPositionEciM } from "../../src/core/environment/moon.ts";
 import { sunPositionEciM } from "../../src/core/environment/sun.ts";
-import { ManeuverTimeline, validateManeuvers } from "../../src/core/maneuvers/propulsion.ts";
+import { ManeuverTimeline, typicalLunarTransferDeltaV, validateManeuvers } from "../../src/core/maneuvers/propulsion.ts";
 import {
   flyQLawSchedule, qLawElementsAt, qLawMassAt, qLawThrustIntervals, solveQLaw, EARTH_QLAW_BODY,
 } from "../../src/core/maneuvers/maneuvers-qlaw.ts";
@@ -249,4 +249,26 @@ test("lunarTransfer maneuvers end in a Moon-centred orbit in the timeline", () =
   const b = timeline.stateAt(t1 + 60).positionM;
   assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 200e3);
   assert.ok(timeline.thrustIntervals().some(iv => iv.startUnixS > handoff));
+});
+
+test("a lunar transfer that misses names the thrust window and sizes the tank", () => {
+  const gto = el(24396e3, 0.73, 27, 20, 180);
+  const transfer: Maneuver = { id: "moon", name: "To the Moon", kind: "lunarTransfer", startUnixS: T0, maxDurationS: 365 * 86400, target: LUNAR };
+  const fly = (p: typeof propulsion) => new ManeuverTimeline({ orbit: gto, propagator: "j2", propulsion: p, maneuvers: [transfer] }).maneuvers[0]!;
+  // A small tank at far too much thrust (111 mm/s²): both problems are named, with settings.
+  const small = { dryMassKg: 150, propellantMassKg: 30, chemicalIspS: 220, electricThrustN: 20, electricIspS: 1500, electricPowerW: 400 };
+  const missed = fly(small);
+  assert.equal(missed.status, "skipped");
+  assert.match(missed.message, /^Runs out of propellant in the \w+ phase on day \d+, after [\d.]+ km\/s \(all 30\.0 kg\); thrust\/mass 111\.11 mm\/s² is above the 0\.5–1\.5 mm\/s²/);
+  // Typical Δv from this GTO to a 4000 km lunar orbit is 4.04 + 1.11 + 1.9 = 7.05 km/s; with 30%
+  // margin at 1500 s, 150 kg dry needs 150 (e^(9.2/14.7) - 1) = 130 kg, and 1 mm/s² at 280 kg.
+  relClose(typicalLunarTransferDeltaV(gto.semiMajorAxisM, LUNAR.semiMajorAxisM), 7050, 0.01);
+  assert.match(missed.message, /takes about 7\.0 km\/s \(up to 9\.2 km\/s as runs scatter\) and the tank holds 2\.7 km\/s: try about 130 kg of propellant and 280 mN of thrust \(1 mm\/s² at departure\)/);
+  assert.match(missed.message, /if it still misses, nudge the thrust/);
+  // Thrust inside the window and a tank that is big enough: nothing to size, only the nudge.
+  const inWindow = fly({ ...small, propellantMassKg: 150, electricThrustN: 0.2 });
+  if (inWindow.status === "skipped") assert.match(inWindow.message, /The encounter is sensitive to small changes, so nudge/);
+  // The suggested sizing flies this case to the Moon (in this build; the outcome is chaotic).
+  const sized = fly({ ...small, propellantMassKg: 130, electricThrustN: 0.28 });
+  assert.equal(sized.status, "planned", sized.message);
 });

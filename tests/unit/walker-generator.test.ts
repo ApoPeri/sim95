@@ -114,3 +114,23 @@ test("compactGenerated leaves plain constellations alone", () => {
   assert.equal(compactGenerated(noWalker).satellites.length, 6);
   assert.equal(walkerMembers(group, epoch).length, 0);
 });
+
+test("a stagger moves the chosen slots of every other plane ahead, and survives a save", () => {
+  const staggered = (stagger: unknown) => file({ groups: [{ id: "rings", name: "Rings", color: "#33aaff", walker: { total: 8, planes: 4, phasing: 0, altitudeM: 550_000, inclinationRad: 70 * DEG, stagger } }] });
+  const plain = parseMission(JSON.stringify(staggered(undefined)));
+  const ring = parseMission(JSON.stringify(staggered({ phaseRad: 15 * DEG, slots: [1] })));
+  const shift = ring.satellites.map((item, k) => ((item.orbit.meanAnomalyRad - plain.satellites[k]!.orbit.meanAnomalyRad) / DEG + 360) % 360);
+  // Planes 2 and 4 (members 3 and 7) move their slot 1; slot 2 and planes 1 and 3 stay.
+  assert.deepEqual(shift.map(value => Math.round(value * 1e6) / 1e6), [0, 0, 15, 0, 0, 0, 15, 0]);
+  const planes = parseMission(JSON.stringify(staggered({ phaseRad: -10 * DEG })));
+  const planeShift = planes.satellites.map((item, k) => Math.round(((item.orbit.meanAnomalyRad - plain.satellites[k]!.orbit.meanAnomalyRad) / DEG + 360) % 360));
+  assert.deepEqual(planeShift, [0, 0, 350, 350, 0, 0, 350, 350]);
+  const turned = parseMission(JSON.stringify(staggered({ raanRad: 18 * DEG })));
+  assert.deepEqual(turned.satellites.map(item => Math.round(item.orbit.raanRad / DEG)), [0, 0, 108, 108, 180, 180, 288, 288]);
+  assert.deepEqual(turned.satellites.map(item => item.orbit.meanAnomalyRad), plain.satellites.map(item => item.orbit.meanAnomalyRad));
+  const saved = JSON.parse(serializeMission(ring)) as { satellites: unknown[]; groups: { walker: { stagger: unknown } }[] };
+  assert.equal(saved.satellites.length, 0);
+  assert.deepEqual(saved.groups[0]!.walker.stagger, { phaseRad: 15 * DEG, slots: [1] });
+  assert.throws(() => parseMission(JSON.stringify(staggered({ phaseRad: 15 * DEG, slots: [3] }))), /slot numbers from 1 to 2/);
+  assert.throws(() => parseMission(JSON.stringify(staggered({ phaseRad: 4 }))), /phaseRad/);
+});

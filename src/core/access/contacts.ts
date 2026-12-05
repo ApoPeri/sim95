@@ -1,6 +1,5 @@
-import { eciToEcef } from "../frames/frames.ts";
+import { observeSite, siteBody } from "../scenario/ground-sites.ts";
 import { validateMission } from "../scenario/mission.ts";
-import { observeGroundStation } from "../environment/observation.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
 import type { Mission } from "../types.ts";
 import { finite, positive } from "../validation.ts";
@@ -55,7 +54,7 @@ export function predictContacts(mission: Mission, satelliteId: string, stationId
   const sample = (timeUnixS: number): ContactSample => {
     evaluations += 1;
     if (evaluations > maximumEvaluations) throw new RangeError("contact evaluation count exceeds the 5000000-evaluation limit");
-    const observation = observeGroundStation(station.position, eciToEcef(propagateSatellite(satellite, timeUnixS)));
+    const observation = observeSite(station.position, siteBody(station), propagateSatellite(satellite, timeUnixS));
     return { timeUnixS, elevationRad: observation.elevationRad, visible: observation.visible };
   };
   const refineTransition = (first: ContactSample, second: ContactSample): ContactSample => {

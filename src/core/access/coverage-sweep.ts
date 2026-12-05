@@ -26,9 +26,14 @@ const ROUNDOFF = 32 * Number.EPSILON;
 /** Confirms a candidate the geometry accepted (for constraints only the scalar path knows). */
 export type SweepConfirm = (satellite: number, sensor: number, fraction: number, point: number) => boolean;
 
+// The body the grid lies on, as an ellipsoid's equatorial and polar radii: the Earth unless
+// evaluateSweptCoverage is given another body (the Moon's sphere for a lunar grid).
+let bodyEquatorialM = WGS84_SEMI_MAJOR_AXIS_M;
+let bodyPolarM = WGS84_SEMI_MINOR_AXIS_M;
+
 function hasEarthLineOfSight(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
-  const fx = ax / WGS84_SEMI_MAJOR_AXIS_M, fy = ay / WGS84_SEMI_MAJOR_AXIS_M, fz = az / WGS84_SEMI_MINOR_AXIS_M;
-  const sx = bx / WGS84_SEMI_MAJOR_AXIS_M, sy = by / WGS84_SEMI_MAJOR_AXIS_M, sz = bz / WGS84_SEMI_MINOR_AXIS_M;
+  const fx = ax / bodyEquatorialM, fy = ay / bodyEquatorialM, fz = az / bodyPolarM;
+  const sx = bx / bodyEquatorialM, sy = by / bodyEquatorialM, sz = bz / bodyPolarM;
   const firstRadius = Math.sqrt(fx * fx + fy * fy + fz * fz);
   const secondRadius = Math.sqrt(sx * sx + sy * sy + sz * sz);
   const minimumClearRadius = 1.0 - ROUNDOFF;
@@ -193,9 +198,22 @@ function sweptSensor(grid: Float64Array, point: number, satA: Float64Array, satB
 /**
  * Marks each grid point that any sensor saw at some time between sample A and sample B (packed
  * as by packCoverageSample, the same satellites in the same order). `marginM` widens every
- * footprint on the ground (0 for points; half a cell for whole cells).
+ * footprint on the ground (0 for points; half a cell for whole cells). `bodyRadiiM` is the
+ * body the grid lies on, for line-of-sight tests: the WGS84 Earth by default.
  */
 export function evaluateSweptCoverage(grid: Float64Array, pointCount: number, satA: Float64Array, satB: Float64Array, satelliteCount: number,
+  sensA: Float64Array, sensB: Float64Array, covered: Uint8Array, minimumElevationRad: number, marginM: number, confirm?: SweepConfirm,
+  bodyRadiiM: readonly [number, number] = [WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M]): void {
+  [bodyEquatorialM, bodyPolarM] = bodyRadiiM;
+  try {
+    sweepPoints(grid, pointCount, satA, satB, satelliteCount, sensA, sensB, covered, minimumElevationRad, marginM, confirm);
+  } finally {
+    bodyEquatorialM = WGS84_SEMI_MAJOR_AXIS_M;
+    bodyPolarM = WGS84_SEMI_MINOR_AXIS_M;
+  }
+}
+
+function sweepPoints(grid: Float64Array, pointCount: number, satA: Float64Array, satB: Float64Array, satelliteCount: number,
   sensA: Float64Array, sensB: Float64Array, covered: Uint8Array, minimumElevationRad: number, marginM: number, confirm?: SweepConfirm): void {
   for (let point = 0; point < pointCount; point += 1) {
     const base = point * GRID_POINT_STRIDE;

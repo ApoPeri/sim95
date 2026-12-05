@@ -1,6 +1,9 @@
 import { HARRIS_PRIESTER_MAX_HEIGHT_M, harrisPriesterDensity } from "../environment/atmosphere.ts";
 import { solarIlluminationFractionEarthMoon } from "../environment/eclipse.ts";
 import { EGM96 } from "../environment/egm96.ts";
+import { MOON_GRAVITY } from "../environment/moon-gravity.ts";
+import { moonFixedAxesEci } from "../frames/body-surface.ts";
+import { MOON_ROTATION_RATE_RAD_S } from "../environment/moon-orientation.ts";
 import { applyMatrix, transpose } from "../frames/earth-orientation.ts";
 import { earthAngularVelocityRadS, earthOrientationVersion, eciToEcefMatrix } from "../frames/frames.ts";
 import { ecefToGeodetic } from "../frames/geodesy.ts";
@@ -14,7 +17,7 @@ import { finite, inRange, positive } from "../validation.ts";
 
 /**
  * Numerical orbit propagation: Cowell's method with an adaptive RKF7(8)
- * integrator and EGM96 gravity, Sun/Moon point masses, Harris-Priester drag
+ * integrator and EGM96 gravity, the Sun as a point mass, the Moon's degree-3 field near it, Harris-Priester drag
  * and cannonball solar radiation pressure with a conical Earth shadow.
  *
  * The rest of the core asks for states at arbitrary times, so each
@@ -63,6 +66,9 @@ export function validateNumericalForceModel(model: NumericalForceModel): void {
     if (typeof model[key] !== "boolean") throw new TypeError(`Force model ${key} must be true or false`);
   }
   positive(model.massKg, "massKg");
+  if (model.moonGravityDegree !== undefined && (!Number.isInteger(model.moonGravityDegree) || model.moonGravityDegree < 0 || model.moonGravityDegree > MOON_GRAVITY.maxDegree)) {
+    throw new RangeError(`Moon gravity degree must be an integer from 0 to ${MOON_GRAVITY.maxDegree}`);
+  }
   inRange(model.dragAreaM2, 0, 1e6, "dragAreaM2");
   inRange(model.dragCoefficient, 0, 10, "dragCoefficient");
   inRange(model.srpAreaM2, 0, 1e6, "srpAreaM2");
@@ -71,6 +77,10 @@ export function validateNumericalForceModel(model: NumericalForceModel): void {
 
 export interface ForceContext {
   readonly field: PreparedGravityField;
+  /** The Moon's field (degree 3), used for its pull on a spacecraft near it. */
+  readonly moonField: PreparedGravityField;
+  /** The Moon's fixed axes at a recent time, turned about its pole for nearby times. */
+  moonAxes?: { readonly timeUnixS: number; readonly x: Vector3; readonly y: Vector3; readonly z: Vector3 };
   readonly model: NumericalForceModel;
   /** Harris-Priester cos^n exponent: 2 for low inclination, 6 above 45°. */
   readonly bulgeExponent: number;
@@ -80,6 +90,7 @@ export function createForceContext(model: NumericalForceModel, inclinationRad: n
   validateNumericalForceModel(model);
   return {
     field: prepareGravityField(EGM96, model.gravityDegree, model.gravityOrder),
+    moonField: prepareGravityField(MOON_GRAVITY, model.moonGravityDegree ?? MOON_GRAVITY.maxDegree, model.moonGravityDegree ?? MOON_GRAVITY.maxDegree),
     model,
     bulgeExponent: inclinationRad > Math.PI / 4 && inclinationRad < (3 * Math.PI) / 4 ? 6 : 2,
   };
@@ -96,7 +107,7 @@ export function numericalAccelerationEci(context: ForceContext, timeUnixS: numbe
   const sun = needSun ? sunPositionEciM(timeUnixS) : null;
   if (model.sunGravity && sun) [ax, ay, az] = addThirdBody(ax, ay, az, r, sun, SUN_GM_M3_S2);
   const moon = model.moonGravity || (model.solarRadiationPressure && model.srpAreaM2 > 0) ? moonPositionEciM(timeUnixS) : null;
-  if (model.moonGravity && moon) [ax, ay, az] = addThirdBody(ax, ay, az, r, moon, MOON_GM_M3_S2);
+  if (model.moonGravity && moon) [ax, ay, az] = addMoonGravity(context, timeUnixS, ax, ay, az, r, moon);
 
   if (model.drag && model.dragAreaM2 > 0 && sun) {
     const heightM = ecefToGeodetic(rEcef).heightM;
@@ -133,6 +144,56 @@ export function numericalAccelerationEci(context: ForceContext, timeUnixS: numbe
     }
   }
   return [ax, ay, az];
+}
+
+/**
+ * Within this distance of the Moon's centre its pull uses the degree-3 field; farther out the
+ * field's terms fall below 1e-9 of the point mass (they shrink as (R/r)²) and a point mass serves.
+ */
+const LUNAR_FIELD_RADIUS_M = 6.6e7;
+
+/** Longest time the Moon's axes are carried by its spin alone before they are recomputed. */
+const MOON_AXES_REUSE_S = 600;
+
+/**
+ * The Moon's fixed axes in ECI. The full orientation model is costly, so it is evaluated at most
+ * every MOON_AXES_REUSE_S and turned about the pole at the mean spin rate in between: over ten
+ * minutes the libration and precession terms move the axes by under 1e-6 degrees.
+ */
+function moonAxesAt(context: ForceContext, timeUnixS: number): readonly [Vector3, Vector3, Vector3] {
+  let cached = context.moonAxes;
+  if (!cached || Math.abs(timeUnixS - cached.timeUnixS) > MOON_AXES_REUSE_S) {
+    const [x, y, z] = moonFixedAxesEci(timeUnixS);
+    cached = context.moonAxes = { timeUnixS, x, y, z };
+  }
+  const angle = MOON_ROTATION_RATE_RAD_S * (timeUnixS - cached.timeUnixS);
+  if (angle === 0) return [cached.x, cached.y, cached.z];
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const { x, y, z } = cached;
+  return [
+    [x[0] * c + y[0] * s, x[1] * c + y[1] * s, x[2] * c + y[2] * s],
+    [y[0] * c - x[0] * s, y[1] * c - x[1] * s, y[2] * c - x[2] * s],
+    z,
+  ];
+}
+
+/**
+ * The Moon's pull in the geocentric frame: its direct attraction on the spacecraft (the degree-3
+ * field in Moon-fixed axes near the Moon, else a point mass) less its attraction on the Earth.
+ */
+function addMoonGravity(context: ForceContext, timeUnixS: number, ax: number, ay: number, az: number, r: Vector3, moon: Vector3): Vector3 {
+  const rx = r[0] - moon[0], ry = r[1] - moon[1], rz = r[2] - moon[2];
+  const distance = Math.hypot(rx, ry, rz);
+  if (distance >= LUNAR_FIELD_RADIUS_M || distance === 0 || context.moonField.degree < 2) return addThirdBody(ax, ay, az, r, moon, MOON_GM_M3_S2);
+  const [x, y, z] = moonAxesAt(context, timeUnixS);
+  const fixed: Vector3 = [rx * x[0] + ry * x[1] + rz * x[2], rx * y[0] + ry * y[1] + rz * y[2], rx * z[0] + ry * z[1] + rz * z[2]];
+  const g = gravityAccelerationEcef(context.moonField, fixed);
+  const b3 = Math.hypot(moon[0], moon[1], moon[2]) ** 3;
+  return [
+    ax + g[0] * x[0] + g[1] * y[0] + g[2] * z[0] - MOON_GM_M3_S2 * moon[0] / b3,
+    ay + g[0] * x[1] + g[1] * y[1] + g[2] * z[1] - MOON_GM_M3_S2 * moon[1] / b3,
+    az + g[0] * x[2] + g[1] * y[2] + g[2] * z[2] - MOON_GM_M3_S2 * moon[2] / b3,
+  ];
 }
 
 function addThirdBody(ax: number, ay: number, az: number, r: Vector3, body: Vector3, gm: number): Vector3 {
@@ -360,7 +421,7 @@ const VALUE_CACHE_LIMIT = 256;
 
 function valueKey(orbit: OrbitalElements, model: NumericalForceModel, centralBody: CentralBody): string {
   return JSON.stringify([centralBody, orbit.semiMajorAxisM, orbit.eccentricity, orbit.inclinationRad, orbit.raanRad, orbit.argumentOfPeriapsisRad, orbit.meanAnomalyRad, orbit.epochUnixS,
-    model.gravityDegree, model.gravityOrder, model.sunGravity, model.moonGravity, model.drag, model.solarRadiationPressure, model.massKg, model.dragAreaM2, model.dragCoefficient, model.srpAreaM2, model.reflectivityCoefficient]);
+    model.gravityDegree, model.gravityOrder, model.sunGravity, model.moonGravity, model.moonGravityDegree ?? MOON_GRAVITY.maxDegree, model.drag, model.solarRadiationPressure, model.massKg, model.dragAreaM2, model.dragCoefficient, model.srpAreaM2, model.reflectivityCoefficient]);
 }
 
 export function numericalEphemeris(orbit: OrbitalElements, model: NumericalForceModel = DEFAULT_NUMERICAL_FORCE_MODEL, centralBody: CentralBody = "earth"): NumericalEphemeris {

@@ -24,6 +24,7 @@ import { moonFixedVectorToEci } from "../environment/moon-orientation.ts";
 import { sunPositionEciM } from "../environment/sun.ts";
 import { mountedSensors, sensorBasis, type SensorTargetResolver } from "../sensors/sensors.ts";
 import { alignConstrainAxes, quaternionAxes, satelliteBodyAxes } from "../spacecraft/attitude.ts";
+import { attitudeCentre } from "../scenario/central-body.ts";
 import type { FrameOrientation, FrameTarget, Mission, MissionSnapshot, UserFrame, Vector3 } from "../types.ts";
 import { extensionFields, validateExtensionFields } from "../scenario/extension-fields.ts";
 import { add, cross, magnitude, scale, subtract } from "../vector.ts";
@@ -157,13 +158,16 @@ export class FrameGraph {
       case "moonInertial": return { originM: moonPositionEciM(t), axes: IDENTITY_AXES };
       case "moonFixed": return { originM: this.pose("MOON").originM, axes: rotated(IDENTITY_AXES, v => moonFixedVectorToEci(v, t)) };
       case "lvlh": {
+        // About the body the satellite orbits: the Moon for a lunar satellite.
         const state = this.satelliteState(definition.objectId!);
-        return { originM: state.positionM, axes: lvlhAxes(state) };
+        const centre = attitudeCentre(this.satellite(definition.objectId!), t);
+        const relative = centre ? { ...state, positionM: subtract(state.positionM, centre.positionM), velocityMps: subtract(state.velocityMps, centre.velocityMps) } : state;
+        return { originM: state.positionM, axes: lvlhAxes(relative) };
       }
       case "body": {
         const satellite = this.satellite(definition.objectId!);
         const state = this.satelliteState(satellite.id);
-        return { originM: state.positionM, axes: satelliteBodyAxes(satellite.bus!, state) };
+        return { originM: state.positionM, axes: satelliteBodyAxes(satellite.bus!, state, attitudeCentre(satellite, t)) };
       }
       case "sensor": {
         const satellite = this.satellite(definition.objectId!);

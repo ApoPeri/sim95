@@ -81,9 +81,24 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
       lambert: "Two chemical burns; meets the target's position and velocity at arrival.",
       lowThrust: "Electric thruster, closed-form J2 transfer (B, C, A, coast + E, C, A arcs). Needs days to weeks.",
       qLaw: "Electric thruster, Q-law: each orbit flies the fixed steering law that closes on the target a, e, i fastest; off in eclipse. Ends when the target is reached.",
-      lunarTransfer: "Electric thruster: Q-law spiral phased with the Moon, encounter and capture under Earth-Moon-Sun gravity, then Q-law to the lunar orbit above (Moon-centred a, e, i). Needs about 0.5 mm/s² or more.",
+      lunarTransfer: "Electric thruster: Q-law spiral phased with the Moon, encounter and capture under Earth-Moon-Sun gravity, then Q-law to the lunar orbit above (Moon-centred a, e, i). Works at 0.5–1.5 mm/s² thrust/mass (1 mm/s²: thrust in mN = mass in kg) and takes about 6 km/s from GEO, 7 from GTO, 10.5 from LEO, so size the tank with margin. The encounter is sensitive: if a well-sized transfer misses, nudge the thrust 10–20% or the start a few days.",
     };
     element("mnv-hint").textContent = hints[kind] ?? "";
+    swapQLawTarget(kind);
+  }
+
+  // Q-law and lunar transfers share the a, e, i fields, but a geocentric target (GEO by default)
+  // is meaningless as a Moon-centred orbit: each kind keeps its own values.
+  const qLawTargets: Record<string, { a: string; e: string; i: string }> = {
+    lunarTransfer: { a: "4000", e: "0.1", i: "90" },
+  };
+  let qLawKind = "qLaw";
+  function swapQLawTarget(kind: string): void {
+    if ((kind !== "qLaw" && kind !== "lunarTransfer") || kind === qLawKind) return;
+    qLawTargets[qLawKind] = { a: input("mnv-q-a").value, e: input("mnv-q-e").value, i: input("mnv-q-i").value };
+    const next = qLawTargets[kind];
+    if (next) { input("mnv-q-a").value = next.a; input("mnv-q-e").value = next.e; input("mnv-q-i").value = next.i; }
+    qLawKind = kind;
   }
 
   function populateTargets(asset: SatelliteAsset): void {
@@ -285,7 +300,12 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
   }, "Propulsion and maneuvers removed")), events);
   element("mnv-kind").addEventListener("change", showKindFields, events);
   element("mnv-target").addEventListener("change", showKindFields, events);
-  element("btn-mnv-add").addEventListener("click", () => attempt(addManeuver), events);
+  element("btn-mnv-add").addEventListener("click", () => {
+    // Electric transfers take seconds to solve (longer when a miss is diagnosed): say so first.
+    if (select("mnv-kind").value !== "qLaw" && select("mnv-kind").value !== "lunarTransfer") { attempt(addManeuver); return; }
+    context.report("Solving the low-thrust transfer…");
+    requestAnimationFrame(() => setTimeout(() => attempt(addManeuver), 0));
+  }, events);
   element("btn-mnv-optimize").addEventListener("click", () => attempt(optimizeLambert), events);
   element("prop-chart-span").addEventListener("change", () => { chartKey = ""; update(); }, events);
 
@@ -316,6 +336,7 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
       row("Mass", `${mass.toFixed(2)} kg (dry ${timeline.dryMassKg.toFixed(1)})`),
       row("Propellant", `${propellant.toFixed(2)} kg (${(fraction * 100).toFixed(1)}%)`, fraction < 0.1),
       row("Δv left", `${dvChem.toFixed(0)} m/s chemical or ${dvElec.toFixed(0)} m/s electric`),
+      row("Thrust/mass", `${(p.electricThrustN / mass * 1000).toFixed(2)} mm/s² electric`),
       row("Thruster", thrust ? `Electric, ${thrust.law === "capture" ? "lunar capture" : `law ${thrust.law}`}, throttle ${(thrust.throttle * 100).toFixed(0)}%, ${thrust.powerW.toFixed(0)} W` : "Off"),
       row("Next maneuver", next ? (next.startUnixS > now ? `${next.name} in ${duration(next.startUnixS - now)}` : `${next.name} in progress, ends in ${duration(next.endUnixS - now)}`) : "None"),
       row("Plan total", `${planned.reduce((s, m) => s + m.deltaVMps, 0).toFixed(1)} m/s, ${planned.reduce((s, m) => s + m.propellantKg, 0).toFixed(2)} kg`),

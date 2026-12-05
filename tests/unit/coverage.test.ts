@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { EARTH_MU_M3_S2, EARTH_ROTATION_RAD_S, ROTATION_REFERENCE_ANGLE_RAD, ROTATION_REFERENCE_UNIX_S, WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { analyzeCoverage, type AnalysisProgress, type CoverageOptions, type CoverageResult } from "../../src/core/access/coverage.ts";
+import { ageOfDataAt, analyzeCoverage, insideRegionPolygon, regionPolygonCirclesPole, type AnalysisProgress, type CoverageOptions, type CoverageResult } from "../../src/core/access/coverage.ts";
 import type { Mission, OrbitalElements, Sensor } from "../../src/core/types.ts";
 
 const epoch = ROTATION_REFERENCE_UNIX_S;
@@ -81,7 +81,7 @@ test("geostationary continuous coverage is exactly fraction one with a re-access
   assert.equal(result.cells.length, 1);
   assert.deepEqual(result.cells[0], {
     latitudeRad: 0, longitudeRad: 0, accessCount: 4, coverageFraction: 1,
-    maxGapS: 30, meanTimeToAccessS: 30, ageOfDataS: 10, lastAccessUnixS: epoch + 90, visits: 1,
+    maxGapS: 30, meanTimeToAccessS: 30, ageOfDataS: 10, lastAccessUnixS: epoch + 90, visits: 1, accessRunsUnixS: [epoch, epoch + 90],
   });
   assert.equal(result.sampleCount, 4);
   assert.deepEqual(progress, [1, 2, 3, 4].map(completed => ({ completed, total: 4 })));
@@ -320,4 +320,81 @@ test("whole-cell coverage counts a cell when any part of it is seen", () => {
   // Geometric visibility ignores both.
   assert.deepEqual(run(imagingMission(), { ...imagingWindow, useSensors: false, sweep: true, wholeCell: true }).result.cells, run(imagingMission(), { ...imagingWindow, useSensors: false }).result.cells);
   assert.throws(() => run(imagingMission(), { ...imagingWindow, sweep: "yes" as unknown as boolean }), /sweep must be a boolean/);
+});
+
+test("live age of data reads the most recent access at or before the time, not the window's last", () => {
+  const cell = {
+    latitudeRad: 0, longitudeRad: 0, accessCount: 5, coverageFraction: 0.5, maxGapS: 300, meanTimeToAccessS: 300,
+    ageOfDataS: 100, lastAccessUnixS: epoch + 500, visits: 2, accessRunsUnixS: [epoch + 100, epoch + 200, epoch + 500, epoch + 500],
+  };
+  assert.equal(ageOfDataAt(cell, epoch + 50, 50), null);
+  assert.equal(ageOfDataAt(cell, epoch + 100, 50), 0);
+  assert.equal(ageOfDataAt(cell, epoch + 170, 50), 20);
+  assert.equal(ageOfDataAt(cell, epoch + 350, 50), 150);
+  assert.equal(ageOfDataAt(cell, epoch + 600, 50), 100);
+  assert.equal(ageOfDataAt({ ...cell, accessRunsUnixS: [] }, epoch + 600, 50), null);
+});
+
+test("coverage counts only satellites orbiting the grid's body", () => {
+  // The Earth satellite that covers the Earth grid point is ignored on a lunar grid.
+  assert.ok(run().result.cells.every(cell => cell.accessCount > 0));
+  const lunar = run(mission(), { ...options, latitudeMinRad: -Math.PI / 2, latitudeMaxRad: Math.PI / 2, longitudeMinRad: -Math.PI, longitudeMaxRad: Math.PI, gridStepRad: Math.PI / 6, body: "moon" }).result;
+  assert.ok(lunar.cells.length > 1);
+  assert.ok(lunar.cells.every(cell => cell.accessCount === 0 && cell.ageOfDataS === null));
+});
+
+test("a polygon is tested even-odd on the flat latitude/longitude map, edges included", () => {
+  const d = Math.PI / 180;
+  const triangle = [[-20 * d, -20 * d], [-20 * d, 20 * d], [20 * d, 0]] as const;
+  assert.ok(insideRegionPolygon(triangle, 0, 0));
+  assert.ok(insideRegionPolygon(triangle, -20 * d, 0), "a point on an edge is inside");
+  assert.ok(insideRegionPolygon(triangle, 20 * d, 0), "a vertex is inside");
+  assert.ok(!insideRegionPolygon(triangle, 10 * d, 15 * d));
+  assert.ok(!insideRegionPolygon(triangle, -30 * d, 0));
+  // A concave "U": the notch between the arms is outside.
+  const u = [[0, 0], [0, 30 * d], [30 * d, 30 * d], [30 * d, 20 * d], [10 * d, 20 * d], [10 * d, 10 * d], [30 * d, 10 * d], [30 * d, 0]] as const;
+  assert.ok(insideRegionPolygon(u, 20 * d, 5 * d));
+  assert.ok(insideRegionPolygon(u, 20 * d, 25 * d));
+  assert.ok(!insideRegionPolygon(u, 20 * d, 15 * d));
+});
+
+test("a polygonal region keeps exactly the bounding-box grid points inside the polygon", () => {
+  const d = Math.PI / 180;
+  const box = { ...options, latitudeMinRad: -30 * d, latitudeMaxRad: 30 * d, longitudeMinRad: -30 * d, longitudeMaxRad: 30 * d, gridStepRad: 5 * d };
+  const triangle = [[-20 * d, -20 * d], [-20 * d, 20 * d], [20 * d, 0]] as const;
+  const whole = run(mission(), box).result;
+  const clipped = run(mission(), { ...box, polygon: triangle }).result;
+  const expected = whole.cells.filter(cell => insideRegionPolygon(triangle, cell.latitudeRad, cell.longitudeRad));
+  assert.ok(clipped.cells.length > 0 && clipped.cells.length < whole.cells.length);
+  assert.deepEqual(clipped.cells, expected);
+  assert.throws(() => run(mission(), { ...box, polygon: triangle.slice(0, 2) }), /at least three/);
+  assert.throws(() => run(mission(), { ...box, polygon: [[0, 0], [0, 4], [1, 0]] }), /polygon longitude/);
+});
+
+test("a polygon over the ±180° meridian takes each edge the shorter way round", () => {
+  const d = Math.PI / 180;
+  const pacific = [[-10 * d, 170 * d], [-10 * d, -170 * d], [10 * d, -170 * d], [10 * d, 170 * d]] as const;
+  for (const lon of [175, 180, -180, -175]) assert.ok(insideRegionPolygon(pacific, 0, lon * d), `${lon}° is inside`);
+  for (const lon of [0, 160, -160, 90]) assert.ok(!insideRegionPolygon(pacific, 0, lon * d), `${lon}° is outside`);
+  assert.ok(!regionPolygonCirclesPole(pacific));
+  // Three points round a parallel, 120° apart: the shorter edges wind once round the pole.
+  const cap = [[60 * d, 0], [60 * d, 120 * d], [60 * d, -120 * d]] as const;
+  assert.ok(regionPolygonCirclesPole(cap));
+  assert.throws(() => run(mission(), { ...options, latitudeMinRad: 50 * d, latitudeMaxRad: 70 * d, longitudeMinRad: -Math.PI, longitudeMaxRad: Math.PI, gridStepRad: 5 * d, polygon: cap }), /circle a pole/);
+});
+
+test("a polygon over the ±180° meridian keeps the grid points inside it on a wrapping box", () => {
+  const d = Math.PI / 180;
+  const box = { ...options, latitudeMinRad: -10 * d, latitudeMaxRad: 10 * d, longitudeMinRad: 170 * d, longitudeMaxRad: -170 * d, gridStepRad: 2 * d };
+  const triangle = [[-10 * d, 170 * d], [-10 * d, -170 * d], [10 * d, 180 * d]] as const;
+  const whole = run(mission(), box).result;
+  const clipped = run(mission(), { ...box, polygon: triangle }).result;
+  assert.deepEqual(clipped.cells, whole.cells.filter(cell => insideRegionPolygon(triangle, cell.latitudeRad, cell.longitudeRad)));
+  assert.ok(clipped.cells.length > 0 && clipped.cells.length < whole.cells.length);
+  // Points on both sides of the meridian, and none from the long way round.
+  assert.ok(clipped.cells.some(cell => cell.longitudeRad > 0) && clipped.cells.some(cell => cell.longitudeRad < 0));
+  assert.ok(clipped.cells.every(cell => Math.abs(cell.longitudeRad) >= 170 * d - 1e-9));
+  // About half the box: the triangle covers 20° x 20° / 2 of a 20° x 20° box.
+  const share = clipped.cells.length / whole.cells.length;
+  assert.ok(share > 0.4 && share < 0.65, `share ${share}`);
 });

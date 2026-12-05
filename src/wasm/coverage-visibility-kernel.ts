@@ -5,6 +5,7 @@ interface CoverageVisibilityExports {
   reserve(bytes: number): number;
   evaluate(grid: number, pointCount: number, satellites: number, satelliteCount: number, sensors: number, covered: number, minimumElevationRad: number, useSensors: boolean): void;
   evaluateSwept?(grid: number, pointCount: number, satA: number, satB: number, satelliteCount: number, sensA: number, sensB: number, covered: number, minimumElevationRad: number, marginM: number): void;
+  setBodyRadii?(equatorialM: number, polarM: number): void;
 }
 
 function alignTo8(bytes: number): number {
@@ -30,6 +31,11 @@ class WasmCoverageVisibilityKernel implements CoverageVisibilityKernel {
     const base = this.exports.reserve(bytes);
     if (base === 0) throw new RangeError("coverage kernel could not reserve WebAssembly memory");
     return base;
+  }
+
+  get setBodyRadii(): ((equatorialM: number, polarM: number) => void) | undefined {
+    const set = this.exports.setBodyRadii;
+    return set ? (equatorialM, polarM) => set(equatorialM, polarM) : undefined;
   }
 
   prepareGrid(points: Float64Array, pointCount: number): void {

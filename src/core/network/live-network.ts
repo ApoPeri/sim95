@@ -1,3 +1,4 @@
+import { observeSite, siteBody } from "../scenario/ground-sites.ts";
 import { createDefaultConstellationNetwork } from "../scenario/mission.ts";
 import { groundSite, maybeVisibleFromSite, type GroundSite } from "./link-geometry.ts";
 import { buildNetwork, crossConstellationEdgesUnchecked, type NetworkEdge, type NetworkTopology } from "./network.ts";
@@ -97,8 +98,9 @@ export function liveNetworkEdges(mission: Mission, snapshot: MissionSnapshot, ca
         candidates.length = 0;
         for (let index = 0; index < sites.length; index += 1) {
           const site = sites[index]!;
-          if (!maybeVisibleFromSite(site, satellite.ecef.positionM)) continue;
-          const observation = observeGroundStation(site.station, satellite.ecef);
+          const lunar = siteBody(mission.stations[index]!) === "moon";
+          if (!lunar && !maybeVisibleFromSite(site, satellite.ecef.positionM)) continue;
+          const observation = lunar ? observeSite(site.station, "moon", satellite.eci) : observeGroundStation(site.station, satellite.ecef);
           if (observation.visible) candidates.push({ id: mission.stations[index]!.id, rangeM: observation.rangeM, elevationRad: observation.elevationRad });
         }
         candidates.sort((first, second) => second.elevationRad - first.elevationRad);
@@ -108,11 +110,13 @@ export function liveNetworkEdges(mission: Mission, snapshot: MissionSnapshot, ca
     }
     if (filter.showMovers && snapshot.movers.length > 0) {
       const minimumElevationRad = Math.max(moverMinimumElevationRad, network.downlinkMinimumElevationRad);
+      const moverBodies = new Map((mission.movers ?? []).map(mover => [mover.id, siteBody(mover)]));
       for (const mover of snapshot.movers) {
         const site = groundSite({ ...mover.position, minimumElevationRad }, mover.ecefPositionM);
+        const lunar = moverBodies.get(mover.id) === "moon";
         for (const satellite of members) {
-          if (!maybeVisibleFromSite(site, satellite.ecef.positionM, network.maximumRangeM)) continue;
-          const observation = observeGroundStation(site.station, satellite.ecef);
+          if (!lunar && !maybeVisibleFromSite(site, satellite.ecef.positionM, network.maximumRangeM)) continue;
+          const observation = lunar ? observeSite(site.station, "moon", satellite.eci) : observeGroundStation(site.station, satellite.ecef);
           if (observation.visible && observation.rangeM <= network.maximumRangeM) edges.push(edge(satellite.id, mover.id, observation.rangeM, "ground", MOVER_LINK_COLOR));
         }
       }

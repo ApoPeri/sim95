@@ -256,7 +256,7 @@
       .toolbar-popover {
         position: absolute;
         top: calc(100% + 2px);
-        right: 0;
+        left: 0;
         z-index: 1000;
         min-width: 170px;
         padding: 6px;
@@ -1406,6 +1406,10 @@
               Save As...
             </div>
             <div class="menu-dropdown-separator"></div>
+            <div class="menu-dropdown-item" data-action="embed-view">
+              Embed Current View...
+            </div>
+            <div class="menu-dropdown-separator"></div>
             <div class="menu-dropdown-item" data-action="export">
               Export to TLE...
             </div>
@@ -1420,6 +1424,21 @@
           Scenarios
           <div class="menu-dropdown" id="scenarios-menu">
             <div class="menu-dropdown-item" data-action="scenario-default">Default demo</div>
+            <div class="menu-dropdown-separator"></div>
+          </div>
+        </div>
+        <div class="menu-item" data-menu="import">
+          Import
+          <div class="menu-dropdown" id="import-menu">
+            <div class="menu-dropdown-item" data-action="import-catalog">
+              Constellation Catalog...
+            </div>
+            <div class="menu-dropdown-item" data-action="import-file">
+              From TLE File...
+            </div>
+            <div class="menu-dropdown-item" data-action="import-paste">
+              Paste TLE Text...
+            </div>
             <div class="menu-dropdown-separator"></div>
           </div>
         </div>
@@ -1640,6 +1659,28 @@
           </svg>
         </div>
         <div class="toolbar-separator"></div>
+        <div
+          class="toolbar-btn"
+          id="btn-embed-view"
+          title="Embed Current View (copy an iframe for another web page)"
+          role="button"
+          tabindex="0"
+          aria-label="Embed current view"
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <polyline points="8 6 2 12 8 18" />
+            <polyline points="16 6 22 12 16 18" />
+            <line x1="14" y1="4" x2="10" y2="20" />
+          </svg>
+        </div>
+        <div class="toolbar-separator"></div>
         <div class="toolbar-btn" id="btn-reverse" title="Reverse Time">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
             <polygon points="5 12 16 5 16 19" />
@@ -1748,7 +1789,6 @@
             <circle cx="12" cy="12" r="3" />
           </svg>
         </div>
-        <div class="toolbar-spacer"></div>
         <div class="toolbar-dropdown" id="layers-dropdown">
           <button
             type="button"
@@ -1769,7 +1809,8 @@
               <label><input type="checkbox" id="show-trails" /> Trails</label>
               <label><input type="checkbox" id="show-sensors" checked /> Sensors</label>
               <label title="Show the selected satellite's 3D bus model"><input type="checkbox" id="show-model" /> 3D model</label>
-              <label class="indent" title="Show drag rings on the model to offset its attitude (turns the sensors too)"><input type="checkbox" id="show-rings" disabled /> Attitude rings</label>
+              <label class="indent"><input type="checkbox" id="show-rings" disabled /> Attitude rings</label>
+              <label><input type="checkbox" id="show-orbit-handles" /> Handles</label>
             </fieldset>
             <fieldset>
               <legend>Globe</legend>
@@ -1795,6 +1836,7 @@
             </fieldset>
           </div>
         </div>
+        <div class="toolbar-spacer"></div>
         <div class="toolbar-btn" id="btn-tutorial" title="Tutorial">
           <img
             src="textures/earthy.png"
@@ -2047,7 +2089,6 @@
                         ><input type="number" id="prop-bus-el" step="1" min="-90" max="90" />
                       </div>
                     </div>
-                    <p class="bus-hint">Drag the rings around the selected satellite in the 3D view to set these: azimuth yaws about body +Z, elevation pitches about body +Y.</p>
                     <button class="btn" id="btn-bus-offset-reset">Zero offset</button>
                     <div class="form-group">
                       <label for="prop-bus-array-tracking">Array drive:</label
@@ -2245,6 +2286,13 @@
               <div id="props-target" style="display: none">
                 <fieldset>
                   <legend>Position</legend>
+                  <div class="form-group">
+                    <label>Body:</label>
+                    <select id="prop-target-body" title="Earth: geodetic WGS84 latitude and longitude. Moon: selenographic latitude and east longitude (IAU mean-Earth frame) on the mean 1737.4 km sphere">
+                      <option value="earth">Earth</option>
+                      <option value="moon">Moon</option>
+                    </select>
+                  </div>
                   <div class="form-group">
                     <label>Lat (deg):</label
                     ><input type="number" id="prop-lat" step="0.01" />
@@ -3209,6 +3257,13 @@ radialAccelMps2</textarea
                     </select>
                   </div>
                   <div class="form-group">
+                    <label>Body:</label>
+                    <select id="prop-mover-body" title="Earth: waypoints are geodetic (WGS84). Moon: waypoints are selenographic, heights above the mean 1737.4 km radius">
+                      <option value="earth">Earth</option>
+                      <option value="moon">Moon</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
                     <label
                       ><input type="checkbox" id="prop-mover-loop" /> Loop
                       Path</label
@@ -3258,7 +3313,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label for="prop-const-body" title="The body every member orbits. Changing it moves the members at the same altitudes. You can also drag the constellation onto Earth or Moon in the Scenario Objects tree.">Central body:</label
+                    <label for="prop-const-body" title="The body every member orbits. Changing it moves the members at the same altitudes.">Central body:</label
                     ><select id="prop-const-body">
                       <option value="earth">Earth</option>
                       <option value="moon">Moon</option>
@@ -4051,14 +4106,28 @@ radialAccelMps2</textarea
               <fieldset>
                 <legend>Coverage Analysis</legend>
                 <div class="form-group">
+                  <label>Body:</label>
+                  <select id="coverage-body" style="width: 100%" title="Map coverage of the Earth or of the Moon (lunar maps use Global or Custom regions)">
+                    <option value="earth">Earth</option>
+                    <option value="moon">Moon</option>
+                  </select>
+                </div>
+                <div class="form-group">
                   <label>Region:</label>
-                  <select id="coverage-region" style="width: 100%">
+                  <div style="display: flex; gap: 4px">
+                  <select id="coverage-region" style="flex: 1; min-width: 0">
                     <option value="global">Global</option>
                     <option value="conus">CONUS (US)</option>
                     <option value="europe">Europe</option>
                     <option value="asia">Asia-Pacific</option>
                     <option value="custom">Custom...</option>
+                    <option value="polygon">Polygon...</option>
                   </select>
+                  </div>
+                  <div style="display: flex; gap: 4px; margin-top: 4px">
+                  <button type="button" data-action="coverage-draw-region" style="flex: 1">Draw rectangle</button>
+                  <button type="button" data-action="coverage-draw-polygon" style="flex: 1">Draw polygon</button>
+                  </div>
                 </div>
                 <div style="display: flex; gap: 4px">
                   <div class="form-group" style="flex: 1">
@@ -4068,7 +4137,7 @@ radialAccelMps2</textarea
                       id="coverage-duration"
                       value="24"
                       min="1"
-                      max="168"
+                      max="720"
                       step="1"
                     />
                   </div>
@@ -4124,6 +4193,18 @@ radialAccelMps2</textarea
                         step="1"
                       />
                     </div>
+                  </div>
+                </div>
+                <div id="coverage-polygon-bounds" style="display: none">
+                  <div class="form-group">
+                    <label>Polygon (lat, lon per line, deg):</label
+                    ><textarea
+                      id="coverage-polygon"
+                      rows="4"
+                      spellcheck="false"
+                      style="width: 100%; box-sizing: border-box; font-family: monospace; resize: vertical"
+                      placeholder="40, -10&#10;50, 5&#10;35, 20"
+                    ></textarea>
                   </div>
                 </div>
                 <div class="form-group">
@@ -5139,75 +5220,181 @@ help()</textarea
     <!-- TLE Import Modal (Win95 Theme) -->
     <div
       id="tle-import-modal"
-      style="
-        display: none;
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        background: rgba(0, 0, 0, 0.5);
-        z-index: 9999;
-        align-items: center;
-        justify-content: center;
-      "
+      class="tle-modal-backdrop"
+      style="display: none"
     >
-      <div
-        class="window"
-        style="
-          position: relative;
-          width: 540px;
-          height: 560px;
-          overflow: visible;
-        "
-      >
+      <div class="window tle-modal-window">
         <div class="window-titlebar">
-          <span>Import TLE Data</span>
+          <span>Import TLEs &amp; Constellations</span>
           <div class="window-buttons">
-            <button class="window-btn" id="tle-import-modal-close">×</button>
+            <button class="window-btn" id="tle-import-modal-close" type="button">×</button>
           </div>
         </div>
-        <div
-          style="
-            padding: 8px;
-            height: calc(100% - 60px);
-            background: var(--win95-bg);
-            color: #000;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            box-sizing: border-box;
-          "
-        >
-          <div style="display: flex; gap: 8px">
-            <button class="btn" id="tle-import-file-btn" style="flex: 1">
-              Import from File...
-            </button>
-            <button class="btn" id="tle-import-paste-btn" style="flex: 1">
-              Import from Clipboard
-            </button>
+        <div class="tle-modal-body">
+          <div class="tle-mode-bar">
+            <div class="tle-mode-tabs" role="tablist" aria-label="Import source">
+              <button class="btn tle-mode-tab active" id="tle-import-catalog-btn" type="button" role="tab" aria-selected="true">
+                Constellation Catalog
+              </button>
+              <button class="btn tle-mode-tab" id="tle-import-file-btn" type="button" role="tab" aria-selected="false">
+                From File...
+              </button>
+              <button class="btn tle-mode-tab" id="tle-import-paste-btn" type="button" role="tab" aria-selected="false">
+                Paste TLE
+              </button>
+            </div>
+            <div class="tle-source-controls" id="tle-source-controls">
+              <label for="tle-catalog-source">Source:</label>
+              <select id="tle-catalog-source" aria-label="TLE catalog source">
+                <option value="local" selected>Local Snapshot</option>
+                <option value="live">Live (CelesTrak)</option>
+              </select>
+              <button class="btn tle-btn-sm" id="tle-catalog-refresh" type="button" title="Reload the selected constellation">
+                Refresh
+              </button>
+              <span class="tle-source-meta" id="tle-source-meta"></span>
+            </div>
           </div>
 
-          <!-- File upload area (initially visible) -->
-          <div id="tle-import-file-area" style="flex: 1; min-height: 0">
-            <div
-              style="
-                background: white;
-                border: 2px inset var(--win95-bg);
-                height: 100%;
-                padding: 8px;
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                justify-content: center;
-                text-align: center;
-              "
-            >
+          <!-- Constellation Catalog / Filterable Browser -->
+          <div id="tle-import-catalog-area" class="tle-catalog-area">
+            <div class="tle-constellation-pane" id="tle-constellation-pane">
+              <input
+                type="text"
+                id="tle-constellation-search"
+                placeholder="Filter constellations..."
+                aria-label="Filter constellations"
+              />
+              <div class="tle-constellation-list" id="tle-constellation-list" role="listbox" aria-label="Constellations"></div>
+            </div>
+            <div class="tle-browser-pane">
+              <div class="tle-browser-header">
+                <div class="tle-browser-title-wrap">
+                  <strong id="tle-active-title">Select a constellation</strong>
+                  <span id="tle-active-desc" class="tle-muted"></span>
+                </div>
+                <span id="tle-load-status" class="tle-load-status"></span>
+              </div>
+
+              <fieldset class="tle-filter-box">
+                <legend>Filter Satellites</legend>
+                <div class="tle-filter-row">
+                  <label class="tle-filter-grow">
+                    <span>Name / NORAD / ID</span>
+                    <input
+                      type="text"
+                      id="tle-filter-query"
+                      placeholder="e.g. ISS, 25544, STARLINK-31 (comma = OR)"
+                    />
+                  </label>
+                  <label class="tle-filter-sm">
+                    <span>Regime</span>
+                    <select id="tle-filter-regime">
+                      <option value="all" selected>All</option>
+                      <option value="LEO">LEO (&lt;2000 km)</option>
+                      <option value="MEO">MEO</option>
+                      <option value="GEO">GEO</option>
+                      <option value="HEO">HEO</option>
+                    </select>
+                  </label>
+                  <label class="tle-filter-sm">
+                    <span>Limit</span>
+                    <select id="tle-filter-limit">
+                      <option value="all" selected>All</option>
+                      <option value="10">10</option>
+                      <option value="25">25</option>
+                      <option value="50">50</option>
+                      <option value="100">100</option>
+                      <option value="250">250</option>
+                      <option value="500">500</option>
+                    </select>
+                  </label>
+                  <label class="tle-filter-sm">
+                    <span>Sample</span>
+                    <select id="tle-filter-sample-mode">
+                      <option value="even" selected>Evenly spaced</option>
+                      <option value="first">First N</option>
+                    </select>
+                  </label>
+                  <button class="btn tle-btn-sm tle-filter-reset" id="tle-filter-reset" type="button">
+                    Reset
+                  </button>
+                </div>
+                <div class="tle-filter-row tle-filter-ranges">
+                  <label class="tle-range-group">
+                    <span>Launch Year</span>
+                    <span class="tle-range-pair">
+                      <input type="number" id="tle-filter-year-min" placeholder="Min" min="1957" max="2100" step="1" />
+                      <span>–</span>
+                      <input type="number" id="tle-filter-year-max" placeholder="Max" min="1957" max="2100" step="1" />
+                    </span>
+                  </label>
+                  <label class="tle-range-group">
+                    <span>Epoch Date (UTC)</span>
+                    <span class="tle-range-pair">
+                      <input type="date" id="tle-filter-epoch-from" aria-label="Epoch from date" />
+                      <span>–</span>
+                      <input type="date" id="tle-filter-epoch-to" aria-label="Epoch to date" />
+                    </span>
+                  </label>
+                  <label class="tle-range-group">
+                    <span>Alt (km)</span>
+                    <span class="tle-range-pair">
+                      <input type="number" id="tle-filter-alt-min" placeholder="Min" min="0" step="50" />
+                      <span>–</span>
+                      <input type="number" id="tle-filter-alt-max" placeholder="Max" min="0" step="50" />
+                    </span>
+                  </label>
+                  <label class="tle-range-group">
+                    <span>Inc (°)</span>
+                    <span class="tle-range-pair">
+                      <input type="number" id="tle-filter-inc-min" placeholder="Min" min="0" max="180" step="1" />
+                      <span>–</span>
+                      <input type="number" id="tle-filter-inc-max" placeholder="Max" min="0" max="180" step="1" />
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <div class="tle-selection-bar">
+                <div class="tle-selection-actions">
+                  <button class="btn tle-btn-sm" id="tle-select-all" type="button">Select All Filtered</button>
+                  <button class="btn tle-btn-sm" id="tle-select-none" type="button">Select None</button>
+                  <button class="btn tle-btn-sm" id="tle-select-invert" type="button">Invert</button>
+                </div>
+                <div class="tle-selection-summary" id="tle-selection-summary">No satellites loaded</div>
+              </div>
+
+              <div class="tle-table-wrap" id="tle-table-wrap">
+                <table class="tle-table">
+                  <thead>
+                    <tr>
+                      <th class="tle-col-check"><input type="checkbox" id="tle-table-master-check" aria-label="Toggle all visible satellites" /></th>
+                      <th data-sort="name" class="tle-sortable">Name</th>
+                      <th data-sort="noradId" class="tle-sortable tle-num">NORAD</th>
+                      <th data-sort="launchYear" class="tle-sortable tle-num">Launch</th>
+                      <th data-sort="epoch" class="tle-sortable tle-num">Epoch (UTC)</th>
+                      <th data-sort="altitude" class="tle-sortable tle-num">Alt (km)</th>
+                      <th data-sort="inclination" class="tle-sortable tle-num">Inc (°)</th>
+                      <th data-sort="period" class="tle-sortable tle-num">Period</th>
+                      <th>Regime</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tle-table-body"></tbody>
+                </table>
+                <div id="tle-table-notice" class="tle-table-notice" hidden></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- File upload area -->
+          <div id="tle-import-file-area" class="tle-file-area" style="display: none">
+            <div class="tle-dropzone" id="tle-dropzone">
               <div style="margin-bottom: 8px; font-weight: bold">
                 Drop TLE file here or click to browse
               </div>
               <div style="font-size: 10px; color: #666">
-                Supports .tle and .txt files
+                Supports .tle and .txt files — loaded satellites open in the filterable table
               </div>
               <input
                 type="file"
@@ -5218,155 +5405,91 @@ help()</textarea
             </div>
           </div>
 
-          <!-- Paste area (initially hidden) -->
-          <div
-            id="tle-import-paste-area"
-            style="
-              flex: 1;
-              min-height: 0;
-              display: none;
-              flex-direction: column;
-            "
-          >
+          <!-- Paste area -->
+          <div id="tle-import-paste-area" class="tle-paste-area" style="display: none">
             <div style="margin-bottom: 4px; font-size: 11px">
-              Paste TLE data below (two-line element format):
+              Paste TLE data below (two-line or three-line element format):
             </div>
             <textarea
               id="tle-import-textarea"
-              style="
-                flex: 1;
-                background: white;
-                border: 2px inset var(--win95-bg);
-                font-family: &quot;Courier New&quot;, monospace;
-                font-size: 10px;
-                padding: 4px;
-                resize: none;
-                width: 100%;
-                box-sizing: border-box;
-              "
-              placeholder="Paste TLE data here...&#10;&#10;Example:&#10;SATELLITE&#10;1 25544U 98067A   08264.51782528 -.00000606  00000-0 -00000-0 0  0&#10;2 25544  51.6416 247.4627 0006706 130.5360 325.0288 15.72125391563537"
+              class="tle-textarea"
+              placeholder="Paste TLE data here...&#10;&#10;Example:&#10;ISS (ZARYA)&#10;1 25544U 98067A   26337.51782528  .00016717  00000-0  10270-3 0  9005&#10;2 25544  51.6416 247.4627 0006706 130.5360 325.0288 15.72125391563537"
             ></textarea>
-            <div style="display: flex; gap: 4px; margin-top: 4px">
-              <button
-                class="btn"
-                id="tle-import-paste-clear"
-                style="font-size: 9px; padding: 2px 8px"
-              >
+            <div style="display: flex; gap: 6px; margin-top: 4px">
+              <button class="btn tle-btn-sm" id="tle-import-paste-clear" type="button">
                 Clear
               </button>
-              <button
-                class="btn"
-                id="tle-import-paste-import"
-                style="font-size: 9px; padding: 2px 8px; flex: 1"
-              >
-                Import
+              <button class="btn tle-btn-sm" id="tle-import-paste-preview" type="button">
+                Load into Filter Table
+              </button>
+              <button class="btn tle-btn-sm" id="tle-import-paste-import" type="button" style="margin-left: auto">
+                Quick Import All
               </button>
             </div>
           </div>
 
-          <!-- Default sensor for each imported satellite -->
-          <fieldset style="margin: 0; padding: 6px 8px 8px 8px">
-            <legend style="font-size: 10px">Default Sensor</legend>
-            <div
-              style="
-                display: flex;
-                gap: 6px;
-                align-items: center;
-                margin-bottom: 4px;
-              "
-            >
-              <label style="font-size: 10px">Shape:</label>
-              <select id="tle-sensor-shape" style="flex: 1; font-size: 10px">
-                <option value="none">None (no sensor)</option>
-                <option value="cone" selected>Cone</option>
-                <option value="rect">Rectangular</option>
-                <option value="axeBlade">Axe Blade</option>
-              </select>
-              <label style="font-size: 10px">Pointing:</label>
-              <select id="tle-sensor-pointing" style="flex: 1; font-size: 10px">
-                <option value="nadir" selected>Nadir</option>
-                <option value="zenith">Zenith</option>
-                <option value="velocity">Velocity</option>
-              </select>
-            </div>
-            <div
-              style="
-                display: flex;
-                gap: 6px;
-                align-items: center;
-                flex-wrap: wrap;
-              "
-            >
-              <label style="font-size: 10px" id="tle-sensor-fov-label">
-                FOV half (°):
+          <!-- Collection Builder + Default Sensor -->
+          <div class="tle-collection-bar">
+            <div class="tle-collection-row">
+              <label class="tle-collection-name">
+                <span>Collection Name:</span>
+                <input type="text" id="tle-collection-name" value="TLE Import" />
               </label>
-              <input
-                type="number"
-                id="tle-sensor-fov"
-                value="60"
-                step="0.5"
-                min="0.1"
-                max="180"
-                style="width: 60px; font-size: 10px"
-              />
-              <span id="tle-sensor-cross-group" style="display: none">
-                <label style="font-size: 10px">Cross (°):</label>
-                <input
-                  type="number"
-                  id="tle-sensor-cross"
-                  value="1.5"
-                  step="0.1"
-                  min="0.1"
-                  max="180"
-                  style="width: 60px; font-size: 10px"
-                />
-              </span>
-              <span id="tle-sensor-blade-group" style="display: none">
-                <label style="font-size: 10px">Blade (°):</label>
-                <input
-                  type="number"
-                  id="tle-sensor-blade"
-                  value="90"
-                  step="1"
-                  min="0"
-                  max="180"
-                  style="width: 50px; font-size: 10px"
-                />
-                <label style="font-size: 10px">Cutout (°):</label>
-                <input
-                  type="number"
-                  id="tle-sensor-cutout"
-                  value="20"
-                  step="1"
-                  min="0"
-                  max="90"
-                  style="width: 50px; font-size: 10px"
-                />
-              </span>
-              <label style="font-size: 10px">Min Elev (°):</label>
-              <input
-                type="number"
-                id="tle-sensor-min-elev"
-                value="5"
-                step="1"
-                min="0"
-                max="90"
-                style="width: 50px; font-size: 10px"
-              />
+              <label class="tle-collection-color">
+                <span>Color:</span>
+                <input type="color" id="tle-collection-color" value="#ffaa00" />
+              </label>
+              <label class="tle-collection-check" title="Set the scenario clock to the median epoch of the imported TLEs for accurate SGP4 propagation">
+                <input type="checkbox" id="tle-sync-epoch" checked />
+                Sync clock to TLE epoch
+              </label>
+              <label class="tle-collection-check" title="Replace existing satellites and constellations instead of appending">
+                <input type="checkbox" id="tle-replace-existing" />
+                Replace existing
+              </label>
             </div>
-          </fieldset>
+            <details class="tle-sensor-details">
+              <summary id="tle-sensor-summary">Default Sensor: Cone 60° · Nadir · 5° min elev</summary>
+              <div class="tle-sensor-fields">
+                <label>Shape:</label>
+                <select id="tle-sensor-shape">
+                  <option value="none">None (no sensor)</option>
+                  <option value="cone" selected>Cone</option>
+                  <option value="rect">Rectangular</option>
+                  <option value="axeBlade">Axe Blade</option>
+                </select>
+                <label>Pointing:</label>
+                <select id="tle-sensor-pointing">
+                  <option value="nadir" selected>Nadir</option>
+                  <option value="zenith">Zenith</option>
+                  <option value="velocity">Velocity</option>
+                </select>
+                <label id="tle-sensor-fov-label">FOV half (°):</label>
+                <input type="number" id="tle-sensor-fov" value="60" step="0.5" min="0.1" max="180" style="width: 56px" />
+                <span id="tle-sensor-cross-group" style="display: none">
+                  <label>Cross (°):</label>
+                  <input type="number" id="tle-sensor-cross" value="1.5" step="0.1" min="0.1" max="180" style="width: 54px" />
+                </span>
+                <span id="tle-sensor-blade-group" style="display: none">
+                  <label>Blade (°):</label>
+                  <input type="number" id="tle-sensor-blade" value="90" step="1" min="0" max="180" style="width: 48px" />
+                  <label>Cutout (°):</label>
+                  <input type="number" id="tle-sensor-cutout" value="20" step="1" min="0" max="90" style="width: 48px" />
+                </span>
+                <label>Min Elev (°):</label>
+                <input type="number" id="tle-sensor-min-elev" value="5" step="1" min="0" max="90" style="width: 48px" />
+              </div>
+            </details>
+          </div>
         </div>
-        <div
-          style="
-            padding: 8px;
-            background: var(--win95-bg);
-            border-top: 1px solid var(--win95-dark);
-            display: flex;
-            gap: 4px;
-            justify-content: flex-end;
-          "
-        >
-          <button id="tle-import-cancel" class="btn">Cancel</button>
+        <div class="tle-modal-footer">
+          <div class="tle-footer-hint" id="tle-footer-hint"></div>
+          <div class="tle-footer-actions">
+            <button id="tle-import-cancel" class="btn" type="button">Cancel</button>
+            <button id="tle-import-confirm" class="btn tle-btn-primary" type="button" disabled>
+              Create Collection
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -5686,13 +5809,18 @@ help()</textarea
       </div>
     </div>
     <div class="context-menu" id="context-menu">
-      <div class="context-menu-item" data-action="add-satellite">
-        Add Satellite
-      </div>
-      <div class="context-menu-item" data-action="add-sensor">Add Sensor</div>
-      <div class="context-menu-item" data-action="rename">Rename...</div>
-      <div class="context-menu-separator"></div>
-      <div class="context-menu-item" data-action="delete">Delete</div>
+      <div class="context-menu-item" data-action="body-add-satellite" data-for="earth moon" title="A satellite on its own in a low circular orbit around this body">Add Satellite Here</div>
+      <div class="context-menu-item" data-action="body-add-target" data-for="earth moon" title="A ground station on this body, at the point you right-clicked (or a latitude and longitude you give)">Add Ground Station Here</div>
+      <div class="context-menu-item" data-action="body-add-mover" data-for="earth moon" title="A mover on this body, starting at the point you right-clicked (or a latitude and longitude you give)">Add Mover Here</div>
+      <div class="context-menu-item" data-action="waypoint-insert" data-for="waypoint" title="A new waypoint halfway along the next leg (or just beyond the last one)">Insert Waypoint After</div>
+      <div class="context-menu-item" data-action="waypoint-delete" data-for="waypoint" title="Remove this waypoint; the mover goes straight from the one before to the one after">Delete Waypoint</div>
+      <div class="context-menu-item" data-action="add-satellite" data-hide-for="earth moon waypoint">Add Satellite</div>
+      <div class="context-menu-item" data-action="add-sensor" data-hide-for="earth moon waypoint">Add Sensor</div>
+      <div class="context-menu-item" data-action="rename" data-hide-for="earth moon waypoint">Rename...</div>
+      <div class="context-menu-separator" data-for="constellation"></div>
+      <div class="context-menu-item" data-action="orbit-handles-group" data-for="constellation" title="Handles on one member's orbit that move every satellite in the constellation together">Orbit Handles (All Members)</div>
+      <div class="context-menu-separator" data-hide-for="earth moon waypoint"></div>
+      <div class="context-menu-item" data-action="delete" data-hide-for="earth moon waypoint">Delete</div>
     </div>
     <div
       id="custom-vars-modal"

@@ -8,7 +8,7 @@
 //
 // This module imports only pure helpers, so study.ts can use it without an import cycle.
 import { TAU, WGS84_SEMI_MAJOR_AXIS_M } from "../constants.ts";
-import type { ConstellationGroup, Mission, OrbitalElements, SatelliteAsset, ConstellationWalker } from "../types.ts";
+import type { ConstellationGroup, Mission, OrbitalElements, SatelliteAsset, ConstellationWalker, WalkerStagger } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
 import { moveSatelliteToBody } from "./central-body.ts";
 
@@ -25,6 +25,8 @@ export interface WalkerGeometry {
   readonly inclinationRad: number;
   readonly raanRad: number;
   readonly epochUnixS: number;
+  /** Alternate planes' slots moved ahead along the orbit; absent for a plain Walker pattern. */
+  readonly stagger?: WalkerStagger;
 }
 
 export function validateWalkerGeometry(options: WalkerGeometry, where = "Walker"): void {
@@ -39,6 +41,18 @@ export function validateWalkerGeometry(options: WalkerGeometry, where = "Walker"
   inRange(options.inclinationRad, 0, Math.PI, `${where} inclinationRad`);
   finite(options.raanRad, `${where} raanRad`);
   finite(options.epochUnixS, `${where} epochUnixS`);
+  if (options.stagger !== undefined) {
+    const stagger = options.stagger;
+    if (stagger === null || typeof stagger !== "object") throw new RangeError(`${where} stagger must be an object`);
+    if (stagger.phaseRad !== undefined) inRange(stagger.phaseRad, -Math.PI, Math.PI, `${where} stagger phaseRad`);
+    if (stagger.raanRad !== undefined) inRange(stagger.raanRad, -Math.PI, Math.PI, `${where} stagger raanRad`);
+    if (stagger.slots !== undefined) {
+      const perPlane = options.total / options.planes;
+      if (!Array.isArray(stagger.slots) || stagger.slots.length === 0 || stagger.slots.some(slot => !Number.isInteger(slot) || slot < 1 || slot > perPlane)) {
+        throw new RangeError(`${where} stagger slots must list slot numbers from 1 to ${perPlane}`);
+      }
+    }
+  }
 }
 
 /** Circular orbits for a Walker T/P/F pattern, plane by plane. */
@@ -47,15 +61,19 @@ export function walkerElements(options: WalkerGeometry): readonly { readonly pla
   const perPlane = options.total / options.planes;
   const wrap = (angle: number): number => (angle % TAU + TAU) % TAU;
   const spread = options.pattern === "delta" ? TAU : Math.PI;
+  const stagger = options.stagger;
   return Array.from({ length: options.total }, (_, index) => {
     const plane = Math.floor(index / perPlane);
     const slot = index % perPlane;
+    const alternate = stagger !== undefined && plane % 2 === 1;
+    const phaseShift = alternate && (stagger.slots === undefined || stagger.slots.includes(slot + 1)) ? stagger.phaseRad ?? 0 : 0;
+    const raanShift = alternate ? stagger.raanRad ?? 0 : 0;
     return {
       plane, slot,
       orbit: {
         semiMajorAxisM: WGS84_SEMI_MAJOR_AXIS_M + options.altitudeM, eccentricity: 0, inclinationRad: options.inclinationRad,
-        raanRad: wrap(options.raanRad + plane * spread / options.planes),
-        argumentOfPeriapsisRad: 0, meanAnomalyRad: wrap(TAU * (slot / perPlane + options.phasing * plane / options.total)), epochUnixS: options.epochUnixS,
+        raanRad: wrap(options.raanRad + plane * spread / options.planes + raanShift),
+        argumentOfPeriapsisRad: 0, meanAnomalyRad: wrap(TAU * (slot / perPlane + options.phasing * plane / options.total) + phaseShift), epochUnixS: options.epochUnixS,
       },
     };
   });
@@ -71,6 +89,7 @@ export function walkerGeometry(spec: ConstellationWalker, missionEpochUnixS: num
     pattern: spec.pattern ?? "delta", total: spec.total, planes: spec.planes, phasing: spec.phasing ?? 0,
     altitudeM: spec.altitudeM, inclinationRad: spec.inclinationRad, raanRad: spec.raanRad ?? 0,
     epochUnixS: spec.epochUnixS ?? missionEpochUnixS,
+    ...(spec.stagger !== undefined ? { stagger: spec.stagger } : {}),
   };
 }
 

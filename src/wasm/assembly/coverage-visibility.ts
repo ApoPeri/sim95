@@ -1,5 +1,14 @@
 const WGS84_SEMI_MAJOR_AXIS_M: f64 = 6378137.0;
 const WGS84_SEMI_MINOR_AXIS_M: f64 = WGS84_SEMI_MAJOR_AXIS_M * (1.0 - 1.0 / 298.257223563);
+// The body the grid lies on, for line-of-sight tests: the WGS84 Earth unless setBodyRadii
+// names another (the Moon's sphere for a lunar grid).
+let bodyEquatorialM: f64 = WGS84_SEMI_MAJOR_AXIS_M;
+let bodyPolarM: f64 = WGS84_SEMI_MINOR_AXIS_M;
+
+export function setBodyRadii(equatorialM: f64, polarM: f64): void {
+  bodyEquatorialM = equatorialM;
+  bodyPolarM = polarM;
+}
 const ROUNDOFF: f64 = 32.0 * f64.EPSILON;
 
 const GRID_POINT_STRIDE: i32 = 13;
@@ -25,12 +34,12 @@ function readF64(pointer: usize, index: i32): f64 {
 }
 
 function hasEarthLineOfSight(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64): bool {
-  const fx = ax / WGS84_SEMI_MAJOR_AXIS_M;
-  const fy = ay / WGS84_SEMI_MAJOR_AXIS_M;
-  const fz = az / WGS84_SEMI_MINOR_AXIS_M;
-  const sx = bx / WGS84_SEMI_MAJOR_AXIS_M;
-  const sy = by / WGS84_SEMI_MAJOR_AXIS_M;
-  const sz = bz / WGS84_SEMI_MINOR_AXIS_M;
+  const fx = ax / bodyEquatorialM;
+  const fy = ay / bodyEquatorialM;
+  const fz = az / bodyPolarM;
+  const sx = bx / bodyEquatorialM;
+  const sy = by / bodyEquatorialM;
+  const sz = bz / bodyPolarM;
   const firstRadius = Math.sqrt(fx * fx + fy * fy + fz * fz);
   const secondRadius = Math.sqrt(sx * sx + sy * sy + sz * sz);
   const minimumClearRadius = 1.0 - ROUNDOFF;

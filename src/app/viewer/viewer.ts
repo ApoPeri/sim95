@@ -42,23 +42,31 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   DEG_TO_RAD,
+  EARTH_MU_M3_S2,
   TAU,
   WGS84_SEMI_MAJOR_AXIS_M,
   WGS84_SEMI_MINOR_AXIS_M,
 } from "../../core/constants.ts";
-import type { CoverageResult } from "../../core/access/coverage.ts";
+import { ageOfDataAt, type CoverageResult } from "../../core/access/coverage.ts";
 import { ecefToGeodetic, geodeticToEcef } from "../../core/frames/geodesy.ts";
 import type { NetworkEdge } from "../../core/network/network.ts";
 import { propagateTwoBody } from "../../core/propagation/orbit.ts";
 import { ephemerisSpan, propagateEphemeris, type SatelliteEphemeris } from "../../core/propagation/ephemeris.ts";
 import { snapshotTargetResolver } from "../../core/scenario/mission.ts";
-import { boundaryDirection, cutoutDirection, intersectEarthRay, mountedSensors, sensorAzimuthCovered, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, sensorRayEnd, type SensorTargetResolver } from "../../core/sensors/sensors.ts";
+import { ConstellationHandles, type ConstellationMember } from "./constellation-handles.ts";
+import type { HandleTool, HandleView } from "./handle-kit.ts";
+import { type CoverageRegion, RegionHandles, type RegionShape } from "./region-handles.ts";
+import { SensorHandles } from "./sensor-handles.ts";
+import type { ViewEdit } from "./view-edit.ts";
+import { WaypointHandles } from "./waypoint-handles.ts";
+import { boundaryDirection, cutoutDirection, intersectEarthRay, mountedSensors, sensorAzimuthCovered, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, sensorRayEnd, type SensorSurfaceBody, type SensorSurfaces, type SensorTargetResolver } from "../../core/sensors/sensors.ts";
 import { buildCoverageSurface, type CoverageSurface } from "../../core/access/coverage-surface.ts";
 import { computeCustomFootprint, computeGsdFootprint, scalarToColor, type FootprintField } from "../../core/sensors/footprint-fields.ts";
+import type { FieldJob, FieldReply } from "./field-worker.ts";
 import { computeRequiredEirpFootprint, type RequiredEirpFootprint } from "../../core/network/rf.ts";
 import { buildFoldGrid, computeFoldCounts, FOLD_COLORS, type FoldGrid, type FoldSatellite } from "../../core/access/fold.ts";
 import { add, magnitude, scale, subtract } from "../../core/vector.ts";
-import type { Frame, Mission, MissionSnapshot, SatelliteAsset, SatelliteSnapshot, Sensor, Vector3 } from "../../core/types.ts";
+import type { CartesianState, CentralBody, Frame, Mission, MissionSnapshot, SatelliteAsset, SatelliteSnapshot, Sensor, Vector3 } from "../../core/types.ts";
 import { fromRenderCoordinates, liftRenderPointAboveEarth, toRenderCoordinates } from "./render-frame.ts";
 import { atmosphereShader, cloudShader, dayNightShader, surfaceShader } from "./earth-shaders.ts";
 import { DEFAULT_LINK_STYLE, DEFAULT_SENSOR_STYLE, inkColor, loadWorldMap, MAP_THEME_STYLES, mapLines, themeMaterial, themeTexture, type LinkStyle, type MapTheme, type SensorStyle } from "./map-theme.ts";
@@ -74,12 +82,23 @@ export interface ReachabilitySurface {
   readonly color: string;
   readonly opacity: number;
 }
-import { eciToEcefMatrix, eciVectorToEcef, isSimplifiedFrames } from "../../core/frames/frames.ts";
-import type { AttitudeOffset } from "../../core/types.ts";
+import { eciToEcef, eciToEcefMatrix, eciVectorToEcef, isSimplifiedFrames } from "../../core/frames/frames.ts";
+import type { AttitudeOffset, OrbitalElements } from "../../core/types.ts";
+import { ORBIT_HANDLE_COLOR, ORBIT_HANDLE_SYMBOL, ORBIT_HANDLES, OrbitHandles } from "./orbit-handles.ts";
+import { dragShape, epochElementsForShape, handleChange, nudgeShape, orbitShapeFromState, type ElementChange, type OrbitEditLimits, type OrbitHandle, type OrbitShape } from "../../core/propagation/orbit-edit.ts";
+
+/** One live orbit edit from the handles; `group` makes it a whole-constellation change. */
+export interface OrbitEdit {
+  readonly satelliteId: string;
+  readonly orbit: OrbitalElements;
+  readonly gesture: string;
+  readonly done: boolean;
+  readonly group?: { readonly groupId: string; readonly change: ElementChange };
+}
 import { SpacecraftModel, type RingKind } from "./spacecraft-model.ts";
 import { VehicleShapes } from "./vehicle-shapes.ts";
 import { MegaconstellationPoints } from "./megaconstellation-points.ts";
-import type { TrailEndSet, TrailKind, TrailSpan, TrailSpans } from "./trail-set.ts";
+import type { TrailEndSet, TrailEnds, TrailKind, TrailSpan, TrailSpans } from "./trail-set.ts";
 import type { TrailColor } from "./trail-arena.ts";
 import { maneuverTimeline } from "../../core/maneuvers/propulsion.ts";
 import { TrailArena } from "./trail-arena.ts";
@@ -88,7 +107,10 @@ import { vehicleShapeSpanM } from "../../core/spacecraft/vehicle-shape.ts";
 import { NetworkChainOverlay, type ChainNode } from "./network-chain.ts";
 import { ManeuverOverlay, type ManeuverScenePlan } from "./maneuver-overlay.ts";
 import { MoonOverlay } from "./moon-overlay.ts";
-import { moonPositionEciM } from "../../core/environment/moon.ts";
+import { MOON_GM_M3_S2, MOON_RADIUS_M, moonPositionEciM, moonStateEci } from "../../core/environment/moon.ts";
+import { attitudeCentre, satelliteBody } from "../../core/scenario/central-body.ts";
+import { moonPoleEci, selenographicToMoonFixed } from "../../core/environment/moon-orientation.ts";
+import { moonSurface } from "../../core/frames/body-surface.ts";
 import { coneWallDistance } from "./near-plane.ts";
 
 export type PassTrailKind = "groundTrack" | "ecef" | "eci";
@@ -140,6 +162,12 @@ export interface ViewerOptions {
   // The selected satellite's 3D bus model, and its attitude-offset rings. Both off unless asked for.
   readonly showModel?: boolean;
   readonly showAttitudeRings?: boolean;
+  /** Draggable handles on the selected satellite's orbit (periapsis, apoapsis, node, inclination, satellite). */
+  readonly showOrbitHandles?: boolean;
+  /** A constellation chosen in the tree: its orbit handles move every member together. */
+  readonly orbitHandleGroupId?: string | null;
+  /** The custom coverage region, drawn on its body with handles to resize it. */
+  readonly coverageRegion?: CoverageRegion | null;
   readonly showNames?: boolean;
   readonly showSensors?: boolean;
   readonly showClouds?: boolean;
@@ -228,6 +256,37 @@ const surfaceOverlayScale = 1.0012;
 const atmosphereShellRadius = 1.025;
 const cloudShellRadius = 1.012;
 const activeViewers = new Set<OrbitViewer>();
+const ZERO_VECTOR = new ThreeVector3();
+// Attitude rings turn this fraction of the pointer's sweep around them (Shift: finer).
+const RING_GAIN = 0.35;
+const RING_FINE_GAIN = 0.08;
+// W/S tilt the body (elevation ring), A/D turn it (azimuth ring). A tap moves one step;
+// a held key turns at a steady rate. Shift is fine for both.
+const NUDGE_KEYS: Readonly<Record<string, { readonly ring: RingKind; readonly sign: number }>> = {
+  KeyW: { ring: "elevation", sign: 1 }, KeyS: { ring: "elevation", sign: -1 },
+  KeyA: { ring: "azimuth", sign: -1 }, KeyD: { ring: "azimuth", sign: 1 },
+};
+const NUDGE_STEP_RAD = Math.PI / 180;
+const NUDGE_FINE_STEP_RAD = 0.1 * Math.PI / 180;
+const NUDGE_RATE_RAD_S = 20 * Math.PI / 180;
+const NUDGE_FINE_RATE_RAD_S = 2 * Math.PI / 180;
+const NUDGE_HOLD_DELAY_MS = 250;
+const NUDGE_COMMIT_DELAY_MS = 400;
+const ORBIT_ARROWS: Readonly<Record<string, "left" | "right" | "up" | "down">> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+const ORBIT_NUDGE_IDLE_MS = 700;
+/** A handle drag or a run of arrow presses: what it started from and where it is now. */
+interface OrbitGesture {
+  readonly handle: OrbitHandle;
+  readonly satelliteId: string;
+  readonly groupId: string | null;
+  readonly asset: SatelliteAsset;
+  readonly timeUnixS: number;
+  readonly mu: number;
+  readonly limits: OrbitEditLimits;
+  readonly startShape: OrbitShape;
+  preview: OrbitShape;
+  readonly gesture: string;
+}
 const NATURAL_BACKGROUND = "#111218";
 /** Camera height (Earth radii) below which the 4K startup maps are visibly soft and the 8K ones load. */
 const EARTH_DETAIL_HEIGHT = 1.8;
@@ -260,6 +319,10 @@ function writeRenderPoint(attribute: BufferAttribute, index: number, positionM: 
 // surface points (a 2° cell's chord sags about 1 km), so on the ground they would dip under the
 // Earth's own mesh and vanish at grazing angles near the footprint's rim.
 const FIELD_LIFT_M = 2000;
+/** Where a field sample sits: just above the Earth's ellipsoid (ECEF) or the Moon's sphere (Moon-fixed). */
+type FieldPoint = (latitudeRad: number, longitudeRad: number) => Vector3;
+const earthFieldPoint: FieldPoint = (latitudeRad, longitudeRad) => geodeticToEcef({ latitudeRad, longitudeRad, heightM: FIELD_LIFT_M });
+const moonFieldPoint: FieldPoint = (latitudeRad, longitudeRad) => selenographicToMoonFixed(latitudeRad, longitudeRad, FIELD_LIFT_M, MOON_RADIUS_M);
 
 const WHITE = new Color("#ffffff");
 
@@ -284,6 +347,17 @@ function insideArc(arcs: ThrustArcs, timeUnixS: number): boolean {
 }
 
 /** How a sampled field's values map onto colours (the arguments of scalarToColor). */
+interface FieldRequest {
+  readonly kind: "custom" | "gsd";
+  readonly sensor: Sensor;
+  readonly state: CartesianState<"ECI">;
+  readonly basis: FieldJob["basis"];
+  readonly scale: FieldScale;
+  readonly satelliteId: string;
+  readonly ecefPositionM: Vector3;
+  readonly ecefVelocityMps: Vector3;
+}
+
 export interface FieldScale {
   readonly minValue: number;
   readonly maxValue: number;
@@ -362,7 +436,7 @@ function gridStep(values: readonly number[]): number {
   return Number.isFinite(step) ? step : 0;
 }
 
-export function fieldContourGeometry(samples: readonly FieldSample[]): BufferGeometry {
+export function fieldContourGeometry(samples: readonly FieldSample[], point: FieldPoint = earthFieldPoint): BufferGeometry {
   const geometry = new BufferGeometry();
   if (samples.length < 3) return geometry;
   const latStep = gridStep(samples.map(sample => sample.latitudeRad));
@@ -378,7 +452,7 @@ export function fieldContourGeometry(samples: readonly FieldSample[]): BufferGeo
     const row = Math.round((sample.latitudeRad - lat0) / latStep);
     const column = Math.round((sample.longitudeRad - lon0) / lonStep);
     slots.set(row * stride + column, index);
-    const [x, y, z] = toRenderCoordinates(geodeticToEcef({ latitudeRad: sample.latitudeRad, longitudeRad: sample.longitudeRad, heightM: FIELD_LIFT_M }));
+    const [x, y, z] = toRenderCoordinates(point(sample.latitudeRad, sample.longitudeRad));
     positions[index * 3] = x; positions[index * 3 + 1] = y; positions[index * 3 + 2] = z;
     units[index] = sample.unit;
   });
@@ -415,13 +489,13 @@ export function groundTrackBasis(positionEcefM: Vector3, velocityEcefMps: Vector
 }
 
 /** A field already meshed up to its footprint's edge (see core/sensors/footprint-grid.ts). */
-export function fieldMeshGeometry(vertices: readonly FieldSample[], triangles: readonly number[]): BufferGeometry {
+export function fieldMeshGeometry(vertices: readonly FieldSample[], triangles: readonly number[], point: FieldPoint = earthFieldPoint): BufferGeometry {
   const geometry = new BufferGeometry();
   if (vertices.length < 3 || triangles.length < 3) return geometry;
   const positions = new Float32Array(vertices.length * 3);
   const units = new Float32Array(vertices.length);
   vertices.forEach((vertex, index) => {
-    const [x, y, z] = toRenderCoordinates(geodeticToEcef({ latitudeRad: vertex.latitudeRad, longitudeRad: vertex.longitudeRad, heightM: FIELD_LIFT_M }));
+    const [x, y, z] = toRenderCoordinates(point(vertex.latitudeRad, vertex.longitudeRad));
     positions[index * 3] = x; positions[index * 3 + 1] = y; positions[index * 3 + 2] = z;
     units[index] = vertex.unit;
   });
@@ -657,6 +731,9 @@ export class OrbitViewer {
   private readonly eciTrail = new LineSegments(createGeometry(2, true, true), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.65 }));
   private readonly ecefTrail = new LineSegments(createGeometry(2, false, true), new LineBasicMaterial({ color: "#ffff00", transparent: true, opacity: 0.65 }));
   private readonly trailGroundTrack = new LineSegments(createGeometry(2, false, true), new LineBasicMaterial({ color: "#ff8800", transparent: true, opacity: 0.85 }));
+  /** Ground tracks and fixed trails of lunar satellites: Moon-fixed, drawn in the Moon's surface frame. */
+  private readonly lunarGroundTrack = new LineSegments(createGeometry(2, false, true), this.trailGroundTrack.material);
+  private readonly lunarFixedTrail = new LineSegments(createGeometry(2, false, true), this.ecefTrail.material);
   private readonly passTrails: Readonly<Record<PassTrailKind, { readonly dim: SegmentLine; readonly active: SegmentLine }>> = {
     groundTrack: { dim: passTrailLine(0.45), active: passTrailLine(1) },
     ecef: { dim: passTrailLine(0.45), active: passTrailLine(1) },
@@ -690,12 +767,22 @@ export class OrbitViewer {
     ecef: new TrailArena(this.ecefTrail, false, point => toRenderCoordinates(point.ecef)),
     ground: new TrailArena(this.trailGroundTrack, false, point => toRenderCoordinates(point.ground)),
   };
+  private readonly lunarGroundArena = new TrailArena(this.lunarGroundTrack, false, point => toRenderCoordinates(point.ground));
+  private readonly lunarGroundTrailEnds = new LineSegments(createGeometry(2, false, true), this.trailGroundTrack.material);
+  private readonly lunarFixedArena = new TrailArena(this.lunarFixedTrail, false, point => toRenderCoordinates(point.ecef));
+  private readonly lunarFixedTrailEnds = new LineSegments(createGeometry(2, false, true), this.ecefTrail.material);
+  /** Fixed-frame spans split by body, kept per source array so the arenas see a stable array. */
+  private readonly spansByBody = new WeakMap<readonly TrailSpan[], { readonly earth: readonly TrailSpan[]; readonly moon: readonly TrailSpan[] }>();
   private readonly rotatingTrailArena: TrailArena;
   private readonly cameraWorld = new ThreeVector3();
   private readonly eciTrailEnds = new LineSegments(createGeometry(2, true, true), this.eciTrail.material);
   private readonly ecefTrailEnds = new LineSegments(createGeometry(2, false, true), this.ecefTrail.material);
   private readonly groundTrailEnds = new LineSegments(createGeometry(2, false, true), this.trailGroundTrack.material);
   private lastSensorTimeUnixS = Number.NaN;
+  // Whether sensor rays land on the Moon this frame (it is drawn), and its state at sensorMoonTimeUnixS.
+  private moonSurfaceShown = true;
+  private sensorMoon: CartesianState<"ECI"> | null = null;
+  private sensorMoonTimeUnixS = Number.NaN;
   private cameraPlayback = false;
   private readonly projected = new ThreeVector3();
   private readonly markerPosition = new ThreeVector3();
@@ -746,6 +833,11 @@ export class OrbitViewer {
   private readonly sensorColors = new Map<string, Color>();
   private readonly trailColors = new Map<string, Color>();
   private readonly stationColors = new Map<string, Color>();
+  // Stations and movers on the Moon: their pins stand up from the Moon's surface.
+  private readonly lunarSites = new Set<string>();
+  // The Moon's centre and pole in the frame being drawn, set each frame for lunar sites.
+  private readonly siteMoonCentre = new ThreeVector3();
+  private readonly siteMoonPole = new ThreeVector3();
   private readonly moverColors = new Map<string, Color>();
   private readonly markerSatelliteIds: string[] = [];
   private readonly endpoints = new Map<string, Vector3>();
@@ -763,8 +855,32 @@ export class OrbitViewer {
   private readonly onFailure: (message: string) => void;
   private readonly onSelect: ((satelliteId: string) => void) | undefined;
   private readonly onAttitudeOffset: ((satelliteId: string, offset: AttitudeOffset) => void) | undefined;
+  // Orbit handles: live edits go out as they happen, with a gesture key so the app can fold
+  // one drag (or one run of arrow-key presses) into a single undo step; `done` ends it.
+  private readonly onOrbitEdit: ((edit: OrbitEdit) => void) | undefined;
+  private readonly orbitHandles = new OrbitHandles();
+  // Handles for sensors, mover waypoints, the coverage region and a constellation's layout
+  // (see handle-kit.ts); their edits go to onEdit.
+  private readonly onEdit: ((edit: ViewEdit) => void) | undefined;
+  private readonly sensorHandles: SensorHandles;
+  private readonly waypointHandles: WaypointHandles;
+  private readonly regionHandles: RegionHandles;
+  private readonly constellationHandles: ConstellationHandles;
+  private editDrag: { tool: HandleTool; pointerId: number } | null = null;
+  private orbitDrag: (OrbitGesture & { pointerId: number }) | null = null;
+  private orbitNudge: (OrbitGesture & { timer: ReturnType<typeof setTimeout> | null }) | null = null;
+  // The constellation the shown handles edit, if any (see ViewerOptions.orbitHandleGroupId).
+  private orbitHandleGroup: string | null = null;
+  private readonly orbitSymbols = new Map<OrbitHandle, HTMLDivElement>();
+  private hoverHandle: OrbitHandle | null = null;
+  // The handle arrow keys act on: the one last hovered or dragged.
+  private armedHandle: OrbitHandle | null = null;
+  private orbitGestures = 0;
+  private orbitLabel: HTMLDivElement | null = null;
   private readonly spacecraft = new SpacecraftModel();
-  private ringDrag: { ring: RingKind; pointerId: number; satelliteId: string; startAngle: number; start: AttitudeOffset } | null = null;
+  private ringDrag: { ring: RingKind; pointerId: number; satelliteId: string; lastAngle: number; turnedRad: number; start: AttitudeOffset } | null = null;
+  // W/A/S/D attitude nudges: held keys (code → time pressed, ms) and the preview they steer.
+  private keyNudge: { satelliteId: string; held: Map<string, number>; lastMs: number; commitTimer: ReturnType<typeof setTimeout> | null } | null = null;
   private previewOffset: { satelliteId: string; offset: AttitudeOffset } | null = null;
   private hoverRing: RingKind | null = null;
   private pointerDown: { id: number; x: number; y: number } | null = null;
@@ -781,11 +897,21 @@ export class OrbitViewer {
   private disposed = false;
   private contextLost = false;
 
-  constructor(container: HTMLElement, onFailure: (message: string) => void, onSelect?: (satelliteId: string) => void, onAttitudeOffset?: (satelliteId: string, offset: AttitudeOffset) => void) {
+  constructor(container: HTMLElement, onFailure: (message: string) => void, onSelect?: (satelliteId: string) => void, onAttitudeOffset?: (satelliteId: string, offset: AttitudeOffset) => void, onOrbitEdit?: (edit: OrbitEdit) => void, onEdit?: (edit: ViewEdit) => void) {
     this.container = container;
+    this.onEdit = onEdit;
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const viewer = this;
+    const view: HandleView = { get camera() { return viewer.camera; }, container, get width() { return viewer.width; }, get height() { return viewer.height; } };
+    const emit = (edit: ViewEdit): void => { this.onEdit?.(edit); };
+    this.sensorHandles = new SensorHandles(view, emit);
+    this.waypointHandles = new WaypointHandles(view, emit);
+    this.regionHandles = new RegionHandles(view, emit);
+    this.constellationHandles = new ConstellationHandles(view, emit);
     this.onFailure = onFailure;
     this.onSelect = onSelect;
     this.onAttitudeOffset = onAttitudeOffset;
+    this.onOrbitEdit = onOrbitEdit;
     try {
       this.renderer = new WebGLRenderer({ antialias: true, alpha: false });
     } catch (error) {
@@ -801,6 +927,10 @@ export class OrbitViewer {
     this.renderer.domElement.addEventListener("pointerup", this.handlePointerUp);
     this.renderer.domElement.addEventListener("pointercancel", this.handlePointerCancel);
     this.renderer.domElement.addEventListener("pointermove", this.handlePointerMove);
+    this.renderer.domElement.addEventListener("dblclick", this.handleDoubleClick);
+    document.addEventListener("keydown", this.handleKeyDown);
+    document.addEventListener("keyup", this.handleKeyUp);
+    window.addEventListener("blur", this.handleWindowBlur);
     this.container.prepend(this.renderer.domElement);
     this.scene.background = new Color(NATURAL_BACKGROUND);
     this.camera.position.set(3.2, 2.1, 3.4);
@@ -857,10 +987,13 @@ export class OrbitViewer {
     this.passFootprint.scale.setScalar(surfaceOverlayScale);
     this.inertial.add(this.orbit, this.footprints);
     this.world.add(this.earth, this.inertial, this.satellites, this.stationMarkers, this.movers, this.links, this.chain.group, this.spacecraft.group, this.vehicleShapes.group);
+    this.inertial.add(this.orbitHandles.group, this.sensorHandles.group, this.constellationHandles.group);
     this.vehicleShapes.attachLights(this.scene);
     this.moonOverlay = new MoonOverlay(this.container);
     this.rotatingTrailArena = new TrailArena(this.moonOverlay.rotatingTrail, true, point => this.moonOverlay.rotatedRender(point.eci, point.t));
-    this.world.add(this.moonOverlay.group);
+    // The Moon and L1–L5 are placed at ECI positions, so they ride the inertial group: in the
+    // Earth-fixed frame it turns them to their ECEF places with the trails and sensor volumes.
+    this.inertial.add(this.moonOverlay.group);
     this.scene.add(this.world, this.moonOverlay.rotatingTrail, this.moonOverlay.rotatingTrailEnds);
     this.skyGrid = new SkyGrid(container);
     this.scene.add(this.skyGrid.object);
@@ -881,6 +1014,9 @@ export class OrbitViewer {
     this.inertial.add(this.maneuverOverlay.group);
     this.trailGroundTrack.scale.setScalar(surfaceOverlayScale);
     this.groundTrailEnds.scale.setScalar(surfaceOverlayScale);
+    // Lunar ground-track points are already lifted off the Moon's sphere.
+    this.moonOverlay.surface.add(this.lunarGroundTrack, this.lunarGroundTrailEnds, this.lunarFixedTrail, this.lunarFixedTrailEnds);
+    for (const line of [this.lunarGroundTrack, this.lunarGroundTrailEnds, this.lunarFixedTrail, this.lunarFixedTrailEnds]) line.frustumCulled = false;
     for (const line of [this.eciTrailEnds, this.ecefTrailEnds, this.groundTrailEnds]) line.frustumCulled = false;
     for (const line of [this.eciTrail, this.ecefTrail, this.trailGroundTrack, this.sensorVolumes, this.footprintRings, this.rpoTrail, this.passFootprint]) line.frustumCulled = false;
     for (const [frameName, parent] of [["ECI", this.eciAxes], ["ECEF", this.ecefAxes]] as const) {
@@ -1102,7 +1238,7 @@ export class OrbitViewer {
     this.onFailure("The graphics context was lost. Mission calculations and telemetry remain available. Reload to restore the 3D view.");
   };
 
-  private setRayFromEvent(event: PointerEvent): boolean {
+  private setRayFromEvent(event: MouseEvent): boolean {
     const bounds = this.renderer.domElement.getBoundingClientRect();
     if (bounds.width === 0 || bounds.height === 0) return false;
     this.pointer.set((event.clientX - bounds.left) / bounds.width * 2 - 1, 1 - (event.clientY - bounds.top) / bounds.height * 2);
@@ -1120,6 +1256,82 @@ export class OrbitViewer {
   private sensorsOf(asset: SatelliteAsset): readonly Sensor[] {
     return mountedSensors(asset, this.previewOffset?.satelliteId === asset.id ? this.previewOffset.offset : undefined);
   }
+
+  private editHandlesActive(): boolean {
+    return Boolean(this.onEdit) && !this.groundView && !this.cameraPlayback && !this.disposed && !this.contextLost;
+  }
+
+  /** The edit tools in the order they get the pointer. */
+  private editTools(): readonly HandleTool[] {
+    return [this.constellationHandles, this.sensorHandles, this.waypointHandles, this.regionHandles];
+  }
+
+  /** A ray that hits nothing, to clear a tool's hover. */
+  private readonly offRay = (() => { const ray = new Raycaster(); ray.set(new ThreeVector3(0, 0, 1e9), new ThreeVector3(0, 0, 1)); return ray; })();
+
+  private endEditDrag(commit: boolean): void {
+    const drag = this.editDrag;
+    if (!drag) return;
+    this.editDrag = null;
+    drag.tool.end(commit);
+    this.controls.enabled = !this.cameraPlayback;
+    this.renderer.domElement.style.cursor = "";
+  }
+
+  private readonly handleDoubleClick = (event: MouseEvent): void => {
+    if (!this.editHandlesActive() || !this.waypointHandles.moverId || !this.setRayFromEvent(event)) return;
+    if (this.waypointHandles.append(this.raycaster)) event.preventDefault();
+  };
+
+  private updateEditHandles(selected: SatelliteSnapshot | null, snapshot: MissionSnapshot, options: ViewerOptions): void {
+    const on = Boolean(this.onEdit) && options.showOrbitHandles === true && !this.cameraPlayback && !this.groundView;
+    const groupId = options.orbitHandleGroupId ?? null;
+    // Sensors: on the selected satellite, when no constellation is being laid out.
+    const asset = selected ? this.satelliteAssets.get(selected.id) : undefined;
+    if (on && selected && asset && groupId === null && options.showSatellites !== false) this.sensorHandles.update(asset.id, selected.eci, this.sensorsOf(asset), snapshotTargetResolver(snapshot));
+    else this.sensorHandles.hide();
+    // Waypoints: on the selected mover.
+    const mover = on && options.selectedMoverId ? this.mission?.movers?.find(item => item.id === options.selectedMoverId) : undefined;
+    if (mover) this.waypointHandles.update(mover, mover.body === "moon" ? this.moonOverlay.surface : this.earth);
+    else this.waypointHandles.hide();
+    // The coverage region: whenever a custom one is set, or a draw is armed.
+    if (this.onEdit && !this.groundView) {
+      const region = options.coverageRegion ?? null;
+      const body = this.regionHandles.armedBody ?? region?.body ?? "earth";
+      this.regionHandles.update(region && region.body === body ? region : null, body === "moon" ? this.moonOverlay.surface : this.earth);
+    } else this.regionHandles.hide();
+    // A constellation's layout: with its orbit handles, on the satellite they are on.
+    const group = on && groupId !== null ? this.mission?.groups.find(item => item.id === groupId) : undefined;
+    const referenceId = this.orbitHandles.visible ? this.orbitHandles.satelliteId : null;
+    const reference = referenceId ? this.satelliteAssets.get(referenceId) : undefined;
+    if (group && reference && this.mission) {
+      const states = new Map(snapshot.satellites.map(item => [item.id, item.eci]));
+      const members: ConstellationMember[] = this.mission.satellites.filter(item => item.groupId === groupId && !item.ephemeris && (item.centralBody ?? "earth") === (reference.centralBody ?? "earth"))
+        .map(item => ({ id: item.id, orbit: item.orbit, eci: states.get(item.id) ?? null }));
+      const body = this.orbitBody(reference, snapshot.timeUnixS);
+      this.constellationHandles.update(group.id, group.name, members, reference.id, body);
+    } else this.constellationHandles.hide();
+  }
+
+  /** The waypoint knob under a viewport point (client pixels): its mover and index, or null. */
+  pickWaypointAt(clientX: number, clientY: number): { readonly moverId: string; readonly index: number } | null {
+    const moverId = this.waypointHandles.moverId;
+    if (!moverId || !this.editHandlesActive()) return null;
+    const bounds = this.renderer.domElement.getBoundingClientRect();
+    if (bounds.width === 0 || bounds.height === 0) return null;
+    this.pointer.set((clientX - bounds.left) / bounds.width * 2 - 1, 1 - (clientY - bounds.top) / bounds.height * 2);
+    this.scene.updateMatrixWorld(true);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const index = this.waypointHandles.pickIndex(this.raycaster);
+    return index === null ? null : { moverId, index };
+  }
+
+  /** Deletes or inserts a waypoint of the mover whose waypoints are shown. */
+  deleteWaypoint(index: number): void { this.waypointHandles.deleteAt(index); }
+  insertWaypoint(index: number): void { this.waypointHandles.insertAfter(index); }
+
+  /** Arms a coverage-region draw: the next drag on the body pulls out a region. */
+  armRegionDraw(body: "earth" | "moon", shape: RegionShape = "rectangle"): void { this.endEditDrag(false); this.regionHandles.armDraw(body, shape); }
 
   private gizmoActive(): boolean {
     return Boolean(this.onAttitudeOffset) && this.spacecraft.group.visible && this.spacecraft.ringsVisible && this.spacecraft.satelliteId !== null && !this.cameraPlayback && !this.disposed && !this.contextLost;
@@ -1141,13 +1353,31 @@ export class OrbitViewer {
       look.y = event.clientY;
       return;
     }
+    const editDrag = this.editDrag;
+    if (editDrag && editDrag.pointerId === event.pointerId) {
+      if (this.setRayFromEvent(event)) editDrag.tool.move(this.raycaster, event);
+      return;
+    }
+    const orbitDrag = this.orbitDrag;
+    if (orbitDrag && orbitDrag.pointerId === event.pointerId) {
+      if (!this.setRayFromEvent(event)) return;
+      const point = this.orbitHandles.dragPoint(orbitDrag.handle, this.raycaster.ray, orbitDrag.startShape);
+      if (!point) return;
+      orbitDrag.preview = dragShape(orbitDrag.startShape, orbitDrag.handle, point, orbitDrag.limits);
+      this.sendOrbitEdit(orbitDrag, false);
+      return;
+    }
     const drag = this.ringDrag;
     if (drag && drag.pointerId === event.pointerId) {
       if (!this.setRayFromEvent(event)) return;
       const angle = this.spacecraft.ringAngle(drag.ring, this.raycaster.ray, drag.start.azimuthRad);
       if (angle === null) return;
-      let delta = angle - drag.startAngle;
-      delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+      // The ring turns slower than the pointer (finer still with Shift), summed step by
+      // step so it keeps turning past half a revolution of the pointer.
+      const step = angle - drag.lastAngle;
+      drag.lastAngle = angle;
+      drag.turnedRad += Math.atan2(Math.sin(step), Math.cos(step)) * (event.shiftKey ? RING_FINE_GAIN : RING_GAIN);
+      const delta = drag.turnedRad;
       const offset = drag.ring === "azimuth"
         ? { azimuthRad: Math.atan2(Math.sin(drag.start.azimuthRad + delta), Math.cos(drag.start.azimuthRad + delta)), elevationRad: drag.start.elevationRad }
         : { azimuthRad: drag.start.azimuthRad, elevationRad: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, drag.start.elevationRad + delta)) };
@@ -1158,12 +1388,25 @@ export class OrbitViewer {
       return;
     }
     if (event.buttons === 0) this.updateChainHover(event); else this.hideChainTooltip();
-    if (event.buttons !== 0 || !this.gizmoActive() || !this.setRayFromEvent(event)) return;
-    const ring = this.spacecraft.pickRing(this.raycaster);
-    if (ring !== this.hoverRing) {
-      this.hoverRing = ring;
-      this.renderer.domElement.style.cursor = ring ? "grab" : "";
+    const handlesOn = this.orbitHandlesActive();
+    const editsOn = this.editHandlesActive();
+    if (event.buttons !== 0 || (!handlesOn && !editsOn && !this.gizmoActive()) || !this.setRayFromEvent(event)) return;
+    if (editsOn && this.regionHandles.armedBody) { this.regionHandles.hover(this.raycaster); this.renderer.domElement.style.cursor = "crosshair"; return; }
+    const handle = handlesOn ? this.orbitHandles.pick(this.raycaster) : null;
+    if (handle !== this.hoverHandle) {
+      this.hoverHandle = handle;
+      if (handle) this.armedHandle = handle;
     }
+    // One tool highlights what is under the pointer; the others let go of their hover.
+    let editHover = false;
+    for (const tool of editsOn && !handle ? this.editTools() : []) {
+      if (editHover) { tool.hover(this.offRay); continue; }
+      editHover = tool.hover(this.raycaster);
+    }
+    if (!editsOn || handle) for (const tool of this.editTools()) tool.hover(this.offRay);
+    const ring = !handle && !editHover && this.gizmoActive() ? this.spacecraft.pickRing(this.raycaster) : null;
+    if (ring !== this.hoverRing) this.hoverRing = ring;
+    this.renderer.domElement.style.cursor = handle || ring || editHover ? "grab" : "";
   };
 
   private endRingDrag(commit: boolean): void {
@@ -1179,7 +1422,273 @@ export class OrbitViewer {
     this.previewOffset = null;
   }
 
+  private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    this.shiftHeld = event.shiftKey;
+    if (event.key === "Enter" && this.regionHandles.armedBody && !(event.target instanceof Element && event.target.closest("input, textarea, select"))) {
+      if (this.regionHandles.finishSketch()) { event.preventDefault(); this.renderer.domElement.style.cursor = ""; return; }
+    }
+    if (event.key === "Escape" && (this.editDrag || this.regionHandles.armedBody)) {
+      this.endEditDrag(false);
+      this.regionHandles.cancelDraw();
+      this.renderer.domElement.style.cursor = "";
+      return;
+    }
+    if (this.nudgeOrbit(event)) return;
+    const axis = NUDGE_KEYS[event.code];
+    if (!axis || event.ctrlKey || event.metaKey || event.altKey || this.ringDrag) return;
+    if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable=true]")) return;
+    if (!this.gizmoActive()) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    const satelliteId = this.spacecraft.satelliteId!;
+    if (this.keyNudge && this.keyNudge.satelliteId !== satelliteId) this.endKeyNudge(true);
+    const now = performance.now();
+    const nudge = this.keyNudge ??= { satelliteId, held: new Map(), lastMs: now, commitTimer: null };
+    if (nudge.commitTimer !== null) { clearTimeout(nudge.commitTimer); nudge.commitTimer = null; }
+    // A tap moves one step; holding the key keeps turning (see stepKeyNudge).
+    nudge.held.set(event.code, now);
+    nudge.lastMs = now;
+    this.nudgeAttitude(satelliteId, axis, (event.shiftKey ? NUDGE_FINE_STEP_RAD : NUDGE_STEP_RAD));
+  };
+
+  private readonly handleKeyUp = (event: KeyboardEvent): void => {
+    this.shiftHeld = event.shiftKey;
+    const nudge = this.keyNudge;
+    if (!nudge || !nudge.held.delete(event.code) || nudge.held.size > 0) return;
+    // Taps in quick succession make one attitude change (one undo step).
+    nudge.commitTimer = setTimeout(() => this.endKeyNudge(true), NUDGE_COMMIT_DELAY_MS);
+  };
+
+  private readonly handleWindowBlur = (): void => { this.endKeyNudge(true); };
+
+  private nudgeAttitude(satelliteId: string, axis: { readonly ring: RingKind; readonly sign: number }, rad: number): void {
+    const start = this.currentOffset(satelliteId);
+    const turned = axis.sign * rad;
+    const offset = axis.ring === "azimuth"
+      ? { azimuthRad: Math.atan2(Math.sin(start.azimuthRad + turned), Math.cos(start.azimuthRad + turned)), elevationRad: start.elevationRad }
+      : { azimuthRad: start.azimuthRad, elevationRad: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, start.elevationRad + turned)) };
+    this.previewOffset = { satelliteId, offset };
+    this.lastFootprintTimeUnixS = Number.NaN;
+    this.lastSensorTimeUnixS = Number.NaN;
+  }
+
+  // Held W/A/S/D keys turn the body at a steady rate once past the tap delay.
+  private stepKeyNudge(): void {
+    const nudge = this.keyNudge;
+    if (!nudge || nudge.held.size === 0) return;
+    if (!this.gizmoActive() || this.spacecraft.satelliteId !== nudge.satelliteId) { this.endKeyNudge(true); return; }
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - nudge.lastMs) / 1000);
+    nudge.lastMs = now;
+    const fine = this.shiftHeld;
+    for (const [code, pressedMs] of nudge.held) {
+      if (now - pressedMs < NUDGE_HOLD_DELAY_MS) continue;
+      this.nudgeAttitude(nudge.satelliteId, NUDGE_KEYS[code]!, (fine ? NUDGE_FINE_RATE_RAD_S : NUDGE_RATE_RAD_S) * dt);
+    }
+  }
+
+  private endKeyNudge(commit: boolean): void {
+    const nudge = this.keyNudge;
+    if (!nudge) return;
+    this.keyNudge = null;
+    if (nudge.commitTimer !== null) clearTimeout(nudge.commitTimer);
+    const preview = this.previewOffset;
+    if (commit && preview && preview.satelliteId === nudge.satelliteId) this.onAttitudeOffset?.(nudge.satelliteId, preview.offset);
+    if (!this.ringDrag) this.previewOffset = null;
+  }
+
+  private shiftHeld = false;
+
+  private orbitHandlesActive(): boolean {
+    return Boolean(this.onOrbitEdit) && this.orbitHandles.visible && this.orbitHandles.satelliteId !== null && !this.cameraPlayback && !this.disposed && !this.contextLost;
+  }
+
+  private lastOrbitTimeUnixS = 0;
+
+  // The body a satellite's elements are about: its centre and velocity (ECI), μ, and the
+  // limits an edit keeps to.
+  private orbitBody(asset: SatelliteAsset, timeUnixS: number): { centre: Vector3; velocity: Vector3; mu: number; radiusM: number; limits: OrbitEditLimits } {
+    if (asset.centralBody === "moon") {
+      const moon = moonStateEci(timeUnixS);
+      return { centre: moon.positionM, velocity: moon.velocityMps, mu: MOON_GM_M3_S2, radiusM: MOON_RADIUS_M, limits: { bodyRadiusM: MOON_RADIUS_M, maxSemiMajorAxisM: 60_000_000 } };
+    }
+    return { centre: [0, 0, 0], velocity: [0, 0, 0], mu: EARTH_MU_M3_S2, radiusM: WGS84_SEMI_MAJOR_AXIS_M, limits: { bodyRadiusM: WGS84_SEMI_MAJOR_AXIS_M, maxSemiMajorAxisM: 400_000_000 } };
+  }
+
+  private endOrbitDrag(): void {
+    const drag = this.orbitDrag;
+    if (!drag) return;
+    this.orbitDrag = null;
+    this.controls.enabled = !this.cameraPlayback;
+    this.renderer.domElement.style.cursor = this.hoverHandle ? "grab" : "";
+    if (drag.preview !== drag.startShape) this.sendOrbitEdit(drag, true);
+  }
+
+  private startOrbitGesture(asset: SatelliteAsset, handle: OrbitHandle, shape: OrbitShape): OrbitGesture {
+    const body = this.orbitBody(asset, this.lastOrbitTimeUnixS);
+    return {
+      handle, satelliteId: asset.id, groupId: this.orbitHandleGroup, asset, timeUnixS: this.lastOrbitTimeUnixS, mu: body.mu, limits: body.limits,
+      startShape: shape, preview: shape, gesture: `orbit:${this.orbitHandleGroup ?? asset.id}:${++this.orbitGestures}`,
+    };
+  }
+
+  private sendOrbitEdit(gesture: OrbitGesture, done: boolean): void {
+    const orbit = epochElementsForShape(gesture.asset, gesture.startShape, gesture.preview, gesture.timeUnixS, gesture.mu, gesture.limits);
+    this.onOrbitEdit?.({
+      satelliteId: gesture.satelliteId, orbit, gesture: gesture.gesture, done,
+      ...(gesture.groupId ? { group: { groupId: gesture.groupId, change: handleChange(gesture.handle, gesture.startShape, gesture.preview) } } : {}),
+    });
+  }
+
+  // ←/→ turn the armed handle's angle and ↑/↓ raise or lower an apse; Shift is fine.
+  private nudgeOrbit(event: KeyboardEvent): boolean {
+    const direction = ORBIT_ARROWS[event.key];
+    if (!direction || event.ctrlKey || event.metaKey || event.altKey || this.orbitDrag || !this.armedHandle || !this.orbitHandlesActive()) return false;
+    if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable=true], [role=tree], [role=treeitem], [role=menu], [role=listbox]")) return false;
+    const satelliteId = this.orbitHandles.satelliteId!;
+    const asset = this.satelliteAssets.get(satelliteId);
+    const shape = this.orbitHandles.currentShape;
+    if (!asset || !shape) return false;
+    event.preventDefault();
+    // A run of presses on one handle is one gesture; another handle or satellite starts a new one.
+    if (this.orbitNudge && (this.orbitNudge.satelliteId !== satelliteId || this.orbitNudge.handle !== this.armedHandle || this.orbitNudge.groupId !== this.orbitHandleGroup)) this.endOrbitNudge();
+    const nudge = this.orbitNudge ??= { ...this.startOrbitGesture(asset, this.armedHandle, shape), timer: null };
+    nudge.preview = nudgeShape(nudge.preview, nudge.handle, direction, event.shiftKey, nudge.limits);
+    this.sendOrbitEdit(nudge, false);
+    if (nudge.timer !== null) clearTimeout(nudge.timer);
+    // Presses in quick succession (or a held key) make one undo step.
+    nudge.timer = setTimeout(() => this.endOrbitNudge(), ORBIT_NUDGE_IDLE_MS);
+    return true;
+  }
+
+  private endOrbitNudge(): void {
+    const nudge = this.orbitNudge;
+    if (!nudge) return;
+    this.orbitNudge = null;
+    if (nudge.timer !== null) clearTimeout(nudge.timer);
+    this.sendOrbitEdit(nudge, true);
+  }
+
+  private updateOrbitHandles(selectedSatellite: SatelliteSnapshot | null, snapshot: MissionSnapshot, options: ViewerOptions): void {
+    // A chosen constellation shows its handles on the selected satellite if it is a member,
+    // otherwise on its first member.
+    const groupId = options.orbitHandleGroupId ?? null;
+    const memberOf = (id: string): boolean => this.satelliteAssets.get(id)?.groupId === groupId;
+    const selected = groupId === null ? selectedSatellite
+      : selectedSatellite && memberOf(selectedSatellite.id) ? selectedSatellite
+      : snapshot.satellites.find(item => memberOf(item.id)) ?? null;
+    if (groupId !== this.orbitHandleGroup) { this.endOrbitDrag(); this.endOrbitNudge(); this.orbitHandleGroup = groupId; }
+    const asset = selected ? this.satelliteAssets.get(selected.id) : undefined;
+    if (!selected || !asset || asset.ephemeris || !this.onOrbitEdit || options.showOrbitHandles !== true || options.showSatellites === false || this.cameraPlayback) {
+      this.endOrbitDrag();
+      this.endOrbitNudge();
+      this.hoverHandle = null;
+      this.orbitHandles.hide();
+      this.placeOrbitLabel(null, null);
+      this.placeOrbitSymbols();
+      return;
+    }
+    this.lastOrbitTimeUnixS = selected.eci.timeUnixS;
+    const body = this.orbitBody(asset, selected.eci.timeUnixS);
+    // While dragging or nudging, the handles follow the edit, not the re-flown orbit.
+    let shape = this.orbitDrag?.satelliteId === asset.id ? this.orbitDrag.preview : this.orbitNudge?.satelliteId === asset.id ? this.orbitNudge.preview : null;
+    if (!shape) {
+      const r = selected.eci.positionM, v = selected.eci.velocityMps;
+      try {
+        shape = orbitShapeFromState({ ...selected.eci, positionM: [r[0] - body.centre[0], r[1] - body.centre[1], r[2] - body.centre[2]], velocityMps: [v[0] - body.velocity[0], v[1] - body.velocity[1], v[2] - body.velocity[2]] }, body.mu);
+      } catch {
+        this.orbitHandles.hide();
+        this.placeOrbitLabel(null, null);
+        this.placeOrbitSymbols();
+        return;
+      }
+    }
+    this.inertial.updateMatrixWorld(true);
+    const world = new ThreeVector3();
+    const pixelSize = (local: ThreeVector3): number => {
+      world.copy(local).applyMatrix4(this.inertial.matrixWorld);
+      const depth = Math.max(this.camera.near, world.sub(this.camera.position).dot(this.cameraForward));
+      return 2 * depth * Math.tan(this.camera.fov * Math.PI / 360) / this.height;
+    };
+    const highlight = this.orbitDrag?.handle ?? this.hoverHandle;
+    this.orbitHandles.update(asset.id, shape, body.centre, body.radiusM, asset.color, highlight, pixelSize);
+    this.placeOrbitLabel(highlight ?? (this.orbitNudge ? this.armedHandle : null), shape);
+    this.placeOrbitSymbols();
+  }
+
+  // The element each handle sets, as a small symbol beside it (ω, Ω, i, ν …).
+  private placeOrbitSymbols(): void {
+    for (const handle of ORBIT_HANDLES) {
+      let symbol = this.orbitSymbols.get(handle);
+      const position = this.orbitHandles.worldPosition(handle);
+      const ndc = position?.project(this.camera);
+      if (!ndc || ndc.z > 1 || Math.abs(ndc.x) > 1.1 || Math.abs(ndc.y) > 1.1) { if (symbol) symbol.hidden = true; continue; }
+      if (!symbol) {
+        symbol = document.createElement("div");
+        symbol.className = "orbit-handle-symbol";
+        symbol.textContent = ORBIT_HANDLE_SYMBOL[handle];
+        symbol.style.color = ORBIT_HANDLE_COLOR[handle];
+        symbol.setAttribute("aria-hidden", "true");
+        this.container.append(symbol);
+        this.orbitSymbols.set(handle, symbol);
+      }
+      symbol.hidden = false;
+      symbol.style.left = `${(ndc.x + 1) / 2 * this.width + 9}px`;
+      symbol.style.top = `${(1 - ndc.y) / 2 * this.height - 9}px`;
+    }
+  }
+
+  private placeOrbitLabel(handle: OrbitHandle | null, shape: OrbitShape | null): void {
+    const position = handle && shape ? this.orbitHandles.worldPosition(handle) : null;
+    const ndc = position?.project(this.camera);
+    if (!handle || !shape || !ndc || ndc.z > 1) { if (this.orbitLabel) this.orbitLabel.hidden = true; return; }
+    if (!this.orbitLabel) {
+      this.orbitLabel = document.createElement("div");
+      this.orbitLabel.className = "chain-tooltip orbit-handle-label";
+      this.orbitLabel.setAttribute("role", "status");
+      this.container.append(this.orbitLabel);
+    }
+    const label = this.orbitLabel;
+    const group = this.orbitHandleGroup ? this.mission?.groups.find(item => item.id === this.orbitHandleGroup) : undefined;
+    label.textContent = `${group ? `${group.name}: every member\n` : ""}${this.orbitHandles.describe(handle, shape)}`;
+    label.hidden = false;
+    label.style.left = `${Math.min((ndc.x + 1) / 2 * this.width + 14, this.width - label.offsetWidth - 4)}px`;
+    label.style.top = `${Math.min((1 - ndc.y) / 2 * this.height + 14, this.height - label.offsetHeight - 4)}px`;
+  }
+
   private readonly handlePointerDown = (event: PointerEvent): void => {
+    if (event.isPrimary && event.button === 0 && this.orbitHandlesActive() && this.setRayFromEvent(event)) {
+      const handle = this.orbitHandles.pick(this.raycaster);
+      const shape = this.orbitHandles.currentShape;
+      const satelliteId = this.orbitHandles.satelliteId;
+      const asset = satelliteId ? this.satelliteAssets.get(satelliteId) : undefined;
+      if (handle && shape && satelliteId && asset) {
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        this.endOrbitNudge();
+        this.controls.enabled = false;
+        this.orbitDrag = { ...this.startOrbitGesture(asset, handle, shape), pointerId: event.pointerId };
+        this.armedHandle = handle;
+        this.renderer.domElement.setPointerCapture?.(event.pointerId);
+        this.renderer.domElement.style.cursor = "grabbing";
+        this.pointerDown = null;
+        return;
+      }
+    }
+    if (event.isPrimary && event.button === 0 && this.editHandlesActive() && this.setRayFromEvent(event)) {
+      const tools = this.regionHandles.armedBody ? [this.regionHandles] : this.editTools();
+      const tool = tools.find(item => item.begin(this.raycaster, event));
+      if (tool) {
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        this.controls.enabled = false;
+        this.editDrag = { tool, pointerId: event.pointerId };
+        this.renderer.domElement.setPointerCapture?.(event.pointerId);
+        this.renderer.domElement.style.cursor = this.regionHandles.armedBody ? "crosshair" : "grabbing";
+        this.pointerDown = null;
+        return;
+      }
+    }
     if (event.isPrimary && event.button === 0 && this.gizmoActive() && this.setRayFromEvent(event)) {
       const ring = this.spacecraft.pickRing(this.raycaster);
       const satelliteId = this.spacecraft.satelliteId!;
@@ -1190,7 +1699,8 @@ export class OrbitViewer {
         event.stopImmediatePropagation();
         event.preventDefault();
         this.controls.enabled = false;
-        this.ringDrag = { ring, pointerId: event.pointerId, satelliteId, startAngle: angle, start };
+        this.endKeyNudge(true);
+        this.ringDrag = { ring, pointerId: event.pointerId, satelliteId, lastAngle: angle, turnedRad: 0, start };
         this.renderer.domElement.setPointerCapture?.(event.pointerId);
         this.renderer.domElement.style.cursor = "grabbing";
         this.pointerDown = null;
@@ -1213,11 +1723,15 @@ export class OrbitViewer {
 
   private readonly handlePointerCancel = (): void => {
     if (this.groundView) this.groundView.drag = null;
+    this.endEditDrag(false);
     this.endRingDrag(false);
+    this.endOrbitDrag();
     this.pointerDown = null;
   };
 
   private readonly handlePointerUp = (event: PointerEvent): void => {
+    if (this.editDrag?.pointerId === event.pointerId) { this.endEditDrag(true); return; }
+    if (this.orbitDrag?.pointerId === event.pointerId) { this.endOrbitDrag(); return; }
     if (this.ringDrag?.pointerId === event.pointerId) { this.endRingDrag(true); return; }
     if (this.groundView?.drag?.pointerId === event.pointerId) this.groundView.drag = null;
     const down = this.pointerDown;
@@ -1251,6 +1765,47 @@ export class OrbitViewer {
     return this.markerSatelliteIds[hit.instanceId] ?? null;
   }
 
+  /**
+   * The body under a viewport point (client pixels) and where on it: geodetic on Earth,
+   * selenographic on the Moon (only while the Moon is drawn). The nearer body wins.
+   */
+  pickBodyAt(clientX: number, clientY: number): { readonly body: "earth" | "moon"; readonly latitudeRad: number; readonly longitudeRad: number } | null {
+    if (this.disposed || this.contextLost || this.cameraPlayback) return null;
+    const bounds = this.renderer.domElement.getBoundingClientRect();
+    if (bounds.width === 0 || bounds.height === 0) return null;
+    this.pointer.set((clientX - bounds.left) / bounds.width * 2 - 1, 1 - (clientY - bounds.top) / bounds.height * 2);
+    this.scene.updateMatrixWorld(true);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const ray = this.raycaster.ray;
+    let best: { body: "earth" | "moon"; latitudeRad: number; longitudeRad: number } | null = null;
+    let bestDistance = Infinity;
+    // Earth: the WGS84 ellipsoid, as a unit sphere with y squashed to the polar ratio.
+    const polarRatio = WGS84_SEMI_MINOR_AXIS_M / WGS84_SEMI_MAJOR_AXIS_M;
+    this.globePickingRay.copy(ray);
+    this.globePickingRay.origin.y /= polarRatio;
+    this.globePickingRay.direction.y /= polarRatio;
+    this.globePickingRay.direction.normalize();
+    const earthHit = this.globePickingRay.intersectSphere(this.globePickingSphere, this.globeIntersection);
+    if (earthHit) {
+      earthHit.y *= polarRatio;
+      bestDistance = ray.origin.distanceTo(earthHit);
+      const local = this.earth.worldToLocal(earthHit.clone());
+      const geodetic = ecefToGeodetic(fromRenderCoordinates([local.x, local.y, local.z]));
+      best = { body: "earth", latitudeRad: geodetic.latitudeRad, longitudeRad: geodetic.longitudeRad };
+    }
+    if (this.moonSurfaceShown) {
+      const surface = this.moonOverlay.surface;
+      const centre = surface.getWorldPosition(new ThreeVector3());
+      const moonHit = ray.intersectSphere(new Sphere(centre, this.moonOverlay.moonRadiusRender), new ThreeVector3());
+      if (moonHit && ray.origin.distanceTo(moonHit) < bestDistance) {
+        const local = surface.worldToLocal(moonHit);
+        const fixed = fromRenderCoordinates([local.x, local.y, local.z]);
+        best = { body: "moon", latitudeRad: Math.asin(Math.max(-1, Math.min(1, fixed[2] / Math.hypot(...fixed)))), longitudeRad: Math.atan2(fixed[1], fixed[0]) };
+      }
+    }
+    return best;
+  }
+
   private resize(): void {
     if (this.disposed) return;
     this.width = Math.max(1, this.container.clientWidth);
@@ -1262,7 +1817,7 @@ export class OrbitViewer {
 
   setMission(mission: Mission): void {
     if (this.disposed) return;
-    if (!this.ringDrag) this.previewOffset = null;
+    if (!this.ringDrag && !this.keyNudge) this.previewOffset = null;
     this.mission = mission;
     this.megaconstellations.setMission(mission);
     this.satelliteAssets.clear();
@@ -1279,10 +1834,15 @@ export class OrbitViewer {
       this.satelliteAssets.set(satellite.id, satellite);
       this.satelliteColors.set(satellite.id, new Color(satellite.tle ? TLE_SATELLITE_COLOR : satellite.color));
       const group = satellite.groupId === null ? undefined : mission.groups.find(item => item.id === satellite.groupId);
-      this.sensorColors.set(satellite.id, new Color(group?.sensorColor ?? satellite.color));
-      this.trailColors.set(satellite.id, new Color(group?.trailColor ?? satellite.color));
+      // A constellation's sensor and trail colours apply to members that still wear its colour;
+      // a satellite recoloured on its own takes its sensors and trail with it.
+      const ownColor = !group || satellite.color.toLowerCase() !== group.color.toLowerCase();
+      this.sensorColors.set(satellite.id, new Color(ownColor ? satellite.color : group.sensorColor ?? satellite.color));
+      this.trailColors.set(satellite.id, new Color(satellite.tle ? TLE_SATELLITE_COLOR : ownColor ? satellite.color : group.trailColor ?? satellite.color));
     }
     for (const station of mission.stations) this.stationColors.set(station.id, stationColor(station.id));
+    this.lunarSites.clear();
+    for (const site of [...mission.stations, ...(mission.movers ?? [])]) if (site.body === "moon") this.lunarSites.add(site.id);
     this.moverColors.clear();
     for (const mover of mission.movers ?? []) this.moverColors.set(mover.id, new Color(mover.color));
     this.nodeInfo.clear();
@@ -1315,7 +1875,7 @@ export class OrbitViewer {
       extent = Math.max(extent, (satellite.centralBody === "moon" ? moonDistanceM + apoapsisM : apoapsisM) / WGS84_SEMI_MAJOR_AXIS_M);
     }
     for (const group of mission.groups) if (group.megaconstellation) extent = Math.max(extent, 1 + group.megaconstellation.altitudeM / WGS84_SEMI_MAJOR_AXIS_M);
-    for (const station of mission.stations) extent = Math.max(extent, renderPoint(geodeticToEcef(station.position)).length());
+    for (const station of mission.stations) extent = Math.max(extent, station.body === "moon" ? (moonDistanceM + MOON_RADIUS_M) / WGS84_SEMI_MAJOR_AXIS_M : renderPoint(geodeticToEcef(station.position)).length());
     const halfAngle = Math.atan(Math.tan(this.camera.fov * Math.PI / 360) * Math.min(1, this.camera.aspect));
     const fitDistance = Math.max(4.4, extent * 1.12 / Math.sin(halfAngle));
     if (this.frameNextMission || this.missionExtent === 0 || (extent > this.missionExtent * 1.2 && this.camera.position.length() < extent * 1.6)) {
@@ -1396,6 +1956,9 @@ export class OrbitViewer {
       return;
     }
     const surface = buildCoverageSurface(result);
+    // A lunar map rides the Moon's fixed frame; scaling about its centre lifts it off the ground.
+    const parent = result.options.body === "moon" ? this.moonOverlay.surface : this.earth;
+    if (this.coverage.parent !== parent) parent.add(this.coverage);
     const geometry = new BufferGeometry();
     const positions = new BufferAttribute(new Float32Array(surface.vertexCount * 3), 3);
     const colors = new BufferAttribute(new Float32Array(surface.vertexCount * 3), 3);
@@ -1427,7 +1990,7 @@ export class OrbitViewer {
     const low = new Color("#514965");
     const middle = new Color("#bd93b4");
     const high = new Color("#f2b79a");
-    const unknown = new Color("#85838c");
+    const unknown = new Color("rgb(80, 80, 80)");
     const color = new Color();
     const stops = this.coverageStops;
     const gapColor = (gapS: number): void => {
@@ -1446,7 +2009,9 @@ export class OrbitViewer {
       }
     };
     const valueOf = (cell: CoverageResult["cells"][number]): number | null => {
-      if (metric === "ageOfDataS") return cell.lastAccessUnixS === null ? null : Math.max(0, timeUnixS - cell.lastAccessUnixS);
+      if (metric === "ageOfDataS") return ageOfDataAt(cell, timeUnixS, result.options.stepS);
+      // A point never seen has no gap to report: its zero would otherwise read as the best coverage.
+      if ((metric === "maxGapS" || metric === "meanTimeToAccessS") && cell.accessCount === 0) return null;
       const value = cell[metric as "coverageFraction" | "maxGapS" | "meanTimeToAccessS" | "accessCount"];
       return typeof value === "number" ? value : null;
     };
@@ -1482,11 +2047,18 @@ export class OrbitViewer {
 
   // Live fold-of-coverage overlay: a triangulated lat/lon shell draped over the
   // globe, vertex-colored by how many satellites' sensors cover each point.
-  setFoldEnabled(enabled: boolean): number {
+  setFoldEnabled(enabled: boolean, body: CentralBody = "earth"): number {
     if (this.disposed) return 0;
     this.foldEnabled = enabled;
+    // A grid on the other body is rebuilt there.
+    if (enabled && this.foldMesh !== null && this.foldGrid?.body !== body) {
+      this.foldMesh.removeFromParent();
+      this.foldMesh.geometry.dispose();
+      (this.foldMesh.material as Material).dispose();
+      this.foldMesh = null;
+    }
     if (enabled && this.foldMesh === null) {
-      this.foldGrid = buildFoldGrid();
+      this.foldGrid = buildFoldGrid(2, body);
       this.foldCounts = new Uint16Array(this.foldGrid.count);
       const grid = this.foldGrid;
       const geometry = new BufferGeometry();
@@ -1516,7 +2088,8 @@ export class OrbitViewer {
       this.foldMesh = new Mesh(geometry, new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.65, side: DoubleSide, depthWrite: false }));
       this.foldMesh.scale.setScalar(surfaceOverlayScale);
       this.foldMesh.frustumCulled = false;
-      this.earth.add(this.foldMesh);
+      // On the Moon the shell rides its fixed frame; the scale lifts it about the Moon's centre.
+      (body === "moon" ? this.moonOverlay.surface : this.earth).add(this.foldMesh);
     }
     if (this.foldMesh) this.foldMesh.visible = enabled;
     return this.foldGrid?.count ?? 0;
@@ -1527,7 +2100,9 @@ export class OrbitViewer {
     const satellites: FoldSatellite[] = [];
     for (const satellite of snapshot.satellites) {
       const asset = this.satelliteAssets.get(satellite.id);
-      satellites.push({ eci: satellite.eci, ecef: satellite.ecef, sensors: asset ? this.sensorsOf(asset) : [] });
+      // Only satellites orbiting the body the folds lie on count, as in coverage analysis.
+      if (!asset || satelliteBody(asset) !== this.foldGrid.body) continue;
+      satellites.push({ eci: satellite.eci, ecef: satellite.ecef, sensors: this.sensorsOf(asset) });
     }
     const resolveTarget = snapshotTargetResolver(snapshot);
     computeFoldCounts(this.foldGrid, satellites, minimumElevationRad, useSensors, resolveTarget, snapshot.timeUnixS, this.foldCounts);
@@ -1550,12 +2125,13 @@ export class OrbitViewer {
     }
     const scale: FieldScale = { minValue: minDbm, maxValue: maxDbm, colorScale, steps, logarithmic: false };
     const sample = (point: RequiredEirpFootprint["points"][number]) => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, unit: fieldUnit(point.requiredEirpDbm, scale) });
-    const geometry = result.mesh ? fieldMeshGeometry(result.mesh.vertices.map(sample), result.mesh.triangles) : fieldContourGeometry(result.points.map(sample));
+    const point = this.placeSurfaceLayer(this.rfFootprint, result.body ?? "earth");
+    const geometry = result.mesh ? fieldMeshGeometry(result.mesh.vertices.map(sample), result.mesh.triangles, point) : fieldContourGeometry(result.points.map(sample), point);
     (this.rfFootprint.material as ShaderMaterial).uniforms.ramp!.value = fieldRampTexture(colorScale, steps);
     this.rfFootprint.geometry.dispose();
     this.rfFootprint.geometry = geometry;
     this.rfFootprint.visible = true;
-    this.rfFootprint.userData = { minEirpDbm: result.minEirpDbm, maxEirpDbm: result.maxEirpDbm, samples: result.points.length };
+    this.rfFootprint.userData = { minEirpDbm: result.minEirpDbm, maxEirpDbm: result.maxEirpDbm, samples: result.points.length, body: result.body ?? "earth" };
   }
 
   private setFieldFootprint(layer: Mesh, result: FootprintField | null, scale?: FieldScale): void {
@@ -1569,9 +2145,23 @@ export class OrbitViewer {
     }
     const sample = (point: { latitudeRad: number; longitudeRad: number; value: number }) => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, unit: fieldUnit(point.value, scale) });
     (layer.material as ShaderMaterial).uniforms.ramp!.value = fieldRampTexture(scale.colorScale, scale.steps);
-    layer.geometry = result.mesh ? fieldMeshGeometry(result.mesh.vertices.map(sample), result.mesh.triangles) : fieldContourGeometry(result.points.map(sample));
+    const point = this.placeSurfaceLayer(layer, result.body ?? "earth");
+    layer.geometry = result.mesh ? fieldMeshGeometry(result.mesh.vertices.map(sample), result.mesh.triangles, point) : fieldContourGeometry(result.points.map(sample), point);
     layer.visible = true;
-    layer.userData = { minValue: result.minValue, maxValue: result.maxValue, samples: result.points.length };
+    layer.userData = { minValue: result.minValue, maxValue: result.maxValue, samples: result.points.length, body: result.body ?? "earth" };
+  }
+
+  /**
+   * Puts a surface overlay on the body its data lies on: in the Earth-fixed group, scaled just
+   * above the ground, or in the Moon's fixed frame, where its points are already lifted.
+   * Returns where its field samples go.
+   */
+  private placeSurfaceLayer(layer: Mesh, body: "earth" | "moon"): FieldPoint {
+    const parent = body === "moon" ? this.moonOverlay.surface : this.earth;
+    if (layer.parent !== parent) parent.add(layer);
+    layer.quaternion.identity();
+    layer.scale.setScalar(body === "moon" ? 1 : surfaceOverlayScale);
+    return body === "moon" ? moonFieldPoint : earthFieldPoint;
   }
 
   fieldFootprintStats(kind: "gsd" | "custom"): { minValue: number; maxValue: number; samples: number } | null {
@@ -1663,11 +2253,18 @@ export class OrbitViewer {
       }
     }
     const stationPositions = this.stationMarkers.geometry.getAttribute("position") as BufferAttribute;
+    if (this.lunarSites.size > 0) {
+      // Lunar sites stand up from the Moon: its centre and pole in the frame being drawn.
+      const centre = moonPositionEciM(snapshot.timeUnixS);
+      const pole = moonPoleEci(snapshot.timeUnixS);
+      this.siteMoonCentre.set(...toRenderCoordinates(frame === "ECI" ? centre : eciToEcef({ frame: "ECI", timeUnixS: snapshot.timeUnixS, positionM: centre, velocityMps: [0, 0, 0] }).positionM));
+      this.siteMoonPole.set(...toRenderCoordinates(frame === "ECI" ? pole : eciVectorToEcef(pole, snapshot.timeUnixS))).normalize();
+    }
     for (const station of snapshot.stations) {
       if (!this.stationColors.has(station.id)) continue;
       const position = frame === "ECI" ? station.eciPositionM : station.ecefPositionM;
       if (options.showLinks) this.endpoints.set(station.id, position);
-      const pin = this.stationPin(position);
+      const pin = this.stationPin(position, this.lunarSites.has(station.id) ? this.siteMoonCentre : null);
       stationPositions.setXYZ(stations, pin.x, pin.y, pin.z);
       stations += 1;
     }
@@ -1678,8 +2275,11 @@ export class OrbitViewer {
       const position = frame === "ECI" ? mover.eciPositionM : mover.ecefPositionM;
       if (options.showLinks) this.endpoints.set(mover.id, position);
       this.markerPosition.set(...toRenderCoordinates(position));
-      const up = this.moverUp.copy(this.markerPosition).normalize();
-      const north = this.moverNorth.set(0, 1, 0).addScaledVector(up, -up.y).normalize();
+      const lunar = this.lunarSites.has(mover.id);
+      const up = lunar ? this.moverUp.copy(this.markerPosition).sub(this.siteMoonCentre).normalize() : this.moverUp.copy(this.markerPosition).normalize();
+      const north = lunar
+        ? this.moverNorth.copy(this.siteMoonPole).addScaledVector(up, -up.dot(this.siteMoonPole)).normalize()
+        : this.moverNorth.set(0, 1, 0).addScaledVector(up, -up.y).normalize();
       const east = this.moverEast.crossVectors(north, up).normalize();
       const heading = this.moverHeading.copy(north).multiplyScalar(Math.cos(mover.headingRad)).addScaledVector(east, Math.sin(mover.headingRad));
       const depth = this.markerPosition.dot(this.cameraForward) - this.camera.position.dot(this.cameraForward);
@@ -1713,7 +2313,9 @@ export class OrbitViewer {
     const depth = Math.max(this.camera.near, center.clone().sub(this.camera.position).dot(this.cameraForward));
     const pixelWorld = 2 * depth * Math.tan(this.camera.fov * Math.PI / 360) / this.height;
     try {
-      this.spacecraft.update(selected.id, bus, selected.eci, this.currentOffset(selected.id), frame, center, pixelWorld, this.ringDrag?.ring ?? this.hoverRing, options.showAttitudeRings === true);
+      const asset = this.satelliteAssets.get(selected.id);
+      this.spacecraft.update(selected.id, bus, selected.eci, this.currentOffset(selected.id), frame, center, pixelWorld, this.ringDrag?.ring ?? this.hoverRing, options.showAttitudeRings === true,
+        asset ? attitudeCentre(asset, selected.eci.timeUnixS) : undefined);
     } catch {
       this.spacecraft.hide();
     }
@@ -1723,8 +2325,8 @@ export class OrbitViewer {
       this.footprints.geometry.setDrawRange(0, 0);
       this.lastFootprintSatelliteId = null;
       if (this.lastRfKey) this.setRfFootprint(null, "rdylgn", 0, 1);
-      if (this.lastGsdKey) this.setFieldFootprint(this.gsdFootprint, null);
-      if (this.lastCustomKey) this.setFieldFootprint(this.customFootprint, null);
+      if (this.lastGsdKey) this.clearField("gsd");
+      if (this.lastCustomKey) this.clearField("custom");
       this.lastRfKey = this.lastGsdKey = this.lastCustomKey = "";
       return;
     }
@@ -1734,8 +2336,17 @@ export class OrbitViewer {
     const positions = this.footprints.geometry.getAttribute("position") as BufferAttribute;
     const resolveTarget = snapshotTargetResolver(snapshot);
     let vertex = 0;
+    const surfaces = this.sensorSurfaces(asset, selected.eci.timeUnixS);
+    const moonM = surfaces.moon?.positionM ?? null;
+    // The outline is scaled about the Earth's centre to sit just above the ground; a point on
+    // the Moon is placed so that the same scale lifts it off the Moon instead of flinging it
+    // hundreds of kilometres outward.
+    const outlinePoint = (point: Vector3): Vector3 => {
+      if (!moonM || magnitude(subtract(point, moonM)) > MOON_RADIUS_M * 1.01) return point;
+      return add(scale(moonM, 1 / surfaceOverlayScale), subtract(point, moonM));
+    };
     for (const sensor of this.sensorsOf(asset)) {
-      const boundary = sensorFootprint(sensor, selected.eci, footprintSamples, resolveTarget);
+      const boundary = sensorFootprint(sensor, selected.eci, footprintSamples, resolveTarget, surfaces).map(point => point && outlinePoint(point));
       // The outline arrives as runs of points separated by nulls: one run per closed loop
       // (an axe blade has one per lobe), or the visible part of a loop clipped by the limb.
       // A run that wraps the end of the array belongs to the run that starts it.
@@ -1793,6 +2404,8 @@ export class OrbitViewer {
   private carryFieldFootprints(selected: SatelliteSnapshot): void {
     const basis = groundTrackBasis(selected.ecef.positionM, selected.ecef.velocityMps, this.fieldBasis);
     for (const layer of [this.rfFootprint, this.gsdFootprint, this.customFootprint]) {
+      // Fields on the Moon ride its fixed frame and are resampled as the satellite moves.
+      if ((layer.userData as { body?: string }).body === "moon") continue;
       let anchor = this.fieldAnchors.get(layer);
       if (!anchor || anchor.geometry !== layer.geometry || anchor.satelliteId !== selected.id) {
         anchor = { geometry: layer.geometry, satelliteId: selected.id, inverse: basis.clone().transpose() };
@@ -1815,8 +2428,15 @@ export class OrbitViewer {
     let anchor: string;
     try {
       const boresight = sensorBasis(sensor, selected.eci, resolveTarget).z;
-      const hit = intersectEarthRay(selected.eci.positionM, boresight);
-      if (hit) {
+      const lunar = sensor.referenceBody === "moon";
+      const hit = lunar ? null : intersectEarthRay(selected.eci.positionM, boresight);
+      const moonHit = lunar ? sensorRayEnd(selected.eci.positionM, boresight, { moon: moonStateEci(selected.eci.timeUnixS), centralBody: "moon" }) : null;
+      if (moonHit?.body === "moon") {
+        const fixed = moonSurface(selected.eci.timeUnixS).toFixed(moonHit.pointM);
+        const latitudeDeg = Math.asin(fixed[2] / magnitude(fixed)) / DEG_TO_RAD;
+        const longitudeDeg = Math.atan2(fixed[1], fixed[0]) / DEG_TO_RAD;
+        anchor = `m${Math.round(latitudeDeg / cell)},${Math.round(longitudeDeg / cell)}`;
+      } else if (hit) {
         const ground = ecefToGeodetic(eciVectorToEcef(hit, selected.eci.timeUnixS));
         anchor = `${Math.round(ground.latitudeRad / DEG_TO_RAD / cell)},${Math.round(ground.longitudeRad / DEG_TO_RAD / cell)}`;
       } else {
@@ -1837,28 +2457,105 @@ export class OrbitViewer {
   private markFieldComputed(): void { this.fieldComputedThisFrame = true; }
   private updateFieldFootprints(selected: SatelliteSnapshot, asset: SatelliteAsset, resolveTarget: SensorTargetResolver): void {
     const gsdSensor = this.sensorsOf(asset).find(item => item.advanced?.gsd.enabled);
-    if (!gsdSensor?.advanced) { if (this.lastGsdKey) this.setFieldFootprint(this.gsdFootprint, null); this.lastGsdKey = ""; }
+    if (!gsdSensor?.advanced) { if (this.lastGsdKey) this.clearField("gsd"); this.lastGsdKey = ""; }
     else {
       const gsd = gsdSensor.advanced.gsd;
       const key = this.fieldKey(gsdSensor, selected, resolveTarget, gsd.resolutionDeg);
-      if (key !== this.lastGsdKey && !this.fieldThrottled()) {
-        this.lastGsdKey = key;
-        this.markFieldComputed();
-        const field = computeGsdFootprint(gsdSensor, selected.eci, gsd, resolveTarget);
-        this.setFieldFootprint(this.gsdFootprint, field, { minValue: gsd.minGsd, maxValue: gsd.maxGsd, colorScale: gsd.colorScale, steps: gsd.steps, logarithmic: true });
+      if (key !== this.lastGsdKey) {
+        this.requestField("gsd", gsdSensor, selected, resolveTarget, { minValue: gsd.minGsd, maxValue: gsd.maxGsd, colorScale: gsd.colorScale, steps: gsd.steps, logarithmic: true }, key);
       }
     }
     const customSensor = this.sensorsOf(asset).find(item => item.advanced?.custom.enabled && item.advanced.custom.expression.trim());
-    if (!customSensor?.advanced) { if (this.lastCustomKey) this.setFieldFootprint(this.customFootprint, null); this.lastCustomKey = ""; return; }
+    if (!customSensor?.advanced) { if (this.lastCustomKey) this.clearField("custom"); this.lastCustomKey = ""; return; }
     const custom = customSensor.advanced.custom;
     const key = this.fieldKey(customSensor, selected, resolveTarget, custom.resolutionDeg);
-    if (key === this.lastCustomKey || this.fieldThrottled()) return;
-    this.lastCustomKey = key;
-    this.markFieldComputed();
-    let field: FootprintField | null = null;
-    try { field = computeCustomFootprint(customSensor, selected.eci, custom, resolveTarget); } catch { field = null; }
-    this.setFieldFootprint(this.customFootprint, field, { minValue: custom.minValue, maxValue: custom.maxValue, colorScale: custom.colorScale, steps: custom.steps, logarithmic: false });
+    if (key === this.lastCustomKey) return;
+    this.requestField("custom", customSensor, selected, resolveTarget, { minValue: custom.minValue, maxValue: custom.maxValue, colorScale: custom.colorScale, steps: custom.steps, logarithmic: false }, key);
   }
+
+  // Coloured fields are sampled in a worker (field-worker.ts): at a fine grid under a high
+  // satellite one takes tens of milliseconds, which would stall the frame. One job per kind is
+  // in flight; a newer request waits behind it, replacing any older one still waiting. Where
+  // workers are unavailable, fields are sampled here, at most every ~80 ms.
+  private fieldWorker: Worker | null | undefined;
+  private fieldJobId = 0;
+  private readonly fieldSlots = new Map<"custom" | "gsd", { generation: number; inFlight: { id: number; generation: number; request: FieldRequest } | null; queued: FieldRequest | null }>();
+
+  private fieldLayer(kind: "custom" | "gsd"): Mesh { return kind === "gsd" ? this.gsdFootprint : this.customFootprint; }
+
+  private fieldSlot(kind: "custom" | "gsd") {
+    let slot = this.fieldSlots.get(kind);
+    if (!slot) this.fieldSlots.set(kind, slot = { generation: 0, inFlight: null, queued: null });
+    return slot;
+  }
+
+  private getFieldWorker(): Worker | null {
+    if (this.fieldWorker !== undefined) return this.fieldWorker;
+    try {
+      const worker = new Worker(new URL("./field-worker.ts", import.meta.url), { type: "module" });
+      worker.onmessage = (event: MessageEvent<FieldReply>) => this.receiveField(event.data);
+      // A worker that fails to start leaves fields to the main thread.
+      worker.onerror = () => { worker.terminate(); this.fieldWorker = null; for (const slot of this.fieldSlots.values()) { slot.inFlight = null; slot.queued = null; } this.lastGsdKey = this.lastCustomKey = ""; this.fieldsPending = true; };
+      this.fieldWorker = worker;
+    } catch { this.fieldWorker = null; }
+    return this.fieldWorker;
+  }
+
+  private requestField(kind: "custom" | "gsd", sensor: Sensor, selected: SatelliteSnapshot, resolveTarget: SensorTargetResolver, scale: FieldScale, key: string): void {
+    const worker = this.getFieldWorker();
+    if (!worker) {
+      if (this.fieldThrottled()) return;
+      if (kind === "gsd") this.lastGsdKey = key; else this.lastCustomKey = key;
+      this.markFieldComputed();
+      let field: FootprintField | null = null;
+      try { field = kind === "gsd" ? computeGsdFootprint(sensor, selected.eci, sensor.advanced!.gsd, resolveTarget) : computeCustomFootprint(sensor, selected.eci, sensor.advanced!.custom, resolveTarget); } catch { field = null; }
+      this.setFieldFootprint(this.fieldLayer(kind), field, scale);
+      return;
+    }
+    let basis: FieldJob["basis"];
+    try { basis = sensorBasis(sensor, selected.eci, resolveTarget); } catch { return; }
+    if (kind === "gsd") this.lastGsdKey = key; else this.lastCustomKey = key;
+    const request: FieldRequest = { kind, sensor, state: selected.eci, basis, scale, satelliteId: selected.id, ecefPositionM: selected.ecef.positionM, ecefVelocityMps: selected.ecef.velocityMps };
+    const slot = this.fieldSlot(kind);
+    if (slot.inFlight) { slot.queued = request; return; }
+    this.postField(worker, request);
+  }
+
+  private postField(worker: Worker, request: FieldRequest): void {
+    const slot = this.fieldSlot(request.kind);
+    const id = ++this.fieldJobId;
+    slot.inFlight = { id, generation: slot.generation, request };
+    worker.postMessage({ id, kind: request.kind, sensor: request.sensor, state: request.state, basis: request.basis } satisfies FieldJob);
+  }
+
+  private receiveField(reply: FieldReply): void {
+    if (this.disposed) return;
+    const entry = [...this.fieldSlots.values()].find(slot => slot.inFlight?.id === reply.id);
+    if (!entry) return;
+    const { request, generation } = entry.inFlight!;
+    entry.inFlight = null;
+    // Cleared (sensor switched off, satellite deselected) since it was asked for: drop it.
+    if (generation === entry.generation) {
+      const layer = this.fieldLayer(request.kind);
+      this.setFieldFootprint(layer, reply.field, request.scale);
+      // The field was sampled where the satellite was then: carry it from there.
+      if (reply.field && (reply.field.body ?? "earth") === "earth") {
+        const basis = groundTrackBasis(request.ecefPositionM, request.ecefVelocityMps, new Matrix4());
+        this.fieldAnchors.set(layer, { geometry: layer.geometry, satelliteId: request.satelliteId, inverse: basis.transpose() });
+      }
+    }
+    const next = entry.queued;
+    entry.queued = null;
+    if (next && this.fieldWorker) this.postField(this.fieldWorker, next);
+  }
+
+  private clearField(kind: "custom" | "gsd"): void {
+    const slot = this.fieldSlot(kind);
+    slot.generation += 1;
+    slot.queued = null;
+    this.setFieldFootprint(this.fieldLayer(kind), null);
+  }
+
 
   private lastRfKey = "";
   private updateRfFootprint(selected: SatelliteSnapshot, asset: SatelliteAsset, resolveTarget: SensorTargetResolver): void {
@@ -1997,13 +2694,13 @@ export class OrbitViewer {
    * on screen, so its tip touches the site at any zoom. From orbit that is tens of km, clear of the
    * globe's facets (up to 2 km inside the true surface); beside a rocket on its pad it is a metre.
    */
-  private stationPin(positionM: Vector3): ThreeVector3 {
+  private stationPin(positionM: Vector3, bodyCentre: ThreeVector3 | null = null): ThreeVector3 {
     const site = this.pinPoint.set(...toRenderCoordinates(positionM));
     const distance = this.pinWorld.copy(site).applyQuaternion(this.world.quaternion).distanceTo(this.camera.position);
     // Half the pin's height: its sprite is centred on the point, so this puts the tip on the site.
     const pixel = 2 * distance * Math.tan(this.camera.fov * Math.PI / 360) / Math.max(1, this.height);
     const lift = Math.min(TARGET_MARKER_MAX_LIFT, TARGET_MARKER_PIXELS / 2 * pixel);
-    return site.addScaledVector(this.pinWorld.copy(site).normalize(), lift);
+    return site.addScaledVector(this.pinWorld.copy(site).sub(bodyCentre ?? ZERO_VECTOR).normalize(), lift);
   }
 
   /** A fine piece of the true surface under a low camera (see ground-patch.ts). */
@@ -2140,13 +2837,39 @@ export class OrbitViewer {
     const view = this.groundView!;
     const site = view.kind === "station" ? snapshot.stations.find(item => item.id === view.id) : snapshot.movers.find(item => item.id === view.id);
     if (!site) { this.leaveGroundView(); return; }
-    const geodetic = ecefToGeodetic(site.ecefPositionM);
-    const eyeEcef = geodeticToEcef({ ...geodetic, heightM: geodetic.heightM + GROUND_VIEW_EYE_HEIGHT_M });
-    const earthMatrix = this.earth.matrixWorld;
-    const eye = new ThreeVector3(...toRenderCoordinates(eyeEcef)).applyMatrix4(earthMatrix);
-    const axes = enuAxesEcef(geodetic.latitudeRad, geodetic.longitudeRad);
-    const direction = (vector: Vector3): ThreeVector3 => new ThreeVector3(vector[0], vector[2], -vector[1]).transformDirection(earthMatrix);
-    const east = direction(axes.east), north = direction(axes.north), up = direction(axes.up);
+    const lunar = this.lunarSites.has(view.id);
+    let eye: ThreeVector3, east: ThreeVector3, north: ThreeVector3, up: ThreeVector3;
+    if (lunar) {
+      // On the Moon: its own up (from the Moon's centre) and north (toward its pole), worked in
+      // ECI and carried into the scene by the inertial group, which follows the frame.
+      this.inertial.updateMatrixWorld(true);
+      const matrix = this.inertial.matrixWorld;
+      const centre = moonPositionEciM(snapshot.timeUnixS);
+      const pole = moonPoleEci(snapshot.timeUnixS);
+      const site_ = site.eciPositionM;
+      const radial: Vector3 = [site_[0] - centre[0], site_[1] - centre[1], site_[2] - centre[2]];
+      const length = Math.hypot(...radial);
+      const upEci: Vector3 = [radial[0] / length, radial[1] / length, radial[2] / length];
+      const direction = (vector: Vector3): ThreeVector3 => new ThreeVector3(...toRenderCoordinates(vector)).transformDirection(matrix);
+      up = direction(upEci);
+      const poleScene = direction(pole);
+      north = poleScene.addScaledVector(up, -poleScene.dot(up));
+      // At a pole, any horizontal direction will do for north.
+      if (north.lengthSq() < 1e-12) north = new ThreeVector3(1, 0, 0).addScaledVector(up, -up.x);
+      north.normalize();
+      east = new ThreeVector3().crossVectors(north, up).normalize();
+      eye = new ThreeVector3(...toRenderCoordinates([
+        site_[0] + upEci[0] * GROUND_VIEW_EYE_HEIGHT_M, site_[1] + upEci[1] * GROUND_VIEW_EYE_HEIGHT_M, site_[2] + upEci[2] * GROUND_VIEW_EYE_HEIGHT_M,
+      ])).applyMatrix4(matrix);
+    } else {
+      const geodetic = ecefToGeodetic(site.ecefPositionM);
+      const eyeEcef = geodeticToEcef({ ...geodetic, heightM: geodetic.heightM + GROUND_VIEW_EYE_HEIGHT_M });
+      const earthMatrix = this.earth.matrixWorld;
+      eye = new ThreeVector3(...toRenderCoordinates(eyeEcef)).applyMatrix4(earthMatrix);
+      const axes = enuAxesEcef(geodetic.latitudeRad, geodetic.longitudeRad);
+      const direction = (vector: Vector3): ThreeVector3 => new ThreeVector3(vector[0], vector[2], -vector[1]).transformDirection(earthMatrix);
+      east = direction(axes.east); north = direction(axes.north); up = direction(axes.up);
+    }
     if (view.trackId !== null) {
       const target = this.focusTarget(snapshot, frame, "satellite", view.trackId);
       if (!target) view.trackId = null;
@@ -2173,7 +2896,7 @@ export class OrbitViewer {
       const name = (view.kind === "station" ? this.mission?.stations.find(item => item.id === view.id)?.name : this.mission?.movers?.find(item => item.id === view.id)?.name) ?? view.id;
       const state = this.groundViewState()!;
       const tracking = view.trackId !== null ? ` · tracking ${this.satelliteAssets.get(view.trackId)?.name ?? view.trackId}` : "";
-      this.groundHud.textContent = `Ground view · ${name} · Az ${state.azimuthDeg.toFixed(1)}° El ${state.elevationDeg.toFixed(1)}° · FOV ${view.fovDeg.toFixed(0)}°${tracking}\nDrag to look · scroll to zoom · click a satellite to track · Esc to exit`;
+      this.groundHud.textContent = `Ground view${lunar ? " (Moon)" : ""} · ${name} · Az ${state.azimuthDeg.toFixed(1)}° El ${state.elevationDeg.toFixed(1)}° · FOV ${view.fovDeg.toFixed(0)}°${tracking}`;
     }
   }
 
@@ -2232,7 +2955,7 @@ export class OrbitViewer {
 
   private focusTargetWorld(snapshot: MissionSnapshot, frame: Frame, kind: "satellite" | "station" | "mover" | "earth" | "moon", id: string | null): ThreeVector3 | null {
     if (kind === "earth") return new ThreeVector3();
-    if (kind === "moon") return this.moonOverlay.moonRenderPosition(snapshot.timeUnixS);
+    if (kind === "moon") return this.moonOverlay.moonRenderPosition(snapshot.timeUnixS).applyQuaternion(this.inertial.quaternion);
     if (kind === "satellite") {
       const satellite = snapshot.satellites.find(asset => asset.id === id);
       return satellite ? renderPoint(frame === "ECI" ? satellite.eci.positionM : satellite.ecef.positionM) : null;
@@ -2248,6 +2971,8 @@ export class OrbitViewer {
   /** Forgets what the trail lines drew (a new scenario, or colours changed). */
   private resetTrailArenas(): void {
     for (const arena of Object.values(this.trailArenas)) arena.reset();
+    this.lunarGroundArena.reset();
+    this.lunarFixedArena.reset();
     this.rotatingTrailArena?.reset();
   }
 
@@ -2257,20 +2982,36 @@ export class OrbitViewer {
    * there, so float32 keeps centimetres where a close-up camera is looking.
    */
   private updateTrails(trails: TrailSpans | undefined, ends: TrailEndSet | undefined, selectedId: string | null): void {
+    // A lunar satellite's fixed trail and ground track are Moon-fixed, drawn on the Moon.
+    const split = (spans: readonly TrailSpan[]): { readonly earth: readonly TrailSpan[]; readonly moon: readonly TrailSpan[] } => {
+      let parts = this.spansByBody.get(spans);
+      if (!parts) {
+        parts = { earth: spans.filter(span => span.body !== "moon"), moon: spans.filter(span => span.body === "moon") };
+        this.spansByBody.set(spans, parts);
+      }
+      return parts;
+    };
+    const ground = split(trails?.ground ?? []);
+    const fixed = split(trails?.ecef ?? []);
+    const groundEnds = ends?.ground ?? [];
+    const fixedEnds = ends?.ecef ?? [];
+    this.lunarGroundTrack.visible = this.trailGroundTrack.visible;
+    this.lunarFixedTrail.visible = this.ecefTrail.visible;
     const kinds = [
-      [this.eciTrail, this.eciTrailEnds, "eci", true],
-      [this.ecefTrail, this.ecefTrailEnds, "ecef", false],
-      [this.trailGroundTrack, this.groundTrailEnds, "ground", false],
+      [this.eciTrail, this.eciTrailEnds, "eci", true, this.trailArenas.eci, trails?.eci ?? [], ends?.eci ?? []],
+      [this.ecefTrail, this.ecefTrailEnds, "ecef", false, this.trailArenas.ecef, fixed.earth, fixedEnds.filter(item => item.body !== "moon")],
+      [this.lunarFixedTrail, this.lunarFixedTrailEnds, "ecef", false, this.lunarFixedArena, fixed.moon, fixedEnds.filter(item => item.body === "moon")],
+      [this.trailGroundTrack, this.groundTrailEnds, "ground", false, this.trailArenas.ground, ground.earth, groundEnds.filter(item => item.body !== "moon")],
+      [this.lunarGroundTrack, this.lunarGroundTrailEnds, "ground", false, this.lunarGroundArena, ground.moon, groundEnds.filter(item => item.body === "moon")],
     ] as const;
     this.camera.getWorldPosition(this.cameraWorld);
-    for (const [line, endLine, endField, colored] of kinds) {
+    for (const [line, endLine, endField, colored, arena, spans, kindPieces] of kinds) {
+      const pieces: readonly TrailEnds[] = kindPieces;
       endLine.visible = line.visible;
       if (!line.visible) continue;
-      const spans = trails?.[endField] ?? [];
       const anchorSpan = spans.find(span => span.satelliteId === selectedId) ?? spans[0];
       const head = anchorSpan?.cache.end;
-      this.trailArenas[endField].sync(spans, this.trailSpanColor, head ? toRenderCoordinates(head[endField]) : null, this.cameraWorld);
-      const pieces = ends?.[endField] ?? [];
+      arena.sync(spans, this.trailSpanColor, head ? toRenderCoordinates(head[endField]) : null, this.cameraWorld);
       // End pieces, relative to the first piece's far end (the selected vehicle, usually).
       const anchorEnds = pieces.find(item => item.satelliteId === selectedId && item.pairs.length > 0) ?? pieces.find(item => item.pairs.length > 0);
       const origin: Vector3 = anchorEnds ? toRenderCoordinates(anchorEnds.pairs.at(-1)![1][endField]) : [0, 0, 0];
@@ -2296,8 +3037,19 @@ export class OrbitViewer {
     }
   }
 
+  /**
+   * What one satellite's sensor rays can land on: the Earth, and the Moon while it is drawn.
+   * A satellite orbiting the Moon always has the Moon, since its nadir points there.
+   */
+  private sensorSurfaces(asset: SatelliteAsset | undefined, timeUnixS: number): SensorSurfaces {
+    const lunar = asset !== undefined && satelliteBody(asset) === "moon";
+    if (!lunar && !this.moonSurfaceShown) return {};
+    if (timeUnixS !== this.sensorMoonTimeUnixS) { this.sensorMoon = moonStateEci(timeUnixS); this.sensorMoonTimeUnixS = timeUnixS; }
+    return { moon: lunar || this.moonSurfaceShown ? this.sensorMoon : null, centralBody: lunar ? "moon" : "earth" };
+  }
+
   private readonly trailSpanColor = (span: TrailSpan): TrailColor => {
-    const base = this.satelliteColors.get(span.satelliteId) ?? new Color(span.color);
+    const base = this.trailColors.get(span.satelliteId) ?? new Color(span.color);
     const asset = this.satelliteAssets.get(span.satelliteId);
     const arcs = asset ? thrustArcs(asset) : null;
     if (!arcs) return base;
@@ -2327,18 +3079,28 @@ export class OrbitViewer {
       const rawColor = this.sensorColors.get(satellite.id);
       if (!asset || !rawColor) continue;
       const color = inkColor(rawColor, this.sensorStyle, this.sensorInkColor);
+      const surfaces = this.sensorSurfaces(asset, snapshot.timeUnixS);
+      const moonM = surfaces.moon?.positionM ?? null;
+      // The centre of the body a surface point lies on: caps are lifted, and their cells
+      // measured, about it rather than about the Earth's centre.
+      const bodyCentre = (body: SensorSurfaceBody | null): Vector3 => body === "moon" && moonM ? moonM : [0, 0, 0];
       for (const sensor of this.sensorsOf(asset)) {
-        const basis = sensorBasis(sensor, satellite.eci, resolveTarget);
+        const basis = sensorBasis(sensor, satellite.eci, resolveTarget, surfaces);
         const apex = satellite.eci.positionM;
         const boresight = basis.z;
         // A ray that misses the Earth (a sensor turned off the limb, or out to space) is drawn
         // as a beam into space, so the volume follows the sensor past the limb instead of
         // staying pinned to it.
-        const surfaceHit = (direction: Vector3): { point: Vector3; hit: boolean } => {
-          const end = sensorRayEnd(apex, direction);
-          return { point: end.pointM, hit: end.hit };
+        const surfaceHit = (direction: Vector3): { point: Vector3; hit: boolean; body: SensorSurfaceBody | null } => {
+          const end = sensorRayEnd(apex, direction, surfaces);
+          return { point: end.pointM, hit: end.hit, body: end.body };
         };
         const angleBetween = (first: Vector3, second: Vector3): number => Math.acos(Math.max(-1, Math.min(1, (first[0] * second[0] + first[1] * second[1] + first[2] * second[2]) / (magnitude(first) * magnitude(second)))));
+        // The angle two surface points span at the centre of the body they lie on.
+        const surfaceAngle = (first: { point: Vector3; body: SensorSurfaceBody | null }, second: { point: Vector3; body: SensorSurfaceBody | null }): number => {
+          const centre = bodyCentre(first.body);
+          return angleBetween(subtract(first.point, centre), subtract(second.point, centre));
+        };
         const ringColor = this.ringColor.copy(color).lerp(this.ringHighlight, this.sensorStyle.edgeHighlight);
         // A central hole (an axe blade's cutout, or a SAR's near-range exclusion) makes the
         // cap an annulus: the rings run from the hole's edge out to the boundary instead of
@@ -2351,7 +3113,8 @@ export class OrbitViewer {
         // collapses onto the apex instead, which keeps the shared index buffer intact while
         // drawing neither a cap cell nor the wall that would otherwise cross the hole.
         const holeRad = sensorCutoutHalfAngleRad(sensor);
-        const center = holeRad > 0 ? apex : surfaceHit(boresight).point;
+        const boresightHit = surfaceHit(boresight);
+        const center = holeRad > 0 ? apex : boresightHit.point;
         const localDirection = (local: Vector3): Vector3 => add(add(scale(basis.x, local[0]), scale(basis.y, local[1])), scale(basis.z, local[2]));
         const boundaryDirs: Vector3[] = [];
         const innerDirs: Vector3[] = [];
@@ -2362,7 +3125,7 @@ export class OrbitViewer {
           innerDirs.push(holeRad > 0 ? localDirection(cutoutDirection(local, holeRad)) : boresight);
           emptySector.push(!sensorAzimuthCovered(sensor.geometry, index / samples));
         }
-        const rings: { point: Vector3; hit: boolean }[][] = [];
+        const rings: { point: Vector3; hit: boolean; body: SensorSurfaceBody | null }[][] = [];
         let widestCell = 0;
         for (let ring = 1; ring <= sensorCapRings; ring += 1) {
           const fraction = ring / sensorCapRings;
@@ -2371,26 +3134,33 @@ export class OrbitViewer {
             // Empty sectors are not drawn, so their cells must not widen the surface lift.
             if (emptySector[index] === true) continue;
             // Only cells on the ground are lifted; cells out in space need no clearance.
-            if (!points[index]!.hit || !points[(index + 1) % samples]!.hit) continue;
+            const here = points[index]!;
+            const next = points[(index + 1) % samples]!;
+            if (!here.hit || !next.hit || here.body !== next.body) continue;
             // Measured against the previous ring, or the cap's inner edge for the first one.
             // The apex is not a surface point, so the hole's inner edge stands in for it.
-            const previous = ring === 1 ? (holeRad > 0 ? surfaceHit(innerDirs[index]!).point : center) : rings[ring - 2]![index]!.point;
-            widestCell = Math.max(widestCell, angleBetween(points[index]!.point, points[(index + 1) % samples]!.point), angleBetween(points[index]!.point, previous));
+            const previous = ring === 1 ? (holeRad > 0 ? surfaceHit(innerDirs[index]!) : boresightHit) : rings[ring - 2]![index]!;
+            widestCell = Math.max(widestCell, surfaceAngle(here, next), previous.body === here.body ? surfaceAngle(here, previous) : 0);
           }
           rings.push(points);
         }
         const lift = sensorSurfaceOffset / Math.cos(Math.min(widestCell, 1.5) / 2);
+        // A surface point raised by `lift` about the centre of its own body.
+        const lifted = (point: { point: Vector3; body: SensorSurfaceBody | null }): Vector3 => {
+          const centre = bodyCentre(point.body);
+          return add(centre, scale(subtract(point.point, centre), lift));
+        };
         const base = sensorIndex * (2 + (sensorCapRings + 1) * samples);
         setCapCentreFan(this.sensorVolumes.geometry, sensorIndex, samples, holeRad <= 0);
         writeRenderPoint(positions, base, apex);
         colors.setXYZ(base, color.r, color.g, color.b);
-        writeRenderPoint(positions, base + 1, holeRad > 0 || !surfaceHit(boresight).hit ? center : scale(center, lift));
+        writeRenderPoint(positions, base + 1, holeRad > 0 || !boresightHit.hit ? center : lifted(boresightHit));
         colors.setXYZ(base + 1, color.r, color.g, color.b);
         for (let ring = 1; ring <= sensorCapRings; ring += 1) {
           for (let index = 0; index < samples; index += 1) {
             const vertexIndex = base + 2 + (ring - 1) * samples + index;
             const point = rings[ring - 1]![index]!;
-            writeRenderPoint(positions, vertexIndex, emptySector[index] === true ? apex : point.hit ? scale(point.point, lift) : point.point);
+            writeRenderPoint(positions, vertexIndex, emptySector[index] === true ? apex : point.hit ? lifted(point) : point.point);
             colors.setXYZ(vertexIndex, color.r, color.g, color.b);
           }
         }
@@ -2403,10 +3173,10 @@ export class OrbitViewer {
             if (emptySector[index] === true || emptySector[next] === true) continue;
             const from = edge[index]!;
             const to = edge[next]!;
-            if (!from.hit || !to.hit || angleBetween(from.point, to.point) === 0) continue;
-            writeRenderPoint(ringPositions, ringVertex, scale(from.point, lift));
+            if (!from.hit || !to.hit || from.body !== to.body || surfaceAngle(from, to) === 0) continue;
+            writeRenderPoint(ringPositions, ringVertex, lifted(from));
             ringColors.setXYZ(ringVertex++, ringColor.r, ringColor.g, ringColor.b);
-            writeRenderPoint(ringPositions, ringVertex, scale(to.point, lift));
+            writeRenderPoint(ringPositions, ringVertex, lifted(to));
             ringColors.setXYZ(ringVertex++, ringColor.r, ringColor.g, ringColor.b);
           }
         }
@@ -2646,6 +3416,7 @@ export class OrbitViewer {
 
   render(snapshot: MissionSnapshot, frame: Frame, options: ViewerOptions): void {
     if (this.disposed || this.contextLost) return;
+    this.stepKeyNudge();
     if (isSimplifiedFrames()) {
       this.earth.rotation.set(0, frame === "ECI" ? snapshot.earthAngleRad : 0, 0);
       this.inertial.rotation.set(0, frame === "ECEF" ? -snapshot.earthAngleRad : 0, 0);
@@ -2671,9 +3442,17 @@ export class OrbitViewer {
       this.follow = null;
     }
     this.world.updateMatrixWorld(true);
-    const moonScene = options.showMoon !== false || options.showLagrangePoints === true || rotating;
+    // Standing on the Moon, it is drawn whatever the Moon layer says.
+    const moonShown = options.showMoon !== false || (this.groundView !== null && this.lunarSites.has(this.groundView.id));
+    const moonScene = moonShown || options.showLagrangePoints === true || rotating;
     this.megaconstellations.update(snapshot.timeUnixS, this.renderer.getPixelRatio());
-    this.moonOverlay.update(snapshot.timeUnixS, { showMoon: options.showMoon !== false, showLagrangePoints: options.showLagrangePoints === true });
+    this.moonOverlay.update(snapshot.timeUnixS, { showMoon: moonShown, showLagrangePoints: options.showLagrangePoints === true });
+    if (moonShown !== this.moonSurfaceShown) {
+      // Sensors land on the Moon only while it is drawn: redraw them when it comes or goes.
+      this.moonSurfaceShown = moonShown;
+      this.lastSensorTimeUnixS = Number.NaN;
+      this.lastFootprintTimeUnixS = Number.NaN;
+    }
     const cameraRadius = this.camera.position.length();
     this.setMapTheme(options.mapTheme ?? "natural");
     const natural = this.mapTheme === "natural";
@@ -2712,7 +3491,7 @@ export class OrbitViewer {
     this.moonOverlay.rotatingTrail.visible = options.showEciTrail === true && rotating;
     this.moonOverlay.rotatingTrailEnds.visible = this.moonOverlay.rotatingTrail.visible;
     if (this.moonOverlay.rotatingTrail.visible) {
-      const colorOf = (trail: { satelliteId: string; color: string }) => this.satelliteColors.get(trail.satelliteId) ?? new Color(trail.color);
+      const colorOf = (trail: { satelliteId: string; color: string }) => this.trailColors.get(trail.satelliteId) ?? new Color(trail.color);
       this.camera.getWorldPosition(this.cameraWorld);
       this.rotatingTrailArena.sync(options.trails?.eci ?? [], this.trailSpanColor, null, this.cameraWorld);
       this.moonOverlay.updateRotatingTrailEnds(options.trailEnds?.eci, colorOf);
@@ -2748,7 +3527,9 @@ export class OrbitViewer {
           this.controls.target.lerpVectors(animation.fromTarget, target, ease);
           if (t >= 1) { this.focusAnimation = null; this.followPrevious.copy(target); }
         }
-      } else if (this.follow) {
+      } else if (this.follow && !this.orbitDrag) {
+        // Held still while an orbit handle is dragged: following the satellite as each live
+        // edit moves it would move the pointer's ray too, and the drag would run away.
         const target = this.focusTarget(snapshot, frame, this.follow.kind, this.follow.id);
         if (!target) this.follow = null;
         else {
@@ -2777,6 +3558,7 @@ export class OrbitViewer {
     }
     this.keepCameraAboveEarth();
     this.updateGroundPatch();
+    this.moonOverlay.updateGroundPatch(this.camera.position);
     this.cameraForward.copy(this.controls.target).sub(this.camera.position).normalize();
     const sceneRadius = Math.max(2.5, this.missionExtent * 2, moonScene ? MOON_SCENE_RADIUS : 0);
     const originDistance = Math.max(1e-4, this.camera.position.length());
@@ -2800,8 +3582,8 @@ export class OrbitViewer {
       const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (distance < nearest) nearest = distance;
     }
-    if (options.showMoon !== false) {
-      const moonCenter = this.moonOverlay.moonRenderPosition(snapshot.timeUnixS).applyQuaternion(this.world.quaternion);
+    if (moonShown) {
+      const moonCenter = this.moonOverlay.moonRenderPosition(snapshot.timeUnixS).applyQuaternion(this.inertial.quaternion).applyQuaternion(this.world.quaternion);
       nearest = Math.min(nearest, this.camera.position.distanceTo(moonCenter) - this.moonOverlay.moonRadiusRender);
     }
     const worldQuaternion = this.world.quaternion;
@@ -2812,18 +3594,19 @@ export class OrbitViewer {
       const shapeRadius = asset?.shape ? vehicleShapeSpanM(asset.shape) / 2 / WGS84_SEMI_MAJOR_AXIS_M : 0;
       nearest = Math.min(nearest, this.camera.position.distanceTo(apex) - Math.max(shapeRadius, satellite.id === this.spacecraft.satelliteId ? this.spacecraft.worldRadius : 0));
       for (const sensor of sensorsVisible && asset ? this.sensorsOf(asset) : []) {
-        const basis = sensorBasis(sensor, satellite.eci, nearResolveTarget);
+        const surfaces = this.sensorSurfaces(asset, snapshot.timeUnixS);
+        const basis = sensorBasis(sensor, satellite.eci, nearResolveTarget, surfaces);
         // A rectangular sensor's widest reach is its corner, wider than either half-angle.
         const geometry = sensor.geometry;
         const halfAngle = geometry.shape === "rectangular" ? Math.atan(Math.hypot(Math.tan(geometry.alongTrackHalfAngleRad), Math.tan(geometry.crossTrackHalfAngleRad))) : sensorHalfAngle(geometry);
         // The cone reaches as far as the longest ray drawn: turned off nadir, the far edge runs
         // to the limb or out into space, well past where the boresight lands.
         const origin = satellite.eci.positionM;
-        let reachM = magnitude(subtract(sensorRayEnd(origin, basis.z).pointM, origin));
+        let reachM = magnitude(subtract(sensorRayEnd(origin, basis.z, surfaces).pointM, origin));
         for (let index = 0; index < 8; index += 1) {
           const local = boundaryDirection(geometry, index / 8);
           const edge = add(add(scale(basis.x, local[0]), scale(basis.y, local[1])), scale(basis.z, local[2]));
-          reachM = Math.max(reachM, magnitude(subtract(sensorRayEnd(origin, edge).pointM, origin)) * local[2] / magnitude(local));
+          reachM = Math.max(reachM, magnitude(subtract(sensorRayEnd(origin, edge, surfaces).pointM, origin)) * local[2] / magnitude(local));
         }
         const centerM = add(origin, scale(basis.z, reachM));
         const center = nearBase.set(...toRenderCoordinates(centerM)).applyAxisAngle(nearAxis, frameRotation).applyQuaternion(worldQuaternion);
@@ -2855,6 +3638,8 @@ export class OrbitViewer {
     this.shapesShown = this.vehicleShapes.update(snapshot.satellites, this.satelliteAssets, frame, this.camera, this.controls.target, pixelSize, options.showSatellites !== false);
     const selected = this.updateMarkers(snapshot, frame, options);
     this.updateSpacecraft(selected, frame, options);
+    this.updateOrbitHandles(selected, snapshot, options);
+    this.updateEditHandles(selected, snapshot, options);
     if (options.showFootprints) this.updateFootprints(selected, snapshot);
     if (sensorsVisible) this.updateSensors(snapshot);
     if (options.showLinks) this.updateLinks(options.networkEdges, this.updateChain(options.networkChain));
@@ -2894,6 +3679,8 @@ export class OrbitViewer {
   }
 
   dispose(): void {
+    this.fieldWorker?.terminate();
+    this.fieldWorker = null;
     if (this.disposed) return;
     this.disposed = true;
     activeViewers.delete(this);
@@ -2948,6 +3735,16 @@ export class OrbitViewer {
     this.renderer.domElement.removeEventListener("webglcontextlost", this.handleContextLost);
     this.renderer.domElement.removeEventListener("pointerdown", this.handlePointerDown);
     this.renderer.domElement.removeEventListener("pointerup", this.handlePointerUp);
+    document.removeEventListener("keydown", this.handleKeyDown);
+    document.removeEventListener("keyup", this.handleKeyUp);
+    window.removeEventListener("blur", this.handleWindowBlur);
+    this.endKeyNudge(false);
+    this.orbitHandles.dispose();
+    this.renderer.domElement.removeEventListener("dblclick", this.handleDoubleClick);
+    this.endEditDrag(false);
+    for (const tool of [this.sensorHandles, this.waypointHandles, this.regionHandles, this.constellationHandles]) tool.dispose();
+    this.orbitLabel?.remove();
+    for (const symbol of this.orbitSymbols.values()) symbol.remove();
     this.renderer.domElement.removeEventListener("pointercancel", this.handlePointerCancel);
     this.renderer.domElement.removeEventListener("pointermove", this.handlePointerMove);
     this.renderer.dispose();

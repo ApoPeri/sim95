@@ -1,9 +1,11 @@
-import { DEG_TO_RAD, ROTATION_REFERENCE_UNIX_S } from "../constants.ts";
+import { DEG_TO_RAD } from "../constants.ts";
+import { meanObliquity1980 } from "../frames/earth-orientation.ts";
 import { meanOfDateVectorToEci } from "../frames/frames.ts";
+import { centuriesSinceJ2000Tt } from "../frames/time-scales.ts";
+import { MOON_DISTANCE_MEAN_M, MOON_DISTANCE_TERMS, MOON_LATITUDE_EXTRA, MOON_LATITUDE_TERMS, MOON_LONGITUDE_EXTRA, MOON_LONGITUDE_TERMS } from "./ephemeris-series.ts";
 import type { CartesianState, Vector3 } from "../types.ts";
 import { finite } from "../validation.ts";
 
-const arcsecToDeg = 1 / 3600;
 
 /** Lunar gravitational parameter (DE430 value, rounded as in Montenbruck & Gill). */
 export const MOON_GM_M3_S2 = 4.9028e12;
@@ -13,49 +15,94 @@ export const MOON_RADIUS_M = 1737400;
 const VELOCITY_DIFFERENCE_S = 30;
 
 /**
- * Geocentric Moon position (m) in the core ECI frame (equator and equinox of
- * date) from the truncated lunar series in Montenbruck & Gill, Satellite
- * Orbits (2000), sec. 3.3.2. Accuracy is a few arcminutes and a few hundred
- * kilometres, which is ample for a third-body perturbation. UTC is used in
- * place of TT (the ~1 minute difference moves the Moon by about 0.01°).
+ * Geocentric Moon position (m) in the core ECI frame. The series has the classical form of
+ * Meeus (Astronomical Algorithms, ch. 47; Chapront's ELP-2000/82 arguments) with its amplitudes
+ * fitted to JPL DE440 over 1900-2100 (ephemeris-series.ts): about 2″ rms in longitude and
+ * 4 km rms in position (17 km at worst). It gives the mean ecliptic and equinox of date in TT,
+ * turned to the mean equator of date by the IAU-1980 obliquity and then into ECI.
  */
 export function moonPositionEciM(timeUnixS: number): Vector3 {
   finite(timeUnixS, "timeUnixS");
-  const t = (timeUnixS - ROTATION_REFERENCE_UNIX_S) / (86400 * 36525);
+  if (timeUnixS === lastMoonTime) return lastMoonPosition;
+  const t = centuriesSinceJ2000Tt(timeUnixS);
+  const t2 = t * t, t3 = t2 * t, t4 = t3 * t;
   const deg = DEG_TO_RAD;
-  const l0 = 218.31617 + 481267.88088 * t;
-  const l = (134.96292 + 477198.86753 * t) * deg;
-  const lp = (357.52543 + 35999.04944 * t) * deg;
-  const f = (93.27283 + 483202.01873 * t) * deg;
-  const d = (297.85027 + 445267.11135 * t) * deg;
-  const dLongitudeArcsec =
-    22640 * Math.sin(l) + 769 * Math.sin(2 * l)
-    - 4586 * Math.sin(l - 2 * d) + 2370 * Math.sin(2 * d)
-    - 668 * Math.sin(lp) - 412 * Math.sin(2 * f)
-    - 212 * Math.sin(2 * l - 2 * d) - 206 * Math.sin(l + lp - 2 * d)
-    + 192 * Math.sin(l + 2 * d) - 165 * Math.sin(lp - 2 * d)
-    + 148 * Math.sin(l - lp) - 125 * Math.sin(d)
-    - 110 * Math.sin(l + lp) - 55 * Math.sin(2 * f - 2 * d);
-  const longitudeRad = (l0 + dLongitudeArcsec * arcsecToDeg) * deg;
-  const s = f + (dLongitudeArcsec + 412 * Math.sin(2 * f) + 541 * Math.sin(lp)) * arcsecToDeg * deg;
-  const h = f - 2 * d;
-  const nArcsec =
-    -526 * Math.sin(h) + 44 * Math.sin(l + h) - 31 * Math.sin(-l + h)
-    - 23 * Math.sin(lp + h) + 11 * Math.sin(-lp + h)
-    - 25 * Math.sin(-2 * l + f) + 21 * Math.sin(-l + f);
-  const latitudeRad = (18520 * Math.sin(s) + nArcsec) * arcsecToDeg * deg;
-  const distanceM = 1000 * (385000
-    - 20905 * Math.cos(l) - 3699 * Math.cos(2 * d - l) - 2956 * Math.cos(2 * d)
-    - 570 * Math.cos(2 * l) + 246 * Math.cos(2 * l - 2 * d) - 205 * Math.cos(lp - 2 * d)
-    - 171 * Math.cos(l + 2 * d) - 152 * Math.cos(l + lp - 2 * d));
-  const obliquityRad = (23.43929111 - 0.0130042 * t) * deg;
+  const lp = (218.3164477 + 481267.88123421 * t - 0.0015786 * t2 + t3 / 538841 - t4 / 65194000) * deg;
+  const d = (297.8501921 + 445267.1114034 * t - 0.0018819 * t2 + t3 / 545868 - t4 / 113065000) * deg;
+  const m = (357.5291092 + 35999.0502909 * t - 0.0001536 * t2 + t3 / 24490000) * deg;
+  const mp = (134.9633964 + 477198.8675055 * t + 0.0087414 * t2 + t3 / 69699 - t4 / 14712000) * deg;
+  const f = (93.2720950 + 483202.0175233 * t - 0.0036539 * t2 - t3 / 3526000 + t4 / 863310000) * deg;
+  const a1 = (119.75 + 131.849 * t) * deg, a2 = (53.09 + 479264.290 * t) * deg, a3 = (313.45 + 481266.484 * t) * deg;
+  const e = 1 - 0.002516 * t - 0.0000074 * t2;
+  fillPowers(dPowers, d);
+  fillPowers(mPowers, m);
+  fillPowers(mpPowers, mp);
+  fillPowers(fPowers, f);
+  const eFactor = [1, e, e * e];
+  const longitudeTerms = sumTerms(MOON_LONGITUDE_TERMS, eFactor, true);
+  const latitudeTerms = sumTerms(MOON_LATITUDE_TERMS, eFactor, true);
+  const distanceTerms = sumTerms(MOON_DISTANCE_TERMS, eFactor, false);
+  const [c0, c1, c2, sA1, cA1, sLF, cLF, sA2, cA2] = MOON_LONGITUDE_EXTRA;
+  const longitudeArcsec = longitudeTerms + c0 + c1 * t + c2 * t2 + sA1 * Math.sin(a1) + cA1 * Math.cos(a1)
+    + sLF * Math.sin(lp - f) + cLF * Math.cos(lp - f) + sA2 * Math.sin(a2) + cA2 * Math.cos(a2);
+  const [b0, bL, bA3, bA1mF, bA1pF, bLmMp, bLpMp] = MOON_LATITUDE_EXTRA;
+  const latitudeArcsec = latitudeTerms + b0 + bL * Math.sin(lp) + bA3 * Math.sin(a3) + bA1mF * Math.sin(a1 - f)
+    + bA1pF * Math.sin(a1 + f) + bLmMp * Math.sin(lp - mp) + bLpMp * Math.sin(lp + mp);
+  const longitudeRad = lp + longitudeArcsec * ARCSEC_TO_RAD;
+  const latitudeRad = latitudeArcsec * ARCSEC_TO_RAD;
+  const distanceM = MOON_DISTANCE_MEAN_M + distanceTerms;
+  const obliquityRad = meanObliquity1980(t);
   const cb = Math.cos(latitudeRad);
   const xe = distanceM * cb * Math.cos(longitudeRad);
   const ye = distanceM * cb * Math.sin(longitudeRad);
   const ze = distanceM * Math.sin(latitudeRad);
   const ce = Math.cos(obliquityRad);
   const se = Math.sin(obliquityRad);
-  return meanOfDateVectorToEci([xe, ce * ye - se * ze, se * ye + ce * ze], timeUnixS);
+  lastMoonPosition = meanOfDateVectorToEci([xe, ce * ye - se * ze, se * ye + ce * ze], timeUnixS);
+  lastMoonTime = timeUnixS;
+  return lastMoonPosition;
+}
+
+const ARCSEC_TO_RAD = DEG_TO_RAD / 3600;
+const MAX_MULTIPLE = 8;
+const POWERS = 2 * MAX_MULTIPLE + 1;
+// cos and sin of k·angle for k = −8 … 8, interleaved.
+const dPowers = new Float64Array(2 * POWERS);
+const mPowers = new Float64Array(2 * POWERS);
+const mpPowers = new Float64Array(2 * POWERS);
+const fPowers = new Float64Array(2 * POWERS);
+let lastMoonTime = Number.NaN;
+let lastMoonPosition: Vector3 = [0, 0, 0];
+
+function fillPowers(out: Float64Array, angle: number): void {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  out[2 * MAX_MULTIPLE] = 1;
+  out[2 * MAX_MULTIPLE + 1] = 0;
+  for (let k = 1; k <= MAX_MULTIPLE; k++) {
+    const pc = out[2 * (MAX_MULTIPLE + k - 1)]!, ps = out[2 * (MAX_MULTIPLE + k - 1) + 1]!;
+    const nc = pc * c - ps * s, ns = ps * c + pc * s;
+    out[2 * (MAX_MULTIPLE + k)] = nc;
+    out[2 * (MAX_MULTIPLE + k) + 1] = ns;
+    out[2 * (MAX_MULTIPLE - k)] = nc;
+    out[2 * (MAX_MULTIPLE - k) + 1] = -ns;
+  }
+}
+
+/** Σ amplitude · E^|m| · sin (or cos) of (d·D + m·M + mp·M' + f·F), from the four power tables. */
+function sumTerms(terms: readonly number[], eFactor: readonly number[], sine: boolean): number {
+  let sum = 0;
+  for (let i = 0; i < terms.length; i += 5) {
+    const id = 2 * (MAX_MULTIPLE + terms[i]!), im = 2 * (MAX_MULTIPLE + terms[i + 1]!);
+    const imp = 2 * (MAX_MULTIPLE + terms[i + 2]!), iff = 2 * (MAX_MULTIPLE + terms[i + 3]!);
+    // (a)(b) and (c)(d) as complex products, then their product.
+    const abRe = dPowers[id]! * mPowers[im]! - dPowers[id + 1]! * mPowers[im + 1]!;
+    const abIm = dPowers[id]! * mPowers[im + 1]! + dPowers[id + 1]! * mPowers[im]!;
+    const cdRe = mpPowers[imp]! * fPowers[iff]! - mpPowers[imp + 1]! * fPowers[iff + 1]!;
+    const cdIm = mpPowers[imp]! * fPowers[iff + 1]! + mpPowers[imp + 1]! * fPowers[iff]!;
+    const value = sine ? abRe * cdIm + abIm * cdRe : abRe * cdRe - abIm * cdIm;
+    sum += terms[i + 4]! * eFactor[Math.abs(terms[i + 1]!)]! * value;
+  }
+  return sum;
 }
 
 /**

@@ -9,8 +9,8 @@
 //
 // This module imports only constants and types, so generators.ts can use it without a cycle.
 import { WGS84_SEMI_MAJOR_AXIS_M } from "../constants.ts";
-import { MOON_RADIUS_M } from "../environment/moon.ts";
-import type { CentralBody, ConstellationGroup, Mission, SatelliteAsset } from "../types.ts";
+import { MOON_RADIUS_M, moonStateEci } from "../environment/moon.ts";
+import type { CentralBody, ConstellationGroup, Mission, SatelliteAsset, Vector3 } from "../types.ts";
 
 /**
  * Lunar satellites fly on the numerical propagator: playback is cheap, but each one costs about
@@ -25,6 +25,16 @@ export const BODY_NAME: Readonly<Record<CentralBody, string>> = { earth: "Earth"
 export function satelliteBody(satellite: Pick<SatelliteAsset, "centralBody" | "ephemeris">): CentralBody {
   if (satellite.ephemeris) return satellite.ephemeris.frame === "MOON" || satellite.ephemeris.frame === "MOON_FIXED" ? "moon" : "earth";
   return satellite.centralBody ?? "earth";
+}
+
+/**
+ * The body a satellite's attitude is taken about (see AttitudeCentre in attitude.ts): the
+ * Moon's state for a satellite orbiting it, undefined (the Earth's centre) otherwise.
+ */
+export function attitudeCentre(satellite: Pick<SatelliteAsset, "centralBody" | "ephemeris">, timeUnixS: number): { readonly positionM: Vector3; readonly velocityMps: Vector3; readonly radiusM: number } | undefined {
+  if (satelliteBody(satellite) !== "moon") return undefined;
+  const moon = moonStateEci(timeUnixS);
+  return { positionM: moon.positionM, velocityMps: moon.velocityMps, radiusM: MOON_RADIUS_M };
 }
 
 export function groupBody(group: Pick<ConstellationGroup, "centralBody">): CentralBody {

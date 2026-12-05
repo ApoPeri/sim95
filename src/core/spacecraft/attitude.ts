@@ -44,17 +44,32 @@ export function validateAttitude(attitude: AttitudeProfile): void {
   if (magnitude(cross(primary, secondary)) < 1e-6) throw new RangeError("attitude primaryBody and secondaryBody must not be parallel");
 }
 
-export function attitudeTargetDirection(target: AttitudeTarget, state: CartesianState<"ECI">): Vector3 {
-  const r = state.positionM;
+/**
+ * The body a satellite orbits, as its geocentric ECI state: nadir, velocity and the orbit
+ * normal are taken relative to it. Omitted, it is the Earth's centre at rest. A satellite
+ * orbiting the Moon passes the Moon's state (see attitudeCentre in central-body.ts): its
+ * geocentric velocity is dominated by the Moon's own motion and can point anywhere.
+ */
+export interface AttitudeCentre {
+  readonly positionM: Vector3;
+  readonly velocityMps: Vector3;
+  /** The body's radius (m), for views of its surface; the Earth's when omitted. */
+  readonly radiusM?: number;
+}
+
+export function attitudeTargetDirection(target: AttitudeTarget, state: CartesianState<"ECI">, centre?: AttitudeCentre): Vector3 {
+  // Orbit-relative targets about the central body; the Sun from the satellite's true position.
+  const r = centre ? subtract(state.positionM, centre.positionM) : state.positionM;
+  const v = centre ? subtract(state.velocityMps, centre.velocityMps) : state.velocityMps;
   switch (target) {
     case "nadir": return unit(scale(r, -1), "nadir");
     case "zenith": return unit(r, "zenith");
-    case "velocity": return unit(state.velocityMps, "velocity");
-    case "antiVelocity": return unit(scale(state.velocityMps, -1), "anti-velocity");
-    case "orbitNormal": return unit(cross(r, state.velocityMps), "orbit normal");
-    case "antiOrbitNormal": return unit(cross(state.velocityMps, r), "anti-orbit normal");
-    case "sun": return unit(subtract(sunPositionEciM(state.timeUnixS), r), "sun");
-    case "antiSun": return unit(subtract(r, sunPositionEciM(state.timeUnixS)), "anti-sun");
+    case "velocity": return unit(v, "velocity");
+    case "antiVelocity": return unit(scale(v, -1), "anti-velocity");
+    case "orbitNormal": return unit(cross(r, v), "orbit normal");
+    case "antiOrbitNormal": return unit(cross(v, r), "anti-orbit normal");
+    case "sun": return unit(subtract(sunPositionEciM(state.timeUnixS), state.positionM), "sun");
+    case "antiSun": return unit(subtract(state.positionM, sunPositionEciM(state.timeUnixS)), "anti-sun");
   }
 }
 
@@ -88,13 +103,13 @@ export function quaternionAxes(q: readonly [number, number, number, number]): Bo
 // target is parallel to the primary target (e.g. sun at the orbit's nadir), the
 // roll about the primary axis is undefined; the orbit-normal is then used as the
 // constraint so the result stays continuous and defined.
-export function bodyAxesEci(attitude: AttitudeProfile, state: CartesianState<"ECI">): BodyAxes {
+export function bodyAxesEci(attitude: AttitudeProfile, state: CartesianState<"ECI">, centre?: AttitudeCentre): BodyAxes {
   if (!state || state.frame !== "ECI") throw new RangeError("state.frame must be ECI");
   finite(state.timeUnixS, "timeUnixS");
   if (attitude.mode === "inertial") return quaternionAxes(attitude.quaternion);
-  const reference = attitudeTargetDirection(attitude.primaryTarget, state);
-  const constraint = attitudeTargetDirection(attitude.secondaryTarget, state);
-  return alignConstrainAxes(attitude.primaryBody, reference, attitude.secondaryBody, constraint, attitudeTargetDirection("orbitNormal", state));
+  const reference = attitudeTargetDirection(attitude.primaryTarget, state, centre);
+  const constraint = attitudeTargetDirection(attitude.secondaryTarget, state, centre);
+  return alignConstrainAxes(attitude.primaryBody, reference, attitude.secondaryBody, constraint, attitudeTargetDirection("orbitNormal", state, centre));
 }
 
 /**
@@ -152,6 +167,6 @@ export function applyAttitudeOffset(axes: BodyAxes, offset: AttitudeOffset | und
 }
 
 // The satellite's body axes in ECI: attitude profile plus manual offset.
-export function satelliteBodyAxes(bus: { readonly attitude: AttitudeProfile; readonly attitudeOffset?: AttitudeOffset }, state: CartesianState<"ECI">): BodyAxes {
-  return applyAttitudeOffset(bodyAxesEci(bus.attitude, state), bus.attitudeOffset);
+export function satelliteBodyAxes(bus: { readonly attitude: AttitudeProfile; readonly attitudeOffset?: AttitudeOffset }, state: CartesianState<"ECI">, centre?: AttitudeCentre): BodyAxes {
+  return applyAttitudeOffset(bodyAxesEci(bus.attitude, state, centre), bus.attitudeOffset);
 }

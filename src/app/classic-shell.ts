@@ -86,7 +86,8 @@ export function createClassicShell(signal: AbortSignal) {
   }
   document.addEventListener("click", event => {
     if (!(event.target instanceof Element)) return;
-    const actionNode = event.target.closest<HTMLElement>(".menu-dropdown-item, .context-menu-item");
+    // Menu items, context-menu items, and plain buttons that name an action (data-action).
+    const actionNode = event.target.closest<HTMLElement>(".menu-dropdown-item, .context-menu-item, button[data-action]");
     if (actionNode) {
       event.preventDefault();
       const name = actionNode.dataset.action ?? actionNode.textContent!.trim();
@@ -125,12 +126,11 @@ export function createClassicShell(signal: AbortSignal) {
   element("object-tree").addEventListener("contextmenu", event => {
     if (!(event.target instanceof Element)) return;
     event.preventDefault();
-    event.target.closest<HTMLElement>(".tree-item")?.click();
-    closeMenus();
-    const menu = element("context-menu");
-    menu.style.display = "block";
-    menu.style.left = `${Math.min(event.clientX, window.innerWidth - menu.offsetWidth - 4)}px`;
-    menu.style.top = `${Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 4)}px`;
+    const item = event.target.closest<HTMLElement>(".tree-item");
+    // Earth and the Moon rows have no type, only their key; clicking them would move the view.
+    const body = item?.dataset.key === "earth" || item?.dataset.key === "moon" ? item.dataset.key : null;
+    if (!body) item?.click();
+    openContextMenu(body ?? item?.dataset.type ?? "", item?.dataset.id ?? "", event.clientX, event.clientY);
   }, eventOptions);
   for (const [id, targets] of [
     ["results-modal", ["results-modal-close", "results-modal-close-btn"]],
@@ -291,5 +291,24 @@ export function createClassicShell(signal: AbortSignal) {
     for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) resizer.addEventListener(event, () => { start = null; }, eventOptions);
   }
   report("Ready");
-  return { report, showResults, registerAction, showTab, runAction, bind, openModal };
+  /**
+   * Opens the shared context menu for a kind of item ("satellite", "constellation", "earth",
+   * "moon", …). Entries marked data-for show only for those kinds and data-hide-for hide for
+   * them; the menu remembers the item, and for a body a point on it when one was clicked.
+   */
+  function openContextMenu(type: string, id: string, clientX: number, clientY: number, place: { readonly latitudeRad: number; readonly longitudeRad: number } | null = null): void {
+    closeMenus();
+    const menu = element("context-menu");
+    menu.dataset.targetId = id;
+    menu.dataset.targetType = type;
+    if (place) { menu.dataset.latitudeRad = String(place.latitudeRad); menu.dataset.longitudeRad = String(place.longitudeRad); }
+    else { delete menu.dataset.latitudeRad; delete menu.dataset.longitudeRad; }
+    for (const entry of menu.querySelectorAll<HTMLElement>("[data-for], [data-hide-for]")) {
+      entry.hidden = entry.dataset.for !== undefined ? !entry.dataset.for.split(" ").includes(type) : entry.dataset.hideFor!.split(" ").includes(type);
+    }
+    menu.style.display = "block";
+    menu.style.left = `${Math.max(0, Math.min(clientX, window.innerWidth - menu.offsetWidth - 4))}px`;
+    menu.style.top = `${Math.max(0, Math.min(clientY, window.innerHeight - menu.offsetHeight - 4))}px`;
+  }
+  return { report, showResults, registerAction, showTab, runAction, bind, openModal, openContextMenu };
 }

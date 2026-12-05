@@ -91,12 +91,14 @@ export function sampleGridField<T>(options: GridFieldOptions<T>): GridField<T> {
   const polygon: number[] = [];
   for (let row = 0; row + 1 < rows; row += 1) {
     for (let column = 0; column + 1 < columns; column += 1) {
-      // Corners round the cell: (r,c) → (r,c+1) → (r+1,c+1) → (r+1,c).
+      // Corners round the cell: (r,c) → (r,c+1) → (r+1,c+1) → (r+1,c). Cells wholly outside or
+      // inside (nearly all of them) are settled without building anything.
+      const i0 = nodeIndex[row * columns + column]!, i1 = nodeIndex[row * columns + column + 1]!;
+      const i2 = nodeIndex[(row + 1) * columns + column + 1]!, i3 = nodeIndex[(row + 1) * columns + column]!;
+      if (i0 < 0 && i1 < 0 && i2 < 0 && i3 < 0) continue;
+      if (i0 >= 0 && i1 >= 0 && i2 >= 0 && i3 >= 0) { triangles.push(i0, i1, i2, i0, i2, i3); continue; }
       const corners: [number, number][] = [[row, column], [row, column + 1], [row + 1, column + 1], [row + 1, column]];
-      const index = corners.map(([r, c]) => nodeIndex[r * columns + c]!);
-      const insideCount = index.filter(item => item >= 0).length;
-      if (insideCount === 0) continue;
-      if (insideCount === 4) { triangles.push(index[0]!, index[1]!, index[2]!, index[0]!, index[2]!, index[3]!); continue; }
+      const index = [i0, i1, i2, i3];
       polygon.length = 0;
       for (let k = 0; k < 4; k += 1) {
         const [r1, c1] = corners[k]!, [r2, c2] = corners[(k + 1) % 4]!;

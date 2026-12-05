@@ -144,6 +144,11 @@ them. A group with a `walker` block needs no entries in `satellites`:
   `planes`. `phasing` (F, default 0) offsets adjacent planes. `pattern` is `delta` (planes spread
   over 360° of RAAN, the default) or `star` (180°). `raanRad` (default 0) places the first plane,
   and `epochUnixS` defaults to the scenario epoch.
+- `stagger` moves every other plane (the 2nd, 4th, …): `phaseRad` moves the slots listed in
+  `slots` (numbered from 1; default every slot) ahead along the orbit, and `raanRad` turns the
+  whole plane east. With `phasing` 0, each slot's satellites share one argument of latitude and
+  form a ring; a stagger zigzags it, for example
+  `"stagger": { "phaseRad": 0.2618, "slots": [1] }`.
 - Every member gets what `member` gives it: `sensors`, `color` (default: the constellation's),
   `propagator`, `forceModel`, `shape`, `bus` and `propulsion`. A member's sensor ids are prefixed
   with its id, so sensor `cam` on `imagers-sat-3` becomes `imagers-sat-3-cam`.

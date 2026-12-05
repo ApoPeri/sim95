@@ -130,7 +130,7 @@ const clampUnit = (value: number): number => Math.max(-1, Math.min(1, value));
 const angleDeg = (first: Vector3, second: Vector3): number => Math.acos(clampUnit(dot(first, second) / (magnitude(first) * magnitude(second)))) / DEG_TO_RAD;
 
 // Per-time quantities shared by every point of a footprint grid.
-let epochCache: { readonly timeUnixS: number; readonly sunM: Vector3; readonly moonM: Vector3; readonly subsolarLatDeg: number; readonly subsolarLonDeg: number; readonly moonIllumination: number } | null = null;
+let epochCache: { readonly timeUnixS: number; readonly sunM: Vector3; readonly moonM: Vector3; readonly subsolarLatDeg: number; readonly subsolarLonDeg: number; readonly moonIllumination: number; readonly utcHour: number; readonly dayOfYear: number } | null = null;
 function epochContext(timeUnixS: number): NonNullable<typeof epochCache> {
   if (epochCache?.timeUnixS === timeUnixS) return epochCache;
   const sunM = sunPositionEciM(timeUnixS);
@@ -138,7 +138,10 @@ function epochContext(timeUnixS: number): NonNullable<typeof epochCache> {
   const subsolar = subsolarPoint(timeUnixS);
   // Phase angle at the Moon between the Sun and the Earth; illuminated fraction (1 + cos i) / 2.
   const phase = Math.acos(clampUnit(dot(subtract(sunM, moonM), scale(moonM, -1)) / (magnitude(subtract(sunM, moonM)) * magnitude(moonM))));
-  epochCache = { timeUnixS, sunM, moonM, subsolarLatDeg: subsolar.latitudeRad / DEG_TO_RAD, subsolarLonDeg: subsolar.longitudeRad / DEG_TO_RAD, moonIllumination: (1 + Math.cos(phase)) / 2 };
+  const date = new Date(timeUnixS * 1000);
+  const utcHour = date.getUTCHours() + date.getUTCMinutes() / 60 + (date.getUTCSeconds() + date.getUTCMilliseconds() / 1000) / 3600;
+  const dayOfYear = Math.floor((Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86_400_000) + 1;
+  epochCache = { timeUnixS, sunM, moonM, subsolarLatDeg: subsolar.latitudeRad / DEG_TO_RAD, subsolarLonDeg: subsolar.longitudeRad / DEG_TO_RAD, moonIllumination: (1 + Math.cos(phase)) / 2, utcHour, dayOfYear };
   return epochCache;
 }
 
@@ -149,8 +152,13 @@ export function geodeticUpEci(latitudeRad: number, longitudeRad: number, timeUni
 }
 
 // Fills `out` (or a new array) with every variable in SENSOR_EXPRESSION_VARIABLE_NAMES order.
-export function sensorExpressionValues(sensor: Sensor, stateECI: CartesianState<"ECI">, basis: SensorBasisVectors, target: SensorExpressionTarget, out = new Float64Array(VARIABLE_COUNT)): Float64Array {
+/**
+ * Every variable for one target point. With `needs`, only those variables are certain to be
+ * filled (the costlier ones are skipped when not needed); the rest of `out` is left as it was.
+ */
+export function sensorExpressionValues(sensor: Sensor, stateECI: CartesianState<"ECI">, basis: SensorBasisVectors, target: SensorExpressionTarget, out = new Float64Array(VARIABLE_COUNT), needs?: ReadonlySet<string>): Float64Array {
   const set = (name: string, value: number): void => { out[slot.get(name)!] = value; };
+  const wants = (name: string): boolean => !needs || needs.has(name);
   const timeUnixS = stateECI.timeUnixS;
   const epoch = epochContext(timeUnixS);
   const satR = stateECI.positionM;
@@ -223,25 +231,24 @@ export function sensorExpressionValues(sensor: Sensor, stateECI: CartesianState<
   const sunDiscDeg = 0.267;
   const targetIllumination = target.heightM < 10_000
     ? Math.max(0, Math.min(1, (sunElevationDeg + sunDiscDeg) / (2 * sunDiscDeg)))
-    : solarIlluminationFraction(target.positionEciM, epoch.sunM);
+    : wants("targetIllumination") ? solarIlluminationFraction(target.positionEciM, epoch.sunM) : NaN;
   const targetToMoon = subtract(epoch.moonM, target.positionEciM);
   set("sunLatDeg", epoch.subsolarLatDeg);
   set("sunLonDeg", epoch.subsolarLonDeg);
   set("sunElevationDeg", sunElevationDeg);
   set("isDaylight", sunElevationDeg > 0 ? 1 : 0);
-  set("phaseAngleDeg", angleDeg(targetToSun, targetToSat));
-  set("glintAngleDeg", angleDeg(mirror, targetToSat));
-  set("sunLosDeg", angleDeg(lineOfSight, satToSun));
-  set("sunBoresightDeg", angleDeg(basis.z, satToSun));
-  set("satIllumination", solarIlluminationFractionEarthMoon(satR, epoch.sunM, epoch.moonM));
+  if (wants("phaseAngleDeg")) set("phaseAngleDeg", angleDeg(targetToSun, targetToSat));
+  if (wants("glintAngleDeg")) set("glintAngleDeg", angleDeg(mirror, targetToSat));
+  if (wants("sunLosDeg")) set("sunLosDeg", angleDeg(lineOfSight, satToSun));
+  if (wants("sunBoresightDeg")) set("sunBoresightDeg", angleDeg(basis.z, satToSun));
+  if (wants("satIllumination")) set("satIllumination", satelliteContext(stateECI, epoch).illumination);
   set("targetIllumination", targetIllumination);
-  set("moonElevationDeg", Math.asin(clampUnit(dot(targetToMoon, targetUp) / magnitude(targetToMoon))) / DEG_TO_RAD);
+  if (wants("moonElevationDeg")) set("moonElevationDeg", Math.asin(clampUnit(dot(targetToMoon, targetUp) / magnitude(targetToMoon))) / DEG_TO_RAD);
   set("moonIllumination", epoch.moonIllumination);
-  set("moonLosDeg", angleDeg(lineOfSight, subtract(epoch.moonM, satR)));
+  if (wants("moonLosDeg")) set("moonLosDeg", angleDeg(lineOfSight, subtract(epoch.moonM, satR)));
 
-  set("magneticFieldNT", dipoleFieldMagnitudeNt(target.latitudeRad, target.longitudeRad));
-  const height = satRadius - WGS84_SEMI_MAJOR_AXIS_M;
-  set("atmDensityKgM3", harrisPriesterDensity(height, up, scale(epoch.sunM, 1 / magnitude(epoch.sunM)), 4));
+  if (wants("magneticFieldNT")) set("magneticFieldNT", dipoleFieldMagnitudeNt(target.latitudeRad, target.longitudeRad));
+  if (wants("atmDensityKgM3")) set("atmDensityKgM3", satelliteContext(stateECI, epoch).densityKgM3);
 
   const advanced = sensor.advanced;
   const gsd = advanced ? groundSampleDistanceM(range, elevationDeg * DEG_TO_RAD, gsdAngularResolutionRad(advanced.gsd)) : Infinity;
@@ -249,22 +256,37 @@ export function sensorExpressionValues(sensor: Sensor, stateECI: CartesianState<
   const rf = advanced?.rf;
   const offBoresightDeg = out[slot.get("offBoresightDeg")!]!;
   const boresightAzDeg = out[slot.get("boresightAzDeg")!]!;
-  set("gainDbi", !rf ? NaN : rf.gainPattern ? lookupGainPattern(rf.gainPattern, (boresightAzDeg + 360) % 360, offBoresightDeg) : rf.rxGainDbi);
+  if (wants("gainDbi")) set("gainDbi", !rf ? NaN : rf.gainPattern ? lookupGainPattern(rf.gainPattern, (boresightAzDeg + 360) % 360, offBoresightDeg) : rf.rxGainDbi);
   set("fsplDb", rf && rf.frequencyMHz > 0 ? 20 * Math.log10(range / 1000) + 20 * Math.log10(rf.frequencyMHz) + 32.45 : NaN);
 
-  const date = new Date(timeUnixS * 1000);
-  const utcHour = date.getUTCHours() + date.getUTCMinutes() / 60 + (date.getUTCSeconds() + date.getUTCMilliseconds() / 1000) / 3600;
   set("localSolarTimeH", (((12 + (target.longitudeRad / DEG_TO_RAD - epoch.subsolarLonDeg) / 15) % 24) + 24) % 24);
-  set("utcHour", utcHour);
-  set("dayOfYear", Math.floor((Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86_400_000) + 1);
+  set("utcHour", epoch.utcHour);
+  set("dayOfYear", epoch.dayOfYear);
   return out;
+}
+
+// Per-satellite quantities (the same at every point of a footprint): kept for the last state.
+let satelliteCache: { readonly state: CartesianState<"ECI">; readonly illumination: number; readonly densityKgM3: number } | null = null;
+function satelliteContext(stateECI: CartesianState<"ECI">, epoch: ReturnType<typeof epochContext>): NonNullable<typeof satelliteCache> {
+  if (satelliteCache?.state === stateECI) return satelliteCache;
+  const satR = stateECI.positionM;
+  const satRadius = magnitude(satR);
+  satelliteCache = {
+    state: stateECI,
+    illumination: solarIlluminationFractionEarthMoon(satR, epoch.sunM, epoch.moonM),
+    densityKgM3: harrisPriesterDensity(satRadius - WGS84_SEMI_MAJOR_AXIS_M, scale(satR, 1 / satRadius), scale(epoch.sunM, 1 / magnitude(epoch.sunM)), 4),
+  };
+  return satelliteCache;
 }
 
 const scratch = new Float64Array(VARIABLE_COUNT);
 
 // Evaluates a compiled sensor expression for one target point.
+const usedVariables = new WeakMap<CompiledExpression, ReadonlySet<string>>();
 export function evaluateSensorExpression(expression: CompiledExpression, sensor: Sensor, stateECI: CartesianState<"ECI">, basis: SensorBasisVectors, target: SensorExpressionTarget): number {
-  return expression.evaluate(sensorExpressionValues(sensor, stateECI, basis, target, scratch));
+  let needs = usedVariables.get(expression);
+  if (!needs) usedVariables.set(expression, needs = new Set(expression.variables));
+  return expression.evaluate(sensorExpressionValues(sensor, stateECI, basis, target, scratch, needs));
 }
 
 // Starter expressions offered in the sensor panel, with a sensible colour-scale range.

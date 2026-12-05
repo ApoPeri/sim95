@@ -24,7 +24,7 @@ import {
   Vector3 as ThreeVector3,
   DoubleSide,
 } from "three";
-import { bodyAxesEci, type BodyAxes } from "../../core/spacecraft/attitude.ts";
+import { bodyAxesEci, type AttitudeCentre, type BodyAxes } from "../../core/spacecraft/attitude.ts";
 import { busEnvironment } from "../../core/spacecraft/bus.ts";
 import { eciVectorToEcef } from "../../core/frames/frames.ts";
 import type { AttitudeOffset, CartesianState, Frame, SatelliteBus, Vector3 } from "../../core/types.ts";
@@ -161,12 +161,13 @@ export class SpacecraftModel {
 
   update(
     satelliteId: string, bus: SatelliteBus, state: CartesianState<"ECI">, offset: AttitudeOffset | undefined,
-    frame: Frame, center: ThreeVector3, pixelWorld: number, highlight: RingKind | null, showRings = true,
+    frame: Frame, center: ThreeVector3, pixelWorld: number, highlight: RingKind | null, showRings = true, attitudeCentre?: AttitudeCentre,
   ): void {
     this.gimbal.visible = showRings;
     const effective: SatelliteBus = offset ? { ...bus, attitudeOffset: offset } : (({ attitudeOffset: _o, ...rest }) => rest)(bus);
-    const environment = busEnvironment(effective, state);
-    const profile = bodyAxesEci(bus.attitude, state);
+    // Attitude about the body the satellite orbits (the Moon for a lunar satellite).
+    const environment = busEnvironment(effective, state, attitudeCentre);
+    const profile = bodyAxesEci(bus.attitude, state, attitudeCentre);
     const toFrame = (v: Vector3): ThreeVector3 => direction(frame === "ECEF" ? eciVectorToEcef(v, state.timeUnixS) : v);
     const orient = (axes: BodyAxes, target: Group): void => {
       const x = toFrame(axes.x), y = toFrame(axes.y), z = toFrame(axes.z);

@@ -72,6 +72,7 @@ export function initSatelliteMenu(context: ClassicContext, getViewer: () => Orbi
       const { attitudeOffset: _offset, ...bus } = asset.bus;
       replace({ ...asset, bus }, `Attitude offset cleared on ${asset.name}`);
     },
+    "satmenu-orbit-handles": () => toggle("show-orbit-handles"),
     "satmenu-sensors": () => toggle("show-sensors"),
     "satmenu-trails": () => toggle("show-trails"),
     "satmenu-names": () => toggle("show-names"),
@@ -99,7 +100,8 @@ export function initSatelliteMenu(context: ClassicContext, getViewer: () => Orbi
       asset.bus
         ? { kind: "action", label: "3D Model", action: "satmenu-model", checked: modelOn }
         : { kind: "action", label: "Add Spacecraft Bus (3D Model)", action: "satmenu-model", title: "Gives this satellite the default bus so its 3D model and attitude rings can be shown" },
-      { kind: "action", label: "Attitude Rings", action: "satmenu-rings", checked: modelOn && isChecked("show-rings"), title: "Drag the rings to turn the spacecraft and its sensors" },
+      { kind: "action", label: "Attitude Rings", action: "satmenu-rings", checked: modelOn && isChecked("show-rings") },
+      ...(asset.ephemeris ? [] : [{ kind: "action", label: "Orbit Handles", action: "satmenu-orbit-handles", checked: isChecked("show-orbit-handles") } as const]),
       ...(offset && (offset.azimuthRad !== 0 || offset.elevationRad !== 0) ? [{ kind: "action", label: "Reset Attitude Offset", action: "satmenu-reset-attitude" } as const] : []),
       { kind: "separator" },
       { kind: "action", label: "Sensors", action: "satmenu-sensors", checked: isChecked("show-sensors"), title: "Shows sensor footprints for all satellites" },

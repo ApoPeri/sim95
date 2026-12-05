@@ -2,6 +2,8 @@ import { SENSOR_DISPLAY_LIMIT } from "../viewer/render-limits.ts";
 import { computeRpoTrail, type RpoFrame } from "../../core/maneuvers/rpo.ts";
 import { trailSampleTimes } from "../../core/view/view-trails.ts";
 import { trailPeriodS, trailPoint } from "../../core/view/trail-cache.ts";
+import { parseCoveragePolygon } from "../coverage-polygon.ts";
+import { polygonRegion } from "../viewer/region-handles.ts";
 import { MAX_TRAILED_SATELLITES, TRAIL_MAX_S, TrailSet, type TrailLengths } from "../viewer/trail-set.ts";
 import type { Mission, SatelliteAsset, Vector3 } from "../../core/types.ts";
 import { cameraPathDuration, sampleCameraPath, type CameraKeyframe } from "../viewer/camera-path.ts";
@@ -137,7 +139,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     }
     changeTrails();
   };
-  for (const id of ["show-names", "show-satellites", "show-sensors", "show-clouds", "show-grid", "show-haze", "sky-mode", "map-theme"]) bind(id, "change", () => context.requestDraw());
+  for (const id of ["show-orbit-handles", "show-names", "show-satellites", "show-sensors", "show-clouds", "show-grid", "show-haze", "sky-mode", "map-theme"]) bind(id, "change", () => context.requestDraw());
   const syncModelToggles = (): void => {
     const rings = document.getElementById("show-rings") as HTMLInputElement | null;
     const model = document.getElementById("show-model") as HTMLInputElement | null;
@@ -439,10 +441,12 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     if (viewer.groundViewState()) { viewer.exitGroundView(); context.requestDraw(); return; }
     const mission = context.getMission();
     const selection = context.getSelection();
-    const site = selection.kind === "mover" && selection.moverId ? { kind: "mover" as const, id: selection.moverId }
-      : selection.stationId && mission.stations.some(item => item.id === selection.stationId) ? { kind: "station" as const, id: selection.stationId }
-      : mission.stations[0] ? { kind: "station" as const, id: mission.stations[0].id }
-      : mission.movers?.[0] ? { kind: "mover" as const, id: mission.movers[0].id } : null;
+    const stations = mission.stations;
+    const movers = mission.movers ?? [];
+    const site = selection.kind === "mover" && selection.moverId && movers.some(item => item.id === selection.moverId) ? { kind: "mover" as const, id: selection.moverId }
+      : selection.stationId && stations.some(item => item.id === selection.stationId) ? { kind: "station" as const, id: selection.stationId }
+      : stations[0] ? { kind: "station" as const, id: stations[0].id }
+      : movers[0] ? { kind: "mover" as const, id: movers[0].id } : null;
     if (!site) { context.report("Ground view needs a ground station or mover: add one first."); return; }
     stopCamera();
     const trackId = selection.satelliteId && mission.satellites.some(item => item.id === selection.satelliteId) ? selection.satelliteId : null;
@@ -493,6 +497,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       showSatellites: checked("show-satellites", true),
       showModel: checked("show-model"),
       showAttitudeRings: checked("show-model") && checked("show-rings"),
+      showOrbitHandles: checked("show-orbit-handles"),
       showNames: checked("show-names", true),
       showSensors: checked("show-sensors", true),
       showClouds: checked("show-clouds"),
@@ -512,6 +517,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       trails: trailSet.spans,
       trailEnds: trailSet.ends,
       rpoTrail: rpoPoints ?? [],
+      coverageRegion: customCoverageRegion(),
     }),
     refresh,
     tick: (wallMs: number): void => {
@@ -539,4 +545,22 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       } catch (error) { stopCamera(); reportError(error); }
     },
   };
+}
+
+/** The coverage panel's custom region, when one is chosen and its bounds make sense. */
+function customCoverageRegion(): NonNullable<ViewerOptions["coverageRegion"]> | null {
+  const region = document.getElementById("coverage-region") as HTMLSelectElement | null;
+  if (region?.value === "polygon") {
+    const body = (document.getElementById("coverage-body") as HTMLSelectElement | null)?.value === "moon" ? "moon" : "earth";
+    try {
+      return polygonRegion(body, parseCoveragePolygon((document.getElementById("coverage-polygon") as HTMLTextAreaElement | null)?.value ?? ""));
+    } catch { return null; }
+  }
+  if (region?.value !== "custom") return null;
+  const value = (id: string): number => Number((document.getElementById(id) as HTMLInputElement | null)?.value);
+  const [latMinDeg, latMaxDeg, lonMinDeg, lonMaxDeg] = [value("coverage-lat-min"), value("coverage-lat-max"), value("coverage-lon-min"), value("coverage-lon-max")];
+  if (![latMinDeg, latMaxDeg, lonMinDeg, lonMaxDeg].every(Number.isFinite) || latMinDeg >= latMaxDeg || lonMinDeg === lonMaxDeg) return null;
+  // West greater than east is a box over the ±180° meridian, as coverage reads it.
+  const body = (document.getElementById("coverage-body") as HTMLSelectElement | null)?.value === "moon" ? "moon" : "earth";
+  return { body, latMinDeg: Math.max(-90, latMinDeg), latMaxDeg: Math.min(90, latMaxDeg), lonMinDeg: Math.max(-180, lonMinDeg), lonMaxDeg: Math.min(180, lonMaxDeg) };
 }

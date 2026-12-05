@@ -166,6 +166,9 @@ export interface Sensor extends ExtensionFields {
   // When present, the sensor turns with the body by the offset's rotation, so the
   // attitude rings re-point the sensors. Set by mountedSensors().
   readonly bodyMount?: { readonly attitude: AttitudeProfile; readonly offset: AttitudeOffset };
+  // Runtime only (never saved): "moon" for a sensor on a satellite orbiting the Moon, so its
+  // nadir, LVLH axes and attitude are taken about the Moon's centre. Set by mountedSensors().
+  readonly referenceBody?: "moon";
 }
 
 // Directions an attitude profile can align a body axis with, all evaluated at the
@@ -257,6 +260,11 @@ export interface NumericalForceModel {
   readonly gravityOrder: number;
   readonly sunGravity: boolean;
   readonly moonGravity: boolean;
+  /**
+   * Degree of the Moon's gravity field near it (within 66,000 km): 0 is a point mass, 2 adds its
+   * flattening and ellipticity (J2, C22), 3 (the default) the degree-3 terms of LP150Q.
+   */
+  readonly moonGravityDegree?: number;
   readonly drag: boolean;
   readonly solarRadiationPressure: boolean;
   readonly massKg: number;
@@ -390,6 +398,12 @@ export interface GroundAsset extends AssetDescription {
   readonly id: string;
   readonly name: string;
   readonly position: GroundStation;
+  /**
+   * The body the site stands on. Default "earth" (geodetic WGS84 position). On "moon" the
+   * position is selenographic: IAU mean-Earth/polar-axis latitude, east longitude and
+   * height above the 1737.4 km mean radius.
+   */
+  readonly body?: CentralBody;
   /** The site's receiving antenna for link budgets. */
   readonly rf?: GroundRadio;
 }
@@ -518,8 +532,24 @@ export interface ConstellationWalker {
   readonly raanRad?: number;
   /** Epoch of the generated elements. Default: the scenario epoch. */
   readonly epochUnixS?: number;
+  /**
+   * Moves every other plane (the 2nd, 4th, …): some of its slots ahead along the orbit, and the
+   * plane itself in RAAN. With F = 0, each slot's satellites form a ring that shares one argument
+   * of latitude; staggering alternate members zigzags that ring. Default: no stagger.
+   */
+  readonly stagger?: WalkerStagger;
   /** What every member carries. Sensor ids are prefixed with the member id to stay unique. */
   readonly member?: ConstellationWalkerMember;
+}
+
+/** An offset for alternate planes (the 2nd, 4th, …) of a Walker pattern. */
+export interface WalkerStagger {
+  /** How far the staggered slots move ahead in argument of latitude, −π to π. Default 0. */
+  readonly phaseRad?: number;
+  /** Which slots move along the orbit, numbered from 1 within each plane. Default: every slot. */
+  readonly slots?: readonly number[];
+  /** How far alternate planes turn east in RAAN, −π to π. The whole plane moves. Default 0. */
+  readonly raanRad?: number;
 }
 
 /** The fields every member of a generated constellation shares. */
@@ -551,6 +581,8 @@ export interface MoverAsset extends AssetDescription {
   readonly loop: boolean;
   readonly startUnixS: number;
   readonly waypoints: readonly MoverWaypoint[];
+  /** The body the waypoints are on (selenographic on the Moon). Default "earth". */
+  readonly body?: CentralBody;
 }
 
 /**

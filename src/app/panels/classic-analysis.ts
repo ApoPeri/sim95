@@ -6,7 +6,6 @@ import { gsdAngularResolutionRad } from "../../core/sensors/footprint-fields.ts"
 import { toCsv } from "../../core/export.ts";
 import { stationLighting } from "../../core/environment/lighting.ts";
 import { buildNetwork, crossConstellationEdges, routeNetwork, type NetworkEdge, type NetworkRoute, type NetworkTopology } from "../../core/network/network.ts";
-import { geodeticToEcef } from "../../core/frames/geodesy.ts";
 import { liveNetworkEdges, type LiveTopologyCache } from "../../core/network/live-network.ts";
 import { observeGroundStation } from "../../core/environment/observation.ts";
 import type { ContactTargetKind, ContactTargetRef, SensorContactsResult } from "../../core/access/sensor-contacts.ts";
@@ -15,6 +14,7 @@ import { subsolarPoint } from "../../core/environment/sun.ts";
 import { readConstellationNetwork } from "./classic-design.ts";
 import { renderRouteDiagram, type RouteDiagramNode } from "./route-diagram.ts";
 import { openCoverageMap } from "../viewer/coverage-map.ts";
+import { parseCoveragePolygon, polygonBounds } from "../coverage-polygon.ts";
 import { findSmallSensors } from "../../core/access/small-sensors.ts";
 import { controlLoopChartSpec, controlLoopReport } from "./control-loop-report.ts";
 import { StripChart } from "./strip-chart.ts";
@@ -182,7 +182,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     context.requestDraw();
     const settings = result.options;
     setReport({ title: "Sampled coverage", timeUnixS: null,
-      body: `${windowLabel(settings)}\n${result.sampleCount} time samples; ${result.cells.length} equal-area grid points, evaluated by the ${engine === "wasm" ? "WebAssembly" : "TypeScript reference"} visibility kernel. ${settings.useSensors ? `Mission sensor footprints${settings.sweep ? ", swept between samples (each sample stands for the step after it)" : ""}${settings.wholeCell ? ", whole cells (a point counts when any part of its cell is seen)" : ""}` : "Geometric visibility"}; minimum elevation ${format(settings.minimumElevationRad / DEG_TO_RAD)} deg.\nMax gap is the longest gap between consecutive accesses; a trailing gap is reported as age of data. Age of data recolors live as simulation time advances; null means never observed. Grid-point statistics are not area-weighted global coverage.\n\nLatitude deg, Longitude deg, Accesses, Coverage %, Max gap s, MTTA s, Age s, Visits\n${result.cells.slice(0, 300).map(cell => `${format(cell.latitudeRad / DEG_TO_RAD)}, ${format(cell.longitudeRad / DEG_TO_RAD)}, ${cell.accessCount}, ${format(cell.coverageFraction * 100)}, ${format(cell.maxGapS)}, ${format(cell.meanTimeToAccessS)}, ${cell.ageOfDataS === null ? "Never observed" : format(cell.ageOfDataS)}, ${cell.visits}`).join("\n")}\nShowing up to 300 cells; CSV includes all.`,
+      body: `${windowLabel(settings)}\n${settings.body === "moon" ? "Lunar coverage: selenographic grid on the Moon's mean sphere (IAU Moon-fixed frame). " : ""}${result.sampleCount} time samples; ${result.cells.length} equal-area grid points, evaluated by the ${engine === "wasm" ? "WebAssembly" : "TypeScript reference"} visibility kernel. ${settings.useSensors ? `Mission sensor footprints${settings.sweep ? ", swept between samples (each sample stands for the step after it)" : ""}${settings.wholeCell ? ", whole cells (a point counts when any part of its cell is seen)" : ""}` : "Geometric visibility"}; minimum elevation ${format(settings.minimumElevationRad / DEG_TO_RAD)} deg.\nMax gap is the longest gap between consecutive accesses; a trailing gap is reported as age of data. Age of data recolors live as simulation time advances; null means never observed. Grid-point statistics are not area-weighted global coverage.\n\nLatitude deg, Longitude deg, Accesses, Coverage %, Max gap s, MTTA s, Age s, Visits\n${result.cells.slice(0, 300).map(cell => `${format(cell.latitudeRad / DEG_TO_RAD)}, ${format(cell.longitudeRad / DEG_TO_RAD)}, ${cell.accessCount}, ${format(cell.coverageFraction * 100)}, ${format(cell.maxGapS)}, ${format(cell.meanTimeToAccessS)}, ${cell.ageOfDataS === null ? "Never observed" : format(cell.ageOfDataS)}, ${cell.visits}`).join("\n")}\nShowing up to 300 cells; CSV includes all.`,
       headers: ["latitude_deg", "longitude_deg", "access_count", "coverage_fraction", "max_gap_s", "mtta_s", "age_of_data_s", "visits", "analysis_start_utc", "analysis_end_utc", "step_s", "grid_step_deg", "south_deg", "north_deg", "west_deg", "east_deg", "minimum_elevation_deg", "use_sensors", "sample_count"],
       rows: result.cells.map(cell => [cell.latitudeRad / DEG_TO_RAD, cell.longitudeRad / DEG_TO_RAD, cell.accessCount, cell.coverageFraction, cell.maxGapS, cell.meanTimeToAccessS, cell.ageOfDataS, cell.visits,
         utc(settings.startUnixS), utc(settings.startUnixS + settings.durationS), settings.stepS, settings.gridStepRad / DEG_TO_RAD,
@@ -451,14 +451,20 @@ export function initClassicAnalysis(context: ClassicContext): void {
     context.showTab("analysis");
     metric();
     const region = select("coverage-region").value;
-    const bounds = region === "custom" ? [readNumber("coverage-lat-min"), readNumber("coverage-lat-max"), readNumber("coverage-lon-min"), readNumber("coverage-lon-max")] : regions[region];
+    const body = select("coverage-body").value === "moon" ? "moon" : "earth";
+    if (body === "moon" && region !== "global" && region !== "custom" && region !== "polygon") throw new Error("On the Moon, choose the Global, Custom or Polygon region.");
+    // A polygon runs on its bounding box, with only the grid points inside it kept.
+    const polygon = region === "polygon" ? parseCoveragePolygon(element<HTMLTextAreaElement>("coverage-polygon").value) : null;
+    const bounds = polygon ? polygonBounds(polygon)
+      : region === "custom" ? [readNumber("coverage-lat-min"), readNumber("coverage-lat-max"), readNumber("coverage-lon-min"), readNumber("coverage-lon-max")] : regions[region];
     if (!bounds) throw new Error("Select a supported coverage region.");
     const settings: CoverageOptions = { startUnixS: context.getTimeUnixS(), durationS: readNumber("coverage-duration") * 3600,
       stepS: readNumber("coverage-step"), gridStepRad: readNumber("coverage-resolution") * DEG_TO_RAD,
       latitudeMinRad: bounds[0]! * DEG_TO_RAD, latitudeMaxRad: bounds[1]! * DEG_TO_RAD,
       longitudeMinRad: bounds[2]! * DEG_TO_RAD, longitudeMaxRad: bounds[3]! * DEG_TO_RAD,
       minimumElevationRad: readNumber("coverage-min-elev") * DEG_TO_RAD, useSensors: input("coverage-use-sensors").checked,
-      sweep: input("coverage-small-sensor").checked, wholeCell: input("coverage-small-sensor").checked };
+      sweep: input("coverage-small-sensor").checked, wholeCell: input("coverage-small-sensor").checked, ...(body === "moon" ? { body } : {}),
+      ...(polygon ? { polygon: polygon.map(([lat, lon]) => [lat * DEG_TO_RAD, lon * DEG_TO_RAD] as const) } : {}) };
     startJob({ jobId: ++nextJobId, kind: "coverage", mission: context.getMission(), options: settings });
   }
   function toggleCoverage(): void {
@@ -512,8 +518,8 @@ export function initClassicAnalysis(context: ClassicContext): void {
     const snapshot = context.getSnapshot();
     const satellite = snapshot.satellites.find(asset => asset.id === id);
     if (satellite) return satellite.ecef.positionM;
-    const station = mission.stations.find(asset => asset.id === id);
-    if (station) return geodeticToEcef(station.position);
+    const station = snapshot.stations.find(asset => asset.id === id);
+    if (station && mission.stations.some(asset => asset.id === id)) return station.ecefPositionM;
     const mover = snapshot.movers.find(asset => asset.id === id);
     return mover ? mover.ecefPositionM : null;
   };
@@ -807,9 +813,10 @@ export function initClassicAnalysis(context: ClassicContext): void {
   bind("btn-clear-coverage", clearAllCoverage);
   for (const [name, action] of [["run-contact", runContacts], ["run-coverage", runCoverage], ["run-access", runAccess], ["run-lighting", runLighting], ["toggle-coverage", toggleCoverage], ["clear-coverage", clearAllCoverage], ["run-network", () => runNetwork(true)], ["run-dop", runDop], ["run-gsd", runGsd]] as const) context.registerAction(name, () => attempt(action));
   attempt(syncControlLoop);
-  for (const id of ["coverage-region", "coverage-duration", "coverage-step", "coverage-lat-min", "coverage-lat-max", "coverage-lon-min", "coverage-lon-max", "coverage-resolution", "coverage-min-elev", "coverage-use-sensors", "coverage-small-sensor"]) {
+  for (const id of ["coverage-region", "coverage-duration", "coverage-step", "coverage-lat-min", "coverage-lat-max", "coverage-lon-min", "coverage-lon-max", "coverage-polygon", "coverage-resolution", "coverage-min-elev", "coverage-use-sensors", "coverage-small-sensor"]) {
     element(id).addEventListener("change", () => {
       element("coverage-custom-bounds").style.display = select("coverage-region").value === "custom" ? "block" : "none";
+      element("coverage-polygon-bounds").style.display = select("coverage-region").value === "polygon" ? "block" : "none";
       if (activeJob?.request.kind === "coverage") cancelJob("Coverage inputs changed; job cancelled.");
       clearCoverage();
       clearReport("Coverage inputs changed. Run analysis again.");
@@ -838,13 +845,16 @@ export function initClassicAnalysis(context: ClassicContext): void {
   let foldOn = false;
   const foldLegend = document.getElementById("fold-legend");
   if (foldLegend) foldLegend.style.display = "none";
+  // Folds lie on the body chosen for coverage, and follow it when it changes.
+  const foldBody = (): "earth" | "moon" => select("coverage-body").value === "moon" ? "moon" : "earth";
   bind("btn-toggle-fold", () => {
     foldOn = !foldOn;
-    const count = context.setFoldEnabled(foldOn);
+    const count = context.setFoldEnabled(foldOn, foldBody());
     element("btn-toggle-fold").textContent = foldOn ? "Hide Folds" : "Show Folds";
     if (foldLegend) foldLegend.style.display = foldOn ? "flex" : "none";
-    context.report(foldOn ? `Fold of Coverage ON (${count} grid points).` : "Fold of Coverage OFF.");
+    context.report(foldOn ? `Fold of Coverage ON on ${foldBody() === "moon" ? "the Moon" : "Earth"} (${count} grid points).` : "Fold of Coverage OFF.");
   });
+  element("coverage-body").addEventListener("change", () => { if (foldOn) context.setFoldEnabled(true, foldBody()); }, eventOptions);
   for (const id of ["analysis-duration", "analysis-step"]) element(id).addEventListener("change", () => {
     if (activeJob?.request.kind === "contacts") cancelJob("Contact inputs changed; job cancelled.");
     clearReport("Contact inputs changed. Run analysis again.");

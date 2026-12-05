@@ -1,7 +1,8 @@
 // Evaluates a "metric" analysis (metric.ts) over a time window.
+import { lunarSiteState, siteBody, sitePosition } from "../scenario/ground-sites.ts";
 import { solarIlluminationFractionEarthMoon } from "../environment/eclipse.ts";
-import { ecefToEci, ecefVectorToEci, eciToEcef } from "../frames/frames.ts";
-import { ecefToGeodetic, geodeticToEcef } from "../frames/geodesy.ts";
+import { ecefVectorToEci, eciToEcef } from "../frames/frames.ts";
+import { ecefToGeodetic } from "../frames/geodesy.ts";
 import { compileMetric, type MetricFields, type MetricQuantity } from "./metric.ts";
 import { liveNetworkEdges, type LiveTopologyCache } from "../network/live-network.ts";
 import { simulateMission } from "../scenario/mission.ts";
@@ -11,7 +12,7 @@ import { moverPosition } from "../propagation/movers.ts";
 import { hasEarthLineOfSight } from "../environment/observation.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
 import { sunPositionEciM } from "../environment/sun.ts";
-import type { GeodeticPosition, Mission, Vector3 } from "../types.ts";
+import type { CentralBody, GeodeticPosition, Mission, Vector3 } from "../types.ts";
 
 export interface MetricSpan { readonly startUnixS: number; readonly durationS: number; readonly stepS: number }
 export interface MetricResult {
@@ -44,6 +45,10 @@ function locator(mission: Mission) {
     const mover = movers.get(id);
     return mover ? moverPosition(mover, timeUnixS).position : null;
   };
+  const groundBody = (id: string): CentralBody => {
+    const site = stations.get(id) ?? movers.get(id);
+    return site ? siteBody(site) : "earth";
+  };
   const position = (id: string, timeUnixS: number): Vector3 => {
     if (id === "earth") return [0, 0, 0];
     if (id === "moon") return moonPositionEciM(timeUnixS);
@@ -51,9 +56,9 @@ function locator(mission: Mission) {
     if (satellite) return propagateSatellite(satellite, timeUnixS).positionM;
     const site = ground(id, timeUnixS);
     if (!site) throw new RangeError(`Unknown asset: ${id}`);
-    return ecefToEci({ frame: "ECEF", timeUnixS, positionM: geodeticToEcef(site), velocityMps: [0, 0, 0] }).positionM;
+    return sitePosition(site, groundBody(id), timeUnixS).eciPositionM;
   };
-  return { position, ground };
+  return { position, ground, groundBody };
 }
 
 /**
@@ -97,10 +102,12 @@ function quantityValue(quantity: MetricQuantity, timeUnixS: number, where: Retur
       const direction = sub(at(quantity.to!), at(quantity.from!));
       const unit = direction.map(value => value / norm(direction)) as unknown as Vector3;
       const sinLat = Math.sin(site.latitudeRad), cosLat = Math.cos(site.latitudeRad), sinLon = Math.sin(site.longitudeRad), cosLon = Math.cos(site.longitudeRad);
-      const up = ecefVectorToEci([cosLat * cosLon, cosLat * sinLon, sinLat], timeUnixS);
+      // A lunar site's horizon turns with the Moon.
+      const lunar = where.groundBody(quantity.from!) === "moon" ? lunarSiteState(site, timeUnixS) : null;
+      const up = lunar ? lunar.upEci : ecefVectorToEci([cosLat * cosLon, cosLat * sinLon, sinLat], timeUnixS);
       if (quantity.of === "elevation") return Math.asin(Math.max(-1, Math.min(1, dot(unit, up))));
-      const east = ecefVectorToEci([-sinLon, cosLon, 0], timeUnixS);
-      const north = ecefVectorToEci([-sinLat * cosLon, -sinLat * sinLon, cosLat], timeUnixS);
+      const east = lunar ? lunar.eastEci : ecefVectorToEci([-sinLon, cosLon, 0], timeUnixS);
+      const north = lunar ? lunar.northEci : ecefVectorToEci([-sinLat * cosLon, -sinLat * sinLon, cosLat], timeUnixS);
       const azimuth = Math.atan2(dot(unit, east), dot(unit, north));
       return azimuth < 0 ? azimuth + 2 * Math.PI : azimuth;
     }

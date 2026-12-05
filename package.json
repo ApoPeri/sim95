@@ -54,6 +54,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "check": "npm run test && npm run build",
     "validate": "node src/cli/sim95.ts validate",
+    "fetch:tles": "node tools/fetch-tle-catalog.ts",
     "schema": "node tools/generate/make-schema.ts",
     "build:lib": "node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\" && tsc -p tsconfig.package.json",
     "prepack": "node tools/check-package.ts --before && npm run build && node tools/check-package.ts"

@@ -55,7 +55,7 @@ async function run(request: AnalysisRequest): Promise<void> {
     send({ type: "progress", jobId, kind, progress: { completed: 0, total: 1 } });
     if (request.kind === "coverage") {
       const kernel = await loadCoverageKernel();
-      send({ type: "result", jobId, kind: "coverage", result: drain(analyzeCoverage(request.mission, request.options, kernel), request), engine: kernel ? "wasm" : "typescript" });
+      send({ type: "result", jobId, kind: "coverage", result: drain(analyzeCoverage(request.mission, request.options, kernel), request), engine: kernel && (request.options.body !== "moon" || kernel.setBodyRadii) ? "wasm" : "typescript" });
       return;
     }
     if (request.kind === "controlLoop") {

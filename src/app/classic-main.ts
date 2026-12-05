@@ -24,15 +24,20 @@ import { createClassicShell } from "./classic-shell.ts";
 import { initClassicRepl } from "./panels/classic-repl.ts";
 import { initClassicReport } from "./panels/classic-report.ts";
 import { initClassicTle } from "./panels/classic-tle.ts";
+import { TLE_CONSTELLATIONS } from "./tle-catalog.ts";
 import { initClassicView } from "./panels/classic-view.ts";
 import { initSatelliteMenu } from "./panels/satellite-menu.ts";
 import { parseEmbedOptions, type EmbedOptions } from "./embed/embed-options.ts";
 import { checkSchema } from "../core/scenario/schema-check.ts";
 import scenarioSchemaText from "../../schema/scenario.schema.json?raw";
 import { enterEmbedLayout, initEmbed, postEmbedError, showEmbedError } from "./embed/embed.ts";
+import { decodeInlineScenario, inlineScenarioFromHash } from "./embed/embed-link.ts";
+import { initClassicEmbed } from "./panels/classic-embed.ts";
 import type { CoverageMetric, CoverageScaleStop, Selection, WorkbenchEvent } from "./context.ts";
 import { download, element, errorText, input, readNumber, utc } from "./dom.ts";
 import { MissionStore } from "./mission-store.ts";
+import { orbitEditSink } from "./orbit-edits.ts";
+import { viewEditSink } from "./view-edits.ts";
 import type { OrbitViewer } from "./viewer/viewer.ts";
 
 const events = new AbortController();
@@ -42,6 +47,8 @@ const clock = new SimulationClock(store.mission.epochUnixS);
 const listeners = new Set<(event: WorkbenchEvent) => void>();
 let selection: Selection = { kind: "satellite", satelliteId: store.mission.satellites[0]?.id ?? null, stationId: store.mission.stations[0]?.id ?? null, moverId: store.mission.movers[0]?.id ?? null, sensorId: null };
 let viewer: OrbitViewer | undefined;
+/** The constellation last chosen in the tree, until a single asset is selected. */
+let handleGroupId: string | null = null;
 /** Values the active study case replaced, so the base scenario can be recovered and saved. */
 let studyBaseline: Readonly<Record<string, unknown>> = {};
 /** Each stored mission's baseline, so undo and redo restore the right one. */
@@ -189,12 +196,13 @@ const context: ClassicContext = {
   commitMission(mission, message, settings) {
     validateForEditor(mission);
     simulateMission(mission, settings?.resetTime ? mission.epochUnixS : clock.timeUnixS);
-    store.commit(mission);
+    store.commit(mission, settings?.coalesce ? { coalesce: settings.coalesce } : undefined);
     studyBaselines.set(store.mission, studyBaseline);
     studyParameterSets.set(store.mission, studyParameters);
     changed(message, settings?.resetTime);
   },
   selectAsset(kind, id) {
+    handleGroupId = null;
     const assets = kind === "satellite" ? store.mission.satellites : kind === "mover" ? (store.mission.movers ?? []) : store.mission.stations;
     if (!assets.some(asset => asset.id === id)) throw new RangeError("Unknown asset selection");
     selection = kind === "satellite" ? { ...selection, kind, satelliteId: id, sensorId: null }
@@ -266,6 +274,8 @@ const context: ClassicContext = {
     };
   },
   focusAsset(kind, id) {
+    // Choosing a constellation in the tree puts the orbit handles in constellation mode.
+    handleGroupId = kind === "constellation" ? id : null;
     viewer?.focusOn(kind === "constellation" ? "earth" : kind, kind === "constellation" || kind === "moon" ? null : id);
   },
   setCoverage(result, metric, scale) {
@@ -275,10 +285,10 @@ const context: ClassicContext = {
     try { viewer?.setCoverage(result, metric, scale); } catch (error) { failViewer(error); }
     forceTelemetry = true;
   },
-  setFoldEnabled(enabled) {
+  setFoldEnabled(enabled, body) {
     foldEnabled = enabled;
     let count = 0;
-    try { count = viewer?.setFoldEnabled(enabled) ?? 0; } catch (error) { failViewer(error); }
+    try { count = viewer?.setFoldEnabled(enabled, body) ?? 0; } catch (error) { failViewer(error); }
     forceTelemetry = true;
     return count;
   },
@@ -315,6 +325,7 @@ function draw(wallMs: number): void {
     view?.tick(wallMs);
     viewer?.render(value, "ECI", {
       selectedSatelliteId: selection.satelliteId, selectedStationId: selection.stationId, selectedMoverId: selection.moverId,
+      orbitHandleGroupId: handleGroupId && store.mission.groups.some(group => group.id === handleGroupId) ? handleGroupId : null,
       showOrbits: false, showGroundTrack: false,
       showFootprints: input("show-sensors").checked, showLinks: true, showLinkLengths: input("links-show-lengths").checked,
       ...view?.renderOptions(),
@@ -365,30 +376,95 @@ function animate(wallMs: number): void {
 
 // URL options (?scenario=, ?embed=1, ...): read before anything draws so the layout is right.
 const { options: urlOptions, problems: urlProblems } = parseEmbedOptions(location.search);
+// A scenario packed into the link itself (#scenario=..., from File > Embed Current View) wins
+// over a scenario= file URL.
+const inlineScenario = inlineScenarioFromHash(location.hash);
 // Fetch the linked scenario while the 3D view loads; it opens once the view is ready.
-const urlScenario = urlOptions.scenario === undefined ? null : fetchScenario(new URL(urlOptions.scenario, location.href));
+const urlScenario = inlineScenario !== null ? unpackScenario(inlineScenario)
+  : urlOptions.scenario === undefined ? null : fetchScenario(new URL(urlOptions.scenario, location.href));
 urlScenario?.catch(() => { /* reported when the scenario would open */ });
-async function fetchScenario(url: URL): Promise<{ readonly url: URL; readonly text: string; readonly mission: Mission }> {
+async function fetchScenario(url: URL): Promise<{ readonly label: string; readonly text: string; readonly mission: Mission }> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Scenario not loaded: ${url.href} answered ${response.status}`);
   const text = await response.text();
   if (text.length > MAX_MISSION_JSON_LENGTH) throw new RangeError("Scenario file exceeds the 50 MB limit");
-  try { return { url, text, mission: parseMission(text) }; } catch (error) { throw new Error(`Scenario not loaded from ${url.href}: ${errorText(error)}`); }
+  const label = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
+  try { return { label, text, mission: parseMission(text) }; } catch (error) { throw new Error(`Scenario not loaded from ${url.href}: ${errorText(error)}`); }
+}
+async function unpackScenario(packed: string): Promise<{ readonly label: string; readonly text: string; readonly mission: Mission }> {
+  const text = await decodeInlineScenario(packed, MAX_MISSION_JSON_LENGTH);
+  try { const mission = parseMission(text); return { label: mission.name, text, mission }; } catch (error) { throw new Error(`Scenario in the link not loaded: ${errorText(error)}`); }
 }
 if (urlOptions.embed) enterEmbedLayout(urlOptions);
-initClassicTle(context);
+const tleImporter = initClassicTle(context, shell.openModal);
 initClassicDesign(context);
 initClassicBus(context);
 initClassicManeuvers(context, () => viewer);
 initManeuverTimeline(context, () => viewer);
+const orbitEdits = orbitEditSink(context, message => shell.report(message));
+const viewEdits = viewEditSink(context, message => shell.report(message));
+// Right-click a waypoint knob of the selected mover to delete it or add one after it.
+const waypointIndex = (): number => Number(element("context-menu").dataset.waypointIndex);
+shell.registerAction("waypoint-delete", () => { try { viewer?.deleteWaypoint(waypointIndex()); } catch (error) { shell.report(errorText(error)); } });
+shell.registerAction("waypoint-insert", () => { try { viewer?.insertWaypoint(waypointIndex()); } catch (error) { shell.report(errorText(error)); } });
+// "Draw on globe" by the coverage region: the next drag on the Earth or the Moon sets a custom region.
+shell.registerAction("coverage-draw-region", () => {
+  if (!viewer) { shell.report("The 3D view is not available to draw on."); return; }
+  const body = (element("coverage-body") as HTMLSelectElement).value === "moon" ? "moon" : "earth";
+  viewer.armRegionDraw(body);
+  shell.report(`Drawing a coverage region on the ${body === "moon" ? "Moon" : "Earth"}`);
+});
+shell.registerAction("coverage-draw-polygon", () => {
+  if (!viewer) { shell.report("The 3D view is not available to draw on."); return; }
+  const body = (element("coverage-body") as HTMLSelectElement).value === "moon" ? "moon" : "earth";
+  viewer.armRegionDraw(body, "polygon");
+  shell.report(`Drawing a coverage polygon on the ${body === "moon" ? "Moon" : "Earth"}`);
+});
+// Right-click a constellation (or satellite) in the tree for its orbit handles.
+const showOrbitHandles = (): void => {
+  const box = input("show-orbit-handles");
+  if (!box.checked) { box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true })); }
+  forceTelemetry = true;
+};
+shell.registerAction("orbit-handles-group", () => {
+  const menu = element("context-menu");
+  const group = store.mission.groups.find(item => item.id === menu.dataset.targetId);
+  if (!group) return;
+  handleGroupId = group.id;
+  showOrbitHandles();
+  shell.report(`Orbit handles: all of ${group.name}`);
+});
 initClassicAnalysis(context);
 initClassicRepl(context);
 initClassicReport(context);
 view = initClassicView(context, () => viewer);
 initSatelliteMenu(context, () => viewer);
+// Right-click Earth or the Moon in the view (not a satellite, and not after a right-drag pan)
+// to add a satellite, ground station or mover there.
+{
+  let rightDown: { x: number; y: number } | null = null;
+  element("canvas-container").addEventListener("pointerdown", event => { if (event.button === 2) rightDown = { x: event.clientX, y: event.clientY }; });
+  element("canvas-container").addEventListener("contextmenu", event => {
+    if (event.defaultPrevented || document.body.classList.contains("embed")) return;
+    const dragged = rightDown !== null && Math.hypot(event.clientX - rightDown.x, event.clientY - rightDown.y) > 5;
+    rightDown = null;
+    if (dragged) { event.preventDefault(); return; }
+    const waypoint = viewer?.pickWaypointAt(event.clientX, event.clientY) ?? null;
+    if (waypoint) {
+      event.preventDefault();
+      shell.openContextMenu("waypoint", waypoint.moverId, event.clientX, event.clientY);
+      element("context-menu").dataset.waypointIndex = String(waypoint.index);
+      return;
+    }
+    const hit = viewer?.pickBodyAt(event.clientX, event.clientY) ?? null;
+    if (!hit) return;
+    event.preventDefault();
+    shell.openContextMenu(hit.body, "", event.clientX, event.clientY, hit);
+  });
+}
 cinematic = initClassicCinematic(context, () => viewer, async path => {
-  const { url, text, mission } = await fetchScenario(new URL(path, location.href));
-  if (!disposed) openScenario(mission, `${url.pathname.slice(url.pathname.lastIndexOf("/") + 1)} opened`, store.revision, text);
+  const { label, text, mission } = await fetchScenario(new URL(path, location.href));
+  if (!disposed) openScenario(mission, `${label} opened`, store.revision, text);
 });
 initClassicPasses(context);
 initClassicFrames(context, message => {
@@ -448,8 +524,45 @@ shell.registerAction("export", () => {
   download("satellites.tle", text, "text/plain");
   shell.report(`Exported ${satellites.length} satellites to TLE`);
 });
-shell.registerAction("import", () => shell.openModal("tle-import-modal"));
+shell.registerAction("import", () => tleImporter.open("catalog"));
+shell.registerAction("import-catalog", () => tleImporter.open("catalog"));
+shell.registerAction("import-file", () => tleImporter.open("file"));
+shell.registerAction("import-paste", () => tleImporter.open("paste"));
+{
+  const importMenu = document.getElementById("import-menu");
+  if (importMenu) {
+    for (const def of TLE_CONSTELLATIONS.filter(item => item.menuShortcut)) {
+      const item = document.createElement("div");
+      item.className = "menu-dropdown-item";
+      item.dataset.action = `import-preset:${def.id}`;
+      item.title = def.description;
+      item.tabIndex = 0;
+      item.setAttribute("role", "button");
+      item.textContent = def.name;
+      item.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        item.click();
+      }, { signal: events.signal });
+      importMenu.append(item);
+      shell.registerAction(item.dataset.action, () => tleImporter.open("catalog", def.id));
+    }
+  }
+}
 shell.registerAction("save", () => save("scenario.json"));
+// File > Embed Current View…: an <iframe> snippet that carries the scenario and the view as seen now.
+{
+  const embedDialog = initClassicEmbed({
+    scenarioText: playing => serializeMission({ ...fileMission(store.mission), view: { ...context.captureStudyView(), playing } }),
+    name: () => store.mission.name,
+    parameters: () => studyParameters,
+    hasParameters: () => (store.mission.parameters ?? []).length > 0,
+    playing: () => clock.running,
+    report: shell.report,
+  }, events.signal);
+  shell.registerAction("embed-view", () => embedDialog.open());
+  if (document.getElementById("btn-embed-view")) shell.bind("btn-embed-view", () => embedDialog.open());
+}
 shell.registerAction("saveas", () => {
   const filename = prompt("Save scenario as:", "my_scenario.json")?.trim();
   if (filename) save(filename.endsWith(".json") ? filename : `${filename}.json`);
@@ -607,7 +720,7 @@ try {
         const satellites = mission.satellites.map(asset => asset.id === id && asset.bus ? { ...asset, bus: { ...asset.bus, attitudeOffset: offset } } : asset);
         context.commitMission({ ...mission, satellites }, `Attitude offset set: azimuth ${(offset.azimuthRad / DEG_TO_RAD).toFixed(1)}°, elevation ${(offset.elevationRad / DEG_TO_RAD).toFixed(1)}°`);
       } catch (error) { shell.report(errorText(error)); }
-    });
+    }, edit => orbitEdits.push(edit), edit => viewEdits.push(edit));
     (window as unknown as { __viewer?: OrbitViewer }).__viewer = viewer;
     viewer.setMission(store.mission);
     viewer.setCoverage(coverage, coverageMetric, coverageScale);
@@ -634,9 +747,9 @@ async function playCinematic(source: { readonly url: string } | { readonly scrip
 async function startFromUrl(options: EmbedOptions): Promise<void> {
   if (urlProblems.length > 0) shell.report(`Link options ignored: ${urlProblems.join("; ")}`);
   if (urlScenario) {
-    const { url, text, mission } = await urlScenario;
+    const { label, text, mission } = await urlScenario;
     if (disposed) return;
-    openScenario(mission, `${url.pathname.slice(url.pathname.lastIndexOf("/") + 1)} opened`, store.revision, text);
+    openScenario(mission, `${label} opened`, store.revision, text);
   }
   if (options.caseId !== undefined) {
     context.selectStudyCase(options.caseId);
@@ -698,7 +811,7 @@ async function startFromUrl(options: EmbedOptions): Promise<void> {
     stopCinematic: () => cinematic?.stop(),
   }, options, events.signal);
 }
-if (!disposed && location.search.length > 1) {
+if (!disposed && (location.search.length > 1 || inlineScenario !== null)) {
   try { await startFromUrl(urlOptions); } catch (error) {
     const message = errorText(error);
     shell.report(message);

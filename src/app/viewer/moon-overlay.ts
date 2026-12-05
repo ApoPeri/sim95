@@ -5,6 +5,7 @@ import {
 import { earthMoonFrame, LAGRANGE_POINT_NAMES, lagrangePointsEci } from "../../core/environment/cr3bp.ts";
 import { MOON_RADIUS_M, moonPositionEciM } from "../../core/environment/moon.ts";
 import { sunPositionEciM } from "../../core/environment/sun.ts";
+import { moonFixedAxesEci } from "../../core/frames/body-surface.ts";
 import type { Vector3 } from "../../core/types.ts";
 import type { TrailEnds } from "./trail-set.ts";
 import { toRenderCoordinates } from "./render-frame.ts";
@@ -50,6 +51,70 @@ void main() {
   gl_FragColor = vec4(base * (0.02 + 1.05 * light), 1.0);
   #include <colorspace_fragment>
 }`;
+
+const PATCH_MAX_HEIGHT_M = 150_000;
+const PATCH_RINGS = 96;
+const PATCH_SPOKES = 96;
+
+function createPatchMesh(material: ShaderMaterial): Mesh<BufferGeometry, ShaderMaterial> {
+  const geometry = new BufferGeometry();
+  const vertices = 1 + PATCH_RINGS * PATCH_SPOKES;
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(vertices * 3), 3));
+  geometry.setAttribute("uv", new BufferAttribute(new Float32Array(vertices * 2), 2));
+  const index: number[] = [];
+  for (let spoke = 0; spoke < PATCH_SPOKES; spoke += 1) {
+    const next = (spoke + 1) % PATCH_SPOKES;
+    // Bearings run clockwise seen from above, so triangles are listed the other way to face up.
+    index.push(0, 1 + next, 1 + spoke);
+    for (let ring = 0; ring < PATCH_RINGS - 1; ring += 1) {
+      const a = 1 + ring * PATCH_SPOKES + spoke, b = 1 + ring * PATCH_SPOKES + next;
+      const c = a + PATCH_SPOKES, d = b + PATCH_SPOKES;
+      index.push(a, b, c, b, d, c);
+    }
+  }
+  geometry.setIndex(index);
+  const mesh = new Mesh(geometry, material);
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  mesh.name = "moon-ground-patch";
+  return mesh;
+}
+
+// Rings out to well past the horizon, spaced geometrically from about a metre. Texture
+// coordinates follow SphereGeometry's (u from atan2(z, −x), v from the polar angle), kept
+// continuous across the map's seam so the patch never shows a wrapped stripe.
+function buildPatch(geometry: BufferGeometry, center: ThreeVector3, heightM: number, radiusRender: number): void {
+  const horizonM = Math.sqrt(2 * MOON_RADIUS_M * heightM + heightM * heightM);
+  const outerM = Math.min(1_000_000, 3 * horizonM + 20_000);
+  const innerM = Math.max(0.5, heightM / 50);
+  const helper = Math.abs(center.y) < 0.9 ? new ThreeVector3(0, 1, 0) : new ThreeVector3(1, 0, 0);
+  const east = new ThreeVector3().crossVectors(helper, center).normalize();
+  const north = new ThreeVector3().crossVectors(center, east);
+  const positions = geometry.getAttribute("position") as BufferAttribute;
+  const uvs = geometry.getAttribute("uv") as BufferAttribute;
+  const centerU = Math.atan2(center.z, -center.x) / (2 * Math.PI);
+  const direction = new ThreeVector3();
+  const write = (vertex: number, d: ThreeVector3): void => {
+    positions.setXYZ(vertex, d.x * radiusRender, d.y * radiusRender, d.z * radiusRender);
+    let u = Math.atan2(d.z, -d.x) / (2 * Math.PI);
+    u = centerU + (((u - centerU) % 1) + 1.5) % 1 - 0.5;
+    uvs.setXY(vertex, u, 1 - Math.acos(Math.max(-1, Math.min(1, d.y))) / Math.PI);
+  };
+  write(0, center);
+  for (let ring = 0; ring < PATCH_RINGS; ring += 1) {
+    const delta = innerM * (outerM / innerM) ** (ring / (PATCH_RINGS - 1)) / MOON_RADIUS_M;
+    for (let spoke = 0; spoke < PATCH_SPOKES; spoke += 1) {
+      const bearing = 2 * Math.PI * spoke / PATCH_SPOKES;
+      direction.copy(center).multiplyScalar(Math.cos(delta))
+        .addScaledVector(north, Math.sin(delta) * Math.cos(bearing))
+        .addScaledVector(east, Math.sin(delta) * Math.sin(bearing));
+      write(1 + ring * PATCH_SPOKES + spoke, direction);
+    }
+  }
+  positions.needsUpdate = true;
+  uvs.needsUpdate = true;
+  geometry.computeBoundingSphere();
+}
 
 /** Flat normal (no relief) until the LOLA normal map loads. */
 function flatNormalTexture(): DataTexture {
@@ -132,6 +197,12 @@ export interface MoonOverlayOptions {
 
 export class MoonOverlay {
   readonly group = new Group();
+  /**
+   * The Moon-fixed frame (IAU mean-Earth/polar-axis, as moon-orientation.ts): a child placed at
+   * the Moon's centre and turned with it, whose local coordinates are toRenderCoordinates of
+   * Moon-fixed metres. Overlays drawn on the lunar surface (sensor fields, coverage) go here.
+   */
+  readonly surface = new Group();
   readonly rotatingTrail = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.65 }));
   readonly rotatingTrailEnds = new LineSegments(new BufferGeometry(), this.rotatingTrail.material);
   readonly moonRadiusRender = MOON_RADIUS_M / RENDER_SCALE_M;
@@ -151,6 +222,11 @@ export class MoonOverlay {
   private readonly zAxis = new ThreeVector3();
   private lastTimeUnixS = Number.NaN;
   private disposed = false;
+  // A finely divided piece of the Moon under a low camera (see updateGroundPatch).
+  private readonly patch: Mesh<BufferGeometry, ShaderMaterial>;
+  private patchCenter: ThreeVector3 | null = null;
+  private patchHeight = 0;
+  private readonly cameraLocal = new ThreeVector3();
   private detailRequested = false;
 
   constructor(container: HTMLElement) {
@@ -161,6 +237,8 @@ export class MoonOverlay {
       fragmentShader: moonFragmentShader,
     }));
     this.moon.name = "moon";
+    this.patch = createPatchMesh(this.moon.material);
+    this.moon.add(this.patch);
     loadMoonMaps(false, (color, normal) => this.applyMaps(color, normal));
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(new Float32Array(LAGRANGE_POINT_NAMES.length * 3), 3));
@@ -170,7 +248,7 @@ export class MoonOverlay {
     this.rotatingTrail.visible = false;
     this.rotatingTrailEnds.frustumCulled = false;
     this.rotatingTrailEnds.visible = false;
-    this.group.add(this.moon, this.lagrange);
+    this.group.add(this.moon, this.lagrange, this.surface);
     for (const name of LAGRANGE_POINT_NAMES) {
       const element = document.createElement("span");
       element.className = "axis-label lagrange-label";
@@ -181,6 +259,27 @@ export class MoonOverlay {
       container.append(element);
       this.labels.set(name, element);
     }
+  }
+
+  /**
+   * Under a camera within PATCH_MAX_HEIGHT_M of the Moon, a fine cap of the true sphere: the
+   * 96×48 mesh's facets sag up to ~4 km inside the surface, which from a lunar ground view
+   * would leave the horizon kilometres too low. `cameraWorld` is the camera's world position.
+   */
+  updateGroundPatch(cameraWorld: ThreeVector3): void {
+    if (!this.moon.visible) { this.patch.visible = false; return; }
+    this.moon.updateMatrixWorld(true);
+    const local = this.moon.worldToLocal(this.cameraLocal.copy(cameraWorld));
+    const heightM = (local.length() - this.moonRadiusRender) * RENDER_SCALE_M;
+    if (!(heightM < PATCH_MAX_HEIGHT_M)) { this.patch.visible = false; this.patchCenter = null; return; }
+    this.patch.visible = true;
+    const height = Math.max(heightM, 1);
+    const center = local.clone().normalize();
+    const movedM = this.patchCenter ? this.patchCenter.angleTo(center) * MOON_RADIUS_M : Infinity;
+    if (this.patchCenter && movedM < Math.max(1, 0.1 * height) && Math.abs(height - this.patchHeight) < 0.1 * height) return;
+    this.patchCenter = center;
+    this.patchHeight = height;
+    buildPatch(this.patch.geometry, center, height, this.moonRadiusRender);
   }
 
   /** Moon centre in render coordinates of the ECI-aligned world group. */
@@ -197,19 +296,24 @@ export class MoonOverlay {
   update(timeUnixS: number, options: MoonOverlayOptions): void {
     this.moon.visible = options.showMoon;
     this.lagrange.visible = options.showLagrangePoints;
-    if (!options.showMoon && !options.showLagrangePoints) return;
+    const surfaceShown = this.surface.children.some(child => child.visible);
+    if (!options.showMoon && !options.showLagrangePoints && !surfaceShown) return;
     if (timeUnixS === this.lastTimeUnixS) return;
     this.lastTimeUnixS = timeUnixS;
     const moonM = moonPositionEciM(timeUnixS);
-    const moon = this.moon.position.set(...toRenderCoordinates(moonM));
-    // Tidally locked: local +x (texture centre, the near side) toward Earth, +y along the orbit normal.
-    const frame = earthMoonFrame(timeUnixS);
-    this.xAxis.copy(moon).normalize().negate();
-    this.yAxis.set(...toRenderCoordinates(frame.zAxis));
-    this.zAxis.crossVectors(this.xAxis, this.yAxis).normalize();
-    this.yAxis.crossVectors(this.zAxis, this.xAxis).normalize();
+    this.moon.position.set(...toRenderCoordinates(moonM));
+    // The IAU Moon-fixed frame. The sphere's texture is equirectangular with longitude 0 at
+    // local +x, east toward local −z and north along local +y, so local (x, y, z) holds the
+    // Moon-fixed (X, Z, −Y): the same axis swap as toRenderCoordinates, which makes craters
+    // sit under landers and overlays placed in Moon-fixed coordinates.
+    const [fixedX, fixedY, fixedZ] = moonFixedAxesEci(timeUnixS);
+    this.xAxis.set(...toRenderCoordinates(fixedX)).normalize();
+    this.yAxis.set(...toRenderCoordinates(fixedZ)).normalize();
+    this.zAxis.set(...toRenderCoordinates(fixedY)).normalize().negate();
     this.basis.makeBasis(this.xAxis, this.yAxis, this.zAxis);
     this.moon.quaternion.setFromRotationMatrix(this.basis);
+    this.surface.position.copy(this.moon.position);
+    this.surface.quaternion.copy(this.moon.quaternion);
     const sunM = sunPositionEciM(timeUnixS);
     this.sun.set(...toRenderCoordinates([sunM[0] - moonM[0], sunM[1] - moonM[1], sunM[2] - moonM[2]])).normalize();
     this.inverse.copy(this.moon.quaternion).invert();
@@ -308,6 +412,7 @@ export class MoonOverlay {
     this.disposed = true;
     this.moon.material.uniforms.map?.value?.dispose();
     this.moon.material.uniforms.normalMap?.value?.dispose();
+    this.patch.geometry.dispose();
     for (const object of [this.moon, this.lagrange, this.rotatingTrail, this.rotatingTrailEnds]) {
       object.geometry.dispose();
       (object.material as { dispose(): void }).dispose();

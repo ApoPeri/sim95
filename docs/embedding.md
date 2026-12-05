@@ -12,6 +12,22 @@ The loader can come before or after the element. A page script anywhere after th
 buttons that jump to the study's key moments, the results and a conclusion. Run `npm run build`,
 then `npm run preview`, and open `/embed-demo/`.
 
+## The quickest way: Embed Current View
+
+In the simulator, set the scene up as you want readers to see it, then press the `</>` button in
+the toolbar (or File > Embed Current View...). The dialog gives a ready-to-paste `<iframe>` that
+shows the scenario exactly as it is on screen: camera, time, case, study parameters, selection,
+display layers and globe style. Choose whether it starts playing and whether it shows the clock bar,
+the scenario name and parameter sliders, then Copy code, or Download .html for a page that holds
+only the embed.
+
+The scenario travels inside the link, in the `#scenario=` fragment (the scenario JSON with the
+view saved into it, compressed with raw DEFLATE and written as base64url), so no scenario file
+needs hosting. A fragment is never sent to the server. The snippet points at the simulator you are
+using; when that is a local dev server the dialog says so, and you can type the address of your
+deployed build instead (it is remembered). A large scenario makes a long link: browsers accept it,
+but some site editors trim long attributes, so use the loader below with a scenario file then.
+
 ## The quick way: the loader script
 
 ```html
@@ -122,6 +138,7 @@ with `/?cinematic=cinematics/lunar-eclipse-relay.json`.
 | Option | Meaning |
 | --- | --- |
 | `embed=1` | Show only the 3D view and a compact clock bar (play, time, rate, case, "Open ↗") |
+| `#scenario=` | A whole scenario packed into the fragment, as Embed Current View writes it; used instead of `scenario=` |
 | `scenario=` | Scenario file URL, relative to the simulator page. The build's own examples are at `scenarios/<file>.json` |
 | `cinematic=` | Cinematic script URL, relative to the simulator page; plays once the scenario is open |
 | `case=` | Study case to show instead of the file's `activeCase`; `case=base` shows the base scenario |

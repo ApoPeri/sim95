@@ -21,7 +21,8 @@
 // budget (see trailResolution). Cells are filled from the head backwards within a time budget,
 // so a long trail appears progressively instead of stalling a frame.
 import { EARTH_MU_M3_S2, TAU } from "../constants.ts";
-import { MOON_GM_M3_S2, moonStateEci } from "../environment/moon.ts";
+import { MOON_GM_M3_S2, MOON_RADIUS_M, moonStateEci } from "../environment/moon.ts";
+import { moonSurface } from "../frames/body-surface.ts";
 import { eciToEcef } from "../frames/frames.ts";
 import { ecefToGeodetic, geodeticToEcef } from "../frames/geodesy.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
@@ -31,7 +32,12 @@ import type { SatelliteAsset, Vector3 } from "../types.ts";
 export interface TrailPoint {
   readonly t: number;
   readonly eci: Vector3;
+  /** Body-fixed position: ECEF, or Moon-fixed (Moon-centred) for a lunar satellite. */
   readonly ecef: Vector3;
+  /**
+   * The sub-satellite point on the body the satellite orbits: on the WGS84 ellipsoid in ECEF, or,
+   * for a lunar satellite, Moon-fixed on the Moon's mean sphere (lifted MOON_TRACK_LIFT_M).
+   */
   readonly ground: Vector3;
   /** Inertial velocity (m/s), for the osculating period. */
   readonly velocity: Vector3;
@@ -64,8 +70,16 @@ const MIN_CELLS_PER_REV = 16;
 const MIN_PERIOD_S = 60;
 const MAX_PERIOD_S = 60 * 86400;
 
+/** Height of a lunar ground track above the Moon's mean sphere, so it clears the surface mesh. */
+export const MOON_TRACK_LIFT_M = 2000;
+
 export function trailPoint(satellite: SatelliteAsset, timeUnixS: number): TrailPoint {
   const eci = propagateSatellite(satellite, timeUnixS);
+  if (satelliteBody(satellite) === "moon") {
+    const fixed = moonSurface(timeUnixS).toFixed(eci.positionM);
+    const k = (MOON_RADIUS_M + MOON_TRACK_LIFT_M) / Math.hypot(fixed[0], fixed[1], fixed[2]);
+    return { t: timeUnixS, eci: eci.positionM, ecef: fixed, ground: [fixed[0] * k, fixed[1] * k, fixed[2] * k], velocity: eci.velocityMps };
+  }
   const ecef = eciToEcef(eci).positionM;
   return { t: timeUnixS, eci: eci.positionM, ecef, ground: geodeticToEcef({ ...ecefToGeodetic(ecef), heightM: 0 }), velocity: eci.velocityMps };
 }

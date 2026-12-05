@@ -20,6 +20,8 @@ export class MissionStore {
   #past: Mission[] = [];
   #future: Mission[] = [];
   #revision = 0;
+  // Key of the commit that made the current mission, when it may be folded into.
+  #coalesceKey: string | null = null;
 
   constructor(mission: Mission) { this.#mission = snapshot(mission); }
   get mission(): Mission { return this.#mission; }
@@ -27,11 +29,19 @@ export class MissionStore {
   get canUndo(): boolean { return this.#past.length > 0; }
   get canRedo(): boolean { return this.#future.length > 0; }
 
-  commit(mission: Mission): void {
+  /**
+   * Makes `mission` current. Successive commits with the same `coalesce` key (one drag or
+   * key-hold gesture) replace each other, so the whole gesture is a single undo step.
+   */
+  commit(mission: Mission, options?: { readonly coalesce?: string }): void {
     const next = snapshot(mission);
     if (JSON.stringify(next) === JSON.stringify(this.#mission)) return;
-    this.#past.push(this.#mission);
-    if (this.#past.length > 50) this.#past.shift();
+    const key = options?.coalesce ?? null;
+    if (key === null || key !== this.#coalesceKey || this.#past.length === 0) {
+      this.#past.push(this.#mission);
+      if (this.#past.length > 50) this.#past.shift();
+    }
+    this.#coalesceKey = key;
     this.#future = [];
     this.#mission = next;
     this.#revision += 1;
@@ -40,6 +50,7 @@ export class MissionStore {
   undo(): boolean {
     const previous = this.#past.pop();
     if (!previous) return false;
+    this.#coalesceKey = null;
     this.#future.push(this.#mission);
     this.#mission = previous;
     this.#revision += 1;
@@ -49,6 +60,7 @@ export class MissionStore {
   redo(): boolean {
     const next = this.#future.pop();
     if (!next) return false;
+    this.#coalesceKey = null;
     this.#past.push(this.#mission);
     this.#mission = next;
     this.#revision += 1;

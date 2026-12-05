@@ -21,7 +21,8 @@
 //   electrical energy it delivers.
 // - Integration: fixed steps on a grid anchored at the start time, Heun's method for
 //   temperatures, so a state at time t does not depend on how it was reached.
-import { bodyToEci, eciToBody, satelliteBodyAxes, validateAttitude, validateAttitudeOffset, type BodyAxes } from "./attitude.ts";
+import { bodyToEci, eciToBody, satelliteBodyAxes, validateAttitude, validateAttitudeOffset, type AttitudeCentre, type BodyAxes } from "./attitude.ts";
+import { attitudeCentre } from "../scenario/central-body.ts";
 import { solarIlluminationFractionEarthMoon } from "../environment/eclipse.ts";
 import { moonPositionEciM } from "../environment/moon.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
@@ -160,19 +161,24 @@ export interface BusEnvironment {
   readonly generatedW: number;
 }
 
-// Instantaneous geometry and incident fluxes; independent of the bus's history.
-export function busEnvironment(bus: SatelliteBus, state: CartesianState<"ECI">): BusEnvironment {
-  const axes = satelliteBodyAxes(bus, state);
+// Instantaneous geometry and incident fluxes; independent of the bus's history. `centre` is
+// the body the satellite orbits (the Moon's state for a lunar satellite): attitude, nadir, the
+// beta angle and the planet's view factor are taken about it. Its albedo and infrared fluxes
+// still use the Earth's constants.
+export function busEnvironment(bus: SatelliteBus, state: CartesianState<"ECI">, centre?: AttitudeCentre): BusEnvironment {
+  const axes = satelliteBodyAxes(bus, state, centre);
   const sunEci = sunPositionEciM(state.timeUnixS);
   const toSun = subtract(sunEci, state.positionM);
   const sunDistance = magnitude(toSun);
   const sunBody = eciToBody(axes, scale(toSun, 1 / sunDistance));
-  const radius = magnitude(state.positionM);
-  const nadirEci = scale(state.positionM, -1 / radius);
+  const relativeM = centre ? subtract(state.positionM, centre.positionM) : state.positionM;
+  const relativeMps = centre ? subtract(state.velocityMps, centre.velocityMps) : state.velocityMps;
+  const radius = magnitude(relativeM);
+  const nadirEci = scale(relativeM, -1 / radius);
   const nadirBody = eciToBody(axes, nadirEci);
   const illumination = solarIlluminationFractionEarthMoon(state.positionM, sunEci, moonPositionEciM(state.timeUnixS));
   const solarFluxWm2 = SOLAR_CONSTANT_W_M2 * (astronomicalUnitM / sunDistance) ** 2;
-  const earthView = Math.min(1, (EARTH_MEAN_RADIUS_M / radius) ** 2);
+  const earthView = Math.min(1, ((centre?.radiusM ?? EARTH_MEAN_RADIUS_M) / radius) ** 2);
   const subSatelliteSunCos = Math.max(0, -dot(nadirEci, unit(sunEci)));
   const surface = (normal: Vector3): SurfaceEnvironment => {
     const sunIncidenceCos = Math.max(0, dot(normal, sunBody));
@@ -193,7 +199,7 @@ export function busEnvironment(bus: SatelliteBus, state: CartesianState<"ECI">):
     return { id: array.id, normalBody, surface: environment, powerW };
   });
   const radiators = bus.radiators.map(radiator => ({ id: radiator.id, surface: surface(unit(radiator.normalBody)) }));
-  const orbitNormal = unit(cross(state.positionM, state.velocityMps));
+  const orbitNormal = unit(cross(relativeM, relativeMps));
   const betaAngleRad = Math.asin(Math.min(1, Math.max(-1, dot(orbitNormal, unit(sunEci)))));
   return { timeUnixS: state.timeUnixS, axes, sunBody, nadirBody, illumination, solarFluxWm2, betaAngleRad, arrays, radiators, generatedW };
 }
@@ -323,7 +329,7 @@ export class BusPropagator {
   }
 
   environmentAt(timeUnixS: number): BusEnvironment {
-    return busEnvironment(this.satellite.bus, propagateSatellite(this.satellite, timeUnixS));
+    return busEnvironment(this.satellite.bus, propagateSatellite(this.satellite, timeUnixS), attitudeCentre(this.satellite, timeUnixS));
   }
 
   private step(state: BusState, deltaS: number): BusState {

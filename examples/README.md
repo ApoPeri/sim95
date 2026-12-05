@@ -250,3 +250,4 @@ server, or `dist/canal-study/` after a build).
 
 Regenerate the files and the page's `results.json` with `node tools/generate/make-canal-study.ts`
 (about two minutes; `--no-run` writes the scenarios only).
+

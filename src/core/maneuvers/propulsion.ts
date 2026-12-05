@@ -21,7 +21,7 @@ import { MOON_GM_M3_S2, MOON_RADIUS_M, moonStateEci } from "../environment/moon.
 import type { CartesianState, Maneuver, OrbitalElements, PropulsionSystem, QLawTarget, QLawTolerances, QLawWeights, Vector3 } from "../types.ts";
 import { EARTH_QLAW_BODY, qLawElementsAt, qLawThrustIntervals, solveQLaw, type QLawResult } from "./maneuvers-qlaw.ts";
 import type { QLawSteeringLaw } from "./qlaw-averages.ts";
-import { MOON_SOI_RADIUS_M, solveLunarArrival } from "./qlaw-lunar.ts";
+import { MOON_SOI_RADIUS_M, solveLunarArrival, type LunarArrivalResult } from "./qlaw-lunar.ts";
 import { finite, finiteVector, inRange, positive } from "../validation.ts";
 import { add, cross, dot, magnitude, scale, subtract } from "../vector.ts";
 
@@ -248,6 +248,77 @@ function burnAt(el: OrbitalElements, propagator: Propagator, timeUnixS: number, 
 
 class Skip extends Error {}
 
+/**
+ * Departure thrust/mass, m/s², at which the lunar encounter and capture are flown successfully.
+ * Below it the spiral is too slow to be steered into the Moon's sphere of influence; above it the
+ * spacecraft meets the Moon too fast to capture and hits it or is thrown out of Earth orbit.
+ * Measured with solveLunarArrival from GTO and LEO (examples/lowthrust-moon-spiral.json flies 1).
+ */
+export const LUNAR_TRANSFER_ACCELERATION_MPS2 = { min: 0.5e-3, max: 1.5e-3 } as const;
+
+/**
+ * Typical low-thrust Δv, m/s, from a geocentric start orbit to a lunar orbit of the given
+ * semi-major axis: the circular speed at the start orbit's semi-major axis (the spiral out), the
+ * circular speed of the lunar orbit (the spiral down) and 1.9 km/s for phasing, encounter and
+ * capture. Fits solveLunarArrival runs from LEO, GTO and GEO at 0.5-1.5 mm/s² to about 30%; single
+ * runs scatter that much because the flight through the encounter is chaotic.
+ */
+export function typicalLunarTransferDeltaV(startSemiMajorAxisM: number, lunarSemiMajorAxisM: number): number {
+  return Math.sqrt(EARTH_MU_M3_S2 / startSemiMajorAxisM) + Math.sqrt(MOON_GM_M3_S2 / lunarSemiMajorAxisM) + 1900;
+}
+
+/** Rounds up to two significant figures, for suggested settings. */
+function roundUp2(x: number): number {
+  const step = 10 ** (Math.floor(Math.log10(x)) - 1);
+  return Number((Math.ceil(x / step - 1e-9) * step).toPrecision(3));
+}
+
+/**
+ * Why a lunar transfer did not arrive, and what to change: thrust outside
+ * LUNAR_TRANSFER_ACCELERATION_MPS2, and a tank short of typicalLunarTransferDeltaV plus 30% (the
+ * scatter between runs). Settings are suggested, not promised: the outcome turns on changes far
+ * smaller than any setting can be typed, so a near miss is best rescued by nudging thrust or date.
+ */
+function lunarTransferFailure(
+  result: LunarArrivalResult,
+  flight: { startUnixS: number; maxDurationS: number; massKg: number; dryMassKg: number; thrustN: number; ispS: number; startSemiMajorAxisM: number; lunarSemiMajorAxisM: number },
+): string {
+  const { min, max } = LUNAR_TRANSFER_ACCELERATION_MPS2;
+  const mmps2 = (a: number): string => `${(a * 1000).toFixed(2)} mm/s²`;
+  const kmps = (v: number): string => `${(v / 1000).toFixed(1)} km/s`;
+  const day = Math.max(0, (result.endUnixS - flight.startUnixS) / 86400).toFixed(0);
+  const where = `the ${result.mode} phase on day ${day}`;
+  const tank = flight.massKg - flight.dryMassKg;
+  const lead = {
+    propellant: `Runs out of propellant in ${where}, after ${(result.deltaVMps / 1000).toFixed(2)} km/s (all ${tank.toFixed(1)} kg)`,
+    timeLimit: `Lunar orbit not reached within ${(flight.maxDurationS / 86400).toFixed(0)} days (still in the ${result.mode} phase)`,
+    impact: `Hits the Moon or the Earth in ${where}`,
+    escaped: `A lunar flyby throws the spacecraft out of Earth orbit in ${where}`,
+    invalidOrbit: `The spiral leaves the valid orbit range on day ${day}`,
+    arrived: "Arrived",
+  }[result.status];
+  const accel = flight.thrustN / flight.massKg;
+  const thrustOff = accel < min || accel > max;
+  const parts = [thrustOff ? `${lead}; thrust/mass ${mmps2(accel)} is ${accel < min ? "below" : "above"} the ${(min * 1000).toFixed(1)}–${(max * 1000).toFixed(1)} mm/s² the lunar encounter and capture work at.` : `${lead}.`];
+
+  const c = flight.ispS * STANDARD_GRAVITY_MPS2;
+  const holds = c * Math.log(flight.massKg / flight.dryMassKg);
+  const typical = typicalLunarTransferDeltaV(flight.startSemiMajorAxisM, flight.lunarSemiMajorAxisM);
+  const propellant = holds < 1.3 * typical ? roundUp2(flight.dryMassKg * Math.expm1(1.3 * typical / c)) : null;
+  const departure = flight.dryMassKg + (propellant ?? tank);
+  const newAccel = flight.thrustN / departure;
+  // 1 mm/s² is the middle of the window: thrust in mN equals the departure mass in kg.
+  const thrust = propellant !== null || newAccel < min || newAccel > max ? `${roundUp2(departure)} mN of thrust (1 mm/s² at departure)` : null;
+  const suggest = [...(propellant !== null ? [`${propellant} kg of propellant`] : []), ...(thrust !== null ? [thrust] : [])];
+  if (propellant !== null) parts.push(`From this orbit a transfer takes about ${kmps(typical)} (up to ${kmps(1.3 * typical)} as runs scatter) and the tank holds ${kmps(holds)}: try about ${suggest.join(" and ")}.`);
+  else if (thrust !== null) parts.push(`Try about ${thrust}.`);
+  const nudge = `nudge the thrust by 10–20% or start a few days later${result.status === "timeLimit" ? ", or allow more days" : ""}`;
+  parts.push(suggest.length
+    ? `The encounter is sensitive to small changes: if it still misses, ${nudge}.`
+    : `The encounter is sensitive to small changes, so ${nudge}.`);
+  return parts.join(" ");
+}
+
 /** Cubic Hermite interpolation of sampled ECI states (positions with their velocities). */
 function hermiteState(c: { readonly timesUnixS: Float64Array; readonly states: Float64Array; readonly count: number }, t: number): CartesianState<"ECI"> {
   const times = c.timesUnixS;
@@ -356,7 +427,7 @@ export class ManeuverTimeline {
             const body = currentProp === "j2" ? EARTH_QLAW_BODY : { ...EARTH_QLAW_BODY, j2: 0 };
             const result = solveQLaw(startEl, { ...common, target: m.target, ...(m.weights ? { weights: m.weights } : {}), ...(m.tolerances ? { tolerances: m.tolerances } : {}), body });
             if (result.status !== "converged") {
-              throw new Skip(result.status === "propellant" ? "Runs out of propellant before reaching the target" : result.status === "timeLimit" ? `Target not reached within ${(m.maxDurationS / 86400).toFixed(0)} days` : "Orbit left the valid range (periapsis below the surface or e >= 1)");
+              throw new Skip(result.status === "propellant" ? `Runs out of propellant before reaching the target, after ${(result.deltaVMps / 1000).toFixed(2)} km/s (all ${propellantLeft.toFixed(1)} kg)` : result.status === "timeLimit" ? `Target not reached within ${(m.maxDurationS / 86400).toFixed(0)} days` : "Orbit left the valid range (periapsis below the surface or e >= 1)");
             }
             addSpiral(result, currentProp);
             const final: OrbitalElements = { ...result.final, raanRad: mod(result.final.raanRad, TAU), argumentOfPeriapsisRad: mod(result.final.argumentOfPeriapsisRad, TAU), meanAnomalyRad: mod(result.final.meanAnomalyRad, TAU) };
@@ -376,11 +447,10 @@ export class ManeuverTimeline {
             ...common, lunarTarget: m.target, ...(m.weights ? { lunarWeights: m.weights } : {}), ...(m.tolerances ? { lunarTolerances: m.tolerances } : {}),
           });
           if (result.status !== "arrived") {
-            const why: Record<string, string> = {
-              propellant: "Runs out of propellant", timeLimit: `Lunar orbit not reached within ${(m.maxDurationS / 86400).toFixed(0)} days`,
-              impact: "Trajectory hits the Moon or the Earth", escaped: "Lunar flyby throws the spacecraft out of Earth orbit", invalidOrbit: "Spiral left the valid orbit range",
-            };
-            throw new Skip(`${why[result.status] ?? result.status} (reached the ${result.mode} phase; thrust/mass ${(propulsion.electricThrustN / mass * 1000).toFixed(2)} mm/s², capture needs roughly 0.5 or more)`);
+            throw new Skip(lunarTransferFailure(result, {
+              startUnixS: m.startUnixS, maxDurationS: m.maxDurationS, massKg: mass, dryMassKg: this.dryMassKg, thrustN: propulsion.electricThrustN, ispS: propulsion.electricIspS,
+              startSemiMajorAxisM: startEl.semiMajorAxisM, lunarSemiMajorAxisM: m.target.semiMajorAxisM ?? 4000e3,
+            }));
           }
           addSpiral(result.spiral, "j2");
           const S = result.samples;

@@ -1,7 +1,7 @@
 import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "../constants.ts";
 import { MOON_RADIUS_M } from "../environment/moon.ts";
 import { cloneControlLoop, validateControlLoop } from "../maneuvers/control-loop.ts";
-import { ecefToEci, eciToEcef, earthRotationAngle } from "../frames/frames.ts";
+import { eciToEcef, earthRotationAngle } from "../frames/frames.ts";
 import { ecefToGeodetic, geodeticToEcef } from "../frames/geodesy.ts";
 import { moverPosition, validateMover } from "../propagation/movers.ts";
 import { ephemerisDisplayOrbit, validateEphemeris } from "../propagation/ephemeris.ts";
@@ -16,6 +16,7 @@ import { cloneUserFrame, validateUserFrames } from "../frames/frame-graph.ts";
 import type { ConstellationGroup, ConstellationNetwork, Mission, MissionSnapshot, OrbitalElements, SatelliteAsset, Sensor, SensorAdvanced, ConstellationWalker } from "../types.ts";
 import { applyStudyCase, cloneStudyFields, parameterAssignment, parameterTestValues, validateStudyParameters, describedAsset, resolveStudyCases, validateAssetDescription, validateStudyAnalyses, validateStudyEvents, validateStudyInfo, validateStudyView } from "../study/study.ts";
 import { validateGroundRadio, validateLinkRf } from "../network/link-budget.ts";
+import { sitePosition, siteBody } from "./ground-sites.ts";
 import { compactGenerated, expandGenerators, validateWalkerGeometry, walkerGeometry, walkerMemberId } from "./generators.ts";
 import { finite, inRange, positive } from "../validation.ts";
 import { validateMegaconstellation, validateMegaconstellationTotal } from "../propagation/megaconstellation.ts";
@@ -220,7 +221,8 @@ export function validateMission(mission: Mission): void {
   for (const station of mission.stations) {
     identity(station);
     object(station.position, "Station position");
-    geodeticToEcef(station.position);
+    if (station.body !== undefined && station.body !== "earth" && station.body !== "moon") throw new RangeError(`Station ${station.id} body must be earth or moon`);
+    if (station.body !== "moon") geodeticToEcef(station.position);
     inRange(station.position.heightM, 0, Number.MAX_VALUE, "Station heightM");
     inRange(station.position.minimumElevationRad, 0, Math.PI / 2, "Station minimumElevationRad");
     if (station.rf !== undefined) validateGroundRadio(station.rf);
@@ -229,6 +231,7 @@ export function validateMission(mission: Mission): void {
     identity(mover);
     validateColor(mover.color);
     validateMover(mover);
+    if (mover.body !== undefined && mover.body !== "earth" && mover.body !== "moon") throw new RangeError(`Mover ${mover.id} body must be earth or moon`);
   }
   if (mission.controlLoop !== undefined) validateControlLoop(mission.controlLoop, mission);
   for (const asset of [...mission.groups, ...mission.satellites, ...mission.stations, ...(mission.movers ?? [])]) validateAssetDescription(asset, `${asset.id}`);
@@ -345,7 +348,7 @@ export function cloneMission(mission: Mission): Mission {
       ...(satellite.maneuvers ? { maneuvers: satellite.maneuvers.map(cloneManeuver) } : {}),
       ...describedAsset(satellite),
     })),
-    stations: mission.stations.map(station => ({ id: station.id, name: station.name, position: { ...station.position }, ...(station.rf ? { rf: { ...station.rf } } : {}), ...describedAsset(station) })),
+    stations: mission.stations.map(station => ({ id: station.id, name: station.name, position: { ...station.position }, ...(station.body === "moon" ? { body: "moon" as const } : {}), ...(station.rf ? { rf: { ...station.rf } } : {}), ...describedAsset(station) })),
     movers: (mission.movers ?? []).map(mover => ({ ...mover, waypoints: mover.waypoints.map(waypoint => ({ ...waypoint })) })),
     ...(mission.controlLoop ? { controlLoop: cloneControlLoop(mission.controlLoop) } : {}),
     ...(mission.frames ? { frames: mission.frames.map(cloneUserFrame) } : {}),
@@ -390,14 +393,12 @@ export function simulateMission(mission: Mission, timeUnixS: number): MissionSna
       return { id: satellite.id, eci, ecef, subSatellite: ecefToGeodetic(ecef.positionM) };
     }),
     stations: mission.stations.map(station => {
-      const ecefPositionM = geodeticToEcef(station.position);
-      const eciPositionM = ecefToEci({ frame: "ECEF", timeUnixS, positionM: ecefPositionM, velocityMps: [0, 0, 0] }).positionM;
+      const { ecefPositionM, eciPositionM } = sitePosition(station.position, siteBody(station), timeUnixS);
       return { id: station.id, ecefPositionM, eciPositionM };
     }),
     movers: (mission.movers ?? []).map(mover => {
       const { position, headingRad } = moverPosition(mover, timeUnixS);
-      const ecefPositionM = geodeticToEcef(position);
-      const eciPositionM = ecefToEci({ frame: "ECEF", timeUnixS, positionM: ecefPositionM, velocityMps: [0, 0, 0] }).positionM;
+      const { ecefPositionM, eciPositionM } = sitePosition(position, siteBody(mover), timeUnixS);
       return { id: mover.id, position, headingRad, ecefPositionM, eciPositionM };
     }),
   };
@@ -410,12 +411,9 @@ export function missionTargetResolver(mission: Mission): SensorTargetResolver {
     const satellite = mission.satellites.find(asset => asset.id === targetId);
     if (satellite) return propagateSatellite(satellite, timeUnixS).positionM;
     const station = mission.stations.find(asset => asset.id === targetId);
-    if (station) return ecefToEci({ frame: "ECEF", timeUnixS, positionM: geodeticToEcef(station.position), velocityMps: [0, 0, 0] }).positionM;
+    if (station) return sitePosition(station.position, siteBody(station), timeUnixS).eciPositionM;
     const mover = (mission.movers ?? []).find(asset => asset.id === targetId);
-    if (mover) {
-      const { position } = moverPosition(mover, timeUnixS);
-      return ecefToEci({ frame: "ECEF", timeUnixS, positionM: geodeticToEcef(position), velocityMps: [0, 0, 0] }).positionM;
-    }
+    if (mover) return sitePosition(moverPosition(mover, timeUnixS).position, siteBody(mover), timeUnixS).eciPositionM;
     return null;
   };
 }

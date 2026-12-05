@@ -1,15 +1,20 @@
-import { ecefToEci } from "../frames/frames.ts";
+import { bodySurface } from "../frames/body-surface.ts";
 import { geodeticToEcef } from "../frames/geodesy.ts";
+import { MOON_RADIUS_M } from "../environment/moon.ts";
+import { selenographicToMoonFixed } from "../environment/moon-orientation.ts";
 import { sensorCoversTarget, type SensorTargetResolver } from "../sensors/sensors.ts";
-import type { CartesianState, Sensor, Vector3 } from "../types.ts";
+import type { CartesianState, CentralBody, Sensor, Vector3 } from "../types.ts";
 
 // Live "fold of coverage": how many satellites' sensors can see each surface
 // grid point at the current instant. Modeled on the legacy per-frame overlay.
+// The grid lies on the Earth (WGS84, ECEF) or on the Moon (mean sphere, Moon-fixed).
 export interface FoldGrid {
+  readonly body: CentralBody;
   readonly resolutionDeg: number;
   readonly latSegments: number;
   readonly lonSegments: number;
   readonly count: number;
+  /** Body-fixed positions: ECEF, or Moon-fixed for a lunar grid. */
   readonly positionsEcefM: Float64Array;
   readonly up: Float64Array;
 }
@@ -32,7 +37,7 @@ export const FOLD_COLORS: readonly (readonly [number, number, number])[] = [
   [0.8, 0.0, 0.5],
 ];
 
-export function buildFoldGrid(resolutionDeg = 2): FoldGrid {
+export function buildFoldGrid(resolutionDeg = 2, body: CentralBody = "earth"): FoldGrid {
   const latSegments = Math.ceil(180 / resolutionDeg);
   const lonSegments = Math.ceil(360 / resolutionDeg);
   const count = (latSegments + 1) * (lonSegments + 1);
@@ -46,18 +51,18 @@ export function buildFoldGrid(resolutionDeg = 2): FoldGrid {
     const cosLat = Math.cos(latitudeRad);
     for (let lonIndex = 0; lonIndex <= lonSegments; lonIndex += 1) {
       const longitudeRad = (-180 + (lonIndex / lonSegments) * 360) * degToRad;
-      const position = geodeticToEcef({ latitudeRad, longitudeRad, heightM: 0 });
+      const position = body === "moon" ? selenographicToMoonFixed(latitudeRad, longitudeRad, 0, MOON_RADIUS_M) : geodeticToEcef({ latitudeRad, longitudeRad, heightM: 0 });
       positionsEcefM[index * 3] = position[0];
       positionsEcefM[index * 3 + 1] = position[1];
       positionsEcefM[index * 3 + 2] = position[2];
-      // WGS84 geodetic surface normal at geodetic latitude/longitude.
+      // Geodetic surface normal (WGS84), or the sphere's radial direction on the Moon.
       up[index * 3] = cosLat * Math.cos(longitudeRad);
       up[index * 3 + 1] = cosLat * Math.sin(longitudeRad);
       up[index * 3 + 2] = sinLat;
       index += 1;
     }
   }
-  return { resolutionDeg, latSegments, lonSegments, count, positionsEcefM, up };
+  return { body, resolutionDeg, latSegments, lonSegments, count, positionsEcefM, up };
 }
 
 // Counts simultaneous sensor coverage per grid point. The elevation gate
@@ -73,6 +78,9 @@ export function computeFoldCounts(
   counts: Uint16Array,
 ): void {
   const sinMinElev = Math.sin(minimumElevationRad);
+  const surface = bodySurface(grid.body, timeUnixS);
+  // Satellites in the grid's body-fixed frame (ECEF as given, or Moon-fixed).
+  const fixed = satellites.map(satellite => grid.body === "earth" ? satellite.ecef.positionM : surface.toFixed(satellite.eci.positionM));
   const positions = grid.positionsEcefM;
   const up = grid.up;
   for (let index = 0; index < grid.count; index += 1) {
@@ -84,8 +92,9 @@ export function computeFoldCounts(
     const uz = up[index * 3 + 2]!;
     let count = 0;
     let targetEci: Vector3 | null = null;
-    for (const satellite of satellites) {
-      const s = satellite.ecef.positionM;
+    for (let k = 0; k < satellites.length; k += 1) {
+      const satellite = satellites[k]!;
+      const s = fixed[k]!;
       const dx = s[0] - px;
       const dy = s[1] - py;
       const dz = s[2] - pz;
@@ -95,7 +104,7 @@ export function computeFoldCounts(
       if (sinEl < sinMinElev) continue;
       if (useSensors) {
         if (satellite.sensors.length === 0) continue;
-        targetEci ??= ecefToEci({ frame: "ECEF", timeUnixS, positionM: [px, py, pz], velocityMps: [0, 0, 0] }).positionM;
+        targetEci ??= surface.toEci([px, py, pz]);
         if (!satellite.sensors.some(sensor => sensorCoversTarget(sensor, satellite.eci, targetEci!, resolveTarget))) continue;
       }
       count += 1;

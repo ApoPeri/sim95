@@ -13,7 +13,7 @@ import type { Mission, NumericalForceModel, OrbitalElements, Vector3 } from "../
 
 const J2000_UNIX_S = 946728000;
 const EPOCH = J2000_UNIX_S + 9000 * 86400;
-const MOON_ONLY: NumericalForceModel = { ...DEFAULT_NUMERICAL_FORCE_MODEL, gravityDegree: 0, gravityOrder: 0, sunGravity: false, moonGravity: true, drag: false, solarRadiationPressure: false };
+const MOON_ONLY: NumericalForceModel = { ...DEFAULT_NUMERICAL_FORCE_MODEL, gravityDegree: 0, gravityOrder: 0, sunGravity: false, moonGravity: true, moonGravityDegree: 0, drag: false, solarRadiationPressure: false };
 const llo: OrbitalElements = {
   semiMajorAxisM: MOON_RADIUS_M + 100e3, eccentricity: 0.01, inclinationRad: 90 * DEG_TO_RAD, raanRad: 20 * DEG_TO_RAD,
   argumentOfPeriapsisRad: 0, meanAnomalyRad: 0, epochUnixS: EPOCH,
@@ -120,4 +120,30 @@ test("missions validate and round-trip Moon-centred satellites", () => {
   // Earth-centred satellites serialise without the field.
   const earth = parseMission(serializeMission(withSat({ centralBody: "earth", orbit: { ...llo, semiMajorAxisM: 7e6 } })));
   assert.equal(earth.satellites[0]!.centralBody, undefined);
+});
+
+test("the Moon's flattening turns a low lunar orbit's plane at the J2 rate; a point-mass Moon barely does", async () => {
+  const { moonPoleEci } = await import("../../src/core/environment/moon-orientation.ts");
+  // Equatorial in the ECI-parallel axes: about 22° to the lunar equator.
+  const orbit: OrbitalElements = { semiMajorAxisM: MOON_RADIUS_M + 100e3, eccentricity: 0.001, inclinationRad: 0, raanRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: 0, epochUnixS: EPOCH };
+  const durationS = 5 * 86400;
+  const nodeTurn = (moonGravityDegree: number): { turnDeg: number; inclinationRad: number } => {
+    const ephemeris = new NumericalEphemeris(orbit, { ...MOON_ONLY, moonGravityDegree }, "moon");
+    const lineOfNodes = (t: number): { node: Vector3; inclinationRad: number } => {
+      const state = ephemeris.state(t);
+      const moon = moonStateEci(t);
+      const r = sub(state.positionM, moon.positionM), v = sub(state.velocityMps, moon.velocityMps);
+      const h: Vector3 = [r[1] * v[2] - r[2] * v[1], r[2] * v[0] - r[0] * v[2], r[0] * v[1] - r[1] * v[0]];
+      const p = moonPoleEci(t);
+      return { node: [p[1] * h[2] - p[2] * h[1], p[2] * h[0] - p[0] * h[2], p[0] * h[1] - p[1] * h[0]], inclinationRad: Math.acos((h[0] * p[0] + h[1] * p[1] + h[2] * p[2]) / norm(h)) };
+    };
+    const a = lineOfNodes(EPOCH), b = lineOfNodes(EPOCH + durationS);
+    const cosine = (a.node[0] * b.node[0] + a.node[1] * b.node[1] + a.node[2] * b.node[2]) / (norm(a.node) * norm(b.node));
+    return { turnDeg: Math.acos(Math.min(1, cosine)) / DEG_TO_RAD, inclinationRad: a.inclinationRad };
+  };
+  const field = nodeTurn(3);
+  const n = Math.sqrt(MOON_GM_M3_S2 / orbit.semiMajorAxisM ** 3);
+  const j2RateDeg = 1.5 * n * 2.0321e-4 * (1738000 / orbit.semiMajorAxisM) ** 2 * Math.cos(field.inclinationRad) * durationS / DEG_TO_RAD;
+  assert.ok(Math.abs(field.turnDeg - j2RateDeg) < 0.2 * j2RateDeg, `node turned ${field.turnDeg}°, J2 predicts ${j2RateDeg}°`);
+  assert.ok(nodeTurn(0).turnDeg < 0.2 * j2RateDeg);
 });

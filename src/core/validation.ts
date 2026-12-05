@@ -17,7 +17,9 @@ export function inRange(value: number, minimum: number, maximum: number, name: s
 }
 
 export function finiteVector(vector: Vector3, name: string): void {
-  if (!Array.isArray(vector) || vector.length !== 3 || !vector.every(Number.isFinite)) {
+  // Spelled out rather than vector.every(Number.isFinite): this runs on nearly every vector
+  // operation, and the callback form dominated hot loops such as footprint sampling.
+  if (!Array.isArray(vector) || vector.length !== 3 || !Number.isFinite(vector[0]) || !Number.isFinite(vector[1]) || !Number.isFinite(vector[2])) {
     throw new RangeError(`${name} must contain three finite numbers`);
   }
 }

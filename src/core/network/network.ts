@@ -1,5 +1,5 @@
+import { observeSite, siteBody, sitePosition } from "../scenario/ground-sites.ts";
 import { DEG_TO_RAD } from "../constants.ts";
-import { geodeticToEcef } from "../frames/geodesy.ts";
 import { moverPosition } from "../propagation/movers.ts";
 import { crossLineOfSight, groundSite, maybeVisibleFromSite, packedLineOfSight, packedRange, packPositions, rangeNeighbors, sortByRangeThenIndex, type PackedPositions, type RangeNeighbors } from "./link-geometry.ts";
 import { observeGroundStation } from "../environment/observation.ts";
@@ -90,7 +90,7 @@ function validateSnapshot(mission: Mission, snapshot: MissionSnapshot): void {
     finiteVector(station.ecefPositionM, "snapshot station.ecefPositionM");
     inRange(asset.position.heightM, 0, Number.MAX_VALUE, "station.heightM");
     inRange(asset.position.minimumElevationRad, 0, Math.PI / 2, "station.minimumElevationRad");
-    const expectedPositionM = geodeticToEcef(asset.position);
+    const expectedPositionM = sitePosition(asset.position, siteBody(asset), snapshot.timeUnixS).ecefPositionM;
     const differenceM = magnitude(subtract(station.ecefPositionM, expectedPositionM));
     const toleranceM = stationPositionRoundoffFactor * Math.max(1, magnitude(expectedPositionM));
     if (differenceM > toleranceM) throw new RangeError(`snapshot station position does not match mission station ${station.id}`);
@@ -100,7 +100,7 @@ function validateSnapshot(mission: Mission, snapshot: MissionSnapshot): void {
     if (!asset) throw new RangeError(`unknown snapshot mover ID ${mover.id}`);
     finiteVector(mover.ecefPositionM, "snapshot mover.ecefPositionM");
     finiteVector(mover.eciPositionM, "snapshot mover.eciPositionM");
-    const expectedPositionM = geodeticToEcef(moverPosition(asset, snapshot.timeUnixS).position);
+    const expectedPositionM = sitePosition(moverPosition(asset, snapshot.timeUnixS).position, siteBody(asset), snapshot.timeUnixS).ecefPositionM;
     const differenceM = magnitude(subtract(mover.ecefPositionM, expectedPositionM));
     const toleranceM = stationPositionRoundoffFactor * Math.max(1, magnitude(expectedPositionM));
     if (differenceM > toleranceM) throw new RangeError(`snapshot mover position does not match mission mover ${mover.id}`);
@@ -303,13 +303,15 @@ export function buildNetwork(mission: Mission, snapshot: MissionSnapshot, option
   if (maxDownlinks < 0 || !Number.isInteger(maxDownlinks)) throw new RangeError("maxDownlinks must be a nonnegative integer");
   const stationSites = stations.map(station => groundSite(station.position));
   const moverSites = movers.map(mover => groundSite({ ...mover.position, minimumElevationRad: 0 }, mover.ecefPositionM));
+  const moverBodies = new Map((mission.movers ?? []).map(mover => [mover.id, siteBody(mover)]));
   for (const satellite of satellites) {
     const satellitePositionM = satellite.ecef.positionM;
     const stationCandidates: { id: string; rangeM: number; elevationRad: number }[] = [];
     for (let index = 0; index < stations.length; index += 1) {
-      if (!maybeVisibleFromSite(stationSites[index]!, satellitePositionM, options.maxRangeM)) continue;
       const station = stations[index]!;
-      const observation = observeGroundStation(station.position, satellite.ecef);
+      const lunar = siteBody(station) === "moon";
+      if (!lunar && !maybeVisibleFromSite(stationSites[index]!, satellitePositionM, options.maxRangeM)) continue;
+      const observation = lunar ? observeSite(station.position, "moon", satellite.eci) : observeGroundStation(station.position, satellite.ecef);
       if (observation.visible && observation.rangeM <= options.maxRangeM) {
         stationCandidates.push({ id: station.id, rangeM: observation.rangeM, elevationRad: observation.elevationRad });
       }
@@ -320,8 +322,9 @@ export function buildNetwork(mission: Mission, snapshot: MissionSnapshot, option
     }
     for (let index = 0; index < movers.length; index += 1) {
       const site = moverSites[index]!;
-      if (!maybeVisibleFromSite(site, satellitePositionM, options.maxRangeM)) continue;
-      const observation = observeGroundStation(site.station, satellite.ecef);
+      const lunar = moverBodies.get(movers[index]!.id) === "moon";
+      if (!lunar && !maybeVisibleFromSite(site, satellitePositionM, options.maxRangeM)) continue;
+      const observation = lunar ? observeSite(site.station, "moon", satellite.eci) : observeGroundStation(site.station, satellite.ecef);
       if (observation.visible && observation.rangeM <= options.maxRangeM) {
         edges.push(createEdge(satellite.id, movers[index]!.id, observation.rangeM, "ground", options.processingDelayS));
       }

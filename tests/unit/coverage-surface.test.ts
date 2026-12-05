@@ -35,3 +35,35 @@ test("vertices take the nearest cell, wrapping across the antimeridian", () => {
   assert.equal(surface.vertexCell[vertexAt(0, 10)], 1);
   assert.equal(surface.vertexCell[vertexAt(60, 80)], 2);
 });
+
+test("a polygonal region keeps only the surface triangles centred inside it", () => {
+  const box = result([{ latitudeDeg: 0, longitudeDeg: 0 }], [-30, 30, -30, 30]);
+  const polygon = [[-20, -20], [-20, 20], [20, 0]].map(([lat, lon]) => [lat! * DEG_TO_RAD, lon! * DEG_TO_RAD] as const);
+  const whole = buildCoverageSurface(box, 2 * DEG_TO_RAD);
+  const clipped = buildCoverageSurface({ ...box, options: { ...box.options, polygon } }, 2 * DEG_TO_RAD);
+  assert.ok(clipped.indices.length > 0 && clipped.indices.length < whole.indices.length);
+  // A 40°-wide, 40°-tall triangle is 800 deg² of a 3600 deg² box: about 2/9 of the triangles.
+  const share = clipped.indices.length / whole.indices.length;
+  assert.ok(share > 0.18 && share < 0.27, `share ${share}`);
+});
+
+test("a polygon over the ±180° meridian keeps the surface triangles centred inside it", () => {
+  const box = result([{ latitudeDeg: 0, longitudeDeg: 180 }], [-30, 30, 150, -150]);
+  const polygon = [[-20, 160], [-20, -160], [20, 180]].map(([lat, lon]) => [lat! * DEG_TO_RAD, lon! * DEG_TO_RAD] as const);
+  const whole = buildCoverageSurface(box, 2 * DEG_TO_RAD);
+  const clipped = buildCoverageSurface({ ...box, options: { ...box.options, polygon } }, 2 * DEG_TO_RAD);
+  // The same triangle on the prime meridian keeps the same triangles, turned half way round.
+  const prime = result([{ latitudeDeg: 0, longitudeDeg: 0 }], [-30, 30, -30, 30]);
+  const primePolygon = [[-20, -20], [-20, 20], [20, 0]].map(([lat, lon]) => [lat! * DEG_TO_RAD, lon! * DEG_TO_RAD] as const);
+  const primeClipped = buildCoverageSurface({ ...prime, options: { ...prime.options, polygon: primePolygon } }, 2 * DEG_TO_RAD);
+  assert.equal(whole.indices.length, buildCoverageSurface(prime, 2 * DEG_TO_RAD).indices.length);
+  assert.equal(clipped.indices.length, primeClipped.indices.length);
+  // Every kept triangle lies near the meridian, none far round the globe.
+  for (let index = 0; index < clipped.indices.length; index += 1) {
+    const vertex = clipped.indices[index]!;
+    const x = surfaceX(clipped, vertex);
+    assert.ok(x < 0, "kept triangles face the ±180° meridian (negative ECEF x)");
+  }
+});
+
+function surfaceX(surface: ReturnType<typeof buildCoverageSurface>, vertex: number): number { return surface.positionsEcefM[vertex * 3]!; }

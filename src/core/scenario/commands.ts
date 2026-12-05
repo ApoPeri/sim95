@@ -1,6 +1,6 @@
+import { siteBody, sitePosition } from "./ground-sites.ts";
 import { analyzeCoverage } from "../access/coverage.ts";
-import { eciToEcef, ecefToEci } from "../frames/frames.ts";
-import { geodeticToEcef } from "../frames/geodesy.ts";
+import { eciToEcef } from "../frames/frames.ts";
 import { moverPosition } from "../propagation/movers.ts";
 import { buildNetwork, routeNetwork } from "../network/network.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
@@ -88,14 +88,14 @@ function positionFor(mission: Mission, timeUnixS: number, kind: string, id: stri
   if (kind === "target") {
     const station = mission.stations.find(asset => asset.id === id);
     if (!station) throw new RangeError(`Unknown target: ${id}`);
-    const ecef = geodeticToEcef(station.position);
-    return frame === "ECEF" ? ecef : ecefToEci({ frame: "ECEF", timeUnixS, positionM: ecef, velocityMps: [0, 0, 0] }).positionM;
+    const site = sitePosition(station.position, siteBody(station), timeUnixS);
+    return frame === "ECEF" ? site.ecefPositionM : site.eciPositionM;
   }
   if (kind === "mover") {
     const mover = (mission.movers ?? []).find(asset => asset.id === id);
     if (!mover) throw new RangeError(`Unknown mover: ${id}`);
-    const ecef = geodeticToEcef(moverPosition(mover, timeUnixS).position);
-    return frame === "ECEF" ? ecef : ecefToEci({ frame: "ECEF", timeUnixS, positionM: ecef, velocityMps: [0, 0, 0] }).positionM;
+    const site = sitePosition(moverPosition(mover, timeUnixS).position, siteBody(mover), timeUnixS);
+    return frame === "ECEF" ? site.ecefPositionM : site.eciPositionM;
   }
   throw new RangeError(`Unsupported object type: ${kind}`);
 }
@@ -130,16 +130,10 @@ commands.set("network", (mission, timeUnixS, args) => {
     const ecef = eciToEcef(eci);
     return { id: satellite.id, eci, ecef, subSatellite: { latitudeRad: 0, longitudeRad: 0, heightM: 0 } };
   });
-  const stations = mission.stations.map(station => {
-    const ecefPositionM = geodeticToEcef(station.position);
-    const eci = ecefToEci({ frame: "ECEF", timeUnixS, positionM: ecefPositionM, velocityMps: [0, 0, 0] as Vector3 });
-    return { id: station.id, ecefPositionM, eciPositionM: eci.positionM };
-  });
+  const stations = mission.stations.map(station => ({ id: station.id, ...sitePosition(station.position, siteBody(station), timeUnixS) }));
   const movers = (mission.movers ?? []).map(mover => {
     const { position, headingRad } = moverPosition(mover, timeUnixS);
-    const ecefPositionM = geodeticToEcef(position);
-    const eci = ecefToEci({ frame: "ECEF", timeUnixS, positionM: ecefPositionM, velocityMps: [0, 0, 0] as Vector3 });
-    return { id: mover.id, position, headingRad, ecefPositionM, eciPositionM: eci.positionM };
+    return { id: mover.id, position, headingRad, ...sitePosition(position, siteBody(mover), timeUnixS) };
   });
   const snapshot = { timeUnixS, earthAngleRad: 0, satellites, stations, movers };
   const edges = buildNetwork(mission, snapshot, { maxRangeM, processingDelayS: 0, maxLinksPerSatellite: 4 });

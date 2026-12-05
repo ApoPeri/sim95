@@ -1,9 +1,10 @@
 import { TAU, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../constants.ts";
-import { applyAttitudeOffset, bodyAxesEci } from "../spacecraft/attitude.ts";
+import { applyAttitudeOffset, bodyAxesEci, type AttitudeCentre } from "../spacecraft/attitude.ts";
 import { lvlhAxes, vectorFromAxes, vectorToAxes } from "../frames/local-frames.ts";
 import { solarIlluminationFraction } from "../environment/eclipse.ts";
 import { earthAngularVelocityRadS, ecefVectorToEci, eciVectorToEcef } from "../frames/frames.ts";
-import { moonPositionEciM } from "../environment/moon.ts";
+import { MOON_RADIUS_M, moonPositionEciM, moonStateEci } from "../environment/moon.ts";
+import { clearOfSphere } from "../environment/occultation.ts";
 import { compileSensorExpression, evaluateSensorExpression } from "./sensor-expression.ts";
 import { sunPositionEciM } from "../environment/sun.ts";
 import { ecefToGeodetic } from "../frames/geodesy.ts";
@@ -13,6 +14,10 @@ import { finite, finiteVector, inRange, positive } from "../validation.ts";
 import { add, cross, dot, magnitude, scale, subtract } from "../vector.ts";
 
 const angularRoundoffTolerance = 32 * Number.EPSILON;
+// Beyond this geocentric distance a line of sight may pass the Moon (perigee ~356 000 km).
+const MOON_CHECK_RADIUS_M = 100_000e3;
+// A target within this height of the Moon's mean radius counts as on its surface.
+const LUNAR_SURFACE_BAND_M = 50e3;
 const rayRadiusRoundoffFactor = 16 * Number.EPSILON;
 
 type SensorBasis = { x: Vector3; y: Vector3; z: Vector3 };
@@ -198,28 +203,92 @@ function rotate(vector: Vector3, axis: Vector3, sine: number, cosine: number): V
 // Sensor axes in ECI. Pointing modes are defined in the orbit frame; a body-mounted
 // sensor (see mountedSensors) is then turned by the rotation the satellite's manual
 // attitude offset applies to its profile axes.
-export function sensorBasis(sensor: Sensor, state: CartesianState<"ECI">, resolveTarget?: SensorTargetResolver): SensorBasis {
-  const basis = pointingBasis(sensor, state, resolveTarget);
+/**
+ * What a drawn sensor ray can land on. The Earth always; the Moon too when its geocentric
+ * state is given. A satellite orbiting the Moon points its nadir, LVLH axes and body attitude
+ * about the Moon instead of the Earth: its sensors carry `referenceBody: "moon"` (see
+ * mountedSensors), or `centralBody: "moon"` here says so for a bare sensor.
+ */
+export interface SensorSurfaces {
+  readonly moon?: CartesianState<"ECI"> | null;
+  readonly centralBody?: "earth" | "moon";
+}
+
+export type SensorSurfaceBody = "earth" | "moon";
+
+export function sensorBasis(sensor: Sensor, state: CartesianState<"ECI">, resolveTarget?: SensorTargetResolver, surfaces?: SensorSurfaces): SensorBasis {
+  const lunar = sensor.referenceBody === "moon" || surfaces?.centralBody === "moon";
+  const moon = lunar ? surfaces?.moon ?? moonStateEci(state.timeUnixS) : null;
+  if (moon) {
+    // Directions do not change under a shift of origin: work about the Moon's centre, with
+    // targets shifted the same way, and the axes that come back serve in geocentric ECI.
+    const relative: CartesianState<"ECI"> = { frame: "ECI", timeUnixS: state.timeUnixS, positionM: subtract(state.positionM, moon.positionM), velocityMps: subtract(state.velocityMps, moon.velocityMps) };
+    const shifted: SensorTargetResolver | undefined = resolveTarget && ((id, timeUnixS) => {
+      const target = resolveTarget(id, timeUnixS);
+      return target ? subtract(target, moon.positionM) : null;
+    });
+    return mountedBasis(sensor, pointingBasis(sensor, relative, shifted), state, { ...moon, radiusM: MOON_RADIUS_M });
+  }
+  return mountedBasis(sensor, pointingBasis(sensor, state, resolveTarget), state);
+}
+
+// A pointing basis turned with the satellite body when the sensor is body-mounted with an
+// offset. The attitude is taken about `centre`, the body the satellite orbits.
+function mountedBasis(sensor: Sensor, basis: SensorBasis, state: CartesianState<"ECI">, centre?: AttitudeCentre): SensorBasis {
   const mount = sensor.bodyMount;
   if (!mount || (mount.offset.azimuthRad === 0 && mount.offset.elevationRad === 0)) return basis;
-  const nominal = bodyAxesEci(mount.attitude, state);
+  const nominal = bodyAxesEci(mount.attitude, state, centre);
   const turned = applyAttitudeOffset(nominal, mount.offset);
   // The sensor is fixed in the body: its axes keep their body coordinates as the body turns.
   const rotate = (vector: Vector3): Vector3 => vectorFromAxes(turned, vectorToAxes(nominal, vector));
   return { x: rotate(basis.x), y: rotate(basis.y), z: rotate(basis.z) };
 }
 
+/**
+ * The custom pointing that aims a sensor's boresight along `directionEci` (from the
+ * satellite): the inverse of the "custom" case of pointingBasis. A body-mounted sensor (see
+ * mountedSensors) is aimed through its mount, so the turned boresight is the one that points
+ * there; a lunar sensor's off-nadir angle is from the Moon's nadir.
+ */
+export function customPointingToward(sensor: Sensor, state: CartesianState<"ECI">, directionEci: Vector3): { readonly mode: "custom"; readonly offNadirRad: number; readonly azimuthRad: number } {
+  let direction = unit(directionEci, "pointing direction");
+  const moon = sensor.referenceBody === "moon" ? moonStateEci(state.timeUnixS) : null;
+  const local: CartesianState<"ECI"> = moon
+    ? { frame: "ECI", timeUnixS: state.timeUnixS, positionM: subtract(state.positionM, moon.positionM), velocityMps: subtract(state.velocityMps, moon.velocityMps) }
+    : state;
+  const mount = sensor.bodyMount;
+  if (mount && (mount.offset.azimuthRad !== 0 || mount.offset.elevationRad !== 0)) {
+    // mountedBasis turns a pointing axis v to turned·(nominal⁻¹·v); undo that.
+    const nominal = bodyAxesEci(mount.attitude, state, moon ? { ...moon, radiusM: MOON_RADIUS_M } : undefined);
+    const turned = applyAttitudeOffset(nominal, mount.offset);
+    direction = vectorFromAxes(nominal, vectorToAxes(turned, direction));
+  }
+  const { x, y, z } = lvlhAxes(local);
+  // pointingBasis gives boresight = cos θ z + sin θ (cos α x + sin α y).
+  const offNadirRad = Math.acos(Math.max(-1, Math.min(1, dot(direction, z))));
+  const azimuth = Math.atan2(dot(direction, y), dot(direction, x));
+  return { mode: "custom", offNadirRad, azimuthRad: offNadirRad < 1e-12 ? 0 : (azimuth + TAU) % TAU };
+}
+
 const mountCache = new WeakMap<readonly Sensor[], { readonly key: string; readonly sensors: readonly Sensor[] }>();
-// The satellite's sensors, mounted on its body when it has a nonzero attitude offset.
-// `offset` overrides the bus offset (e.g. a ring drag preview).
-export function mountedSensors(satellite: { readonly sensors: readonly Sensor[]; readonly bus?: { readonly attitude: AttitudeProfile; readonly attitudeOffset?: AttitudeOffset } }, offset?: AttitudeOffset): readonly Sensor[] {
+// The satellite's sensors, mounted on its body when it has a nonzero attitude offset, and
+// tagged with referenceBody "moon" when it orbits the Moon. `offset` overrides the bus offset
+// (e.g. a ring drag preview).
+export function mountedSensors(satellite: { readonly sensors: readonly Sensor[]; readonly bus?: { readonly attitude: AttitudeProfile; readonly attitudeOffset?: AttitudeOffset }; readonly centralBody?: "earth" | "moon"; readonly ephemeris?: { readonly frame?: string } }, offset?: AttitudeOffset): readonly Sensor[] {
   const bus = satellite.bus;
   const effective = offset ?? bus?.attitudeOffset;
-  if (!bus || !effective || (effective.azimuthRad === 0 && effective.elevationRad === 0) || satellite.sensors.length === 0) return satellite.sensors;
-  const key = `${effective.azimuthRad},${effective.elevationRad},${JSON.stringify(bus.attitude)}`;
+  // The same test as satelliteBody (central-body.ts): an ephemeris in a Moon frame, else centralBody.
+  const lunar = satellite.ephemeris ? satellite.ephemeris.frame === "MOON" || satellite.ephemeris.frame === "MOON_FIXED" : satellite.centralBody === "moon";
+  const mounted = Boolean(bus && effective && (effective.azimuthRad !== 0 || effective.elevationRad !== 0));
+  if ((!mounted && !lunar) || satellite.sensors.length === 0) return satellite.sensors;
+  const key = `${lunar}|${mounted ? `${effective!.azimuthRad},${effective!.elevationRad},${JSON.stringify(bus!.attitude)}` : ""}`;
   const hit = mountCache.get(satellite.sensors);
   if (hit?.key === key) return hit.sensors;
-  const sensors = satellite.sensors.map(sensor => ({ ...sensor, bodyMount: { attitude: bus.attitude, offset: effective } }));
+  const sensors = satellite.sensors.map(sensor => ({
+    ...sensor,
+    ...(mounted ? { bodyMount: { attitude: bus!.attitude, offset: effective! } } : {}),
+    ...(lunar ? { referenceBody: "moon" as const } : {}),
+  }));
   mountCache.set(satellite.sensors, { key, sensors });
   return sensors;
 }
@@ -313,9 +382,11 @@ function pointingBasis(sensor: Sensor, state: CartesianState<"ECI">, resolveTarg
 }
 
 // targetVelocityEciMps feeds the angular-rate limit and the expression gate; when it is
-// omitted the target is treated as fixed to the rotating Earth.
-export function sensorCoversTarget(sensor: Sensor, stateECI: CartesianState<"ECI">, targetPositionEciM: Vector3, resolveTarget?: SensorTargetResolver, targetVelocityEciMps?: Vector3): boolean {
-  const basis = sensorBasis(sensor, stateECI, resolveTarget);
+// omitted the target is treated as fixed to the rotating Earth. `knownBasis` is
+// sensorBasis(sensor, stateECI, resolveTarget) when the caller already has it (it depends on
+// the satellite and pointing, not the target), saving its work across many targets.
+export function sensorCoversTarget(sensor: Sensor, stateECI: CartesianState<"ECI">, targetPositionEciM: Vector3, resolveTarget?: SensorTargetResolver, targetVelocityEciMps?: Vector3, knownBasis?: ReturnType<typeof sensorBasis>): boolean {
+  const basis = knownBasis ?? sensorBasis(sensor, stateECI, resolveTarget);
   finiteVector(targetPositionEciM, "targetPositionEciM");
   const displacement = subtract(targetPositionEciM, stateECI.positionM);
   finiteVector(displacement, "sensor-target displacementM");
@@ -344,13 +415,28 @@ export function sensorCoversTarget(sensor: Sensor, stateECI: CartesianState<"ECI
       && Math.atan2(Math.abs(across), forward) <= geometry.crossTrackHalfAngleRad + angularRoundoffTolerance;
   }
   if (!withinAngles || !hasEarthLineOfSight(stateECI.positionM, targetPositionEciM)) return false;
+  // The Moon blocks the view too, but only a path with an end beyond cislunar-near space can
+  // reach it (the Moon never comes within 350 000 km), so Earth-orbit coverage skips the test.
+  let moonM: Vector3 | null = null;
+  const nearMoon = magnitude(stateECI.positionM) > MOON_CHECK_RADIUS_M || magnitude(targetPositionEciM) > MOON_CHECK_RADIUS_M;
+  if (nearMoon) {
+    moonM = moonPositionEciM(stateECI.timeUnixS);
+    // A target on the surface touches the sphere: test against one a hair smaller.
+    if (!clearOfSphere(stateECI.positionM, targetPositionEciM, moonM, MOON_RADIUS_M * (1 - 1e-7))) return false;
+  }
   const constraints = sensor.constraints;
   if (!constraints) return true;
   if (constraints.innerCutoutHalfAngleRad > 0 && offBoresightRad <= constraints.innerCutoutHalfAngleRad + angularRoundoffTolerance) return false;
   const rangeM = magnitude(displacement);
   if (constraints.minimumRangeM > 0 && rangeM < constraints.minimumRangeM) return false;
   if (constraints.maximumRangeM > 0 && rangeM > constraints.maximumRangeM) return false;
-  if (constraints.minimumElevationRad > 0) {
+  const onMoon = moonM !== null && magnitude(subtract(targetPositionEciM, moonM)) < MOON_RADIUS_M + LUNAR_SURFACE_BAND_M;
+  if (constraints.minimumElevationRad > 0 && onMoon) {
+    // A target on the Moon: elevation above its local horizon, the sphere's normal.
+    const up = unit(subtract(targetPositionEciM, moonM!), "lunar target up");
+    const sineElevation = dot(up, scale(displacement, -1 / magnitude(displacement)));
+    if (sineElevation < Math.sin(constraints.minimumElevationRad)) return false;
+  } else if (constraints.minimumElevationRad > 0) {
     const targetEcefM = eciVectorToEcef(targetPositionEciM, stateECI.timeUnixS);
     const satelliteEcefM = eciVectorToEcef(stateECI.positionM, stateECI.timeUnixS);
     const geodetic = ecefToGeodetic(targetEcefM);
@@ -495,17 +581,47 @@ export function intersectEarthRay(originM: Vector3, direction: Vector3): Vector3
 // their horizon is close by.
 const MINIMUM_SPACE_BEAM_M = 2_000e3;
 
+/** Where a ray first meets the Moon's sphere centred at `moonM`, or null when it misses. */
+export function intersectMoonRay(originM: Vector3, direction: Vector3, moonM: Vector3): Vector3 | null {
+  const d = unit(direction, "ray direction");
+  const offset = subtract(originM, moonM);
+  const along = dot(offset, d);
+  const discriminant = along * along - (dot(offset, offset) - MOON_RADIUS_M * MOON_RADIUS_M);
+  if (discriminant < 0) return null;
+  const root = Math.sqrt(discriminant);
+  const near = -along - root;
+  const distance = near >= 0 ? near : -along + root;
+  if (distance < 0) return null;
+  return add(originM, scale(d, distance));
+}
+
+/** The first surface a ray meets, the Earth or (when given) the Moon, or null. */
+export function intersectSurfaceRay(originM: Vector3, direction: Vector3, surfaces?: SensorSurfaces): { readonly pointM: Vector3; readonly body: SensorSurfaceBody } | null {
+  const earth = intersectEarthRay(originM, direction);
+  const moon = surfaces?.moon ? intersectMoonRay(originM, direction, surfaces.moon.positionM) : null;
+  if (earth && moon) {
+    return magnitude(subtract(moon, originM)) < magnitude(subtract(earth, originM)) ? { pointM: moon, body: "moon" } : { pointM: earth, body: "earth" };
+  }
+  if (earth) return { pointM: earth, body: "earth" };
+  if (moon) return { pointM: moon, body: "moon" };
+  return null;
+}
+
 /**
- * Where a sensor ray from `originM` ends when drawn: on the Earth where it hits, otherwise out
- * in space at the horizon distance (where a ray grazing the limb meets the Earth, so the beam
- * runs on smoothly as the ray leaves the limb), and never shorter than MINIMUM_SPACE_BEAM_M.
+ * Where a sensor ray from `originM` ends when drawn: on the Earth (or the Moon, when the
+ * surfaces include it) where it hits, otherwise out in space at the horizon distance of the
+ * body the satellite orbits (where a ray grazing its limb meets it, so the beam runs on
+ * smoothly as the ray leaves the limb), and never shorter than the minimum beam.
  */
-export function sensorRayEnd(originM: Vector3, direction: Vector3): { readonly pointM: Vector3; readonly hit: boolean } {
-  const hit = intersectEarthRay(originM, direction);
-  if (hit) return { pointM: hit, hit: true };
-  const radius = magnitude(originM);
-  const horizonRange = Math.sqrt(Math.max(0, radius * radius - WGS84_SEMI_MAJOR_AXIS_M * WGS84_SEMI_MAJOR_AXIS_M));
-  return { pointM: add(originM, scale(unit(direction, "ray direction"), Math.max(horizonRange, MINIMUM_SPACE_BEAM_M))), hit: false };
+export function sensorRayEnd(originM: Vector3, direction: Vector3, surfaces?: SensorSurfaces): { readonly pointM: Vector3; readonly hit: boolean; readonly body: SensorSurfaceBody | null } {
+  const hit = intersectSurfaceRay(originM, direction, surfaces);
+  if (hit) return { pointM: hit.pointM, hit: true, body: hit.body };
+  const aboutMoon = surfaces?.centralBody === "moon" && surfaces.moon;
+  const radius = aboutMoon ? magnitude(subtract(originM, surfaces.moon!.positionM)) : magnitude(originM);
+  const bodyRadius = aboutMoon ? MOON_RADIUS_M : WGS84_SEMI_MAJOR_AXIS_M;
+  const horizonRange = Math.sqrt(Math.max(0, radius * radius - bodyRadius * bodyRadius));
+  const minimumBeam = MINIMUM_SPACE_BEAM_M * bodyRadius / WGS84_SEMI_MAJOR_AXIS_M;
+  return { pointM: add(originM, scale(unit(direction, "ray direction"), Math.max(horizonRange, minimumBeam))), hit: false, body: null };
 }
 
 export function boundaryDirection(geometry: SensorGeometry, fraction: number): Vector3 {
@@ -588,10 +704,12 @@ export function sensorOutlineDirection(geometry: SensorGeometry, fraction: numbe
   return coneDirection(centre - half, inner + ((fraction - 0.5 - arc) / (0.5 - arc)) * (outer - inner));
 }
 
-export function sensorFootprint(sensor: Sensor, stateECI: CartesianState<"ECI">, samples = 64, resolveTarget?: SensorTargetResolver): readonly (Vector3 | null)[] {
+export function sensorFootprint(sensor: Sensor, stateECI: CartesianState<"ECI">, samples = 64, resolveTarget?: SensorTargetResolver, surfaces?: SensorSurfaces): readonly (Vector3 | null)[] {
   if (!Number.isInteger(samples) || samples < 4 || samples > 4096) throw new RangeError("samples must be an integer between 4 and 4096");
-  const basis = sensorBasis(sensor, stateECI, resolveTarget);
-  const boresightHit = intersectEarthRay(stateECI.positionM, basis.z);
+  const basis = sensorBasis(sensor, stateECI, resolveTarget, surfaces);
+  // With the Moon among the surfaces, the outline lands on whichever body each ray meets first.
+  const castRay = (direction: Vector3): Vector3 | null => surfaces?.moon ? intersectSurfaceRay(stateECI.positionM, direction, surfaces)?.pointM ?? null : intersectEarthRay(stateECI.positionM, direction);
+  const boresightHit = castRay(basis.z);
   // Multi-loop outlines (an axe blade's two lobes, or a boundary and its central hole) are returned in one array with a null
   // between the loops, the same separator a boundary point that misses the Earth uses: a
   // caller draws each run of consecutive points as its own closed outline.
@@ -608,7 +726,7 @@ export function sensorFootprint(sensor: Sensor, stateECI: CartesianState<"ECI">,
     }
     const local = sensorOutlineDirection(sensor.geometry, step / perLoop, loop, cutoutRad);
     const boundary = add(add(scale(basis.x, local[0]), scale(basis.y, local[1])), scale(basis.z, local[2]));
-    const boundaryHit = intersectEarthRay(stateECI.positionM, boundary);
+    const boundaryHit = castRay(boundary);
     if (boundaryHit !== null || boresightHit === null) {
       points.push(boundaryHit);
       continue;
@@ -620,7 +738,7 @@ export function sensorFootprint(sensor: Sensor, stateECI: CartesianState<"ECI">,
       const fraction = (lower + upper) / 2;
       if (fraction === lower || fraction === upper) break;
       const ray = add(scale(basis.z, 1 - fraction), scale(boundary, fraction));
-      const hit = intersectEarthRay(stateECI.positionM, ray);
+      const hit = castRay(ray);
       if (hit === null) upper = fraction;
       else {
         lower = fraction;

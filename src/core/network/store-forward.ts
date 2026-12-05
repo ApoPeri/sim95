@@ -1,10 +1,11 @@
-import { eciToEcef } from "../frames/frames.ts";
+import { observeSite, siteBody } from "../scenario/ground-sites.ts";
+import { ecefToEci, eciToEcef } from "../frames/frames.ts";
 import { moverPosition } from "../propagation/movers.ts";
 import { createDefaultConstellationNetwork } from "../scenario/mission.ts";
 import { groundSite, maybeVisibleFromSite, packedLineOfSight, packPositions, rangeNeighbors } from "./link-geometry.ts";
 import { hasEarthLineOfSight, observeGroundStation } from "../environment/observation.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
-import type { CartesianState, ConstellationGroup, ConstellationNetwork, GeodeticPosition, Mission, SatelliteAsset } from "../types.ts";
+import type { CartesianState, CentralBody, ConstellationGroup, ConstellationNetwork, GeodeticPosition, Mission, SatelliteAsset } from "../types.ts";
 import { finite } from "../validation.ts";
 import { magnitude, subtract } from "../vector.ts";
 
@@ -104,7 +105,7 @@ export function buildStoreForwardGraph(mission: Mission, group: ConstellationGro
 type Endpoint =
   | { readonly kind: "node"; readonly localIdx: number }
   | { readonly kind: "satellite"; readonly ecefAt: (timeUnixS: number) => CartesianState<"ECEF"> }
-  | { readonly kind: "ground"; readonly geodeticAt: (timeUnixS: number) => GeodeticPosition; readonly minimumElevationRad: number };
+  | { readonly kind: "ground"; readonly geodeticAt: (timeUnixS: number) => GeodeticPosition; readonly minimumElevationRad: number; readonly body: CentralBody };
 
 function resolveEndpoint(mission: Mission, graph: StoreForwardGraph, network: ConstellationNetwork, id: string): Endpoint | null {
   const localIdx = graph.satellites.findIndex(satellite => satellite.id === id);
@@ -112,9 +113,9 @@ function resolveEndpoint(mission: Mission, graph: StoreForwardGraph, network: Co
   const satellite = mission.satellites.find(asset => asset.id === id);
   if (satellite) return { kind: "satellite", ecefAt: timeUnixS => eciToEcef(propagateSatellite(satellite, timeUnixS)) };
   const station = mission.stations.find(asset => asset.id === id);
-  if (station) return { kind: "ground", geodeticAt: () => station.position, minimumElevationRad: Math.max(station.position.minimumElevationRad, network.downlinkMinimumElevationRad) };
+  if (station) return { kind: "ground", geodeticAt: () => station.position, minimumElevationRad: Math.max(station.position.minimumElevationRad, network.downlinkMinimumElevationRad), body: siteBody(station) };
   const mover = (mission.movers ?? []).find(asset => asset.id === id);
-  if (mover) return { kind: "ground", geodeticAt: timeUnixS => moverPosition(mover, timeUnixS).position, minimumElevationRad: network.downlinkMinimumElevationRad };
+  if (mover) return { kind: "ground", geodeticAt: timeUnixS => moverPosition(mover, timeUnixS).position, minimumElevationRad: network.downlinkMinimumElevationRad, body: siteBody(mover) };
   return null;
 }
 
@@ -135,6 +136,9 @@ function endpointContacts(graph: StoreForwardGraph, network: ConstellationNetwor
       if (endpointPositionM) {
         const rangeM = magnitude(subtract(satellite.positionM, endpointPositionM));
         access = rangeM >= network.minimumRangeM && rangeM <= network.maximumRangeM && hasEarthLineOfSight(satellite.positionM, endpointPositionM);
+      } else if (site && endpoint.kind === "ground" && endpoint.body === "moon") {
+        const observation = observeSite(site.station, "moon", ecefToEci(satellite));
+        access = observation.visible && observation.rangeM <= network.maximumRangeM;
       } else if (site && maybeVisibleFromSite(site, satellite.positionM, network.maximumRangeM)) {
         const observation = observeGroundStation(site.station, satellite);
         access = observation.visible && observation.rangeM <= network.maximumRangeM;

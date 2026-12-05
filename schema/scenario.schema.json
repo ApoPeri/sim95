@@ -406,6 +406,14 @@
           "description": "Epoch of the generated elements. Default: the scenario epoch.",
           "type": "number"
         },
+        "stagger": {
+          "description": "Moves every other plane (the 2nd, 4th, …): some of its slots ahead along the orbit, and the\nplane itself in RAAN. With F = 0, each slot's satellites form a ring that shares one argument\nof latitude; staggering alternate members zigzags that ring. Default: no stagger.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/WalkerStagger"
+            }
+          ]
+        },
         "member": {
           "description": "What every member carries. Sensor ids are prefixed with the member id to stay unique.",
           "allOf": [
@@ -873,6 +881,14 @@
         },
         "position": {
           "$ref": "#/$defs/GroundStation"
+        },
+        "body": {
+          "description": "The body the site stands on. Default \"earth\" (geodetic WGS84 position). On \"moon\" the\nposition is selenographic: IAU mean-Earth/polar-axis latitude, east longitude and\nheight above the 1737.4 km mean radius.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/CentralBody"
+            }
+          ]
         },
         "rf": {
           "description": "The site's receiving antenna for link budgets.",
@@ -1565,6 +1581,14 @@
             "$ref": "#/$defs/MoverWaypoint"
           }
         },
+        "body": {
+          "description": "The body the waypoints are on (selenographic on the Moon). Default \"earth\".",
+          "allOf": [
+            {
+              "$ref": "#/$defs/CentralBody"
+            }
+          ]
+        },
         "role": {
           "description": "A few words on what the asset does in this scenario.",
           "type": "string"
@@ -1637,6 +1661,10 @@
         },
         "moonGravity": {
           "type": "boolean"
+        },
+        "moonGravityDegree": {
+          "description": "Degree of the Moon's gravity field near it (within 66,000 km): 0 is a point mass, 2 adds its\nflattening and ellipticity (J2, C22), 3 (the default) the degree-3 terms of LP150Q.",
+          "type": "number"
         },
         "drag": {
           "type": "boolean"
@@ -2148,6 +2176,9 @@
             "^x-": {}
           },
           "additionalProperties": false
+        },
+        "referenceBody": {
+          "const": "moon"
         }
       },
       "required": [
@@ -3814,6 +3845,31 @@
         "lengthM",
         "diameterM"
       ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "WalkerStagger": {
+      "description": "An offset for alternate planes (the 2nd, 4th, …) of a Walker pattern.",
+      "type": "object",
+      "properties": {
+        "phaseRad": {
+          "description": "How far the staggered slots move ahead in argument of latitude, −π to π. Default 0.",
+          "type": "number"
+        },
+        "slots": {
+          "description": "Which slots move along the orbit, numbered from 1 within each plane. Default: every slot.",
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "raanRad": {
+          "description": "How far alternate planes turn east in RAAN, −π to π. The whole plane moves. Default 0.",
+          "type": "number"
+        }
+      },
       "patternProperties": {
         "^x-": {}
       },

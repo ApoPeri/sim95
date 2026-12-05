@@ -100,6 +100,8 @@ export function analyzeTargetPasses(mission: Mission, stationId: string, options
   validateMission(mission);
   const station = mission.stations.find(asset => asset.id === stationId);
   if (!station) throw new RangeError(`Unknown ground target: ${stationId}`);
+  // Passes are drawn as ground tracks over Earth.
+  if (station.body === "moon") throw new RangeError(`${station.name} is on the Moon; target passes are drawn over Earth. Contact windows and links work for lunar sites.`);
   const kinds = [...new Set(options.tracks)];
   if (kinds.length === 0) throw new RangeError(`tracks must name at least one of ${PASS_TRACK_KINDS.join(", ")}`);
   for (const kind of kinds) if (!PASS_TRACK_KINDS.includes(kind)) throw new RangeError(`tracks must only contain ${PASS_TRACK_KINDS.join(", ")}`);

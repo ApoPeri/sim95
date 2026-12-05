@@ -5,7 +5,10 @@ import { sensorCoversTarget, type SensorTargetResolver } from "../sensors/sensor
 import { sampleGridField } from "../sensors/footprint-grid.ts";
 import { ecefToEci } from "../frames/frames.ts";
 import { dot, magnitude, subtract } from "../vector.ts";
-import type { CartesianState, GainPattern, Sensor, SensorGeometry, SensorRfAdvanced, Vector3 } from "../types.ts";
+import { MOON_RADIUS_M } from "../environment/moon.ts";
+import { selenographicToMoonFixed } from "../environment/moon-orientation.ts";
+import { moonSurface } from "../frames/body-surface.ts";
+import type { CartesianState, CentralBody, GainPattern, Sensor, SensorGeometry, SensorRfAdvanced, Vector3 } from "../types.ts";
 
 const BOLTZMANN_DBW = -228.6;
 const DEFAULT_SYSTEM_NOISE_TEMP_K = 290;
@@ -84,20 +87,41 @@ function offNadirAngleDeg(satEcefM: Vector3, groundEcefM: Vector3): number {
   return Math.acos(Math.max(-1, Math.min(1, dot(nadir, toGround)))) / DEG_TO_RAD;
 }
 
-export function requiredEirp(satEcefM: Vector3, latitudeRad: number, longitudeRad: number, rf: SensorRfAdvanced, minimumElevationRad: number): RequiredEirpResult {
-  const groundEcefM = geodeticToEcef({ latitudeRad, longitudeRad, heightM: 0 });
-  const target: CartesianState<"ECEF"> = { frame: "ECEF", timeUnixS: 0, positionM: satEcefM, velocityMps: [0, 0, 0] };
-  const observation = observeGroundStation({ latitudeRad, longitudeRad, heightM: 0, minimumElevationRad }, target);
-  const elevationDeg = observation.elevationRad / DEG_TO_RAD;
-  const distanceKm = observation.rangeM / 1000;
+/**
+ * The EIRP a satellite needs to close the link to a ground point. `satEcefM` is in the fixed
+ * frame of `body`: ECEF for the Earth (geodetic latitude), Moon-fixed for the Moon
+ * (selenographic latitude on its mean sphere), where there is no atmosphere, rain or ionosphere.
+ */
+export function requiredEirp(satEcefM: Vector3, latitudeRad: number, longitudeRad: number, rf: SensorRfAdvanced, minimumElevationRad: number, body: CentralBody = "earth"): RequiredEirpResult {
+  const lunar = body === "moon";
+  let groundEcefM: Vector3;
+  let elevationRad: number;
+  let rangeM: number;
+  let visible: boolean;
+  if (lunar) {
+    groundEcefM = selenographicToMoonFixed(latitudeRad, longitudeRad, 0, MOON_RADIUS_M);
+    const lineOfSight = subtract(satEcefM, groundEcefM);
+    rangeM = magnitude(lineOfSight);
+    elevationRad = Math.asin(Math.max(-1, Math.min(1, dot(lineOfSight, groundEcefM) / (rangeM * MOON_RADIUS_M))));
+    visible = elevationRad >= minimumElevationRad;
+  } else {
+    groundEcefM = geodeticToEcef({ latitudeRad, longitudeRad, heightM: 0 });
+    const target: CartesianState<"ECEF"> = { frame: "ECEF", timeUnixS: 0, positionM: satEcefM, velocityMps: [0, 0, 0] };
+    const observation = observeGroundStation({ latitudeRad, longitudeRad, heightM: 0, minimumElevationRad }, target);
+    elevationRad = observation.elevationRad;
+    rangeM = observation.rangeM;
+    visible = observation.visible;
+  }
+  const elevationDeg = elevationRad / DEG_TO_RAD;
+  const distanceKm = rangeM / 1000;
   const offNadirDeg = offNadirAngleDeg(satEcefM, groundEcefM);
-  if (!observation.visible) return { visible: false, elevationDeg, distanceKm, offNadirAngleDeg: offNadirDeg, requiredEirpDbm: NaN, pathLossDb: NaN };
+  if (!visible) return { visible: false, elevationDeg, distanceKm, offNadirAngleDeg: offNadirDeg, requiredEirpDbm: NaN, pathLossDb: NaN };
 
   const rxGainDbi = rf.gainPattern ? lookupGainPattern(rf.gainPattern, 0, offNadirDeg) : rf.rxGainDbi;
   let lossDb = freeSpacePathLossDb(distanceKm, rf.frequencyMHz);
-  if (rf.atmospheric) lossDb += atmosphericLossDb(elevationDeg, rf.frequencyMHz);
-  if (rf.rain) lossDb += rainLossDb(elevationDeg, rf.frequencyMHz, DEFAULT_RAIN_RATE_MM_HR);
-  if (rf.ionospheric) lossDb += ionosphericLossDb(elevationDeg, rf.frequencyMHz);
+  if (rf.atmospheric && !lunar) lossDb += atmosphericLossDb(elevationDeg, rf.frequencyMHz);
+  if (rf.rain && !lunar) lossDb += rainLossDb(elevationDeg, rf.frequencyMHz, DEFAULT_RAIN_RATE_MM_HR);
+  if (rf.ionospheric && !lunar) lossDb += ionosphericLossDb(elevationDeg, rf.frequencyMHz);
 
   const bandwidthHz = rf.bandwidthMHz * 1e6;
   const noisePowerDbw = BOLTZMANN_DBW + 10 * Math.log10(DEFAULT_SYSTEM_NOISE_TEMP_K) + 10 * Math.log10(bandwidthHz) + rf.noiseFigureDb;
@@ -172,6 +196,8 @@ export interface RequiredEirpFootprint {
   readonly maxEirpDbm: number;
   readonly footprintRadiusDeg: number;
   readonly fovHalfDeg: number;
+  /** The body the grid lies on: "moon" (selenographic) for a sensor on a lunar satellite. */
+  readonly body?: CentralBody;
 }
 
 export interface RgbColor { readonly r: number; readonly g: number; readonly b: number }
@@ -214,9 +240,15 @@ function maxHalfAngleRad(geometry: SensorGeometry): number {
   return geometry.halfAngleRad;
 }
 
-export function computeRequiredEirpFootprint(sensor: Sensor, stateECI: CartesianState<"ECI">, satEcefM: Vector3, rf: SensorRfAdvanced, resolveTarget?: SensorTargetResolver): RequiredEirpFootprint {
+export function computeRequiredEirpFootprint(sensor: Sensor, stateECI: CartesianState<"ECI">, earthFixedM: Vector3, rf: SensorRfAdvanced, resolveTarget?: SensorTargetResolver): RequiredEirpFootprint {
+  // A sensor on a satellite orbiting the Moon maps the Moon: the grid is selenographic and the
+  // satellite is placed in Moon-fixed coordinates.
+  const body: CentralBody = sensor.referenceBody === "moon" ? "moon" : "earth";
+  const moon = body === "moon" ? moonSurface(stateECI.timeUnixS) : null;
+  const satEcefM = moon ? moon.toFixed(stateECI.positionM) : earthFixedM;
+  const bodyRadiusM = moon ? MOON_RADIUS_M : WGS84_SEMI_MAJOR_AXIS_M;
   const satRadius = magnitude(satEcefM);
-  const altitudeKm = (satRadius - WGS84_SEMI_MAJOR_AXIS_M) / 1000;
+  const altitudeKm = (satRadius - bodyRadiusM) / 1000;
   const nadirLatitudeRad = Math.asin(satEcefM[2] / satRadius);
   const nadirLongitudeRad = Math.atan2(satEcefM[1], satEcefM[0]);
   const fovHalfRad = maxHalfAngleRad(sensor.geometry);
@@ -224,9 +256,9 @@ export function computeRequiredEirpFootprint(sensor: Sensor, stateECI: Cartesian
 
   // Geocentric radius of the footprint on the ellipsoid: the angle at Earth centre from the
   // sub-satellite point to the farthest covered point (FOV edge or horizon, whichever is nearer).
-  const earthAngularRadius = Math.asin(WGS84_SEMI_MAJOR_AXIS_M / satRadius);
+  const earthAngularRadius = Math.asin(Math.min(1, bodyRadiusM / satRadius));
   const alphaMax = Math.min(fovHalfRad, earthAngularRadius);
-  const footprintRadiusDeg = (Math.asin(Math.min(1, satRadius * Math.sin(alphaMax) / WGS84_SEMI_MAJOR_AXIS_M)) - alphaMax) / DEG_TO_RAD;
+  const footprintRadiusDeg = (Math.asin(Math.min(1, satRadius * Math.sin(alphaMax) / bodyRadiusM)) - alphaMax) / DEG_TO_RAD;
 
   const gridResDeg = rf.resolutionDeg > 0 ? rf.resolutionDeg : 0.4;
   const nadirLatDeg = nadirLatitudeRad / DEG_TO_RAD;
@@ -245,12 +277,12 @@ export function computeRequiredEirpFootprint(sensor: Sensor, stateECI: Cartesian
   const grid = sampleGridField<RequiredEirpFootprintPoint>({
     latMinDeg: latMin, latMaxDeg: latMax, lonMinDeg: lonMin, lonMaxDeg: lonMax, stepDeg: gridResDeg,
     inside: (latitudeRad, longitudeRad) => {
-      const groundEcefM = geodeticToEcef({ latitudeRad, longitudeRad, heightM: 0 });
-      const groundEciM = ecefToEci({ frame: "ECEF", timeUnixS: stateECI.timeUnixS, positionM: groundEcefM, velocityMps: [0, 0, 0] }).positionM;
-      return sensorCoversTarget(fovSensor, stateECI, groundEciM, resolveTarget) && requiredEirp(satEcefM, latitudeRad, longitudeRad, rf, 0).visible;
+      const groundEciM = moon ? moon.toEci(selenographicToMoonFixed(latitudeRad, longitudeRad, 0, MOON_RADIUS_M))
+        : ecefToEci({ frame: "ECEF", timeUnixS: stateECI.timeUnixS, positionM: geodeticToEcef({ latitudeRad, longitudeRad, heightM: 0 }), velocityMps: [0, 0, 0] }).positionM;
+      return requiredEirp(satEcefM, latitudeRad, longitudeRad, rf, 0, body).visible && sensorCoversTarget(fovSensor, stateECI, groundEciM, resolveTarget);
     },
     value: (latitudeRad, longitudeRad) => {
-      const link = requiredEirp(satEcefM, latitudeRad, longitudeRad, rf, 0);
+      const link = requiredEirp(satEcefM, latitudeRad, longitudeRad, rf, 0, body);
       return link.visible ? { latitudeRad, longitudeRad, requiredEirpDbm: link.requiredEirpDbm, elevationDeg: link.elevationDeg, offNadirDeg: link.offNadirAngleDeg, rangeKm: link.distanceKm } : null;
     },
   });
@@ -262,5 +294,5 @@ export function computeRequiredEirpFootprint(sensor: Sensor, stateECI: Cartesian
     if (point.requiredEirpDbm > maxEirpDbm) maxEirpDbm = point.requiredEirpDbm;
   }
   const mesh = { vertices: grid.mesh.vertices.map(vertex => vertex.value), triangles: grid.mesh.triangles };
-  return { points, mesh, nadirLatitudeRad, nadirLongitudeRad, altitudeKm, minEirpDbm, maxEirpDbm, footprintRadiusDeg, fovHalfDeg };
+  return { points, mesh, nadirLatitudeRad, nadirLongitudeRad, altitudeKm, minEirpDbm, maxEirpDbm, footprintRadiusDeg, fovHalfDeg, body };
 }
