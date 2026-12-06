@@ -15,7 +15,10 @@
 //   propagator (j2 or twoBody, mean elements).
 import { EARTH_MU_M3_S2, TAU } from "../constants.ts";
 import { coplanarApsisTransfer, eciToRtn, lambertTransfer, planeChangeManeuver, rtnBasis, rtnToEci } from "./maneuvers-impulsive.ts";
-import { j2SecularRates, propagateLowThrustTransfer, propagateMeanElementsJ2, solveLowThrustTransfer, type LowThrustLaw, type LowThrustTransfer } from "./maneuvers-lowthrust.ts";
+import {
+  estimateLowThrustTransfer, findFeasibleLowThrustTransfer, j2SecularRates, propagateLowThrustTransfer,
+  propagateMeanElementsJ2, solveLowThrustTransfer, type LowThrustLaw, type LowThrustTransfer,
+} from "./maneuvers-lowthrust.ts";
 import { elementsFromState, propagateJ2, propagateTwoBody, validateOrbitalElements } from "../propagation/orbit.ts";
 import { MOON_GM_M3_S2, MOON_RADIUS_M, moonStateEci } from "../environment/moon.ts";
 import type { CartesianState, Maneuver, OrbitalElements, PropulsionSystem, QLawTarget, QLawTolerances, QLawWeights, Vector3 } from "../types.ts";
@@ -167,6 +170,24 @@ export interface ResolvedBurn {
   readonly magnitudeMps: number;
 }
 
+/**
+ * A concrete change that should let a skipped electric maneuver fly: more propellant, a
+ * different electric thrust, a longer allowed duration (qLaw, lunarTransfer) or a later arrival
+ * (lowThrust). Apply it with applyManeuverFix, or let resolveWithFixes iterate.
+ */
+export interface ManeuverFix {
+  /** Propellant to add to the tank, kg. */
+  readonly extraPropellantKg?: number;
+  /** New electric thrust, N. */
+  readonly electricThrustN?: number;
+  /** New maximum duration for a qLaw or lunarTransfer maneuver, s. */
+  readonly maxDurationS?: number;
+  /** New arrival time for a lowThrust (or Lambert) rendezvous, Unix s. */
+  readonly arrivalUnixS?: number;
+  /** Short human-readable description, e.g. "+20 kg propellant, 52 mN thrust". */
+  readonly summary: string;
+}
+
 export interface ResolvedManeuver {
   readonly id: string;
   readonly name: string;
@@ -174,6 +195,8 @@ export interface ResolvedManeuver {
   readonly status: "planned" | "skipped";
   /** Why a maneuver was skipped, or a note about how it was flown. */
   readonly message: string;
+  /** For a skipped electric maneuver: a suggested change that should let it fly. */
+  readonly fix?: ManeuverFix;
   readonly startUnixS: number;
   readonly endUnixS: number;
   readonly deltaVMps: number;
@@ -246,7 +269,30 @@ function burnAt(el: OrbitalElements, propagator: Propagator, timeUnixS: number, 
   return { after: elementsFromState({ ...state, velocityMps: add(state.velocityMps, dv) }, mu), state };
 }
 
-class Skip extends Error {}
+class Skip extends Error {
+  readonly fix: ManeuverFix | undefined;
+  constructor(message: string, fix?: ManeuverFix) { super(message); this.fix = fix; }
+}
+
+interface Diagnosis { readonly message: string; readonly fix?: ManeuverFix | undefined }
+
+function fixSummary(fix: Omit<ManeuverFix, "summary">, startUnixS?: number): string {
+  const parts: string[] = [];
+  if (fix.extraPropellantKg !== undefined) parts.push(`+${fix.extraPropellantKg} kg propellant`);
+  if (fix.electricThrustN !== undefined) parts.push(`${roundUp2(fix.electricThrustN * 1000)} mN thrust`);
+  if (fix.maxDurationS !== undefined) parts.push(`${Math.ceil(fix.maxDurationS / 86400)} days allowed`);
+  if (fix.arrivalUnixS !== undefined && startUnixS !== undefined) {
+    const h = (fix.arrivalUnixS - startUnixS) / 3600;
+    parts.push(h < 48 ? `${Math.ceil(h)} h transfer` : `${(h / 24).toFixed(1)} d transfer`);
+  }
+  return parts.join(", ");
+}
+
+function makeFix(fix: Omit<ManeuverFix, "summary">, startUnixS?: number): ManeuverFix | undefined {
+  const clean = Object.fromEntries(Object.entries(fix).filter(([, v]) => v !== undefined && Number.isFinite(v))) as Omit<ManeuverFix, "summary">;
+  if (!Object.keys(clean).length) return undefined;
+  return { ...clean, summary: fixSummary(clean, startUnixS) };
+}
 
 /**
  * Departure thrust/mass, m/s², at which the lunar encounter and capture are flown successfully.
@@ -269,8 +315,116 @@ export function typicalLunarTransferDeltaV(startSemiMajorAxisM: number, lunarSem
 
 /** Rounds up to two significant figures, for suggested settings. */
 function roundUp2(x: number): number {
+  if (!(x > 0) || !Number.isFinite(x)) return x;
   const step = 10 ** (Math.floor(Math.log10(x)) - 1);
   return Number((Math.ceil(x / step - 1e-9) * step).toPrecision(3));
+}
+
+/**
+ * Rough Δv estimate, m/s, for a fixed-law Q-law transfer from `from` to `target` (Edelbaum
+ * circular/plane bound combined with the law-B eccentricity cost, scaled for fixed-law overhead).
+ */
+export function estimateQLawDeltaV(from: OrbitalElements, target: QLawTarget, mu = EARTH_MU_M3_S2): number {
+  const a0 = from.semiMajorAxisM;
+  const a1 = target.semiMajorAxisM ?? a0;
+  const v0 = Math.sqrt(mu / a0);
+  const v1 = Math.sqrt(mu / a1);
+  const di = target.inclinationRad !== undefined ? Math.abs(target.inclinationRad - from.inclinationRad) : 0;
+  const edelbaum = Math.sqrt(Math.max(0, v0 * v0 - 2 * v0 * v1 * Math.cos(Math.PI * di / 2) + v1 * v1));
+  const e0 = Math.min(0.99, Math.max(0, from.eccentricity));
+  const e1 = target.eccentricity !== undefined ? Math.min(0.99, Math.max(0, target.eccentricity)) : e0;
+  const dvE = (2 / 3) * Math.min(v0, v1) * Math.abs(Math.asin(e1) - Math.asin(e0));
+  return 1.35 * Math.hypot(edelbaum, dvE);
+}
+
+function qLawFailure(
+  result: QLawResult,
+  flight: { target: QLawTarget; maxDurationS: number; massKg: number; dryMassKg: number; thrustN: number; ispS: number; mu: number },
+): Diagnosis {
+  const c = flight.ispS * STANDARD_GRAVITY_MPS2;
+  const tank = flight.massKg - flight.dryMassKg;
+  const holds = c * Math.log(flight.massKg / flight.dryMassKg);
+  const remDv = estimateQLawDeltaV(result.final, flight.target, flight.mu);
+  const totalDv = result.deltaVMps + remDv;
+  const gaps: string[] = [];
+  if (flight.target.semiMajorAxisM !== undefined && Math.abs(result.final.semiMajorAxisM - flight.target.semiMajorAxisM) > 1000) {
+    gaps.push(`a ${(result.final.semiMajorAxisM / 1000).toFixed(0)} vs ${(flight.target.semiMajorAxisM / 1000).toFixed(0)} km`);
+  }
+  if (flight.target.eccentricity !== undefined && Math.abs(result.final.eccentricity - flight.target.eccentricity) > 1e-3) {
+    gaps.push(`e ${result.final.eccentricity.toFixed(3)} vs ${flight.target.eccentricity.toFixed(3)}`);
+  }
+  if (flight.target.inclinationRad !== undefined && Math.abs(result.final.inclinationRad - flight.target.inclinationRad) > 1e-3) {
+    gaps.push(`i ${(result.final.inclinationRad * 180 / Math.PI).toFixed(1)}° vs ${(flight.target.inclinationRad * 180 / Math.PI).toFixed(1)}°`);
+  }
+  const reached = gaps.length ? ` (reached ${gaps.join(", ")})` : "";
+  if (result.status === "invalidOrbit") {
+    const tRp = flight.target.semiMajorAxisM !== undefined ? flight.target.semiMajorAxisM * (1 - (flight.target.eccentricity ?? 0)) : Infinity;
+    if (tRp <= 6378137) return { message: "Target periapsis is below the Earth's surface; raise target a or reduce e." };
+    return { message: `Orbit left the valid range (periapsis below the surface or e >= 1)${reached}. Try a gentler target or smaller eccentricity change.` };
+  }
+  if (result.status === "propellant") {
+    const needProp = roundUp2(flight.dryMassKg * Math.expm1((totalDv * 1.15) / c));
+    const extra = roundUp2(Math.max(needProp - tank, 0.1 * tank, 1));
+    // More propellant means more mass and a slower spiral: keep the thrust/mass of today.
+    const thrust = flight.thrustN * (flight.dryMassKg + tank + extra) / flight.massKg;
+    return {
+      message: `Runs out of propellant after ${(result.deltaVMps / 1000).toFixed(2)} km/s (all ${tank.toFixed(1)} kg)${reached}. Transfer needs roughly ${(totalDv / 1000).toFixed(1)} km/s (tank holds ${(holds / 1000).toFixed(1)} km/s): try about ${needProp} kg of propellant.`,
+      fix: makeFix({ extraPropellantKg: extra, electricThrustN: roundUp2(thrust * 1000) / 1000 }),
+    };
+  }
+  const elapsedDays = (result.endUnixS - result.startUnixS) / 86400;
+  const duty = Math.max(0.25, result.thrustTimeS / Math.max(1, result.endUnixS - result.startUnixS));
+  const avgAccel = flight.thrustN / Math.max(flight.dryMassKg, (flight.massKg + result.finalMassKg) / 2);
+  const estDays = roundUp2(Math.max(elapsedDays + 1, result.deltaVMps > 10 ? elapsedDays * (totalDv / result.deltaVMps) * 1.1 : totalDv / (avgAccel * duty * 86400)));
+  const maxDays = flight.maxDurationS / 86400;
+  const needThrustMn = roundUp2(flight.thrustN * 1000 * (estDays / Math.max(1, maxDays)));
+  const needProp = totalDv > holds ? roundUp2(flight.dryMassKg * Math.expm1((totalDv * 1.15) / c)) : null;
+  const tankNote = needProp !== null ? ` Also needs about ${needProp} kg of propellant.` : "";
+  // The fix keeps the allowed duration and raises thrust, with 20% margin (a fixed-law spiral
+  // slows as it nears the target, so the extrapolated duration runs short).
+  return {
+    message: `Target not reached within ${maxDays.toFixed(0)} days${reached}. Try allowing about ${estDays} days, or raising electric thrust to ~${needThrustMn} mN.${tankNote}`,
+    fix: makeFix({
+      electricThrustN: roundUp2(needThrustMn * 1.2) / 1000,
+      ...(needProp !== null ? { extraPropellantKg: roundUp2(needProp - tank) } : {}),
+    }),
+  };
+}
+
+function lowThrustFailure(
+  current: OrbitalElements,
+  target: OrbitalElements,
+  departureUnixS: number,
+  arrivalUnixS: number,
+  accelMps2: number,
+  massKg: number,
+  propellantLeftKg: number,
+  ispS: number,
+): Diagnosis {
+  const est = estimateLowThrustTransfer(current, target, accelMps2);
+  if (est.domainError) return { message: `Closed-form low-thrust unavailable: ${est.domainError}.` };
+  const spanH = (arrivalUnixS - departureUnixS) / 3600;
+  const alt = findFeasibleLowThrustTransfer(current, target, { departureUnixS, maxAccelerationMps2: accelMps2 });
+  if (alt) {
+    const altDays = (alt.arrivalUnixS - departureUnixS) / 86400;
+    const altHours = Math.ceil((alt.arrivalUnixS - departureUnixS) / 3600);
+    const usedKg = massKg * (1 - Math.exp(-alt.deltaVMps / (ispS * STANDARD_GRAVITY_MPS2)));
+    const short = usedKg > propellantLeftKg;
+    const propNote = short ? ` (needs ${usedKg.toFixed(1)} kg propellant, ${propellantLeftKg.toFixed(1)} kg left)` : "";
+    return {
+      message: `No feasible low-thrust schedule in ${spanH < 48 ? `${spanH.toFixed(1)} h` : `${(spanH / 24).toFixed(1)} d`} at ${(accelMps2 * 1000).toFixed(2)} mm/s²; try ~${altHours} h (${altDays.toFixed(1)} d, Δv ≈ ${alt.deltaVMps.toFixed(0)} m/s)${propNote}.`,
+      fix: makeFix({
+        arrivalUnixS: departureUnixS + altHours * 3600,
+        ...(short ? { extraPropellantKg: roundUp2(1.1 * (usedKg - propellantLeftKg)) } : {}),
+      }, departureUnixS),
+    };
+  }
+  const minDays = est.minDurationS / 86400;
+  // Nothing within a year: double the thrust (the fix is re-checked when applied).
+  return {
+    message: `No feasible closed-form low-thrust schedule within a year at ${(accelMps2 * 1000).toFixed(2)} mm/s² (rough Δv ${(est.deltaVMps / 1000).toFixed(2)} km/s, ≥${minDays.toFixed(0)} d). Increase electric thrust, or use Q-law transfer for large orbit changes.`,
+    fix: makeFix({ electricThrustN: roundUp2(2 * accelMps2 * massKg * 1000) / 1000 }),
+  };
 }
 
 /**
@@ -282,7 +436,7 @@ function roundUp2(x: number): number {
 function lunarTransferFailure(
   result: LunarArrivalResult,
   flight: { startUnixS: number; maxDurationS: number; massKg: number; dryMassKg: number; thrustN: number; ispS: number; startSemiMajorAxisM: number; lunarSemiMajorAxisM: number },
-): string {
+): Diagnosis {
   const { min, max } = LUNAR_TRANSFER_ACCELERATION_MPS2;
   const mmps2 = (a: number): string => `${(a * 1000).toFixed(2)} mm/s²`;
   const kmps = (v: number): string => `${(v / 1000).toFixed(1)} km/s`;
@@ -316,7 +470,15 @@ function lunarTransferFailure(
   parts.push(suggest.length
     ? `The encounter is sensitive to small changes: if it still misses, ${nudge}.`
     : `The encounter is sensitive to small changes, so ${nudge}.`);
-  return parts.join(" ");
+  // Fix: the sizing above, or else a 15% thrust nudge (down when near the top of the window).
+  const thrustN = thrust !== null ? roundUp2(departure) / 1000
+    : propellant === null ? flight.thrustN * (newAccel * 1.15 > max ? 0.85 : 1.15) : undefined;
+  const fix = makeFix({
+    ...(propellant !== null ? { extraPropellantKg: roundUp2(propellant - tank) } : {}),
+    ...(thrustN !== undefined ? { electricThrustN: roundUp2(thrustN * 1000) / 1000 } : {}),
+    ...(result.status === "timeLimit" ? { maxDurationS: Math.max(flight.maxDurationS * 1.5, 365 * 86400) } : {}),
+  });
+  return { message: parts.join(" "), ...(fix ? { fix } : {}) };
 }
 
 /** Cubic Hermite interpolation of sampled ECI states (positions with their velocities). */
@@ -385,8 +547,8 @@ export class ManeuverTimeline {
     for (const m of sorted) {
       const start = maneuverStartUnixS(m);
       const base = { id: m.id, name: m.name, kind: m.kind };
-      const skip = (message: string): void => {
-        resolved.push({ ...base, status: "skipped", message, startUnixS: start, endUnixS: start, deltaVMps: 0, propellantKg: 0, massAfterKg: mass, burns: [] });
+      const skip = (message: string, fix?: ManeuverFix | undefined): void => {
+        resolved.push({ ...base, status: "skipped", message, ...(fix ? { fix } : {}), startUnixS: start, endUnixS: start, deltaVMps: 0, propellantKg: 0, massAfterKg: mass, burns: [] });
       };
       if (!propulsion) { skip("No propulsion system"); continue; }
       if (afterLunar) { skip("Follows a lunar transfer; maneuvers about the Moon are not supported"); continue; }
@@ -425,9 +587,16 @@ export class ManeuverTimeline {
           };
           if (m.kind === "qLaw") {
             const body = currentProp === "j2" ? EARTH_QLAW_BODY : { ...EARTH_QLAW_BODY, j2: 0 };
+            if (m.target.semiMajorAxisM !== undefined && m.target.semiMajorAxisM * (1 - (m.target.eccentricity ?? 0)) <= body.radiusM) {
+              throw new Skip("Target periapsis is below the Earth's surface; raise target a or reduce e.");
+            }
             const result = solveQLaw(startEl, { ...common, target: m.target, ...(m.weights ? { weights: m.weights } : {}), ...(m.tolerances ? { tolerances: m.tolerances } : {}), body });
             if (result.status !== "converged") {
-              throw new Skip(result.status === "propellant" ? `Runs out of propellant before reaching the target, after ${(result.deltaVMps / 1000).toFixed(2)} km/s (all ${propellantLeft.toFixed(1)} kg)` : result.status === "timeLimit" ? `Target not reached within ${(m.maxDurationS / 86400).toFixed(0)} days` : "Orbit left the valid range (periapsis below the surface or e >= 1)");
+              const d = qLawFailure(result, {
+                target: m.target, maxDurationS: m.maxDurationS, massKg: mass, dryMassKg: this.dryMassKg,
+                thrustN: propulsion.electricThrustN, ispS: propulsion.electricIspS, mu,
+              });
+              throw new Skip(d.message, d.fix);
             }
             addSpiral(result, currentProp);
             const final: OrbitalElements = { ...result.final, raanRad: mod(result.final.raanRad, TAU), argumentOfPeriapsisRad: mod(result.final.argumentOfPeriapsisRad, TAU), meanAnomalyRad: mod(result.final.meanAnomalyRad, TAU) };
@@ -447,10 +616,11 @@ export class ManeuverTimeline {
             ...common, lunarTarget: m.target, ...(m.weights ? { lunarWeights: m.weights } : {}), ...(m.tolerances ? { lunarTolerances: m.tolerances } : {}),
           });
           if (result.status !== "arrived") {
-            throw new Skip(lunarTransferFailure(result, {
+            const d = lunarTransferFailure(result, {
               startUnixS: m.startUnixS, maxDurationS: m.maxDurationS, massKg: mass, dryMassKg: this.dryMassKg, thrustN: propulsion.electricThrustN, ispS: propulsion.electricIspS,
               startSemiMajorAxisM: startEl.semiMajorAxisM, lunarSemiMajorAxisM: m.target.semiMajorAxisM ?? 4000e3,
-            }));
+            });
+            throw new Skip(d.message, d.fix);
           }
           addSpiral(result.spiral, "j2");
           const S = result.samples;
@@ -487,15 +657,23 @@ export class ManeuverTimeline {
         if (m.kind === "lowThrust") {
           if (currentProp !== "j2") throw new Skip("Low-thrust maneuvers need the J2 propagator");
           if (!(propulsion.electricThrustN > 0)) throw new Skip("No electric thrust available");
+          const accel = propulsion.electricThrustN / mass;
+          const est = estimateLowThrustTransfer(current, m.target, accel);
+          if (est.domainError) throw new Skip(`Closed-form low-thrust unavailable: ${est.domainError}.`);
           const transfer = solveLowThrustTransfer(current, m.target, {
-            departureUnixS: m.departureUnixS, arrivalUnixS: m.arrivalUnixS, maxAccelerationMps2: propulsion.electricThrustN / mass,
+            departureUnixS: m.departureUnixS, arrivalUnixS: m.arrivalUnixS, maxAccelerationMps2: accel,
           });
-          if (!transfer) throw new Skip("No feasible low-thrust schedule for this window at the available thrust");
+          if (!transfer) {
+            const d = lowThrustFailure(current, m.target, m.departureUnixS, m.arrivalUnixS, accel, mass, propellantLeft, propulsion.electricIspS);
+            throw new Skip(d.message, d.fix);
+          }
           const decayScale = propulsion.electricIspS * g0;
           // Propellant from the flown arcs (acceleration x duration), not the summed estimate.
           const flownDv = transfer.segments.reduce((sum, seg) => sum + (seg.law ? seg.accelerationMps2 * seg.durationS : 0), 0);
           const used = mass * (1 - Math.exp(-flownDv / decayScale));
-          if (used > propellantLeft + 1e-9) throw new Skip(`Needs ${used.toFixed(2)} kg of propellant, ${propellantLeft.toFixed(2)} kg left`);
+          if (used > propellantLeft + 1e-9) {
+            throw new Skip(`Needs ${used.toFixed(2)} kg of propellant, ${propellantLeft.toFixed(2)} kg left`, makeFix({ extraPropellantKg: roundUp2(1.1 * (used - propellantLeft)) }));
+          }
           const span = m.arrivalUnixS - m.departureUnixS;
           const stepS = Math.max(GRID_STEP_S, span / MAX_GRID_POINTS);
           const count = Math.ceil(span / stepS) + 1;
@@ -618,7 +796,8 @@ export class ManeuverTimeline {
           deltaVMps: burns.reduce((sum, b) => sum + b.magnitudeMps, 0), propellantKg: used, massAfterKg: mass, burns,
         });
       } catch (error) {
-        if (error instanceof Skip || error instanceof RangeError) { skip(error.message); continue; }
+        if (error instanceof Skip) { skip(error.message, error.fix); continue; }
+        if (error instanceof RangeError) { skip(error.message); continue; }
         throw error;
       }
     }
@@ -731,4 +910,55 @@ export function maneuverTimeline(satellite: { orbit: OrbitalElements; propagator
 export function propagateManeuveredSatellite(satellite: { orbit: OrbitalElements; propagator?: string; propulsion?: PropulsionSystem; maneuvers?: readonly Maneuver[] }, timeUnixS: number): CartesianState<"ECI"> {
   finite(timeUnixS, "timeUnixS");
   return maneuverTimeline(satellite).stateAt(timeUnixS);
+}
+
+type ManeuveredSatellite = { orbit: OrbitalElements; propagator?: string; propulsion?: PropulsionSystem; maneuvers?: readonly Maneuver[] };
+
+/** The satellite with `fix` applied to its propulsion and to maneuver `maneuverId`. */
+export function applyManeuverFix<T extends ManeuveredSatellite>(satellite: T, maneuverId: string, fix: ManeuverFix): T {
+  const base = satellite.propulsion ?? createDefaultPropulsion();
+  const propulsion: PropulsionSystem = {
+    ...base,
+    ...(fix.extraPropellantKg !== undefined ? { propellantMassKg: Number((base.propellantMassKg + fix.extraPropellantKg).toPrecision(6)) } : {}),
+    ...(fix.electricThrustN !== undefined ? { electricThrustN: fix.electricThrustN } : {}),
+  };
+  const maneuvers = (satellite.maneuvers ?? []).map((m): Maneuver => {
+    if (m.id !== maneuverId) return m;
+    if ((m.kind === "qLaw" || m.kind === "lunarTransfer") && fix.maxDurationS !== undefined) return { ...m, maxDurationS: Math.min(fix.maxDurationS, MAX_QLAW_DURATION_S) };
+    if ((m.kind === "lowThrust" || m.kind === "lambert") && fix.arrivalUnixS !== undefined) return { ...m, arrivalUnixS: fix.arrivalUnixS };
+    return m;
+  });
+  return { ...satellite, propulsion, maneuvers };
+}
+
+export interface FixedManeuverResult<T> {
+  /** The satellite after the fixes that were applied (unchanged if none were). */
+  readonly satellite: T;
+  /** The maneuver as resolved on that satellite. */
+  readonly resolved: ResolvedManeuver;
+  /** The fixes applied, in order. */
+  readonly applied: readonly ManeuverFix[];
+}
+
+/**
+ * Resolve maneuver `maneuverId`; while it is skipped with a suggested fix, apply the fix and
+ * try again, up to `maxAttempts` fixes (default 3). Suggestions are estimates, so a second
+ * round often closes the remaining gap; lunar transfers, which take seconds each, are best
+ * called with maxAttempts 1.
+ */
+export function resolveWithFixes<T extends ManeuveredSatellite>(satellite: T, maneuverId: string, maxAttempts = 3): FixedManeuverResult<T> {
+  let current = satellite;
+  const applied: ManeuverFix[] = [];
+  const find = (sat: T): ResolvedManeuver => {
+    const r = new ManeuverTimeline(sat).maneuvers.find(item => item.id === maneuverId);
+    if (!r) throw new RangeError(`No maneuver ${maneuverId}`);
+    return r;
+  };
+  let resolved = find(current);
+  while (resolved.status === "skipped" && resolved.fix && applied.length < maxAttempts) {
+    applied.push(resolved.fix);
+    current = applyManeuverFix(current, maneuverId, resolved.fix);
+    resolved = find(current);
+  }
+  return { satellite: current, resolved, applied };
 }

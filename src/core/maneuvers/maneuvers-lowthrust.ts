@@ -658,18 +658,21 @@ export function solveLowThrustTransfer(chaser: OrbitalElements, target: OrbitalE
   const x0 = toTuple(propagateMeanElementsJ2(chaser, dep));
   const xt0 = toTuple(propagateMeanElementsJ2(target, dep));
   const [nMin, nMax] = options.branchRange ?? [-60, 60];
-  const margin = options.marginRevolutions ?? 1;
+  const margins = options.marginRevolutions !== undefined ? [options.marginRevolutions] : [1, 0];
   const tr = new ClosedFormTransfer(x0, xt0, T, f);
   let best: (Solution & { N: number }) | null = null;
-  for (let N = nMin; N <= nMax; N++) {
-    let sol: Solution;
-    try {
-      sol = tr.solve(N, margin);
-    } catch (error) {
-      if (error instanceof RangeError) continue; // domain error on this branch
-      throw error;
+  for (const margin of margins) {
+    for (let N = nMin; N <= nMax; N++) {
+      let sol: Solution;
+      try {
+        sol = tr.solve(N, margin);
+      } catch (error) {
+        if (error instanceof RangeError) continue; // domain error on this branch
+        throw error;
+      }
+      if (sol.feasible && solutionIsFinite(sol) && (best === null || sol.dv < best.dv)) best = { ...sol, N };
     }
-    if (sol.feasible && solutionIsFinite(sol) && (best === null || sol.dv < best.dv)) best = { ...sol, N };
+    if (best !== null) break;
   }
   if (best === null) return null;
   let t = dep;
@@ -698,6 +701,87 @@ export function solveLowThrustTransfer(chaser: OrbitalElements, target: OrbitalE
     modelResidualRad: best.res,
     branch: best.N,
   };
+}
+
+export interface LowThrustEstimate {
+  /** Lower-bound Δv for the shape and plane change (excluding phasing and apse rotation), m/s. */
+  readonly deltaVMps: number;
+  /** Rough minimum transfer duration including thrust arcs and coast, s. */
+  readonly minDurationS: number;
+  /** Non-null when the orbits lie outside the closed-form solver's domain. */
+  readonly domainError: string | null;
+}
+
+/** Fast analytical estimate of Δv, minimum window, and domain validity for a closed-form low-thrust transfer. */
+export function estimateLowThrustTransfer(chaser: OrbitalElements, target: OrbitalElements, maxAccelerationMps2: number): LowThrustEstimate {
+  for (const [name, el] of [["chaser", chaser], ["target", target]] as const) {
+    if (el.eccentricity <= 0) return { deltaVMps: 0, minDurationS: 0, domainError: `${name} orbit must be elliptical (e > 0); use Q-law or nudge e ≥ 0.001` };
+    if (Math.sin(el.inclinationRad) < 1e-3) return { deltaVMps: 0, minDurationS: 0, domainError: `${name} orbit must not be equatorial (i > 0.1°); use Q-law or raise inclination` };
+  }
+  const [a0, e0, i0] = [chaser.semiMajorAxisM, chaser.eccentricity, chaser.inclinationRad];
+  const [af, ef, inc] = [target.semiMajorAxisM, target.eccentricity, target.inclinationRad];
+  const eB = ef * (af / a0) ** 0.75;
+  if (!(eB < 1)) return { deltaVMps: 0, minDurationS: 0, domainError: "semi-major axis and eccentricity jump is too large for the closed-form solver; use Q-law instead" };
+  const dv = lawBDeltaV(a0, e0, eB) + lawCDeltaV(a0, eB, inc - i0) + lawADeltaV(a0, eB, af);
+  const period = TAU / nOfA(Math.min(a0, af));
+  const f = Math.max(maxAccelerationMps2, 1e-12);
+  const minDurationS = Math.max(1.5 * dv / f + 12 * period, 8 * period);
+  return { deltaVMps: dv, minDurationS, domainError: null };
+}
+
+export interface LowThrustDurationSearchOptions {
+  readonly maxAccelerationMps2: number;
+  readonly departureUnixS?: number;
+  readonly minDurationS?: number;
+  readonly maxDurationS?: number;
+}
+
+/**
+ * Find a short feasible closed-form transfer window. A geometric ladder of durations, starting
+ * near the analytical lower bound, brackets the first feasible window; bisection then narrows it
+ * to within about 2%, and the result gets a 5% margin (feasibility switches on sharply with
+ * duration, so the bare minimum is fragile). A 50% longer window is taken instead only when it
+ * is at least 15% cheaper in Δv. Returns null if no window up to `maxDurationS` (default 365 d) works.
+ */
+export function findFeasibleLowThrustTransfer(chaser: OrbitalElements, target: OrbitalElements, options: LowThrustDurationSearchOptions): LowThrustTransfer | null {
+  const est = estimateLowThrustTransfer(chaser, target, options.maxAccelerationMps2);
+  if (est.domainError) return null;
+  const dep = options.departureUnixS ?? chaser.epochUnixS;
+  const maxD = options.maxDurationS ?? 365 * 86400;
+  const minD = Math.max(options.minDurationS ?? 3600, 60);
+  const solveAt = (d: number): LowThrustTransfer | null =>
+    solveLowThrustTransfer(chaser, target, { departureUnixS: dep, arrivalUnixS: dep + d, maxAccelerationMps2: options.maxAccelerationMps2 });
+
+  let lo = Math.min(maxD, Math.max(minD, 0.5 * est.minDurationS));
+  let found = solveAt(lo);
+  let hi = lo;
+  if (!found) {
+    while (hi < maxD) {
+      lo = hi;
+      hi = Math.min(maxD, hi * 1.5);
+      found = solveAt(hi);
+      if (found) break;
+    }
+    if (!found) return null;
+    // Bisect between the last infeasible and the first feasible duration.
+    while (hi - lo > Math.max(3600, 0.02 * hi)) {
+      const mid = 0.5 * (lo + hi);
+      const tr = solveAt(mid);
+      if (tr) { hi = mid; found = tr; } else lo = mid;
+    }
+  }
+  let best = found;
+  const padded = Math.min(maxD, hi * 1.05);
+  if (padded > hi) {
+    const tr = solveAt(padded);
+    if (tr) best = tr;
+  }
+  const base = best.arrivalUnixS - dep;
+  if (base * 1.5 <= maxD) {
+    const tr = solveAt(base * 1.5);
+    if (tr && tr.deltaVMps < 0.85 * best.deltaVMps) best = tr;
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------- steering and numerical flight

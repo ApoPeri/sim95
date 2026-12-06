@@ -883,6 +883,24 @@
         color: #404040;
         margin: 0 0 4px;
       }
+      .mnv-guidance {
+        font-size: 10px;
+        padding: 3px 5px;
+        margin: 0 0 5px;
+        background: #f4f4f0;
+        border: 1px solid #808080;
+        border-left: 3px solid #208020;
+        color: #202020;
+      }
+      .mnv-guidance.warn {
+        background: #fffbe6;
+        border-left-color: #c08000;
+      }
+      .mnv-guidance.err {
+        background: #fff0f0;
+        border-left-color: #c00000;
+        color: #800000;
+      }
       #btn-bus-offset-reset {
         margin-bottom: 8px;
       }
@@ -2256,8 +2274,11 @@
                     </div>
                   </div>
                   <p class="bus-hint" id="mnv-hint"></p>
+                  <div id="mnv-guidance" class="mnv-guidance" hidden></div>
                   <button class="btn" id="btn-mnv-add">Add maneuver</button>
                   <button class="btn" id="btn-mnv-optimize" data-mnv-kinds="lambert">Cheapest in next day</button>
+                  <button class="btn" id="btn-mnv-find-duration" data-mnv-kinds="lowThrust">Find feasible duration</button>
+                  <button class="btn" id="btn-mnv-apply-fix" hidden>Apply fix</button>
                   </div>
                 </fieldset>
                 <fieldset id="prop-status-fieldset" style="margin-top: 8px">

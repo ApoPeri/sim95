@@ -312,7 +312,10 @@ export function solveQLaw(initial: OrbitalElements, options: QLawOptions): QLawR
   positive(options.initialMassKg, "initialMassKg");
   const dry = options.dryMassKg ?? 0;
   const mdot = options.thrustN / (options.ispS * STANDARD_GRAVITY);
-  const rpMin = options.minPeriapsisRadiusM ?? body.radiusM + 200e3;
+  const startRp = initial.semiMajorAxisM * (1 - initial.eccentricity);
+  const targetRp = options.target.semiMajorAxisM !== undefined ? options.target.semiMajorAxisM * (1 - (options.target.eccentricity ?? initial.eccentricity)) : Infinity;
+  const defaultClearance = Math.min(200e3, 0.5 * Math.max(0, Math.min(startRp, targetRp) - body.radiusM));
+  const rpMin = options.minPeriapsisRadiusM ?? body.radiusM + defaultClearance;
   let settings = resolveQLawSettings(options.target, options.weights, options.tolerances, rpMin, options.penaltyWeight, options.penaltySteepness);
   const eclipses = options.eclipses ?? true;
   const sunDir = options.sunDirection ?? sunDirectionEci;
@@ -344,7 +347,7 @@ export function solveQLaw(initial: OrbitalElements, options: QLawOptions): QLawR
         if (!(settings.weights[k]! > 0)) continue;
         const err = k >= 3 ? wrapPi(x[k]! - settings.target[k]!) : x[k]! - settings.target[k]!;
         const rate = choice.rates[k]!;
-        if (err * rate < 0) dt = Math.min(dt, Math.max(1, Math.abs(err / rate)));
+        if (Math.abs(err) > 0.5 * settings.tolerances[k]! && err * rate < 0) dt = Math.min(dt, Math.max(1, Math.abs(err / rate)));
       }
     }
     const thrustWindows = choice.windows;

@@ -313,7 +313,16 @@ export function solveLunarArrival(initial: OrbitalElements, options: LunarArriva
       if (t >= decision.until) {
         const win = eclipses ? sunlitWindows(o.a, o.e, o.i, o.raan, o.w, sunDirectionEci(t), MOON_RADIUS_M) : [[0, TAU] as [number, number]];
         const c = chooseQLawControl(x, f, MOON_GM_M3_S2, lunarSettings, win, eta);
-        decision = { law: c.law, sign: c.sign, windows: c.windows, until: t + Math.min(period, 0.5 * 86400) };
+        let dt = Math.min(period, 0.5 * 86400);
+        if (c.law !== null) {
+          for (let j = 0; j < 5; j++) {
+            if (!(lunarSettings.weights[j]! > 0)) continue;
+            const err = j >= 3 ? ((((x[j]! - lunarSettings.target[j]! + Math.PI) % TAU) + TAU) % TAU) - Math.PI : x[j]! - lunarSettings.target[j]!;
+            const rate = c.rates[j]!;
+            if (Math.abs(err) > 0.5 * lunarSettings.tolerances[j]! && err * rate < 0) dt = Math.min(dt, Math.max(60, Math.abs(err / rate)));
+          }
+        }
+        decision = { law: c.law, sign: c.sign, windows: c.windows, until: t + dt };
       }
       ({ thrust, code } = lawThrust(decision, o, f, lit));
     } else if (mode === "capture") {
@@ -336,18 +345,24 @@ export function solveLunarArrival(initial: OrbitalElements, options: LunarArriva
       }
     } else {
       const o = osculate(r, v, EARTH_MU_M3_S2);
-      if (!o) { status = "escaped"; break; }
-      period = TAU * Math.sqrt(o.a ** 3 / EARTH_MU_M3_S2);
-      if (t >= decision.until) {
-        const plan = planEncounter(t, y, f, Math.min(ENCOUNTER_HORIZON_S, 2.2 * period));
-        alongTrack = plan.sign;
-        decision = { law: null, sign: 0, windows: [], until: t + (plan.sign === 0 ? ENCOUNTER_REPLAN_S : Math.min(plan.thrustS, ENCOUNTER_REPLAN_S)) };
-        alongUntil = t + plan.thrustS;
-      }
-      if (alongTrack !== 0 && t < alongUntil && lit) {
+      if (!o) {
+        period = 27.3 * 86400;
         const vn = norm(v);
-        thrust = [alongTrack * v[0] / vn * f, alongTrack * v[1] / vn * f, alongTrack * v[2] / vn * f];
-        code = 1;
+        if (lit && vn > 0) { thrust = [-v[0] / vn * f, -v[1] / vn * f, -v[2] / vn * f]; code = 1; }
+        decision.until = -Infinity;
+      } else {
+        period = TAU * Math.sqrt(o.a ** 3 / EARTH_MU_M3_S2);
+        if (t >= decision.until) {
+          const plan = planEncounter(t, y, f, Math.min(ENCOUNTER_HORIZON_S, 2.2 * period));
+          alongTrack = plan.sign;
+          decision = { law: null, sign: 0, windows: [], until: t + (plan.sign === 0 ? ENCOUNTER_REPLAN_S : Math.min(plan.thrustS, ENCOUNTER_REPLAN_S)) };
+          alongUntil = t + plan.thrustS;
+        }
+        if (alongTrack !== 0 && t < alongUntil && lit) {
+          const vn = norm(v);
+          thrust = [alongTrack * v[0] / vn * f, alongTrack * v[1] / vn * f, alongTrack * v[2] / vn * f];
+          code = 1;
+        }
       }
     }
     if (code !== 0 && mass - mdot * 1 < dry) { status = "propellant"; break; }
@@ -419,10 +434,11 @@ export function planEncounter(t: number, y: ArrayLike<number>, f: number, horizo
     out[0] = state[3]!; out[1] = state[4]!; out[2] = state[5]!;
     out[3] = acc[0]! + tx; out[4] = acc[1]! + ty; out[5] = acc[2]! + tz;
   };
-  const closest = (thrustS: number): number => {
+  const evaluate = (thrustS: number): { closestM: number; cost: number } => {
     for (let j = 0; j < 6; j++) s[j] = y[j]!;
     const sign = Math.sign(thrustS);
     let best = Infinity;
+    let hazard = 0;
     for (let k = 0; k < n; k++) {
       const on = k * h < Math.abs(thrustS) ? sign : 0;
       deriv(s, 2 * k, on, k1);
@@ -433,22 +449,26 @@ export function planEncounter(t: number, y: ArrayLike<number>, f: number, horizo
       for (let j = 0; j < 6; j++) tmp[j] = s[j]! + h * k3[j]!;
       deriv(tmp, 2 * k + 2, on, k4);
       for (let j = 0; j < 6; j++) s[j] = s[j]! + h / 6 * (k1[j]! + 2 * k2[j]! + 2 * k3[j]! + k4[j]!);
+      const rEarth = Math.hypot(s[0]!, s[1]!, s[2]!);
+      if (rEarth <= WGS84_SEMI_MAJOR_AXIS_M + 200e3) { hazard = 2e12 - rEarth; break; }
+      if (rEarth > 3e9) { hazard = 1.5e12; break; }
       const m = moon[2 * k + 2]!;
       const dist = Math.hypot(s[0]! - m[0], s[1]! - m[1], s[2]! - m[2]);
       if (dist < best) best = dist;
-      if (dist < MOON_RADIUS_M) break;
+      if (dist < MOON_RADIUS_M) { hazard = 1e12 - dist; break; }
     }
-    return best;
+    const c = hazard > 0 ? hazard : (best < MOON_RADIUS_M + 2000e3 ? 1e12 - best : Math.abs(best - ENCOUNTER_AIM_M));
+    return { closestM: best, cost: c };
   };
-  const cost = (d: number): number => (d < MOON_RADIUS_M + 2000e3 ? 1e12 - d : Math.abs(d - ENCOUNTER_AIM_M));
   let bestS = 0;
-  let bestD = closest(0);
-  if (cost(bestD) < 0.4 * MOON_SOI_RADIUS_M) return { sign: 0, thrustS: 0, closestM: bestD };
-  let bestCost = cost(bestD);
+  const coast = evaluate(0);
+  let bestD = coast.closestM;
+  let bestCost = coast.cost;
+  if (bestCost < 0.4 * MOON_SOI_RADIUS_M) return { sign: 0, thrustS: 0, closestM: bestD };
   for (const g of ENCOUNTER_THRUST_GRID_S) {
     if (g === 0) continue;
-    const d = closest(g);
-    if (cost(d) < bestCost - 1e-6) { bestCost = cost(d); bestS = g; bestD = d; }
+    const ev = evaluate(g);
+    if (ev.cost < bestCost - 1e-6) { bestCost = ev.cost; bestS = g; bestD = ev.closestM; }
   }
   // Golden-section refinement between the neighbouring grid points.
   const idx = ENCOUNTER_THRUST_GRID_S.indexOf(bestS);
@@ -458,11 +478,11 @@ export function planEncounter(t: number, y: ArrayLike<number>, f: number, horizo
   for (let it = 0; it < 8; it++) {
     const a = hi - gr * (hi - lo);
     const b = lo + gr * (hi - lo);
-    const da = closest(a);
-    const db = closest(b);
-    if (cost(da) < bestCost) { bestCost = cost(da); bestS = a; bestD = da; }
-    if (cost(db) < bestCost) { bestCost = cost(db); bestS = b; bestD = db; }
-    if (cost(da) < cost(db)) hi = b; else lo = a;
+    const ea = evaluate(a);
+    const eb = evaluate(b);
+    if (ea.cost < bestCost) { bestCost = ea.cost; bestS = a; bestD = ea.closestM; }
+    if (eb.cost < bestCost) { bestCost = eb.cost; bestS = b; bestD = eb.closestM; }
+    if (ea.cost < eb.cost) hi = b; else lo = a;
   }
   return { sign: Math.sign(bestS), thrustS: Math.abs(bestS), closestM: bestD };
 }
