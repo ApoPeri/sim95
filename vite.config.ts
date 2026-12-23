@@ -12,15 +12,24 @@ const examplesDir = fileURLToPath(new URL("./examples/", import.meta.url));
 const PRIVATE_SCENARIO = /^private-.*\.json$/;
 const LIBRARY_ID = "virtual:scenario-library";
 
+/** Buttons and desktop icons that open one scenario, each on a line of its own. */
+const SCENARIO_BUTTON = /^.*<button\b[^>]*\bdata-action="scenario:([\w.-]+)".*<\/button>\n/gm;
+const SCENARIO_ICON = /^ *\{ name: .*\baction: "scenario:([\w.-]+)".*\},?\n/gm;
+
 /**
  * The scenario files in examples/: the Scenarios menu (virtual:scenario-library) and plain
  * files at scenarios/<name>.json, so a page can open one with ?scenario=scenarios/<name>.json.
+ * A build made without some of them also leaves out the buttons and icons that open them.
  */
 function scenarioFiles(): Plugin {
   let includePrivate = false;
   const files = (): string[] => readdirSync(examplesDir)
     .filter(file => file.endsWith(".json") && (includePrivate || !PRIVATE_SCENARIO.test(file)))
     .sort();
+  const withoutMissing = (text: string, launchers: RegExp): string => {
+    const present = new Set(files());
+    return text.replace(launchers, (line, file: string) => present.has(file) ? line : "");
+  };
   return {
     name: "scenario-files",
     configResolved(config) { includePrivate = config.command === "serve" || process.env.SIM95_PRIVATE === "1"; },
@@ -32,6 +41,11 @@ function scenarioFiles(): Plugin {
         return [file, readFileSync(examplesDir + file, "utf8")];
       });
       return `export default ${JSON.stringify(Object.fromEntries(entries))};`;
+    },
+    transformIndexHtml: { order: "pre", handler: html => withoutMissing(html, SCENARIO_BUTTON) },
+    transform: {
+      order: "pre",
+      handler(code, id) { return id.endsWith("/src/app/desktop.ts") ? { code: withoutMissing(code, SCENARIO_ICON), map: null } : undefined; },
     },
     configureServer(server) {
       server.watcher.add(examplesDir);
