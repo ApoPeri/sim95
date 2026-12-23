@@ -22,6 +22,7 @@ and cloud maps are the published JPEGs, unmodified, as is the Natural Earth III 
 
 The app loads WebP copies of these four Earth maps, which are about a third of the size. The JPEGs
 are the masters: the WebP files are encoded from them, and `tools/cinematic` reads them directly.
+They live in `tools/cinematic/textures/`, so that builds do not carry them.
 All are made with `cwebp -m 6 -sharp_yuv -metadata icc -q <quality>`: 78 for the day and night maps,
 75 for the clouds and 90 for the normal map.
 
