@@ -35,11 +35,11 @@ test("a first visit gets the Simple view; Advanced shows the rest and is remembe
 test("the Simple view opens on a target, and picking another takes its picture, waiting for the satellite's pass if need be", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".orbit-canvas")).toBeVisible();
-  await page.locator('#getting-started [data-action="scenario:synthetic-imagery.json"]').click();
+  await page.locator('[data-menu="scenarios"]').click();
+  await page.locator('[data-menu="scenarios"] [data-action="scenario:synthetic-imagery.json"]').click();
   await expect(page.locator(".tree-item", { hasText: "Optical-1" })).toBeVisible();
   await page.locator("#img-scene").evaluate((node: HTMLSelectElement) => { node.value = "canal"; });
-  await page.locator('[data-menu="analysis"]').click();
-  await page.locator('[data-action="open-imaging"]').click();
+  await page.getByRole("button", { name: "Imagery", exact: true }).click();
   await expect(page.locator("#img-opt-ifov")).toBeHidden();
   const status = page.locator("#img-status");
   await expect(page.locator("#img-target")).not.toHaveValue(/boresight/);
@@ -47,10 +47,52 @@ test("the Simple view opens on a target, and picking another takes its picture, 
   await page.locator("#img-target").selectOption("imaging:any-place");
   await page.locator("#img-place").fill("-33.8568, 151.2153");
   await page.locator("#img-place").blur();
-  await expect(status).toContainText(/pixel [\d.]+ m/, { timeout: 20_000 });
-  await expect(status).toContainText("Clock moved to the next pass");
+  // Not the first picture's words, which stay until the next is under way.
+  await expect(status).toContainText(/Clock moved to the next pass[^]*pixel [\d.]+ m/, { timeout: 20_000 });
   await expect(status).not.toContainText("Irradiance");
   await page.locator("#btn-img-more").click();
   await expect(page.locator("#img-opt-ifov")).toBeVisible();
   await expect(status).toContainText("Irradiance");
+  await page.locator("#img-opt-north").check();
+  await expect(status).toContainText("north up", { timeout: 20_000 });
+  await expect(status).not.toContainText("as the camera sees it");
+});
+
+test("a place picked while another's picture is being made still gets its pass", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".orbit-canvas")).toBeVisible();
+  await page.locator('[data-menu="scenarios"]').click();
+  await page.locator('[data-menu="scenarios"] [data-action="scenario:synthetic-imagery.json"]').click();
+  await expect(page.locator(".tree-item", { hasText: "Optical-1" })).toBeVisible();
+  await page.locator("#img-scene").evaluate((node: HTMLSelectElement) => { node.value = "canal"; });
+  await page.getByRole("button", { name: "Imagery", exact: true }).click();
+  const status = page.locator("#img-status");
+  await expect(status).toContainText(/pixel [\d.]+ m/, { timeout: 20_000 });
+  await page.locator("#img-target").selectOption("imaging:any-place");
+  // Each while the one before it renders.
+  for (const place of ["-33.8568, 151.2153", "40.7, -74.0", "-22.95, -43.2"]) {
+    await page.locator("#img-place").fill(place);
+    await page.locator("#img-place").blur();
+    await expect(page.locator("#btn-img-render")).toBeDisabled();
+    await page.waitForTimeout(350);
+  }
+  await expect(status).toContainText(/Clock moved to the next pass[^]*pixel [\d.]+ m/, { timeout: 25_000 });
+});
+
+test("Getting Started opens each mission on what it is about: passes drawn over the target, and a picture", async ({ page }) => {
+  await page.route(/^https:/, route => route.abort());
+  await page.goto("/");
+  await expect(page.locator(".orbit-canvas")).toBeVisible();
+  await page.locator("#getting-started").getByRole("button", { name: "LEO imaging passes" }).click();
+  await expect(page.locator("#getting-started")).toBeHidden();
+  await expect(page.locator("#pass-status")).toBeVisible();
+  await expect(page.locator("#pass-status")).toContainText(/\d+ passes over Evanston from 20 satellites/);
+
+  await page.locator("#img-scene").evaluate((node: HTMLSelectElement) => { node.value = "canal"; });
+  await page.locator('[data-menu="help"]').click();
+  await page.locator('[data-action="getting-started"]').click();
+  await page.locator("#getting-started").getByRole("button", { name: "Satellite pictures" }).click();
+  await expect(page.locator("#imaging-modal")).toBeVisible();
+  await expect(page.locator("#img-target")).toHaveValue("suez-canal");
+  await expect(page.locator("#img-status")).toContainText(/Clock moved to the next pass[^]*pixel [\d.]+ m/, { timeout: 20_000 });
 });

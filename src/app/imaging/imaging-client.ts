@@ -1,7 +1,7 @@
 // Runs imaging jobs on a small pool of workers, so the globe keeps moving while an image renders.
 import { getEarthOrientationModel } from "../../core/frames/frames.ts";
 import type { NeiImage, NeiRenderOptions } from "../../core/imaging/nei.ts";
-import type { OpticalImage, OpticalRenderOptions } from "../../core/imaging/optical.ts";
+import { type OpticalImage, opticalRaster, type OpticalRenderOptions } from "../../core/imaging/optical.ts";
 import type { SpaceLook } from "../../core/imaging/space-view.ts";
 import type { SarImage } from "../../core/imaging/sar.ts";
 import { NO_MAP_DATA } from "./imaging-protocol.ts";
@@ -61,17 +61,17 @@ export class ImagingClient {
   }
 
   async optical(source: SceneSource, options: OpticalRenderOptions): Promise<OpticalImage> {
-    const bands = rowBands(source.cells, this.size * BANDS_PER_WORKER), radiance = new Float32Array(source.cells ** 2 * 3);
+    const { seed, cells, sizeM } = source, patch = { seed, cells, sizeM, cellM: sizeM / cells }, { columns, rows } = opticalRaster(patch, options);
+    const bands = rowBands(rows, this.size * BANDS_PER_WORKER), radiance = new Float32Array(columns * rows * 3);
     let next = 0;
     await Promise.all(Array.from({ length: this.size }, async (_, index) => {
       const slot = this.slot(index);
       await this.load(slot, source);
       for (let band = bands[next++]; band; band = bands[next++]) {
-        radiance.set(await this.post(slot, { kind: "opticalRows", sceneKey: source.key, options, rowStart: band.start, rowEnd: band.end }), band.start * source.cells * 3);
+        radiance.set(await this.post(slot, { kind: "opticalRows", sceneKey: source.key, options, rowStart: band.start, rowEnd: band.end }), band.start * columns * 3);
       }
     }));
-    const { seed, cells, sizeM } = source;
-    return this.post(this.slot(0), { kind: "opticalFinish", patch: { seed, cells, sizeM, cellM: sizeM / cells }, options, radiance }, [radiance.buffer]);
+    return this.post(this.slot(0), { kind: "opticalFinish", patch, options, radiance }, [radiance.buffer]);
   }
 
   async sar(source: SceneSource, job: SarJob): Promise<SarImage> {

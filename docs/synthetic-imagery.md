@@ -1,6 +1,6 @@
 # Synthetic imagery
 
-Analysis → **Synthetic Imagery...** renders what a satellite would see of a ground target at the clock time. There are two sensors: an RGB optical camera with full lighting, and a synthetic aperture radar that can be monostatic, bistatic or multistatic. A third mode, **NEI** (non-Earth imaging), renders what one satellite's telescope sees of another spacecraft ([below](#non-earth-imaging-nei)). The models live in `src/core/imaging/` and have no DOM dependencies, so they run the same in the app, in tests and from scripts.
+**Imagery** in the toolbar (or Analysis → **Synthetic Imagery...**) renders what a satellite would see of a ground target at the clock time. There are two sensors: an RGB optical camera with full lighting, and a synthetic aperture radar that can be monostatic, bistatic or multistatic. A third mode, **NEI** (non-Earth imaging), renders what one satellite's telescope sees of another spacecraft ([below](#non-earth-imaging-nei)). The models live in `src/core/imaging/` and have no DOM dependencies, so they run the same in the app, in tests and from scripts.
 
 ```text
 src/core/imaging/scene.ts     procedural ground: DTM, DSM, materials, reflectance, lights
@@ -75,13 +75,23 @@ L_ground = ρ/π · (E_beam · cos i · lit · cloud + E_sky · skyView + E_moon
 | Beam irradiance `E_beam` | Exo-atmospheric irradiance scaled by 1/r² and attenuated by Rayleigh (`0.0088 λ^-4.05`) plus aerosol extinction. The aerosol term comes from visibility (Koschmieder, 1.2 km scale height, Ångström 1.3) over the Kasten–Young air mass |
 | Sky light `E_sky` | The scattered part of the beam, the downward share, damped along long slant paths. It is weighted per cell by the **sky-view factor** (horizon angles in 8 directions), so streets between tall buildings are darker |
 | Shadows | A ray march from every visible surface point through the DSM toward the Sun, and toward the Moon at night |
-| Relief and occlusion | The view ray is marched through the DSM too, so tall objects lean away from the sensor and hide what is behind them. Walls facing the sensor are drawn with their own orientation and lighting |
+| Relief and occlusion | The view ray is marched through the DSM too, so tall objects lean away from the sensor and hide what is behind them. Walls facing the sensor are drawn with their own orientation and lighting. A building's walls are squared to its plan and have made-up floors, windows, piers or curtain wall; the glass reflects the sky, and light comes back off the street |
+| Picture plane | By default the image is laid out on the ground, north up. With a `frame` it is the camera's own view: square to the line of sight, up away from the satellite, so a low pass foreshortens the ground and shows buildings standing up |
 | Path radiance (haze) | Single scattering from a plane-parallel layer, with Rayleigh and Henyey–Greenstein (g = 0.7) phase functions at the true scattering angle |
 | Sun glint | A Beckmann microfacet lobe on water (Cox–Munk slope variance from wind speed) and metal. Water also reflects the sky by Fresnel |
 | Clouds | A fractal field at the cloud height, with the cover fraction you set. Cloud shadows are offset along the Sun direction, and clouds are seen with parallax along the view ray |
 | Twilight | Below 1° solar elevation, sky light and haze fall by 0.35 decades per degree. That gives civil, nautical and astronomical twilight without a separate model |
 | Moonlight | Full-moon irradiance (about 2×10⁻⁶ of sunlight), scaled by the Krisciunas–Schaefer phase law and the Moon's own air mass |
 | Night | A starlight and airglow floor, plus artificial light: lamps along each road, spaced, tall and bright by its class; head and tail lamps on moving traffic; ships' lights; lit windows by floor and bay in the walls the sensor sees. Lamplight spills onto walls and trees near it, a little returns from the sky, and bright lamps have a soft aureole. The display exposes for the lamps, so unlit ground stays dark. Brightness and spacing are typical values, not measurements of the place |
+
+The window uses the camera's own view below 60° elevation and a north-up map above it; *Always north up* under More options keeps the map. Low pictures are wide rather than square, because the strip of ground behind them grows as 1/sin(elevation). Drag moves the ground under the pointer in either. In code, make the scene large enough with `sceneSideFor`:
+
+```ts
+const frame = { widthM: 800, heightM: 450 };
+const sizeM = sceneSideFor(view.sensorLocalM, frame);
+const scene = generateScene({ kind: "urban", center: station.position, sizeM, cells: 1536 });
+const image = renderOptical(scene, { ...view, frame });
+```
 
 The sensor turns radiance into digital numbers. The ground sample distance is `range × IFOV / √cos(view zenith)`. A Gaussian PSF covers diffraction (0.45 λ/D at range) and detector blur. Shot noise, read noise, full-well saturation and quantisation follow. **Fixed** exposure keeps the daytime gain, so a low Sun gives a dark, noisy image. **Auto** raises the gain to fill the range, up to 64×, or 5000× in night mode. The status block reports the lighting regime, Sun and view angles, the shadow length and relief lean of a 10 m object, the share of the signal that is haze, the gain and the SNR.
 
@@ -103,7 +113,7 @@ Not modelled: multiple scattering, adjacency, light reflected between surfaces, 
 
 ### Speed
 
-The window renders in up to four Web Workers, so the globe keeps moving. Scenes are deterministic, so each worker builds its own copy and renders bands of rows with `renderOpticalRows`; one then applies the sensor with `finishOptical`. Optical scenes use cells of about 0.8 m (up to 1024 × 1024), radar about 1.6 m (up to 640 × 640). Light rays skip 16 × 16 blocks of cells they pass above. Changing the light, haze or wind reuses the built scene. Changes made while an image renders are drawn in one more pass afterwards.
+The window renders in up to four Web Workers, so the globe keeps moving. Scenes are deterministic, so each worker builds its own copy and renders bands of rows with `renderOpticalRows`; one then applies the sensor with `finishOptical`. Optical scenes use cells of about 0.8 m (up to 1024 × 1024, or 1536 × 1536 for the camera's own view), radar about 1.6 m (up to 640 × 640). Light rays skip 16 × 16 blocks of cells they pass above. Changing the light, haze or wind reuses the built scene. Changes made while an image renders are drawn in one more pass afterwards.
 
 **Next Pass** moves to the first usable pass: for the camera one in daylight, unless the night exposure or a Sun override is set, and for the radar one that is not nearly overhead, where ranges smear together. The status says how many it skipped.
 

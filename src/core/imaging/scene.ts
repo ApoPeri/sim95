@@ -61,6 +61,8 @@ export interface SceneObject {
   /** Ships: speed through the water (it makes the wake), m/s, and draft, m. */
   readonly speedMS?: number;
   readonly draftM?: number;
+  /** Buildings: 0–1, what is made up about its walls. */
+  readonly key?: number;
 }
 
 export interface SyntheticScene {
@@ -84,6 +86,8 @@ export interface SyntheticScene {
   readonly lights: Float32Array;
   /** Share of the windows lit after dark in the walls below each cell of a building's top (0 elsewhere). */
   readonly windows?: Float32Array;
+  /** The building each cell is part of: its place in `objects` plus one, or 0. */
+  readonly built?: Uint32Array;
   readonly objects: readonly SceneObject[];
   readonly maxSurfaceM: number;
   readonly meanTerrainM: number;
@@ -99,7 +103,7 @@ export interface SceneOptions {
   readonly seed?: number;
 }
 
-export const MAX_SCENE_CELLS = 1024;
+export const MAX_SCENE_CELLS = 1536;
 
 // --- Deterministic noise -------------------------------------------------------------------
 
@@ -159,6 +163,7 @@ interface Builder {
   readonly albedo: Float32Array;
   readonly lights: Float32Array;
   readonly windows: Float32Array;
+  readonly built: Uint32Array;
   readonly objects: SceneObject[];
   readonly random: () => number;
   readonly seed: number;
@@ -295,6 +300,7 @@ function building(b: Builder, eastM: number, northM: number, lengthM: number, wi
       paint(b, index, [0.4, 0.39, 0.37], 0.55);
     }
     b.windows[index] = options.windows ?? 0;
+    b.built[index] = b.objects.length + 1;
   });
   const sinH = Math.sin(headingRad), cosH = Math.cos(headingRad);
   for (const [a, c, s, t] of layout) {
@@ -304,7 +310,7 @@ function building(b: Builder, eastM: number, northM: number, lengthM: number, wi
       setMaterial(b, index, "metal", 0.6 + 0.6 * t, [0.42, 0.42, 0.42]);
     });
   }
-  b.objects.push({ kind: options.kind ?? "building", eastM, northM, lengthM, widthM, heightM, headingRad });
+  b.objects.push({ kind: options.kind ?? "building", eastM, northM, lengthM, widthM, heightM, headingRad, key: lattice(Math.round(eastM * 4), Math.round(northM * 4), b.seed + 94) });
 }
 
 const VEHICLE_COLOURS: readonly Rgb[] = [
@@ -1123,6 +1129,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number): void {
       if (b.surface[index]! > base + top && owner[index]! > 0) return; // a taller part already stands here
       b.surface[index] = base + top;
       owner[index] = at + 1;
+      b.built[index] = b.objects.length + 1;
       isRoad[index] = 0;
       setMaterial(b, index, shed ? "metal" : "roof", (0.8 + 0.4 * tone) * (0.88 + 0.24 * fbm(e, nn, 9, b.seed + 24, 3)) * (shed ? 1 + 0.07 * Math.sin(2 * Math.PI * along / 4) : 1), colour);
       b.windows[index] = shed ? 0.03 : house ? 0.22 : 0.05 + 0.4 * lattice(item.key, 7, b.seed + 73) ** 2;
@@ -1138,7 +1145,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number): void {
         });
       }
     }
-    b.objects.push({ kind: shed ? "warehouse" : "building", eastM: box.eastM, northM: box.northM, lengthM: box.lengthM, widthM: box.widthM, heightM, headingRad: box.headingRad });
+    b.objects.push({ kind: shed ? "warehouse" : "building", eastM: box.eastM, northM: box.northM, lengthM: box.lengthM, widthM: box.widthM, heightM, headingRad: box.headingRad, key });
   });
   // A parapet darkens and lifts the rim of flat roofs.
   for (let iy = 1; iy < n - 1; iy += 1) for (let ix = 1; ix < n - 1; ix += 1) {
@@ -1192,7 +1199,7 @@ function newBuilder(sizeM: number, n: number, seed: number): Builder {
   return {
     n, sizeM, cellM: sizeM / n, seed, random: seededRandom(seed * 7919 + 17), objects: [],
     terrain: new Float32Array(n * n), surface: new Float32Array(n * n), material: new Uint8Array(n * n),
-    albedo: new Float32Array(n * n * 3), lights: new Float32Array(n * n * 3), windows: new Float32Array(n * n),
+    albedo: new Float32Array(n * n * 3), lights: new Float32Array(n * n * 3), windows: new Float32Array(n * n), built: new Uint32Array(n * n),
   };
 }
 
@@ -1205,7 +1212,7 @@ function finishScene(b: Builder, kind: SyntheticScene["kind"], center: GeodeticP
   }
   return {
     kind, seed: b.seed, center, sizeM: b.sizeM, cells: n, cellM: b.cellM,
-    terrainM: b.terrain, surfaceM: b.surface, material: b.material, albedo: b.albedo, lights: b.lights, windows: b.windows,
+    terrainM: b.terrain, surfaceM: b.surface, material: b.material, albedo: b.albedo, lights: b.lights, windows: b.windows, built: b.built,
     objects: b.objects, maxSurfaceM, meanTerrainM: terrainSum / (n * n),
   };
 }

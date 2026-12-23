@@ -39,15 +39,15 @@ const material = (name: string, albedo: [number, number, number], specular: numb
 
 /** Spacecraft surface finishes. Reflectances are typical, not measured for any vehicle. */
 export const NEI_MATERIALS = {
-  whiteTile: material("whiteTile", [0.72, 0.72, 0.70], 0.04, 0.55, { mottle: 0.12, tileM: 0.2 }),
-  blackTile: material("blackTile", [0.035, 0.035, 0.04], 0.04, 0.45, { mottle: 0.25, tileM: 0.15 }),
+  whiteTile: material("whiteTile", [0.76, 0.70, 0.64], 0.04, 0.55, { mottle: 0.12, tileM: 0.2 }),
+  blackTile: material("blackTile", [0.02, 0.022, 0.026], 0.02, 0.5, { mottle: 0.25, tileM: 0.15 }),
   wingTop: material("wingTop", [0.012, 0.013, 0.016], 0.03, 0.45, { mottle: 0.1, tileM: 0.15 }),
-  carbon: material("carbon", [0.16, 0.16, 0.165], 0.05, 0.4),
-  radiator: material("radiator", [0.66, 0.68, 0.70], 0.2, 0.25, { mottle: 0.08, tileM: 0.3 }),
-  bayLiner: material("bayLiner", [0.62, 0.62, 0.60], 0.03, 0.7),
+  carbon: material("carbon", [0.045, 0.047, 0.055], 0.03, 0.45),
+  radiator: material("radiator", [0.70, 0.69, 0.64], 0.2, 0.25, { mottle: 0.08, tileM: 0.3 }),
+  bayLiner: material("bayLiner", [0.40, 0.33, 0.25], 0.03, 0.7),
   goldFoil: material("goldFoil", [0.80, 0.56, 0.20], 0.9, 0.22, { metallic: true, crinkle: 0.18 }),
   silverFoil: material("silverFoil", [0.88, 0.88, 0.90], 0.9, 0.22, { metallic: true, crinkle: 0.18 }),
-  solarCell: material("solarCell", [0.015, 0.016, 0.025], 0.02, 0.6),
+  solarCell: material("solarCell", [0.006, 0.007, 0.010], 0.008, 0.6),
   arrayFrame: material("arrayFrame", [0.07, 0.07, 0.07], 0.05, 0.4),
   arrayBack: material("arrayBack", [0.55, 0.53, 0.48], 0.03, 0.6),
   metal: material("metal", [0.55, 0.55, 0.56], 0.6, 0.3, { metallic: true }),
@@ -82,6 +82,19 @@ export class MeshBuilder {
       index = this.materials.push(resolved) - 1;
     }
     return index;
+  }
+
+  /** How many vertices there are so far: where the next part begins. */
+  get count(): number { return this.positions.length / 3; }
+
+  /** Turns every vertex from `start` on about the vertical through (x, y). */
+  turn(start: number, x: number, y: number, angleRad: number): void {
+    const c = Math.cos(angleRad), s = Math.sin(angleRad);
+    for (let i = start * 3; i < this.positions.length; i += 3) {
+      const dx = this.positions[i]! - x, dy = this.positions[i + 1]! - y;
+      this.positions[i] = x + c * dx - s * dy;
+      this.positions[i + 1] = y + s * dx + c * dy;
+    }
   }
 
   vertex(p: Vector3): number {
@@ -177,6 +190,14 @@ export interface SpaceplaneOptions {
   readonly arraySide?: 1 | -1;
   /** Solar array side length, m (square). */
   readonly arraySizeM?: number;
+  /** Where the array hangs from its boom: by its aft edge (default), or by its middle. */
+  readonly arrayBoom?: "edge" | "middle";
+  /** Swing of the boom and its array forward (+) or aft about the mast, rad. */
+  readonly arraySweepRad?: number;
+  /** What wraps the payload in the bay: gold foil (default), or matte brown blankets. */
+  readonly payloadFinish?: "foil" | "matte";
+  /** Length of the dark cap on the nose, m. */
+  readonly noseCapM?: number;
 }
 
 const SPACEPLANE_LENGTH_M = 8.9;
@@ -279,6 +300,7 @@ export function spaceplaneMesh(options: SpaceplaneOptions = {}): TriangleMesh {
   const arrayRotation = options.arrayRotationRad ?? 0;
   const side = options.arraySide ?? 1;
   const arraySize = options.arraySizeM ?? 2.8;
+  const middle = options.arrayBoom === "middle", noseCapM = options.noseCapM ?? 0.4;
   const b = new MeshBuilder();
   const range = (from: number, to: number, steps: number) => Array.from({ length: steps + 1 }, (_, i) => mix(from, to, i / steps));
 
@@ -291,7 +313,7 @@ export function spaceplaneMesh(options: SpaceplaneOptions = {}): TriangleMesh {
     const bay = x0 >= BAY_START_X - 1e-9 && x1 <= BAY_END_X + 1e-9;
     for (let k = 0; k < RING; k += 1) {
       if (bay && k >= SILL_K && k < SILL_K2) continue;
-      const finish: NeiMaterialName = x0 > SPACEPLANE_LENGTH_M - 0.4 ? "carbon" : k < UPPER ? "whiteTile" : "blackTile";
+      const finish: NeiMaterialName = x0 > SPACEPLANE_LENGTH_M - noseCapM ? "carbon" : k < UPPER ? "whiteTile" : "blackTile";
       b.quad(ringPoint(x0, k), ringPoint(x0, k + 1), ringPoint(x1, k + 1), ringPoint(x1, k), finish);
     }
   }
@@ -373,7 +395,7 @@ export function spaceplaneMesh(options: SpaceplaneOptions = {}): TriangleMesh {
 
   // Payload: a foil-wrapped bus on a cradle aft in the bay, with an antenna dish, a pressurant tank and an instrument ahead of it.
   const floorZ = sillZ - depth + 0.035;
-  chamferedBox(b, [3.72, -0.36, floorZ + 0.12], [4.78, 0.36, 0.42], 0.05, "goldFoil");
+  chamferedBox(b, [3.72, -0.36, floorZ + 0.12], [4.78, 0.36, 0.42], 0.05, options.payloadFinish === "matte" ? "bayLiner" : "goldFoil");
   for (const x of [3.9, 4.55]) box(b, [x, -0.46, floorZ], [x + 0.06, 0.46, floorZ + 0.13], "metal");
   lathe(b, [4.25, 0, 0.42], [0, 0, 1], [[0, 0], [0, 0.03], ...range(0, 1, 6).map(f => [0.07 + 0.09 * f * f, 0.03 + 0.23 * f] as const), ...range(1, 0, 6).map(f => [0.082 + 0.09 * f * f, 0.23 * f] as const)], "whiteTile", 28);
   lathe(b, [5.06, -0.18, floorZ + 0.03], [0, 0, 1], range(0, Math.PI, 12).map(a => [0.17 * (1 - Math.cos(a)), 0.17 * Math.sin(a)] as const), "silverFoil", 20);
@@ -418,8 +440,8 @@ export function spaceplaneMesh(options: SpaceplaneOptions = {}): TriangleMesh {
 
   // Solar array: mast up out of the forward end of the bay, boom to one side, one square array of
   // two panels hung beside the forward fuselage (centred 1.05 m ahead of the mast, beside the nose).
-  const mastX = 5.75, boomZ = 0.95, mastY = 0.3 * side, arrayAheadM = 1.05;
-  const boomEnd = side * 1.55, outward: Vector3 = [0, side, 0];
+  const mastX = 5.75, boomZ = 0.95, mastY = 0.3 * side, arrayAheadM = middle ? 0 : 1.05;
+  const arrayStart = b.count, boomEnd = side * (middle ? 1.05 : 1.55), outward: Vector3 = [0, side, 0];
   lathe(b, [mastX, mastY, floorZ], [0, 0, 1], [[0, 0], [0, 0.11], [0.05, 0.11], [0.08, 0.045], [boomZ - floorZ, 0.045], [boomZ - floorZ, 0]], "metal", 16);
   lathe(b, [mastX, mastY - side * 0.08, boomZ], outward, tube(0.075, 0.16), "darkMetal", 18); // shoulder joint
   lathe(b, [mastX, mastY, boomZ], outward, tube(0.035, Math.abs(boomEnd - mastY)), "metal", 14);
@@ -455,10 +477,13 @@ export function spaceplaneMesh(options: SpaceplaneOptions = {}): TriangleMesh {
   bar(-halfX, halfX, panelWidth, panelWidth + gap, -core, -0.01, "solarCell", "arrayBack");
   bar(-halfX, halfX, panelWidth + gap / 2 - 0.015, panelWidth + gap / 2 + 0.015, -0.01, 0.006, "metal", "metal");
   // The boom carries on along the array's aft edge: a bright white strip.
-  bar(-halfX - 0.13, -halfX, 0, arraySize, -core, 0.01, "radiator", "radiator");
+  if (middle) bar(-0.065, 0.065, -0.05, arraySize, 0.006, 0.05, "radiator", "radiator");
+  else bar(-halfX - 0.13, -halfX, 0, arraySize, -core, 0.01, "radiator", "radiator");
   // An arm from the drive to the strip, so the array hangs from its boom at every angle.
-  bar(-arrayAheadM - 0.03, -halfX - 0.05, 0, 0.06, -core, 0, "metal", "metal");
-  bar(-halfX - 0.05, -arrayAheadM + 0.03, -0.05, 0, -core, 0, "metal", "metal");
+  if (!middle) bar(-arrayAheadM - 0.03, -halfX - 0.05, 0, 0.06, -core, 0, "metal", "metal");
+  if (!middle) bar(-halfX - 0.05, -arrayAheadM + 0.03, -0.05, 0, -core, 0, "metal", "metal");
+
+  if (options.arraySweepRad) b.turn(arrayStart, mastX, mastY, -side * options.arraySweepRad);
 
   return recentre(b.build(), [SPACEPLANE_LENGTH_M / 2, 0, 0]);
 }

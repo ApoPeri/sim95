@@ -41,7 +41,7 @@ import { shareScene } from "./panels/classic-share.ts";
 import { decodeInlineScenario, inlineScenarioFromHash } from "./embed/embed-link.ts";
 import { initClassicEmbed } from "./panels/classic-embed.ts";
 import type { CoverageMetric, CoverageScaleStop, Selection, WorkbenchEvent } from "./context.ts";
-import { download, element, errorText, input, readNumber, utc } from "./dom.ts";
+import { download, element, errorText, input, readNumber, select, utc } from "./dom.ts";
 import { MissionStore } from "./mission-store.ts";
 import { orbitEditSink } from "./orbit-edits.ts";
 import { viewEditSink } from "./view-edits.ts";
@@ -732,6 +732,17 @@ shell.registerAction("scenario-default", () => {
   viewer?.focusEarth();
   view?.refresh();
 });
+/** What Getting Started shows of a scenario once it is open. The Scenarios menu opens the same files plain. */
+const STARTERS: Readonly<Record<string, () => void>> = {
+  "leo-imaging-passes.json": () => {
+    select("pass-target").value = "evanston";
+    input("pass-days").value = "1";
+    shell.showTab("coord");
+    shell.runAction("target-passes");
+    context.focusAsset("station", "evanston");
+  },
+  "synthetic-imagery.json": () => shell.runAction("image-target"),
+};
 {
   const menu = document.getElementById("scenarios-menu")!;
   for (const scenario of SCENARIO_LIBRARY) {
@@ -748,10 +759,13 @@ shell.registerAction("scenario-default", () => {
       item.click();
     }, { signal: events.signal });
     menu.append(item);
-    shell.registerAction(item.dataset.action, () => {
-      try { openScenario(parseMission(scenario.text), `${scenario.name} opened`, store.revision, scenario.text); }
-      catch (error) { shell.report(`Scenario rejected: ${errorText(error)}`); }
-    });
+    const open = (): boolean => {
+      try { return openScenario(parseMission(scenario.text), `${scenario.name} opened`, store.revision, scenario.text); }
+      catch (error) { shell.report(`Scenario rejected: ${errorText(error)}`); return false; }
+    };
+    shell.registerAction(item.dataset.action, open);
+    const start = STARTERS[scenario.file];
+    if (start) shell.registerAction(`start:${scenario.file}`, () => { if (open()) start(); });
   }
 }
 document.addEventListener("visibilitychange", () => {

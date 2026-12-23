@@ -6,7 +6,7 @@ import {
   HEIGHT_BLOCK_CELLS, rayBlocked, stepsInBlock, surfaceBlockMax, surfaceNormals,
 } from "./geometry.ts";
 import { waterField } from "./ocean.ts";
-import { fbm, lattice, MATERIAL, MATERIAL_PROPERTIES, MATERIAL_NAMES, seededRandom, type SyntheticScene } from "./scene.ts";
+import { fbm, lattice, MATERIAL, MATERIAL_PROPERTIES, MATERIAL_NAMES, type SceneObject, seededRandom, type SyntheticScene } from "./scene.ts";
 
 /**
  * Synthetic optical (visible, RGB) imagery of a scene.
@@ -35,6 +35,11 @@ import { fbm, lattice, MATERIAL, MATERIAL_PROPERTIES, MATERIAL_NAMES, seededRand
  * blur, and shot noise, read noise and quantisation give the signal-to-noise a dim scene
  * really has. "fixed" exposure keeps daytime settings (a low Sun makes a dark image); "auto"
  * raises the gain up to a limit, trading a brighter picture for noise.
+ *
+ * By default the picture is laid out on the ground, north up. With a `frame` it is what the
+ * camera itself sees: the image plane stands square to the line of sight with up away from the
+ * sensor, so a low pass foreshortens the ground and shows buildings standing, by their walls.
+ * Walls take the heading of their building and have windows, glass and light off the street.
  *
  * The view and illumination rays are parallel across the patch (a sensor hundreds of km
  * away), and multiple scattering, adjacency, terrain-reflected light and atmospheric
@@ -99,14 +104,19 @@ export interface OpticalRenderOptions {
   readonly waterTimeS?: number;
   /** Largest output image side, pixels. */
   readonly maxPixels?: number;
+  /** Pictures the scene as the camera sees it, this wide and high square to the line of sight, instead of laid out on the ground. See sceneSideFor. */
+  readonly frame?: OpticalFrame;
 }
+
+/** Size of a picture taken in the camera's own plane, m. */
+export interface OpticalFrame { readonly widthM: number; readonly heightM: number }
 
 export type LightingRegime = "day" | "low sun" | "civil twilight" | "nautical twilight" | "astronomical twilight" | "night";
 
 export interface OpticalImage {
   readonly width: number;
   readonly height: number;
-  /** Output pixel size on the ground, m. Row 0 is the north edge, column 0 the west edge. */
+  /** Output pixel size, m: on the ground, where row 0 is the north edge and column 0 the west edge; or with a frame, square to the line of sight, where row 0 is the far edge. */
   readonly pixelM: number;
   readonly bits: number;
   /** Digital numbers, r, g, b interleaved. */
@@ -114,7 +124,7 @@ export interface OpticalImage {
   /** Noise-free at-sensor radiance, W m⁻² sr⁻¹ µm⁻¹, r, g, b interleaved. */
   readonly radiance: Float32Array;
   readonly lighting: LightingRegime;
-  /** At-sensor radiance of a white surface in this light per band, relative to green: what to divide by for neutral greys. */
+  /** At-sensor radiance of a white surface in this light (level ground, or the mix of ground and walls a frame sees) per band, relative to green: what to divide by for neutral greys. */
   readonly whiteBalance: readonly [number, number, number];
   readonly geometry: {
     readonly rangeM: number;
@@ -416,6 +426,96 @@ function validateSensor(sensor: OpticalSensor): void {
 /** What the sensor half of a render needs to know about a scene. */
 export type OpticalPatch = Pick<SyntheticScene, "seed" | "cells" | "cellM" | "sizeM">;
 
+/** The samples of the scene a picture is made from. */
+export interface OpticalRaster { readonly columns: number; readonly rows: number; readonly stepM: number }
+const MOST_SAMPLES = 1400;
+
+/** The grid `renderOpticalRows` fills, row by row from the bottom: the scene's own cells, or the image plane of a frame. */
+export function opticalRaster(patch: OpticalPatch, options: OpticalRenderOptions): OpticalRaster {
+  const { frame } = options;
+  if (!frame) return { columns: patch.cells, rows: patch.cells, stepM: patch.cellM };
+  positive(frame.widthM, "frame.widthM"); positive(frame.heightM, "frame.heightM");
+  const pixelM = Math.hypot(...options.sensorLocalM) * (options.sensor?.ifovRad ?? DEFAULT_OPTICAL_SENSOR.ifovRad);
+  const across = Math.min(options.maxPixels ?? 1024, Math.max(16, Math.round(frame.widthM / pixelM)));
+  const columns = Math.min(Math.max(MOST_SAMPLES, across), across * 2), stepM = frame.widthM / columns;
+  return { columns, rows: Math.max(1, Math.round(frame.heightM / stepM)), stepM };
+}
+
+/** Where a point of the image plane, m right and up of its middle, lies on level ground, east and north. */
+export function framedGround(sensorLocalM: Vector3, rightM: number, upM: number): [number, number] {
+  const view = normalize3(sensorLocalM), level = Math.hypot(view[0], view[1]);
+  const awayE = level > 1e-6 ? -view[0] / level : 0, awayN = level > 1e-6 ? -view[1] / level : 1, reach = upM / view[2];
+  return [awayN * rightM + awayE * reach, -awayE * rightM + awayN * reach];
+}
+
+/** Side of the square scene a frame needs, m. */
+export function sceneSideFor(sensorLocalM: Vector3, { widthM, heightM }: OpticalFrame): number {
+  return 2.04 * Math.max(...[1, -1].flatMap(side => framedGround(sensorLocalM, side * widthM / 2, heightM / 2).map(Math.abs)));
+}
+
+// --- Walls by day ------------------------------------------------------------------------------
+
+const WALL_COLOURS: readonly (readonly [number, number, number])[] = [
+  [0.4, 0.37, 0.31], [0.31, 0.3, 0.285], [0.2, 0.115, 0.08], [0.33, 0.27, 0.2], [0.46, 0.45, 0.425], [0.15, 0.14, 0.13], [0.26, 0.19, 0.14], [0.36, 0.35, 0.34],
+];
+const GLASS = [0.025, 0.034, 0.04] as const;
+/** A wall point's reflectance and the share of it that is glass. */
+const face = { rgb: [0, 0, 0], glass: 0 };
+
+/** Share of [t − wide/2, t + wide/2] covered by a pulse filling the first `share` of every unit. */
+function pulse(t: number, share: number, wide: number): number {
+  const w = Math.max(1e-3, wide), sum = (x: number) => Math.floor(x) * share + Math.min(x - Math.floor(x), share);
+  return Math.max(0, Math.min(1, (sum(t + w / 2) - sum(t - w / 2)) / w));
+}
+
+/** Windows, floors and piers of a building's wall, averaged over a sample `alongStepM` by `upStepM`. */
+function facade(object: SceneObject, alongM: number, upM: number, alongStepM: number, upStepM: number, seed: number): void {
+  const key = object.key ?? 0.5, pick = (salt: number) => lattice(Math.floor(key * 1e6), salt, seed + 95);
+  const { heightM } = object, tall = heightM > 45, home = heightM < 12, style = pick(1);
+  const colour = WALL_COLOURS[Math.floor(pick(2) * WALL_COLOURS.length)]!;
+  const storeyM = home ? 2.9 : 3.4 + 0.7 * pick(3), bayM = home ? 3.6 : 2.6 + 2.6 * pick(4);
+  let across: number, upright: number, spandrel = 1;
+  if (object.kind === "warehouse") { across = 0; upright = 0; }
+  else if (style < (tall ? 0.34 : 0.12)) { across = 0.9; upright = 0.78; spandrel = 0.45; } // curtain wall
+  else if (style < (tall ? 0.5 : 0.3)) { across = 1; upright = 0.48; } // ribbon windows
+  else if (style < (tall ? 0.68 : 0.36)) { across = 0.55; upright = 1; } // piers from street to roof
+  else { across = home ? 0.32 : 0.46 + 0.14 * pick(5); upright = home ? 0.42 : 0.55; } // windows in masonry
+  const streetM = home || object.kind === "warehouse" ? 0 : 4.6;
+  let glass = across * upright === 0 ? 0 : pulse(alongM / bayM, across, alongStepM / bayM) * (upright >= 1 ? 0.9 : pulse((upM - streetM) / storeyM - 0.28, upright, upStepM / storeyM));
+  // Shop fronts at the street, a blank band under the roof.
+  if (upM < streetM) glass = 0.62 * pulse(alongM / (bayM * 2), 0.8, alongStepM / (bayM * 2));
+  if (upM > heightM - 1.1) glass = 0;
+  const stain = (0.86 + 0.28 * fbm(alongM, upM * 0.4, 14, seed + 96, 2)) * spandrel;
+  face.glass = glass;
+  for (let band = 0; band < 3; band += 1) face.rgb[band] = colour[band]! * stain * (1 - glass) + GLASS[band]! * glass;
+}
+
+const outward = { east: 0, north: 0, side: 0 };
+/** Which way the wall at a cell faces: across the edge of what stands higher than `z` about it, squared to its building. */
+function wallFacing(scene: SyntheticScene, index: number, z: number, headingRad: number | null, view: Vector3): boolean {
+  const n = scene.cells, x = index % n, y = (index - x) / n, reach = 4;
+  let e = 0, north = 0;
+  for (let dy = -reach; dy <= reach; dy += 1) for (let dx = -reach; dx <= reach; dx += 1) {
+    if (dx * dx + dy * dy > reach * reach + 1) continue;
+    const px = x + dx, py = y + dy;
+    if (px >= 0 && py >= 0 && px < n && py < n && scene.surfaceM[py * n + px]! > z) { e -= dx; north -= dy; }
+  }
+  if (Math.hypot(e, north) < 2) return false;
+  const angle = Math.atan2(e, north), quarter = Math.PI / 2;
+  let to = Math.round(angle / (Math.PI / 12)) * (Math.PI / 12);
+  if (headingRad !== null) {
+    const squared = headingRad + Math.round((angle - headingRad) / quarter) * quarter;
+    if (Math.abs(angle - squared) < 0.56) to = squared;
+  }
+  const seen = (heading: number) => Math.sin(heading) * view[0] + Math.cos(heading) * view[1];
+  // A sample cannot see the back of a wall: at a corner it is the one round it.
+  if (seen(to) <= 0.12) { const left = seen(to - quarter), right = seen(to + quarter); to += left > right ? -quarter : quarter; }
+  if (seen(to) <= 0.02) return false;
+  const east = Math.sin(to), northward = Math.cos(to);
+  outward.east = east; outward.north = northward; outward.side = ((Math.round(to / (Math.PI / 12)) % 24) + 24) % 24;
+  return true;
+}
+
 function prepare(patch: OpticalPatch, options: OpticalRenderOptions) {
   const sensor: OpticalSensor = { ...DEFAULT_OPTICAL_SENSOR, ...options.sensor };
   const atmosphere: OpticalAtmosphere = { ...DEFAULT_ATMOSPHERE, ...options.atmosphere };
@@ -437,15 +537,18 @@ function prepare(patch: OpticalPatch, options: OpticalRenderOptions) {
 }
 
 const FOAM_REFLECTANCE = 0.42;
+/** Mean reflectance of streets, yards and the walls opposite. */
+const STREET_REFLECTANCE = [0.2, 0.19, 0.17] as const;
 /** Share of a town's light that haze sends back down on it. */
 const SKYGLOW = 0.16;
 
 /**
- * At-sensor radiance (r, g, b interleaved) on the scene's own grid for rows `rowStart` up to
- * `rowEnd`, counted from the south. Rows are independent, so bands can be rendered in
- * parallel and joined for `finishOptical`.
+ * At-sensor radiance (r, g, b interleaved) on the picture's raster (opticalRaster) for rows
+ * `rowStart` up to `rowEnd`, counted from the south or the near edge. Rows are independent, so
+ * bands can be rendered in parallel and joined for `finishOptical`.
  */
-export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderOptions, rowStart = 0, rowEnd = scene.cells): Float32Array {
+export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderOptions, rowStart = 0, rowEnd = opticalRaster(scene, options).rows): Float32Array {
+  const framed = options.frame !== undefined, { columns, rows, stepM } = opticalRaster(scene, options);
   const { atmosphere, view, sun, moon, seed, air } = prepare(scene, options);
   const shadows = options.shadows ?? true;
   const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2, surface = scene.surfaceM;
@@ -469,22 +572,33 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
   // One step down the view ray, in cells.
   const stepX = -dz * kx / cell, stepY = -dz * ky / cell;
   const wallStepM = 1.5 * cell;
-  const out = new Float32Array((rowEnd - rowStart) * n * 3);
+  const out = new Float32Array((rowEnd - rowStart) * columns * 3);
+  const [rightE, rightN] = framedGround(options.sensorLocalM, stepM, 0), [upE, upN] = framedGround(options.sensorLocalM, 0, stepM);
+  const upStepM = Math.min(stepM / Math.max(0.2, Math.sqrt(1 - view[2] ** 2)), 50);
+  const skyMean = [0, 1, 2].map(band => air.sunBeam[band]! * Math.max(0, sun[2]) * 0.55 + air.sky[band]! * 0.7);
   const halfVector = normalize3([sun[0] + view[0], sun[1] + view[1], sun[2] + view[2]]);
   const viewHalf = Math.max(0, view[0] * halfVector[0] + view[1] * halfVector[1] + view[2] * halfVector[2]);
   const schlickSun = (1 - viewHalf) ** 5;
   const clamp = (value: number) => value < 0 ? 0 : value >= n ? n - 1 : Math.floor(value);
 
   for (let iy = rowStart; iy < rowEnd; iy += 1) {
-    for (let ix = 0; ix < n; ix += 1) {
-      const x = (ix + 0.5) * cell - half, y = (iy + 0.5) * cell - half;
+    for (let ix = 0; ix < columns; ix += 1) {
+      const right = ix + 0.5 - columns / 2, above = iy + 0.5 - rows / 2;
+      const x = framed ? right * rightE + above * upE : (ix + 0.5) * cell - half, y = framed ? right * rightN + above * upN : (iy + 0.5) * cell - half;
       // March down the view ray from above the tallest object to the first surface hit.
-      let hitIndex = iy * n + ix, hitE = x, hitN = y, hitZ = surface[hitIndex]!;
+      const under = framed ? clamp((y + half) / cell) * n + clamp((x + half) / cell) : iy * n + ix;
+      let hitIndex = under, hitE = x, hitN = y, hitZ = surface[hitIndex]!;
       let wallEast = 0, wallNorth = 0;
       if (dz > 0) {
         const top = scene.maxSurfaceM + 0.01;
-        const x0 = ix + 0.5 + (top - reference) * kx / cell, y0 = iy + 0.5 + (top - reference) * ky / cell;
-        for (let k = 0; k < 100_000; ) {
+        const x0 = (framed ? (x + half) / cell : ix + 0.5) + (top - reference) * kx / cell, y0 = (framed ? (y + half) / cell : iy + 0.5) + (top - reference) * ky / cell;
+        // A slanting ray may start far outside the scene, over ground with nothing on it.
+        let first = 0;
+        if (framed) {
+          const enter = (from: number, step: number) => step > 0 ? -from / step : step < 0 ? (n - from) / step : 0;
+          first = Math.max(0, Math.min(Math.floor(Math.max(enter(x0, stepX), enter(y0, stepY))), Math.floor((top - reference) / dz)));
+        }
+        for (let k = first; k < 100_000; ) {
           const z = top - k * dz, px = x0 + k * stepX, py = y0 + k * stepY;
           if (px >= 0 && py >= 0 && px < n && py < n) {
             // Skip air above everything in this block.
@@ -492,7 +606,7 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
             const clear = Math.ceil((z - blocks[by * blockSide + bx]!) / dz);
             if (clear > 1) { k += Math.max(1, Math.min(clear, stepsInBlock(px, bx, stepX), stepsInBlock(py, by, stepY))); continue; }
           }
-          const index = clamp(py) * n + clamp(px), height = surface[index]!;
+          const index = clamp(py) * n + clamp(px), height = framed && (px < 0 || py < 0 || px >= n || py >= n) ? scene.terrainM[index]! : surface[index]!;
           if (height >= z) {
             hitIndex = index; hitE = px * cell - half; hitN = py * cell - half; hitZ = height;
             if (k > 0) {
@@ -512,8 +626,20 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
       }
       const wall = wallEast !== 0 || wallNorth !== 0;
       const material = scene.material[hitIndex]!, isWater = material === MATERIAL.water && !wall;
-      let nx: number, ny: number, nz: number;
-      if (wall) {
+      let nx: number, ny: number, nz: number, glass = 0, painted = false, alongM = 0, side = 0;
+      const object = wall ? scene.objects[(scene.built?.[hitIndex] ?? 0) - 1] : undefined;
+      if (wall && object && material !== MATERIAL.forest) {
+        if (wallFacing(scene, hitIndex, hitZ, object.headingRad, view)) { nx = outward.east; ny = outward.north; side = outward.side; }
+        else { nx = wallEast; ny = wallNorth; side = wallEast ? 26 + wallEast : 29 + wallNorth; }
+        nz = 0;
+        const upM = hitZ - scene.terrainM[hitIndex]!;
+        alongM = (hitN + anchorN) * nx - (hitE + anchorE) * ny;
+        painted = upM < object.heightM + 0.95;
+        if (painted) {
+          facade(object, alongM, upM, stepM / Math.max(0.25, Math.abs(nx * view[0] + ny * view[1]) / Math.max(1e-6, Math.hypot(view[0], view[1]))), upStepM, scene.seed);
+          glass = face.glass;
+        }
+      } else if (wall) {
         // Foliage has no vertical faces: its sides catch some light from above.
         const lean = material === MATERIAL.forest ? 0.75 : 1;
         nx = wallEast * lean; ny = wallNorth * lean; nz = material === MATERIAL.forest ? 0.66 : 0;
@@ -536,8 +662,9 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
         const cosMoon = nx * moon![0] + ny * moon![1] + nz * moon![2];
         if (cosMoon > 0) moonLight = shadows && rayBlocked(scene, startE, startN, hitZ, moon!) ? 0 : cosMoon;
       }
-      const skyView = wall ? 0.45 : skyViewAt(scene, skyStore, hitIndex);
-      const specular = MATERIAL_PROPERTIES[MATERIAL_NAMES[material]!].opticalSpecular;
+      const skyView = wall ? object ? 0.26 + 0.24 * (1 - Math.exp(-Math.max(0, hitZ - scene.terrainM[hitIndex]!) / 14)) : 0.45 : skyViewAt(scene, skyStore, hitIndex);
+      // Roofs and what stands on them are weathered, not polished.
+      const specular = scene.built?.[hitIndex] ? null : MATERIAL_PROPERTIES[MATERIAL_NAMES[material]!].opticalSpecular;
       const foam = isWater && water ? water.foam[hitIndex]! : 0;
       let glint = 0, skyReflect = 0;
       if (specular) {
@@ -555,6 +682,15 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
         // A clear sky is about twice as bright near the horizon as overhead, so wave faces differ.
         if (isWater) { const up = Math.max(0, Math.min(1, 2 * cosView * nz - view[2])); skyReflect *= 0.75 + 1.1 * (1 - up); }
       }
+      if (glass > 0) {
+        // Panes mirror the low sky opposite, and now and then the Sun.
+        const cosView = Math.max(0.05, nx * view[0] + ny * view[1] + nz * view[2]), cosHalf = nx * halfVector[0] + ny * halfVector[1] + nz * halfVector[2];
+        skyReflect = glass * (0.07 + 0.93 * (1 - cosView) ** 5) * 1.3;
+        if (cosHalf > 0 && sunLit > 0) {
+          const cos2 = cosHalf * cosHalf, distribution = Math.exp(-(1 - cos2) / (cos2 * 0.006)) / (Math.PI * 0.006 * cos2 * cos2);
+          glint = Math.min(1.5, glass * (0.05 + 0.95 * schlickSun) * distribution / (4 * cosView));
+        }
+      }
       let cloudOnView = 0;
       if (threshold !== Infinity) {
         const lift = atmosphere.cloudHeightM - hitZ;
@@ -564,15 +700,16 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
       if (glow) {
         const share = wall ? scene.windows?.[hitIndex] ?? 0 : 0, aboveM = hitZ - scene.terrainM[hitIndex]!;
         room[0] = room[1] = room[2] = 0;
-        if (share > 0) windowLight(wallEast ? hitN + anchorN : hitE + anchorE, aboveM, wallEast ? 2 + wallEast : 5 + wallNorth, share, cell, scene.seed);
+        if (share > 0) windowLight(object ? alongM : wallEast ? hitN + anchorN : hitE + anchorE, aboveM, object ? side : wallEast ? 2 + wallEast : 5 + wallNorth, share, cell, scene.seed);
         spillAt = (Math.min(glow.side - 1, Math.max(0, Math.floor((hitN + half) / glow.blockM))) * glow.side + Math.min(glow.side - 1, Math.max(0, Math.floor((hitE + half) / glow.blockM)))) * 3;
         // Lamps light the lower storeys and the trees under them; roofs only get what comes back down.
         spill = Math.PI * (wall ? 0.9 : 0.3) * Math.exp(-Math.max(0, aboveM) / 11);
       }
-      const shade = wall ? 0.85 : 1, target = ((iy - rowStart) * n + ix) * 3;
+      const shade = wall ? 0.85 : 1, target = ((iy - rowStart) * columns + ix) * 3;
       for (let band = 0; band < 3; band += 1) {
-        const albedo = (scene.albedo[hitIndex * 3 + band]! * (1 - foam) + FOAM_REFLECTANCE * foam) * shade;
-        const irradiance = air.sunBeam[band]! * sunLit + air.sky[band]! * skyView * (1 - 0.4 * cloudOnView) + air.moonBeam[band]! * moonLight;
+        const albedo = painted ? face.rgb[band]! : (scene.albedo[hitIndex * 3 + band]! * (1 - foam) + FOAM_REFLECTANCE * foam) * shade;
+        // Walls also take light off the street and what stands opposite.
+        const irradiance = air.sunBeam[band]! * sunLit + air.sky[band]! * skyView * (1 - 0.4 * cloudOnView) + air.moonBeam[band]! * moonLight + (object ? 0.5 * STREET_REFLECTANCE[band]! * skyMean[band]! : 0);
         let ground = albedo / Math.PI * irradiance + (wall ? scene.windows?.[hitIndex] ? 0 : 0.6 : 1) * scene.lights[hitIndex * 3 + band]!;
         if (glow) ground += albedo / Math.PI * (spill * glow.near[spillAt + band]! + SKYGLOW * Math.PI * glow.mean[band]! * skyView) + room[band]!;
         ground += glint * air.sunBeam[band]! + skyReflect * air.sky[band]! / Math.PI;
@@ -585,19 +722,19 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
 }
 
 /** Spreads some of every light over its surroundings, as haze and optics do. Worked out at a quarter of the resolution. */
-function addAureole(radiance: Float32Array, side: number): void {
-  const step = 4, small = Math.ceil(side / step), tight = new Float32Array(small * small * 3), counts = new Uint32Array(small * small);
-  for (let y = 0; y < side; y += 1) for (let x = 0; x < side; x += 1) {
+function addAureole(radiance: Float32Array, side: number, high: number): void {
+  const step = 4, small = Math.ceil(side / step), low = Math.ceil(high / step), tight = new Float32Array(small * low * 3), counts = new Uint32Array(small * low);
+  for (let y = 0; y < high; y += 1) for (let x = 0; x < side; x += 1) {
     const to = Math.floor(y / step) * small + Math.floor(x / step);
     counts[to]! += 1;
     for (let band = 0; band < 3; band += 1) tight[to * 3 + band]! += radiance[(y * side + x) * 3 + band]!;
   }
   for (let index = 0; index < counts.length; index += 1) for (let band = 0; band < 3; band += 1) tight[index * 3 + band]! /= counts[index]!;
   const wide = tight.slice();
-  for (let band = 0; band < 3; band += 1) { gaussianBlur(tight, small, small, 0.9, band); gaussianBlur(wide, small, small, 5, band); }
-  for (let y = 0; y < side; y += 1) for (let x = 0; x < side; x += 1) {
-    const fx = Math.min(small - 1, Math.max(0, (x + 0.5) / step - 0.5)), fy = Math.min(small - 1, Math.max(0, (y + 0.5) / step - 0.5));
-    const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(small - 1, x0 + 1), y1 = Math.min(small - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
+  for (let band = 0; band < 3; band += 1) { gaussianBlur(tight, small, low, 0.9, band); gaussianBlur(wide, small, low, 5, band); }
+  for (let y = 0; y < high; y += 1) for (let x = 0; x < side; x += 1) {
+    const fx = Math.min(small - 1, Math.max(0, (x + 0.5) / step - 0.5)), fy = Math.min(low - 1, Math.max(0, (y + 0.5) / step - 0.5));
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(small - 1, x0 + 1), y1 = Math.min(low - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
     for (let band = 0; band < 3; band += 1) {
       const at = (from: Float32Array) => (from[(y0 * small + x0) * 3 + band]! * (1 - tx) + from[(y0 * small + x1) * 3 + band]! * tx) * (1 - ty) + (from[(y1 * small + x0) * 3 + band]! * (1 - tx) + from[(y1 * small + x1) * 3 + band]! * tx) * ty;
       const index = (y * side + x) * 3 + band;
@@ -614,27 +751,28 @@ export function renderOptical(scene: SyntheticScene, options: OpticalRenderOptio
 /** The sensor half of a render: resampling, blur, noise and quantisation of the radiance `renderOpticalRows` gives for every row. */
 export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions, sceneRadiance: Float32Array): OpticalImage {
   const { sensor, view, sun, moon, moonPhaseAngleRad, rangeM, seed, air } = prepare(scene, options);
-  const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2;
-  if (sceneRadiance.length !== n * n * 3) throw new RangeError("sceneRadiance must cover every scene cell");
+  const framed = options.frame !== undefined, { columns: n, rows, stepM: cell } = opticalRaster(scene, options);
+  const widthM = n * cell, heightM = rows * cell;
+  if (sceneRadiance.length !== n * rows * 3) throw new RangeError("sceneRadiance must cover the whole raster");
   const horizontalPerMetre = Math.hypot(view[0], view[1]) / view[2];
 
-  // Resample to the sensor's ground sample distance (row 0 = north).
+  // Resample to the sensor's own pixels, or its ground sample distance (row 0 = north, or the far edge).
   const gsdM = rangeM * sensor.ifovRad / Math.sqrt(view[2]);
   const maxPixels = options.maxPixels ?? 1024;
-  const side = Math.max(16, Math.min(maxPixels, Math.round(scene.sizeM / gsdM)));
-  const pixelM = scene.sizeM / side;
+  const side = Math.max(16, Math.min(maxPixels, Math.round(widthM / (framed ? rangeM * sensor.ifovRad : gsdM))));
+  const pixelM = widthM / side, high = framed ? Math.max(1, Math.round(heightM / pixelM)) : side;
   const sub = Math.max(1, Math.ceil(pixelM / cell));
-  const radiance = new Float32Array(side * side * 3);
-  for (let row = 0; row < side; row += 1) {
+  const radiance = new Float32Array(side * high * 3);
+  for (let row = 0; row < high; row += 1) {
     for (let col = 0; col < side; col += 1) {
       const out = (row * side + col) * 3;
       for (let sy = 0; sy < sub; sy += 1) {
         for (let sx = 0; sx < sub; sx += 1) {
-          const e = (col + (sx + 0.5) / sub) * pixelM - half;
-          const nn = half - (row + (sy + 0.5) / sub) * pixelM;
+          const e = (col + (sx + 0.5) / sub) * pixelM;
+          const nn = heightM - (row + (sy + 0.5) / sub) * pixelM;
           // Bilinear between cell centres.
-          const fx = Math.min(n - 1, Math.max(0, (e + half) / cell - 0.5)), fy = Math.min(n - 1, Math.max(0, (nn + half) / cell - 0.5));
-          const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(n - 1, x0 + 1), y1 = Math.min(n - 1, y0 + 1);
+          const fx = Math.min(n - 1, Math.max(0, e / cell - 0.5)), fy = Math.min(rows - 1, Math.max(0, nn / cell - 0.5));
+          const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(n - 1, x0 + 1), y1 = Math.min(rows - 1, y0 + 1);
           const tx = fx - x0, ty = fy - y0;
           for (let band = 0; band < 3; band += 1) {
             const a = sceneRadiance[(y0 * n + x0) * 3 + band]!, b = sceneRadiance[(y0 * n + x1) * 3 + band]!;
@@ -647,18 +785,18 @@ export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions
   }
   for (let band = 0; band < 3; band += 1) {
     const diffractionM = 0.45 * BAND_UM[band]! * 1e-6 / sensor.apertureDiameterM * rangeM;
-    gaussianBlur(radiance, side, side, Math.hypot(diffractionM / pixelM, 0.35), band);
+    gaussianBlur(radiance, side, high, Math.hypot(diffractionM / pixelM, 0.35), band);
   }
 
   const dark = sun[2] < Math.sin(-6 * DEG);
-  if (dark) addAureole(radiance, side);
+  if (dark) addAureole(radiance, side, high);
 
   // Electrons, noise and quantisation.
   const referenceRadiance = 0.3 / Math.PI * SOLAR_E0[1] * 0.75;
   const fixedGain = 0.5 * sensor.fullWellElectrons / referenceRadiance;
   let gain = fixedGain;
   if (sensor.exposure === "auto") {
-    const greens = new Float32Array(Math.ceil(side * side / 3));
+    const greens = new Float32Array(Math.ceil(side * high / 3));
     for (let index = 0; index < greens.length; index += 1) greens[index] = radiance[index * 9 + 1]!;
     greens.sort();
     // Lamps are few and far brighter than the rest: leave room for them.
@@ -667,9 +805,9 @@ export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions
   }
   const maxDn = 2 ** sensor.bits - 1;
   const gaussian = gaussianTable(), random = seededRandom((options.noiseSeed ?? seed) + 99);
-  const dn = new Uint16Array(side * side * 3);
+  const dn = new Uint16Array(side * high * 3);
   let signalSum = 0, noiseSum = 0, saturated = 0, greenSum = 0;
-  for (let index = 0; index < side * side * 3; index += 1) {
+  for (let index = 0; index < side * high * 3; index += 1) {
     const electrons = radiance[index]! * gain;
     const noise = Math.sqrt(electrons + sensor.readNoiseElectrons ** 2);
     const measured = Math.max(0, electrons + noise * gaussian[(random() * 65536) | 0]!);
@@ -678,17 +816,20 @@ export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions
     if (value >= maxDn) saturated += 1;
     if (index % 3 === 1) { signalSum += electrons; noiseSum += noise; greenSum += radiance[index]!; }
   }
-  const pixels = side * side;
+  const pixels = side * high;
   const sunAngles = elevationAzimuth(sun);
   const viewAngles = elevationAzimuth(view);
   const mirror: Vector3 = [-sun[0], -sun[1], sun[2]];
   const cosPhase = sun[0] * view[0] + sun[1] * view[1] + sun[2] * view[2];
   const moonAngles = moon ? elevationAzimuth(moon) : null;
-  const white = [0, 1, 2].map(band => (air.sunBeam[band]! * Math.max(0, sun[2]) + air.sky[band]!) * air.viewTransmittance[band]!);
+  // Walls fill much of a low picture: against the Sun they have only the sky's blue light, and the eye takes that for grey.
+  const walls = framed ? Math.hypot(view[0], view[1]) : 0, facing = Math.max(0, sun[0] * view[0] + sun[1] * view[1]) / Math.max(1e-6, walls);
+  const sunlit = (1 - walls) * Math.max(0, sun[2]) + (framed ? 0.6 * walls * facing : 0);
+  const white = [0, 1, 2].map(band => (air.sunBeam[band]! * sunlit + air.sky[band]!) * air.viewTransmittance[band]!);
   // With the Sun well down, lamps light the picture and there is nothing to balance.
   const whiteBalance: [number, number, number] = dark ? [1, 1, 1] : [white[0]! / white[1]!, 1, white[2]! / white[1]!];
   return {
-    width: side, height: side, pixelM, bits: sensor.bits, dn, radiance,
+    width: side, height: high, pixelM, bits: sensor.bits, dn, radiance,
     lighting: lightingRegime(sunAngles.elevationRad), whiteBalance,
     geometry: {
       rangeM, viewZenithRad: Math.PI / 2 - viewAngles.elevationRad, viewAzimuthRad: viewAngles.azimuthRad,
@@ -697,7 +838,7 @@ export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions
       moonIlluminatedFraction: moon ? (1 + Math.cos(moonPhaseAngleRad)) / 2 : null,
       phaseAngleRad: Math.acos(Math.max(-1, Math.min(1, cosPhase))),
       glintAngleRad: Math.acos(Math.max(-1, Math.min(1, mirror[0] * view[0] + mirror[1] * view[1] + mirror[2] * view[2]))),
-      gsdM, sceneLimited: gsdM < cell,
+      gsdM, sceneLimited: (framed ? pixelM : gsdM) < scene.cellM,
       shadowLengthPer10mM: sun[2] > 0 ? 10 / Math.tan(sunAngles.elevationRad) : Infinity,
       reliefDisplacementPer10mM: 10 * horizontalPerMetre,
     },
@@ -717,15 +858,19 @@ export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions
 const mostLift = (sunElevationRad: number): number => Math.min(20, 5 / Math.max(0.1, Math.sin(sunElevationRad)));
 
 /** What the display needs of an image. */
-export type OpticalPicture = Pick<OpticalImage, "width" | "height" | "bits" | "dn" | "whiteBalance"> & { readonly geometry: Pick<OpticalImage["geometry"], "sunElevationRad"> };
+export type OpticalPicture = Pick<OpticalImage, "width" | "height" | "bits" | "dn" | "whiteBalance"> & { readonly geometry: Pick<OpticalImage["geometry"], "sunElevationRad" | "viewZenithRad">; readonly radiometry?: Pick<OpticalImage["radiometry"], "exposureGain"> };
 
-/** The settings of an "auto" display stretch: use one image's for a whole clip and it does not flicker. */
-export interface OpticalStretch { readonly low: readonly number[]; readonly scale: readonly number[]; readonly exposure: number; readonly white: number }
+/**
+ * The settings of an "auto" display stretch: use one image's for a whole clip and it does not flicker.
+ * `gain` is the detector gain they were measured at; an image recorded at another is allowed for.
+ */
+export interface OpticalStretch { readonly low: readonly number[]; readonly scale: readonly number[]; readonly exposure: number; readonly white: number; readonly gain?: number }
 
 export function opticalStretch(image: OpticalPicture): OpticalStretch {
-  const pixels = image.width * image.height, maxDn = 2 ** image.bits - 1, dn = image.dn;
+  const pixels = image.width * image.height, maxDn = 2 ** image.bits - 1, dn = image.dn, gain = image.radiometry?.exposureGain ?? 1;
   // Balancing a low Sun's red beam to white would turn all that the blue sky lights deep blue: let the evening be warm.
   const balanced = Math.max(0, Math.min(1, image.geometry.sunElevationRad * 180 / Math.PI / 25));
+  const slant = Math.max(0, Math.min(1, (image.geometry.viewZenithRad / DEG - 35) / 25));
   const low = [0, 0, 0], scale = image.whiteBalance.map(balance => balance ** -balanced), kept = [0, 0, 0];
   for (let band = 0; band < 3; band += 1) {
     const counts = new Uint32Array(maxDn + 1);
@@ -736,9 +881,11 @@ export function opticalStretch(image: OpticalPicture): OpticalStretch {
     // Less from a picture that is nearly even, such as open sea: taking all but its noise away would stretch that.
     let above = 0, top = maxDn;
     while (top > level && (above += counts[top]!) < 0.03 * pixels) top -= 1;
-    const spread = Math.max(0, Math.min(1, (top / Math.max(1, level) - 1.25) / 0.5));
-    low[band] = level * 0.94;
-    kept[band] = level * 0.22 * (1 - spread) * scale[band]!;
+    // A low view has haze over everything, so less contrast than that is still a picture.
+    const spread = Math.max(0, Math.min(1, (top / Math.max(1, level) - 1.25 + 0.17 * slant) / (0.5 - 0.38 * slant)));
+    // Through deep haze that is a share of the contrast, not of the haze.
+    low[band] = level - 0.06 * Math.min(level, Math.max(0, top - level) + level * (1 - spread) * (1 - slant));
+    kept[band] = level * 0.22 * (1 - spread) * (1 - slant) * scale[band]!;
   }
   // What is kept of an even picture's haze is mostly grey: all of its blue would drown the sea's own colour.
   const grey = Math.min(...kept);
@@ -754,16 +901,21 @@ export function opticalStretch(image: OpticalPicture): OpticalStretch {
   // Extended Reinhard: mid-tones near 0.3, `white` maps to full scale. A mostly dark scene is not lifted past 5x.
   const lift = mostLift(image.geometry.sunElevationRad);
   // A picture that recorded next to nothing stays dark: lifting it would only show the detector's noise.
-  const exposure = Math.max(1 / Math.max(bright, maxDn / lift), Math.min(0.31 / middle, 5 / bright, lift / maxDn)), white = Math.max(1, bright * exposure);
+  // Nor is an even one, all haze at sunset, driven up to white.
+  const exposure = Math.max(Math.min(1 / Math.max(bright, maxDn / lift), 0.6 / middle), Math.min(0.31 / middle, 5 / bright, lift / maxDn)), white = Math.max(1, bright * exposure);
   // By lamplight most of the picture should stay dark: set the exposure from the lamps, not from the middle.
-  if (image.geometry.sunElevationRad < -6 * DEG) { const lamps = Math.max(bright, maxDn / 20); return { low, scale, exposure: 1.9 / lamps, white: 1.9 }; }
-  return { low, scale, exposure, white };
+  if (image.geometry.sunElevationRad < -6 * DEG) { const lamps = Math.max(bright, maxDn / 20); return { low, scale, exposure: 1.9 / lamps, white: 1.9, gain }; }
+  return { low, scale, exposure, white, gain };
 }
 
-/** The mean of some stretches: a moving view's brightness follows its neighbours instead of jumping. */
+/**
+ * The mean of some stretches: a moving view's brightness follows its neighbours instead of jumping.
+ * An automatic exposure gives every frame its own detector gain, which follows the light, many times
+ * over in a sunset. So levels are averaged as recorded, and stand for the frames' middling gain.
+ */
 export function meanStretch(items: readonly OpticalStretch[]): OpticalStretch {
   const mean = (of: (item: OpticalStretch) => number) => items.reduce((sum, item) => sum + of(item), 0) / items.length;
-  return { low: [0, 1, 2].map(band => mean(item => item.low[band]!)), scale: [0, 1, 2].map(band => mean(item => item.scale[band]!)), exposure: mean(item => item.exposure), white: mean(item => item.white) };
+  return { low: [0, 1, 2].map(band => mean(item => item.low[band]!)), scale: [0, 1, 2].map(band => mean(item => item.scale[band]!)), exposure: mean(item => item.exposure), white: mean(item => item.white), gain: Math.exp(mean(item => Math.log(item.gain ?? 1))) };
 }
 
 /** Three interleaved bands, each averaged over 5 × 5 pixels. */
@@ -803,7 +955,8 @@ export function opticalToRgba(image: OpticalPicture, stretch: "linear" | "auto" 
     }
     return out;
   }
-  const { low, scale, exposure, white } = stretch === "auto" ? opticalStretch(image) : stretch;
+  const settings = stretch === "auto" ? opticalStretch(image) : stretch, { scale, white } = settings;
+  const regain = (image.radiometry?.exposureGain ?? 1) / (settings.gain ?? 1), low = settings.low.map(level => level * regain), exposure = settings.exposure / regain;
   // A strong stretch shows the detector's noise as coloured grain: smooth the colour there, and keep the detail.
   const quiet = Math.max(0, Math.min(1, (exposure * maxDn - 6) / 8)), { width, height } = image, soft = quiet > 0 ? smoothed(dn, width, height) : null;
   // About sunset there is little left but noise, so the detail gives way too; at night it is lamps, and stays.

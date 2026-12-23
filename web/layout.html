@@ -1721,6 +1721,13 @@
             <line x1="6" y1="20" x2="6" y2="14" />
           </svg>
         </div>
+        <button class="toolbar-text-btn" id="btn-imagery" data-action="open-imaging" title="Synthetic imagery: what a satellite sees">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M0 4h4V2h5v2h7v10H0z"/><path fill="#c0c0c0" d="M1 5h14v8H1z"/>
+            <circle cx="8" cy="9" r="3.5"/><circle cx="8" cy="9" r="2.5" fill="#000080"/><path fill="#00ffff" d="M7 7h2v1H8v1H7z"/>
+          </svg>
+          Imagery
+        </button>
         <div class="toolbar-btn" id="btn-toggle-repl" data-advanced title="REPL">
           <svg
             width="16"
@@ -1865,8 +1872,8 @@
               <button class="btn" id="start-tour">Guided tour</button>
               <b>Try a mission:</b>
               <button class="btn" data-action="scenario:free-return.json">Lunar free return</button>
-              <button class="btn" data-action="scenario:leo-imaging-passes.json">LEO imaging passes</button>
-              <button class="btn" data-action="scenario:synthetic-imagery.json">Satellite pictures</button>
+              <button class="btn" data-action="start:leo-imaging-passes.json">LEO imaging passes</button>
+              <button class="btn" data-action="start:synthetic-imagery.json">Satellite pictures</button>
               <button class="btn" data-action="frames-settings" data-advanced>Frames &amp; Propagator...</button>
             </div>
           </section>
@@ -5631,10 +5638,11 @@ help()</textarea
               <fieldset data-more>
                 <legend>Camera</legend>
                 <div style="display: flex; gap: 4px" data-more>
-                  <div class="form-group" style="flex: 1"><label>IFOV (µrad):</label><input type="number" id="img-opt-ifov" value="3" min="0.2" max="200" step="0.5" /></div>
-                  <div class="form-group" style="flex: 1"><label>Aperture (m):</label><input type="number" id="img-opt-aperture" value="0.35" min="0.02" max="5" step="0.05" /></div>
+                  <div class="form-group" style="flex: 1"><label>IFOV (µrad):</label><input type="number" id="img-opt-ifov" value="0.7" min="0.2" max="200" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label>Aperture (m):</label><input type="number" id="img-opt-aperture" value="1.1" min="0.02" max="5" step="0.05" /></div>
                 </div>
                 <label data-more><input type="checkbox" id="img-opt-fit" checked /> Scale with altitude</label>
+                <label data-more title="Lay every picture out on the ground, even when the satellite is low"><input type="checkbox" id="img-opt-north" /> Always north up</label>
                 <div class="form-group" data-more>
                   <label>Exposure:</label>
                   <select id="img-opt-exposure" style="width: 100%">

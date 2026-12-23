@@ -1,10 +1,11 @@
 import { DEG_TO_RAD } from "../../core/constants.ts";
 import { predictContacts } from "../../core/access/contacts.ts";
-import { meanStretch, type OpticalPicture, opticalStretch, type OpticalStretch, opticalToRgba, opticalViewFromMission, type OpticalImage } from "../../core/imaging/optical.ts";
+import { framedGround, meanStretch, type OpticalPicture, opticalStretch, type OpticalStretch, opticalToRgba, opticalViewFromMission, type OpticalImage } from "../../core/imaging/optical.ts";
 import { sarToRgba, SAR_BANDS, type SarImage } from "../../core/imaging/sar.ts";
 import { meshToObj, parseObj, vehicleShapeMesh, type SignedAxis, type TriangleMesh } from "../../core/imaging/mesh.ts";
 import { findNeiOpportunity, neiModelMesh, neiSceneFromMission, neiToRgba, type NeiImage, type NeiModel } from "../../core/imaging/nei.ts";
-import type { GeodeticPosition, GroundAsset, Mission } from "../../core/types.ts";
+import type { GeodeticPosition, GroundAsset, Mission, Vector3 } from "../../core/types.ts";
+import { MAX_SCENE_CELLS } from "../../core/imaging/scene.ts";
 import { ImagingClient } from "../imaging/imaging-client.ts";
 import { spaceLook } from "../../core/imaging/space-view.ts";
 import { ecefToLocal, localFrame } from "../../core/imaging/geometry.ts";
@@ -12,7 +13,7 @@ import { geodeticToEcef } from "../../core/frames/geodesy.ts";
 import { type LiveView, LiveViews } from "../imaging/live-views.ts";
 import { LIGHTS, PLACES, WEATHERS } from "../imaging/presets.ts";
 import { tileCount } from "../imaging/map-source.ts";
-import { type Aim, ANY_PLACE, BORESIGHT, cameraAt, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, type Place, placeOf, type SarShot, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf } from "../imaging/shot.ts";
+import { type Aim, ANY_PLACE, BORESIGHT, cameraAt, framedCells, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, type Place, placeOf, type SarShot, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf } from "../imaging/shot.ts";
 import { DETAIL_LEVEL_EVENT, isSimple } from "../detail-level.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { download, element, errorText, format, input, options, readNumber, select, text, utc } from "../dom.ts";
@@ -35,6 +36,8 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   let mode: Mode = "optical";
   let lastSar: SarImage | null = null;
   let lastOptical: OpticalImage | null = null;
+  /** Where the camera stood for that image, and for the picture on show, if it is the camera's own view and not a map. */
+  let opticalLook: Vector3 | null = null, lastLook: Vector3 | null = null;
   let lastNei: NeiImage | null = null;
   let neiTargetSeen = "";
   let objFile: { name: string; obj: string; mtl?: string } | null = null;
@@ -208,6 +211,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   /** Shows a still, which takes the place of any clip. */
   const draw = (rgba: Uint8ClampedArray, width: number, height: number): void => {
     setClip(null);
+    lastLook = null;
     paint(new ImageData(new Uint8ClampedArray(rgba), width, height));
   };
 
@@ -281,7 +285,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       }
       const places = times.map(time => placeOf(flown, at, time)), views = places.map((place, index) => viewOf(flown, at, place, times[index]!, sun));
       // One size for the whole clip, and every frame placed on the ground of the first.
-      const sizeM = Math.max(...places.map(place => sceneSizeM(at, place))), origin = localFrame(places[0]!.position);
+      const widthM = Math.max(...places.map(place => sceneSizeM(at, place))), framed = frameOf(lens, views, widthM), sizeM = framed?.sideM ?? widthM, origin = localFrame(places[0]!.position);
       const fixed = places.every(place => place.position === places[0]!.position || (place.position.latitudeRad === places[0]!.position.latitudeRad && place.position.longitudeRad === places[0]!.position.longitudeRad));
       const tiles = under.kind === "map" ? tileCount(places.map(place => place.position), sizeM) : 0;
       if (tiles > MAX_CLIP_TILES) throw new Error(`This clip crosses ${tiles} map tiles: at most ${MAX_CLIP_TILES}. Shorten the span.`);
@@ -295,9 +299,9 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       status("Rendering…");
       await client.clip(count, async index => {
         const place = places[index]!, [east, north] = ecefToLocal(origin, geodeticToEcef(place.position));
-        const built = await sceneOf(under, place, { sizeM, cellM: 0.8, mostCells: 512, signal, motion: { timeS: times[index]!, anchorM: [east, north] } });
+        const built = await sceneOf(under, place, { sizeM, cellM: 0.8, mostCells: framed ? framedCells(512, sizeM, widthM) : 512, signal, motion: { timeS: times[index]!, anchorM: [east, north] } });
         note = built.note;
-        return { source: built.source, options: { ...views[index]!, ...cameraAt(lens, views[index]!.sensorLocalM), seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: 512 } };
+        return { source: built.source, options: { ...views[index]!, ...cameraAt(lens, views[index]!.sensorLocalM), seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: 512, ...(framed ? { frame: framed.frame } : {}) } };
       }, (index, image) => {
         waiting.set(index, { width: image.width, height: image.height, bits: image.bits, dn: image.dn, whiteBalance: image.whiteBalance, geometry: image.geometry });
         if (linear) { develop(index, "linear"); return; }
@@ -349,14 +353,15 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       sun: input("img-opt-sun-override").checked ? { elevationRad: readNumber("img-opt-sun-el") * DEG_TO_RAD, azimuthRad: readNumber("img-opt-sun-az") * DEG_TO_RAD } : undefined,
       stretch: input("img-opt-stretch").checked,
       fit: input("img-opt-fit").checked,
+      northUp: input("img-opt-north").checked,
     };
   };
 
   /** The scene of a still, saying so while its map is fetched. */
-  const still = async (at: Aim, place: Place, cellM: number, mostCells: number) => {
+  const still = async (at: Aim, place: Place, cellM: number, mostCells: number, sizeM = sceneSizeM(at, place)) => {
     const under = ground();
     if (under.kind === "map") status("Fetching the map…");
-    const made = await sceneOf(under, place, { sizeM: sceneSizeM(at, place), cellM, mostCells, signal: context.signal });
+    const made = await sceneOf(under, place, { sizeM, cellM, mostCells, signal: context.signal });
     status(at.mode === "sar" ? "Simulating SAR collection…" : "Rendering…");
     return made;
   };
@@ -373,15 +378,17 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       return;
     }
     const place = placeOf(mission(), at, time), view = viewOf(mission(), at, place, time, sun);
-    const { source, note } = await still(at, place, 0.8, 1024), settings = cameraAt(lens, view.sensorLocalM);
-    const image = await client.optical(source, { ...view, ...settings, maxPixels: 1024 });
+    const framed = frameOf(lens, [view], sceneSizeM(at, place));
+    const { source, note } = await still(at, place, 0.8, framed ? MAX_SCENE_CELLS : 1024, framed?.sideM), settings = cameraAt(lens, view.sensorLocalM);
+    const image = await client.optical(source, { ...view, ...settings, maxPixels: 1024, ...(framed ? { frame: framed.frame } : {}) });
     lastOptical = image;
+    opticalLook = framed ? view.sensorLocalM : null;
     drawOptical();
     const g = image.geometry, r = image.radiometry;
     status([
       `${utc(time).slice(0, 19)}Z  ${image.lighting.toUpperCase()}${sun ? "  (Sun overridden)" : ""}`,
       `Sun   el ${deg(g.sunElevationRad)}°  az ${deg(g.sunAzimuthRad, 0)}°   shadow of 10 m: ${Number.isFinite(g.shadowLengthPer10mM) ? `${format(g.shadowLengthPer10mM, 1)} m` : "none (Sun down)"}`,
-      `View  zenith ${deg(g.viewZenithRad)}°  az ${deg(g.viewAzimuthRad, 0)}°  range ${km(g.rangeM)} km   lean of 10 m: ${format(g.reliefDisplacementPer10mM, 1)} m`,
+      `View  zenith ${deg(g.viewZenithRad)}°  az ${deg(g.viewAzimuthRad, 0)}°  range ${km(g.rangeM)} km   ${framed ? `as the camera sees it, up is ${deg((g.viewAzimuthRad + Math.PI) % (2 * Math.PI), 0)}°` : `north up, lean of 10 m: ${format(g.reliefDisplacementPer10mM, 1)} m`}`,
       `GSD ${format(g.gsdM, 2)} m  pixel ${format(image.pixelM, 2)} m${g.sceneLimited ? "  (finer than the scene's cells)" : ""}   phase ${deg(g.phaseAngleRad, 0)}°  glint ${deg(g.glintAngleRad, 0)}°`,
       g.moonElevationRad !== null ? `Moon  el ${deg(g.moonElevationRad)}°  ${format((g.moonIlluminatedFraction ?? 0) * 100, 0)}% lit` : "",
       `Irradiance (green) beam ${format(r.beamIrradiance, 1)}  sky ${format(r.diffuseIrradiance, 2)} W/m²/µm   haze ${format(r.pathRadianceFraction * 100, 0)}% of signal`,
@@ -391,7 +398,9 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   };
 
   const drawOptical = (): void => {
-    if (lastOptical) draw(opticalToRgba(lastOptical, input("img-opt-stretch").checked ? "auto" : "linear"), lastOptical.width, lastOptical.height);
+    if (!lastOptical) return;
+    draw(opticalToRgba(lastOptical, input("img-opt-stretch").checked ? "auto" : "linear"), lastOptical.width, lastOptical.height);
+    lastLook = opticalLook;
   };
 
   const neiSettings = (): NeiShot["settings"] => ({
@@ -553,7 +562,9 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   // Where Next Pass moved the clock, said above the pictures of that time.
   let moved = { note: "", timeUnixS: NaN };
   // A target or satellite just picked may move the clock to when one sees the other; nothing else does.
-  let seek = false, videoNext = false;
+  let seek = false, sought = false, videoNext = false;
+  /** A satellite, target or place was just picked: find its pass if it needs one, also when picked while a picture is being made. */
+  const seekPass = (): void => { seek = true; sought = false; };
   // A jump stops the clock, so the window's picture stays that of the pass.
   let held = false;
   const jump = (timeUnixS: number): void => { held ||= context.clockRunning(); context.setSimulationTime(timeUnixS); };
@@ -563,7 +574,8 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     rendering = true;
     const button = element<HTMLButtonElement>("btn-img-render");
     button.disabled = true;
-    let sought = false, first = true;
+    let first = true;
+    sought = false;
     try {
       do {
         again = false;
@@ -592,7 +604,8 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       } while (again);
     } finally {
       rendering = false;
-      seek = false;
+      // A place picked as this picture finished has its own turn coming, and may need its pass found.
+      if (!pendingTimer) seek = false;
       button.disabled = false;
     }
   };
@@ -893,8 +906,11 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const held = grip;
     grip = null;
     if (!held || Math.hypot(held.dx, held.dy) < 4) { picture.style.transform = ""; return; }
-    const { position, sizeM } = shownGround(), metres = sizeM / Math.min(picture.clientWidth, picture.clientHeight) / 6_371_000 / DEG_TO_RAD;
-    const latitude = Math.max(-84, Math.min(84, position.latitudeRad / DEG_TO_RAD + held.dy * metres)), longitude = position.longitudeRad / DEG_TO_RAD - held.dx * metres / Math.cos(position.latitudeRad);
+    const { position, sizeM } = shownGround(), metres = sizeM / picture.width / Math.min(picture.clientWidth / picture.width, picture.clientHeight / picture.height);
+    // The ground goes with the pointer: straight across a map, foreshortened in the camera's own view.
+    const look = lastLook, [east, north] = look ? framedGround(look, -held.dx * metres, held.dy * metres) : [-held.dx * metres, held.dy * metres];
+    const degrees = 1 / 6_371_000 / DEG_TO_RAD;
+    const latitude = Math.max(-84, Math.min(84, position.latitudeRad / DEG_TO_RAD + north * degrees)), longitude = position.longitudeRad / DEG_TO_RAD + east * degrees / Math.cos(position.latitudeRad);
     select("img-target").value = ANY_PLACE;
     input("img-place").value = `${latitude.toFixed(5)}, ${(((longitude + 180) % 360 + 360) % 360 - 180).toFixed(5)}`;
     showPlaceRow();
@@ -914,7 +930,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   element("imaging-modal").addEventListener("change", event => {
     const node = event.target;
     if (node instanceof HTMLElement && !/^img-(video-|frame$|nei-upsample|nei-obj-file|nei-max-range|opt-stretch|sar-(show|min|max)$)/.test(node.id)) {
-      if (/^img-(opt-sat|sar-tx|target|place)$/.test(node.id)) seek = true;
+      if (/^img-(opt-sat|sar-tx|target|place)$/.test(node.id)) seekPass();
       schedule();
     }
   }, eventOptions);
@@ -932,12 +948,22 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     showPlaceRow();
     try { firstToPass(); } catch { populateTargets(); }
   });
+  // Getting Started: straight to a picture of the scenario's target, on the camera's next pass over it.
+  context.registerAction("image-target", () => {
+    mode = "optical";
+    populate();
+    const stations = earthStations();
+    select("img-target").value = preferred(stations, "", /target/i) ?? stations[0]?.id ?? "";
+    show();
+    showPlaceRow();
+    try { nextPass(); } catch (error) { status(errorText(error)); }
+  });
   /** The camera and the radar look from the same satellite at the same place. */
   const toGround = (next: "optical" | "sar"): void => {
     if (mode !== "nei" && mode !== next) {
       const satelliteId = imagingSatelliteId(), field = next === "sar" ? "img-sar-tx" : "img-opt-sat";
       if ([...select(field).options].some(option => option.value === satelliteId)) select(field).value = satelliteId;
-      seek = true;
+      seekPass();
     }
     setMode(next);
     populateReceivers();
@@ -967,7 +993,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   on("img-place", "change", markPlaces);
   on("img-target", "change", () => { populateReceivers(); showPlaceRow(); });
   on("img-scene", "change", showPlaceRow);
-  input("img-place").addEventListener("keydown", event => { if (event.key === "Enter") { seek = true; schedule(); } }, eventOptions);
+  input("img-place").addEventListener("keydown", event => { if (event.key === "Enter") { seekPass(); schedule(); } }, eventOptions);
   on("img-sar-show", "change", drawSar);
   on("img-sar-min", "change", drawSar);
   on("img-sar-max", "change", drawSar);

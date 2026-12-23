@@ -2,8 +2,8 @@
 // view goes on as it began whatever the fields say next.
 import { DEG_TO_RAD } from "../../core/constants.ts";
 import type { NeiModel, NeiRenderOptions } from "../../core/imaging/nei.ts";
-import { type OpticalRenderOptions, opticalViewFromMission } from "../../core/imaging/optical.ts";
-import type { SceneKind } from "../../core/imaging/scene.ts";
+import { type OpticalFrame, type OpticalRenderOptions, opticalViewFromMission, sceneSideFor } from "../../core/imaging/optical.ts";
+import { MAX_SCENE_CELLS, type SceneKind } from "../../core/imaging/scene.ts";
 import { sensorGroundView } from "../../core/imaging/sensor-view.ts";
 import { type SpaceLook, spaceLook } from "../../core/imaging/space-view.ts";
 import type { GeodeticPosition, GroundAsset, Mission } from "../../core/types.ts";
@@ -46,6 +46,8 @@ export interface OpticalShot {
   readonly stretch: boolean;
   /** The camera grows with the range. */
   readonly fit: boolean;
+  /** Always a north-up map, however low the satellite stands. */
+  readonly northUp: boolean;
 }
 export interface SarShot extends Pick<SarJob, "receiverIds" | "systems" | "options"> { readonly minDb: number; readonly maxDb: number }
 export interface NeiShot { readonly model: NeiModel; readonly settings: Omit<NeiRenderOptions, "scene" | "model" | "noiseSeed"> & { readonly seed: number } }
@@ -88,6 +90,22 @@ export function cameraAt({ settings, fit }: OpticalShot, sensorLocalM: readonly 
 
 /** Side of the square to image: the Size field, or a sensor's footprint if that is smaller. */
 export const sceneSizeM = (aim: Aim, place: Place): number => place.widthM ? Math.min(aim.sizeM, Math.max(200, Math.round(place.widthM / 100) * 100)) : aim.sizeM;
+
+/** Below this elevation a picture is what the camera sees; above it, a north-up map. */
+const FRAMED_BELOW_RAD = 60 * DEG_TO_RAD;
+/** Deepest strip of ground a framed picture may take in: this many picture widths, and never more than this, m. */
+const DEPTH_WIDTHS = 1.6, MOST_DEPTH_M = 14_000;
+
+/** The camera's frame for a picture this wide, or for a whole clip of them; undefined for a north-up map. Low pictures are wide rather than square, so the ground behind them stays sharp. */
+export function frameOf({ northUp }: OpticalShot, looks: readonly OpticalView[], widthM: number): { frame: OpticalFrame; sideM: number } | undefined {
+  const lowest = Math.min(...looks.map(({ sensorLocalM }) => sensorLocalM[2] / Math.hypot(...sensorLocalM)));
+  if (northUp || lowest >= Math.sin(FRAMED_BELOW_RAD)) return undefined;
+  const heightM = Math.min(widthM, Math.max(0.4 * widthM, DEPTH_WIDTHS * widthM * lowest), MOST_DEPTH_M * lowest), frame = { widthM, heightM };
+  return { frame, sideM: Math.max(...looks.map(({ sensorLocalM }) => sceneSideFor(sensorLocalM, frame))) };
+}
+
+/** Cells a side for a scene seen in a frame: as fine as the same picture laid flat, as far as the grid goes. */
+export const framedCells = (cells: number, sideM: number, widthM: number): number => Math.min(MAX_SCENE_CELLS, Math.round(cells * sideM / widthM));
 
 export type OpticalView = ReturnType<typeof opticalViewFromMission>;
 

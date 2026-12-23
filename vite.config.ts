@@ -13,7 +13,7 @@ const PRIVATE_SCENARIO = /^private-.*\.json$/;
 const LIBRARY_ID = "virtual:scenario-library";
 
 /** Buttons and desktop icons that open one scenario, each on a line of its own. */
-const SCENARIO_BUTTON = /^.*<button\b[^>]*\bdata-action="scenario:([\w.-]+)".*<\/button>\n/gm;
+const SCENARIO_BUTTON = /^.*<button\b[^>]*\bdata-action="(?:scenario|start):([\w.-]+)".*<\/button>\n/gm;
 const SCENARIO_ICON = /^ *\{ name: .*\baction: "scenario:([\w.-]+)".*\},?\n/gm;
 
 /**

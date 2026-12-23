@@ -8,7 +8,7 @@ import type { ClassicContext } from "../classic-context.ts";
 import { errorText } from "../dom.ts";
 import { ImagingClient } from "./imaging-client.ts";
 import { missingTiles } from "./map-source.ts";
-import { BORESIGHT, cameraAt, NoPicture, type Place, placeOf, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf } from "./shot.ts";
+import { BORESIGHT, cameraAt, framedCells, frameOf, NoPicture, type Place, placeOf, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf } from "./shot.ts";
 
 export const MAX_LIVE_VIEWS = 6;
 /** Picture sizes, px: they follow the window's, between these. */
@@ -232,8 +232,9 @@ export class LiveViews {
     if (space) return { rgba: await this.client.liveSpace(space, cells), width: cells, height: cells, caption: "" };
     const mapped = shot.ground.kind === "map";
     const place = placeOf(mission, shot, timeUnixS), sizeM = sceneSizeM(shot, place), looking = viewOf(mission, shot, place, timeUnixS, shot.optical?.sun);
-    if (mapped && !this.spend(missingTiles(place.position, sizeM, FRAME_TILES))) return null;
-    const base = { sizeM, mostCells: cells, mostTiles: FRAME_TILES, signal };
+    const framed = shot.optical ? frameOf(shot.optical, [looking], sizeM) : undefined, sideM = framed?.sideM ?? sizeM;
+    if (mapped && !this.spend(missingTiles(place.position, sideM, FRAME_TILES))) return null;
+    const base = { sizeM: sideM, mostCells: framed ? framedCells(cells, sideM, sizeM) : cells, mostTiles: FRAME_TILES, signal };
     if (shot.sar) {
       const { source } = await sceneOf(shot.ground, place, { ...base, cellM: 1.6 });
       const { receiverIds, systems, options, minDb, maxDb } = shot.sar;
@@ -248,7 +249,7 @@ export class LiveViews {
       else view.origin = { place, frame: localFrame(place.position) };
     }
     const { source } = await sceneOf(shot.ground, place, { ...base, cellM: 0.8, motion: { timeS: timeUnixS, anchorM } });
-    const image = await this.client.liveOptical(lane, source, { ...looking, ...settings, seed: source.seed, noiseSeed: source.seed + view.frames, maxPixels: cells });
+    const image = await this.client.liveOptical(lane, source, { ...looking, ...settings, seed: source.seed, noiseSeed: source.seed + view.frames, maxPixels: cells, ...(framed ? { frame: framed.frame } : {}) });
     view.stretches = [...view.stretches.slice(1 - STRETCH_FRAMES), opticalStretch(image)];
     return { rgba: opticalToRgba(image, stretch ? meanStretch(view.stretches) : "linear"), width: image.width, height: image.height, caption: image.lighting === "day" || image.lighting === "low sun" ? "" : image.lighting[0]!.toUpperCase() + image.lighting.slice(1), mapped };
   }

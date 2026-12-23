@@ -202,6 +202,8 @@ test("a place button sets everything up; dragging, scrolling and light change th
   await expect(london).toHaveAttribute("aria-pressed", "true");
   await expect(status).toContainText(/max elevation\.[^]*OpenStreetMap/, { timeout: 30_000 });
   await expect(ready).toBeEnabled();
+  // Which way is up in the picture: north on a map, away from the satellite in the camera's own view.
+  const upRad = Number(/up is (\d+)°/.exec(await status.innerText())?.[1] ?? 0) * Math.PI / 180;
   const box = (await page.locator("#img-canvas").boundingBox())!;
   await page.mouse.move(box.x + 200, box.y + 200);
   await page.mouse.down();
@@ -209,8 +211,9 @@ test("a place button sets everything up; dragging, scrolling and light change th
   await page.mouse.up();
   await expect(london).toHaveAttribute("aria-pressed", "false");
   const [latitude, longitude] = (await page.locator("#img-place").inputValue()).split(",").map(Number);
-  expect(latitude).toBeCloseTo(51.5007, 3);
-  expect(longitude).toBeLessThan(-0.1246);
+  // Dragged right, the middle moves left across the picture.
+  const metres = 120 * 800 / box.width, north = (latitude! - 51.5007) * 111_195, east = (longitude! + 0.1246) * 111_195 * Math.cos(51.5007 * Math.PI / 180);
+  expect(Math.hypot(east + metres * Math.cos(upRad), north - metres * Math.sin(upRad))).toBeLessThan(5);
   await page.mouse.wheel(0, 200);
   await expect.poll(async () => Number(await page.locator("#img-size").inputValue())).toBeGreaterThan(800);
   await page.locator("#img-light").selectOption("night");
@@ -261,7 +264,7 @@ test("one satellite images another: the spaceplane renders and saves as a model,
   await expect(page.locator("#img-nei-model")).toHaveValue("spaceplane");
   await expect(page.locator("#img-nei-controls")).not.toContainText("JPEG");
   await page.locator("#btn-img-pass").click();
-  await expect(page.locator("#img-status")).toContainText("GSD", { timeout: 20_000 });
+  await expect(page.locator("#img-status")).toContainText("IFOV", { timeout: 20_000 }); // only a finished picture says so
   expect(await tones(page)).toBeGreaterThan(60);
   const saved = page.waitForEvent("download");
   await page.locator("#btn-img-nei-obj").click();

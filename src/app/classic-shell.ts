@@ -297,7 +297,7 @@ export function createClassicShell(signal: AbortSignal) {
     try { localStorage.setItem("sim95.welcomeDismissed", "1"); } catch { /* session only */ }
   });
   welcome.addEventListener("click", event => {
-    if (event.target instanceof Element && event.target.closest('[data-action^="scenario:"]')) welcome.hidden = true;
+    if (event.target instanceof Element && event.target.closest('[data-action^="scenario:"], [data-action^="start:"]')) welcome.hidden = true;
   }, eventOptions);
   const layersButton = document.getElementById("btn-layers");
   const layersPanel = document.getElementById("layers-panel");
