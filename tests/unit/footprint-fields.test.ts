@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEG_TO_RAD, EARTH_MU_M3_S2, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
+import { EARTH_ROTATION_RAD_S, DEG_TO_RAD, EARTH_MU_M3_S2, WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../src/core/constants.ts";
 import {
   compileFootprintExpression, computeCustomFootprint, computeGsdFootprint, dipoleFieldMagnitudeNt, footprintExpressionVariables,
   groundSampleDistanceM, gsdAngularResolutionRad, quantizeUnit, sampleSensorFootprint, scalarToColor,
@@ -75,7 +75,7 @@ test("range rate is zero at the sub-satellite point and angular rate matches v/h
   sampleSensorFootprint(cone(2), state, 0.02, s => { sample.rows.push(footprintExpressionVariables(cone(2), state, s)); return 0; });
   const nearest = sample.rows.reduce((a, b) => (a.rangeKm < b.rangeKm ? a : b));
   assert.ok(Math.abs(nearest.rangeRateMps) < 30);
-  const relativeSpeed = magnitude(state.velocityMps) - 7.292115e-5 * WGS84_SEMI_MAJOR_AXIS_M;
+  const relativeSpeed = magnitude(state.velocityMps) - EARTH_ROTATION_RAD_S * WGS84_SEMI_MAJOR_AXIS_M;
   close(nearest.angularRateDegSec, (relativeSpeed / (nearest.rangeKm * 1000)) / DEG_TO_RAD, 0.01);
 });
 

@@ -2,13 +2,13 @@
 
 The exact simplified frame, time and physics model the core implements, and the
 limits that go with it. Read this before editing transforms, propagation or
-geodesy.
+geodesy. [Accuracy](#accuracy) says how far each result can be trusted.
 
 ## Units and axes
 
 The core uses **metres, metres per second, seconds, and radians**. Positions and velocities are right-handed and Z-up. State objects carry an explicit `frame` and `timeUnixS`; a velocity is always the derivative of position in that frame.
 
-- **ECI:** an idealized Earth-centred inertial frame with fixed north pole and fixed equatorial reference direction.
+- **ECI:** Earth-centred, Z along the Earth's axis, X towards the mean equinox **of date** (simplified frames) or GCRF (advanced frames).
 - **ECEF:** Earth-centred, X through latitude 0 / longitude 0, Y through latitude 0 / longitude +90° east, Z north.
 - **ENU:** local east, north, and geodetic up at the ground station. Azimuth increases clockwise from north.
 
@@ -18,18 +18,18 @@ The viewer alone maps physical vectors to Three.js coordinates: `(x, y, z) → (
 
 Two Earth-orientation models exist; all ECI↔ECEF conversions go through the active one (`setEarthOrientationModel` in `src/core/frames/frames.ts`). The **simplified** model below is the default and needs no data. The **advanced** IAU-76/FK5 model is described under [Advanced frames](#advanced-frames-iau-76fk5).
 
-In the simplified model the Earth rotates uniformly about +Z:
+In the simplified model the Earth rotates uniformly about +Z at the rate of Greenwich mean sidereal time:
 
 ```text
 θ(t) = θref + ω (t − tref), modulo 2π
-ω    = 7.292115e−5 rad/s
+ω    = 360.98564736629°/day = 7.2921158553e−5 rad/s
 tref = 946728000 Unix seconds (2000-01-01 12:00:00 UTC)
 θref = 280.46061837 degrees
 ```
 
-The angle at the reference instant is a conventional Greenwich alignment. Away from that instant this is a **uniform-rotation model**, not a full GMST/IAU Earth-orientation calculation. Unix seconds are used as a uniform elapsed-time coordinate; UTC leap seconds and UT1−UTC are not represented. The reference instant is explicitly UTC, not the TT definition of J2000.
+This is the linear part of GMST82 with UTC standing in for UT1; the quadratic term left out is below 0.0001° until 2050. The rate is measured against the moving equinox, so it is slightly faster than the Earth's inertial spin (7.292115147e−5 rad/s): the inertial rate would let the Earth fall 0.015° a year behind the equinox the Sun, the Moon and TLEs are referred to. UT1−UTC (under 0.9 s, 420 m at the equator) is not represented. The reference instant is explicitly UTC, not the TT definition of J2000.
 
-These simplified frames are **not GCRF, TEME, or ITRF**. Precession, nutation, polar motion, and Earth-orientation parameters are omitted. Do not combine real TLE/TEME or precision ephemeris coordinates with these states without a separately validated transformation.
+Simplified ECI is therefore the mean equator and equinox of date, treated as if it did not turn (it precesses 0.014° a year). The analytic Sun and Moon are given in it, and SGP4's TEME is read as it: the resulting Earth-fixed position of a TLE satellite is within a few metres of the full IAU chain, plus UT1 and polar motion. It is **not GCRF/J2000**: in 2026 the two are 0.37° apart, so rotate J2000 state vectors or elements to date before entering them, or use the advanced frames.
 
 Position and velocity transformations are:
 
@@ -44,13 +44,13 @@ Merely rotating an inertial velocity is incorrect. A stationary Earth-fixed site
 
 ## Orbit and ground geometry
 
-The analytical propagators use a central point mass with `μ = 3.986004418e14 m³/s²` (`twoBody`), optionally with secular J2 drift of RAAN, argument of periapsis and mean anomaly (`j2`, the default); TLE satellites use SGP4. The `numerical` propagator is described under [Numerical propagation](#numerical-propagation). Orbital elements are osculating two-body elements at `epochUnixS`. The solver supports `a > 0`, `0 ≤ e < 1`, and `0 ≤ i ≤ π`; it rejects nonfinite inputs and reports convergence failure rather than returning an unchecked iterate. Analytical propagation avoids time-step integration drift. The scenario layer conservatively requires periapsis above the WGS84 equatorial radius; the mathematical propagator is not restricted by Earth clearance.
+The analytical propagators use a central point mass with `μ = 3.986004418e14 m³/s²` (`twoBody`), optionally with secular J2 drift of RAAN, argument of periapsis and mean anomaly (`j2`, the default); TLE satellites use SGP4. The `numerical` propagator is described under [Numerical propagation](#numerical-propagation). What the elements mean depends on the propagator. For `twoBody` and `numerical` they are osculating at `epochUnixS`. For `j2` they are **mean** elements: only the secular drift is applied, and the short-period J2 oscillation (up to about 10 km in LEO) is left out. The same numbers flown by `j2` and by `numerical` are therefore different orbits, and drift apart along the track by 100–600 km a day in LEO. Neither is wrong; do not read the difference as propagation error. TLE export writes the J2 mean-anomaly rate as the mean motion, so SGP4 stays with a `j2` satellite. TLEs of `twoBody` and `numerical` satellites are approximate. The solver supports `a > 0`, `0 ≤ e < 1`, and `0 ≤ i ≤ π`; it rejects nonfinite inputs and reports convergence failure rather than returning an unchecked iterate. Analytical propagation avoids time-step integration drift. The scenario layer conservatively requires periapsis above the WGS84 equatorial radius; the mathematical propagator is not restricted by Earth clearance.
 
 The WGS84 ellipsoid has equatorial radius `6378137 m` and flattening `1 / 298.257223563`. Latitude is **geodetic**, not geocentric; height is above the ellipsoid, not above mean sea level. The oblate geometric surface is independent of the gravity model chosen for each satellite.
 
 Station visibility is instantaneous, requiring both the elevation mask and unobstructed straight-line geometry against the ellipsoid. Ground stations must have nonnegative ellipsoidal height and elevation masks between 0° and 90°. There is no atmospheric refraction, terrain, light-time correction, or link budget. Numerical surface-contact tolerance is not an atmospheric or occulting shell.
 
-Station lighting uses a low-precision solar model (declination and equation-of-time class, roughly 0.01° near J2000) evaluated against the WGS84 geodetic normal. It reports a geometric terminator only: no atmospheric refraction, twilight bands, terrain shadowing, or satellite eclipse.
+Station lighting uses a low-precision solar model (within 0.012° of JPL Horizons from 2000 to 2030) evaluated against the WGS84 geodetic normal. It reports a geometric terminator only: no atmospheric refraction, twilight bands, terrain shadowing, or satellite eclipse.
 
 General geodetic conversion supports ordinary negative heights but rejects the ambiguous deep interior: ECEF radius must exceed `42841.312 m` (rounded), and forward height must exceed `−6335439.327 m`. Inverse longitude is normalized to `[−π, π)` and is defined as zero on the polar axis. LOS permits mathematical tangency and coincident exterior endpoints; a coincident station/target observation still rejects undefined angles. LOS roundoff tolerance is `32 × Number.EPSILON` in ellipsoid-scaled endpoint radius, scaled by endpoint distance for closest-point cancellation. Segments too large to numerically resolve Earth occultation are rejected. Very large finite timestamps also lose floating-point phase precision; accepting a finite input is not a precision guarantee.
 
@@ -62,21 +62,59 @@ General geodetic conversion supports ordinary negative heights but rejects the a
 | --- | --- | --- |
 | Integrator | Runge-Kutta-Fehlberg 7(8), adaptive, 8th-order solution propagated; relative tolerance 1e-11, absolute 0.1 mm and 0.1 µm/s per step; maximum step min(period/40, 600 s) | Fehlberg, NASA TR R-287 (1968) |
 | Earth gravity | EGM96, degree and order 0–20 (tide-free, GM 3.986004415e14, R 6378136.3 m), Cunningham V/W recursion in ECEF | `src/core/environment/egm96.ts`, generated by `tools/generate/make-egm96-table.mjs` from ICGEM's EGM96.gfc; Montenbruck & Gill (2000) §3.2 |
-| Sun, Moon | Point masses from low-precision analytic series (Sun ~0.01°, Moon a few arcminutes) | Montenbruck & Gill §3.3 |
+| Sun, Moon | Analytic series: the Sun within 0.012° and the Moon within 15 km of JPL DE441, 2000–2030. The Sun is a point mass. The Moon has a degree-3 field (LP150Q) within 66,000 km of it and is a point mass beyond | Montenbruck & Gill §3.3; Meeus ch. 47 |
 | Drag | Harris-Priester density, 100–1000 km, mean solar activity, bulge lag 30°, cos^n with n = 2 (i ≤ 45°) or 6; atmosphere co-rotates with the Earth | Montenbruck & Gill §3.5.2, Table 3.8 |
 | SRP | Cannonball, 4.56e-6 N/m² at 1 AU, conical umbra/penumbra from a spherical Earth and a spherical Moon (R 1737.4 km); the darker of the two shadows is used | Montenbruck & Gill §3.4 |
 
-The gravity field rotates with the uniform Earth-rotation angle above, so the same frame simplifications apply: no precession, nutation, polar motion or UT1. Sun and Moon positions are equator-and-equinox-of-date, using UTC for TT.
+Under the simplified frames the gravity field rotates with the sidereal angle above: no nutation, polar motion or UT1. Sun and Moon positions are equator-and-equinox-of-date, evaluated in TT.
 
 ### Moon-centred orbits
 
-A satellite may set `centralBody: "moon"`. Its orbital elements are then Moon-centred, with axes parallel to ECI, and it must use the numerical propagator with `moonGravity` on. The initial state is the two-body state about the Moon (GM 4.9028e12) plus the Moon's geocentric state at the orbit epoch; the Moon's velocity is the ±30 s central difference of the position series. Integration still runs in geocentric ECI with the same force model, so the Earth–Moon–satellite (and Sun) three-body motion is the same physics as for Earth orbiters. The Moon is a point mass: there is no lunar gravity field, so long-lived low lunar orbits are not realistic. The modelled Moon can be a few hundred kilometres from the real one; lunar orbits are consistent with the modelled Moon, not with real lunar ephemerides. Integration stops on lunar impact (distance to the Moon's centre below its mean radius). Mission validation requires a Moon-centred periapsis above 1737.4 km. Manoeuvres stay unsupported with the numerical propagator.
+A satellite may set `centralBody: "moon"`. Its orbital elements are then Moon-centred, with axes parallel to ECI, and it must use the numerical propagator with `moonGravity` on. The initial state is the two-body state about the Moon (GM 4.9028e12) plus the Moon's geocentric state at the orbit epoch; the Moon's velocity is the ±30 s central difference of the position series. Integration still runs in geocentric ECI with the same force model, so the Earth–Moon–satellite (and Sun) three-body motion is the same physics as for Earth orbiters. The Moon's field stops at degree 3 (LP150Q), which turns the orbit plane at the right rate but leaves out the mascons, so do not trust the lifetime of a low lunar orbit beyond a few weeks. The Moon's axes follow the IAU 2009 orientation model. Integration stops on lunar impact (distance to the Moon's centre below its mean radius). Mission validation requires a Moon-centred periapsis above 1737.4 km. Manoeuvres stay unsupported with the numerical propagator.
 
-Every other module asks for states at arbitrary times, so each (orbit, force model) pair owns a lazily extended ephemeris. The integrator runs outward from the orbit epoch in both directions in 6-hour chunks, keeps every accepted step (position, velocity, acceleration), and answers queries by quintic Hermite interpolation. Interpolation adds about 1e-5 m/s of velocity error and millimetres of position error between steps. Ephemerides are cached by object identity and then by value (LRU of 256), so clones from undo, workers and file reloads reuse finished work.
+Every other module asks for states at arbitrary times, so each (orbit, force model) pair owns a lazily extended ephemeris. The integrator runs outward from the orbit epoch in both directions in 6-hour chunks, keeps every accepted step (position, velocity, acceleration), and answers queries by quintic Hermite interpolation. Against the analytic two-body solution, integration and interpolation together stay within 0.1 m and 0.13 mm/s over a day in LEO, and within 0.2 m and 1.6 mm/s in GTO and Molniya orbits, where the steps near perigee are hardest to interpolate. Ephemerides are cached by object identity and then by value (LRU of 256), so clones from undo, workers and file reloads reuse finished work.
 
 Limits: the ephemeris extends at most 60 days either side of the orbit epoch. Integration stops when geodetic height drops below 100 km. Requests past either limit throw a `RangeError` that names the reason; the app pauses the simulation and shows it. Cost on a laptop is about 50 ms per simulated day with the full 20×20 model in LEO, paid once per satellite and span.
 
 Verification in `tests/unit/numerical-propagator.test.ts`: tableau consistency and observed 8th-order convergence; gravity acceleration against finite differences of an independently coded potential; point-mass motion against analytic two-body (under 1 m over ±3 days); Jacobi-integral conservation for the 20×20 field; J2 nodal regression against the secular rate (within 1%); the Moon series against Meeus's example 47.a; shadow geometry; Harris-Priester bounds; drag decay against the analytic rate; SRP magnitude; span and re-entry limits. `tests/unit/moon.test.ts` checks a low lunar orbit against an independently coded selenocentric integration (under 5 m over a day), the Moon velocity, lunar impact, the Moon shadow and mission validation.
+
+## Accuracy
+
+What was measured, against what, and how far it holds. The first five rows are checked on every test
+run by `tests/unit/physics-references.test.ts`.
+
+| Quantity | Difference | Reference |
+| --- | --- | --- |
+| Earth angle, simplified frames | under 0.0001°, plus UT1−UTC (at most 0.004°) | GMST82; Vallado example 3-5 |
+| Moon position | 4 km rms, 14 km at most | JPL Horizons (DE441), 2000–2030 |
+| Moon orientation | 0.004° rms in longitude, 0.001° in latitude | Horizons sub-Earth point |
+| SGP4 | under 2 mm | published vectors for satellite 00005 |
+| Rain attenuation per km | under 0.2% at 10, 20 and 30 GHz | ITU-R P.838-3 |
+| Sun direction | 0.005° rms, 0.011° at most | Horizons, 2000–2030 |
+| Moon velocity | 0.02 m/s rms | Horizons, 2000–2030 |
+| Numerical, high orbit (Chandra) | 2 m after 1 day, 19 m after 6 | Horizons trajectory, SRP off |
+| Numerical, high orbit (TESS) | 0.3 km after 1 day, 17 km after 12 | Horizons trajectory, SRP area and mass guessed |
+
+The numerical propagator has not been compared with a tracked satellite in LEO, where drag dominates.
+
+Where not to trust it:
+
+- **Real satellites.** SGP4 itself is about 1 km off at the TLE's epoch and 1–3 km worse each day.
+  `j2` and `twoBody` are design tools: nothing in them follows a real satellite for more than an orbit.
+- **Drag.** Harris-Priester at mean solar activity only. Real density at 400 km swings by several
+  times over the solar cycle and in storms, and so does any decay time computed here.
+- **Contact and pass times** ignore refraction, which raises a satellite on the horizon by about half
+  a degree. A pass shorter than the time step can be missed; the peak elevation and the edges of a
+  pass that is found are refined between samples.
+- **Link budgets** are first-order. Gas loss is a stepped table and omits the 60 GHz oxygen band
+  altogether (real zenith loss there is over 100 dB), so do not use it from 50 to 70 GHz. Rain is
+  uniform at one rate up to 4 km, with none of P.618's path reduction or statistics: read it as "in
+  this rain", not as an availability figure.
+- **Attitude, power and thermal** are single-node models for sizing, not verification.
+- **Low-thrust and lunar transfers** use orbit averaging and shaped guidance. They fly, but they are
+  not optimal. The leg home of a free return is especially sensitive: two integrations of the shipped
+  example that agree to 6 km at the Moon are 1,300 km apart by re-entry.
+- **Collision or safety decisions.** Not for these, with any propagator here.
 
 ## Earth–Moon rotating frame and CR3BP
 
@@ -87,7 +125,7 @@ Verification in `tests/unit/numerical-propagator.test.ts`: tableau consistency a
 - **Libration points:** L1–L3 by Newton iteration on dΩ/dx = 0, L4/L5 at the equilateral points.
 - **Instantaneous rotating frame:** built from the modelled Moon at each time: x from Earth to the Moon, z along the Moon's orbital angular momentum, origin at the barycentre, rate |h|/|r|². `eciToEarthMoonRotating`/`earthMoonRotatingToEci` are exact inverses. `eciToCr3bp`/`cr3bpToEci` also scale by the instantaneous distance and rate, so a CR3BP state maps to a real ECI state, but CR3BP motion is only an approximation of the eccentric, Sun-perturbed motion that the numerical propagator flies.
 
-**In the app:** the Moon is drawn at true scale and position (tidally locked, lit by the Sun; the surface map is procedural, not real lunar imagery). View → Lagrange Points marks L1–L5. View → Rotating Earth–Moon Frame rotates the whole inertial scene about Earth's centre (not the barycentre, so the globe stays at the origin) so that the Moon stays on the +x axis. Trails → Moon-centred Trail draws the path near the Moon (inside its sphere of influence, 66,183 km) as seen from the Moon, so an orbit about it closes. ECI trails are redrawn with each sample rotated by the frame at its own time, so they show the motion relative to the Earth–Moon line. The satellite panel's **Central body** selects Moon-centred elements, and **Place at** puts the satellite at rest in the rotating frame at a libration point (Earth-centred elements, numerical propagator with Moon gravity). With the real, eccentric and Sun-perturbed Moon, a satellite placed this way drifts: thousands of kilometres within days at L4/L5, and it leaves the unstable collinear points within weeks.
+**In the app:** the Moon is drawn at true scale and position (turned by the IAU orientation model, lit by the Sun, with LROC colour and LOLA relief; see `web/public/textures/CREDITS.md`). View → Lagrange Points marks L1–L5. View → Rotating Earth–Moon Frame rotates the whole inertial scene about Earth's centre (not the barycentre, so the globe stays at the origin) so that the Moon stays on the +x axis. Trails → Moon-centred Trail draws the path near the Moon (inside its sphere of influence, 66,183 km) as seen from the Moon, so an orbit about it closes. ECI trails are redrawn with each sample rotated by the frame at its own time, so they show the motion relative to the Earth–Moon line. The satellite panel's **Central body** selects Moon-centred elements, and **Place at** puts the satellite at rest in the rotating frame at a libration point (Earth-centred elements, numerical propagator with Moon gravity). With the real, eccentric and Sun-perturbed Moon, a satellite placed this way drifts: thousands of kilometres within days at L4/L5, and it leaves the unstable collinear points within weeks.
 
 Verification (`tests/unit/cr3bp.test.ts`): μ and the collinear points against published values, zero acceleration at all five points, Jacobi-constant conservation (under 1e-9 over about two months), time reversibility, L4 stability, frame round-trips, and the Earth and Moon on the rotating x axis.
 
@@ -175,4 +213,4 @@ v: Earth spin ω = 7.292115146706979e−5 (1 − LOD/86400) applied in PEF
 
 Switching models changes `earthOrientationVersion()`. The app's snapshot cache and numerical ephemerides key on it, and analysis jobs carry the table so workers use the same frames.
 
-Verification (`tests/unit/earth-orientation.test.ts`): Vallado Example 3-15 ITRF→GCRF to under 1 m and 1 mm/s, and TEME→GCRF to under 2 m; leap-second handling; hourly-grid interpolation; model switching. In ECI and ECEF views the globe orientation agrees with the transforms to nanometres. At 2026-11-22 the advanced Earth-fixed frame differs from the simplified one by about 0.17°, roughly 20 km at LEO altitude.
+Verification (`tests/unit/earth-orientation.test.ts`): Vallado Example 3-15 ITRF→GCRF to under 1 m and 1 mm/s, and TEME→GCRF to under 2 m; leap-second handling; hourly-grid interpolation; model switching. In ECI and ECEF views the globe orientation agrees with the transforms to nanometres. Switching models does not convert the elements in a scenario: the same numbers are read as mean-of-date under one and as GCRF under the other, which at 2026-11-22 are 0.376° apart, 45 km in LEO. TLE satellites, which carry their own frame, move by metres.

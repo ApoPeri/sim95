@@ -11,12 +11,12 @@
       "color": "#ff8c42",
       "groupId": null,
       "orbit": {
-        "semiMajorAxisM": 6370131.3478247365,
-        "eccentricity": 1.2212169594460132e-16,
-        "inclinationRad": 0.6571813764747947,
-        "raanRad": 5.17736796239573,
+        "semiMajorAxisM": 6370131.347824734,
+        "eccentricity": 3.5779518669171936e-16,
+        "inclinationRad": 0.6571813764747587,
+        "raanRad": 5.1844977560753405,
         "argumentOfPeriapsisRad": 0,
-        "meanAnomalyRad": 1.5714257502152353,
+        "meanAnomalyRad": 1.5714257501415165,
         "epochUnixS": 1780323000
       },
       "ephemeris": {

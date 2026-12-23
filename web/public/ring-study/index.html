@@ -131,11 +131,11 @@
       <svg class="chart" id="covChart" viewBox="0 0 720 300" role="img" aria-label="Longest revisit gap against latitude for each case"></svg>
     </div>
     <div class="table-wrap"><table id="covTable"><thead></thead><tbody></tbody></table></div>
-    <div class="callout"><p><strong>Mid-latitudes do get a quarter-orbit scan; the equator gets half an orbit at best.</strong> At 30–45° with a 5° mask, 20/10/0 revisits every 0.34–0.37 h, inside the 0.40 h quarter orbit. At the equator both rings cross at the same instant every half orbit, so no point there can wait much less than half an orbit (0.80 h) between rings. <strong>The 15° stagger on ring A changes nothing measurable</strong>: worst gap 1.47 h against 1.46 h at 10°. Moving a satellite 15° along its orbit makes it cross the equator 4 minutes later, and the Earth turns only 1° in that time. Where an orbit crosses the equator is fixed by its plane's RAAN, not its phase.</p></div>
+    <div class="callout"><p><strong>Mid-latitudes do get a quarter-orbit scan; the equator gets half an orbit at best.</strong> At 30–45° with a 5° mask, 20/10/0 revisits every 0.34–0.37 h, inside the 0.40 h quarter orbit. At the equator both rings cross at the same instant every half orbit, so no point there can wait much less than half an orbit (0.80 h) between rings. <strong>The 15° stagger on ring A changes nothing measurable</strong>: worst gap 1.47 h either way at 10°. Moving a satellite 15° along its orbit makes it cross the equator 4 minutes later, and the Earth turns only 1° in that time. Where an orbit crosses the equator is fixed by its plane's RAAN, not its phase.</p></div>
     <p>Two changes do fill the equator:</p>
     <ul>
-      <li><strong>Odd P (22/11/0).</strong> Each descending node falls halfway between two ascending nodes, so the rings cross the equator at 22 longitudes 16.4° apart instead of 10 that are 36° apart. With a 10° mask the worst gap halves, from 1.46 h to 0.74 h, and the rings stay intact. It costs two more satellites.</li>
-      <li><strong>Whole planes staggered 90° (quadrature).</strong> Alternate planes cross the equator while the others turn at ±70°. This is the only along-track stagger that helps: 0.33 h mean revisit with a 5° mask, better than a quarter orbit. But ring neighbours are then a quarter orbit apart, and the links grow to 11,108 km, straight through the Earth. The rings no longer exist.</li>
+      <li><strong>Odd P (22/11/0).</strong> Each descending node falls halfway between two ascending nodes, so the rings cross the equator at 22 longitudes 16.4° apart instead of 10 that are 36° apart. With a 10° mask the worst gap halves, from 1.47 h to 0.74 h, and the rings stay intact. It costs two more satellites.</li>
+      <li><strong>Whole planes staggered 90° (quadrature).</strong> Alternate planes cross the equator while the others turn at ±70°. This is the only along-track stagger that helps: 0.34 h mean revisit with a 5° mask, better than a quarter orbit. But ring neighbours are then a quarter orbit apart, and the links grow to 11,108 km, straight through the Earth. The rings no longer exist.</li>
     </ul>
     <div class="figure">
       <div class="sim" id="sim2" data-sim95-scenario="../scenarios/staggered-rings.json" data-case="odd-11" data-t="0" data-rate="60" data-height="480" data-label="Simulation: compare layouts"></div>
@@ -170,7 +170,7 @@
     <h2>Real-time downlink</h2>
     <p>Every member of a ring can reach the ground whenever <em>any</em> member is over a station, so what matters is which <strong>latitudes</strong> have stations, not which longitudes. Seven stations spread from 78° N to 72° S give these figures for the fraction of six hours that a satellite has a route to the ground:</p>
     <div class="table-wrap"><table id="reachTable"><thead></thead><tbody></tbody></table></div>
-    <p>The gaps come when a ring is at a latitude with no station near any of its members. The longest is about 14 minutes, while a ring crosses the low latitudes and its members are 4,000 km apart. A station network designed for the ring would put stations at about every 20° of latitude, with longitude free.</p>
+    <p>The gaps come when a ring is at a latitude with no station near any of its members. The longest is about 20 minutes, while a ring crosses the low latitudes and its members are 4,000 km apart. A station network designed for the ring would put stations at about every 20° of latitude, with longitude free.</p>
 
     <h2>Advantages beyond the quarter-orbit scan</h2>
     <ol class="steps">

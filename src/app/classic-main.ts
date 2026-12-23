@@ -572,14 +572,17 @@ shell.registerAction("exit", () => {
   shell.report("You can close this tab");
 });
 shell.registerAction("export", () => {
-  const satellites = store.mission.satellites;
-  if (satellites.length === 0) { shell.report("No satellites to export"); return; }
+  // A TLE describes an Earth orbit, so Moon-centred satellites are left out.
+  const satellites = store.mission.satellites.filter(satellite => satellite.centralBody !== "moon");
+  const leftOut = store.mission.satellites.length - satellites.length;
+  if (satellites.length === 0) { shell.report(leftOut ? "A TLE cannot describe a lunar orbit: nothing to export" : "No satellites to export"); return; }
   const text = satellites.map((satellite, index) => {
-    const tle = satellite.tle ?? formatTle(satellite.orbit, 10000 + index);
+    const tle = satellite.tle ?? formatTle(satellite.orbit, 10000 + index, undefined, (satellite.propagator ?? "j2") === "j2" ? "j2" : "keplerian");
     return `${satellite.name || `SAT-${index}`}\n${tle.line1}\n${tle.line2}\n`;
   }).join("");
   download("satellites.tle", text, "text/plain");
-  shell.report(`Exported ${satellites.length} satellites to TLE`);
+  const approximate = satellites.filter(satellite => !satellite.tle && (satellite.propagator ?? "j2") !== "j2").length;
+  shell.report(`Exported ${satellites.length} satellites to TLE${leftOut ? `, left out ${leftOut} in lunar orbit` : ""}${approximate ? `; ${approximate} not flown with J2 are approximate` : ""}`);
 });
 shell.registerAction("import-catalog", () => tleImporter.open("catalog"));
 shell.registerAction("import-file", () => tleImporter.open("file"));

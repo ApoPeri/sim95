@@ -148,7 +148,7 @@ export function numericalAccelerationEci(context: ForceContext, timeUnixS: numbe
 
 /**
  * Within this distance of the Moon's centre its pull uses the degree-3 field; farther out the
- * field's terms fall below 1e-9 of the point mass (they shrink as (R/r)²) and a point mass serves.
+ * field's terms fall below 1e-6 of the point mass (they shrink as (R/r)²) and a point mass serves.
  */
 const LUNAR_FIELD_RADIUS_M = 6.6e7;
 

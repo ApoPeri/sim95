@@ -26,7 +26,7 @@ LVLH matches the sensor nadir frame (+X along-track, +Y = −orbit normal, +Z na
 ## Power and thermal (`src/core/spacecraft/bus.ts`)
 
 - **Shadow:** conical umbra/penumbra (Montenbruck & Gill, *Satellite Orbits*, §3.4.2), via `eclipse.ts`.
-- **Flux:** 1361 W/m² scaled by the almanac Earth–Sun distance. Earth IR is 237 W/m² and albedo is 0.30, both through the plate view factor `(Re/r)²·max(0, n·nadir)`. That factor is exact only while the whole Earth disk sits above the plate's horizon. Albedo also scales with the cosine of the solar zenith angle at the sub-satellite point.
+- **Flux:** 1361 W/m² scaled by the almanac Earth–Sun distance. Earth IR is 237 W/m² and albedo is 0.30, both through the plate view factor `(Re/r)²·max(0, n·nadir)`. That factor is exact only while the whole Earth disk sits above the plate's horizon. Albedo also scales with the cosine of the solar zenith angle at the sub-satellite point. Around the Moon the albedo is 0.12, and the infrared follows the Sun's height below the satellite: the day side re-emits the sunlight it absorbs, about 1200 W/m² under an overhead Sun, and the night side gives 6 W/m².
 - **Arrays:** output is `flux·area·efficiency·cos(incidence)`. A `singleAxis` wing rotates about `axisBody` to minimise incidence. A `fixed` wing keeps `normalBody`.
 - **Battery:** surplus charges at `chargeEfficiency`, and deficits drain through `dischargeEfficiency`. A full battery sheds surplus at the array. An empty battery reports the load it could not serve.
 - **Thermal:**

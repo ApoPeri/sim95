@@ -37,10 +37,9 @@ test("equatorial circular contacts refine AOS and LOS to an independent analytic
   assert.equal(window.clippedStart, false);
   assert.equal(window.clippedEnd, false);
   assert.ok(window.timeOfMaxElevationUnixS >= window.startUnixS && window.timeOfMaxElevationUnixS <= window.endUnixS);
-  const phase = relativeRateRadS * (window.timeOfMaxElevationUnixS - epoch);
-  const expectedSampledElevation = Math.atan2(radiusM * Math.cos(phase) - WGS84_SEMI_MAJOR_AXIS_M, radiusM * Math.abs(Math.sin(phase)));
-  near(window.maxElevationRad, expectedSampledElevation, 1e-12);
-  assert.ok(window.maxElevationRad < Math.PI / 2);
+  // The satellite passes through the zenith at the epoch, between two of the 60 s samples.
+  near(window.timeOfMaxElevationUnixS, epoch, 0.02);
+  near(window.maxElevationRad, Math.PI / 2, 5e-4);
 });
 
 test("station elevation mask has an independently known shorter contact interval", () => {

@@ -2732,6 +2732,7 @@
           "type": "number"
         },
         "targetSnrDb": {
+          "description": "Received Eb/N0 to reach (dB). The name is historical: the link budget adds 10·log10(rate/bandwidth), so this is per bit, not per hertz.",
           "type": "number"
         },
         "rxGainDbi": {

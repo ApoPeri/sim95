@@ -226,11 +226,13 @@ export function planeChangeManeuver(from: OrbitalElements, inclinationRad: numbe
   const h2: Vector3 = [Math.sin(raanRad) * Math.sin(inclinationRad), -Math.cos(raanRad) * Math.sin(inclinationRad), Math.cos(inclinationRad)];
   const axis = cross(h1, h2);
   const theta = Math.atan2(magnitude(axis), dot(h1, h2));
-  if (magnitude(axis) < 1e-14) {
+  const sameLine = magnitude(axis) < 1e-14;
+  if (sameLine && dot(h1, h2) > 0) {
     const state = propagateTwoBody(from, from.epochUnixS, mu);
-    return { planeRotationRad: theta, trueAnomalyRad: from.meanAnomalyRad, burn: makeBurn(from.epochUnixS, rtnBasis(state), [0, 0, 0]), resultingOrbit: from };
+    return { planeRotationRad: 0, trueAnomalyRad: mod(trueAnomalyOfDirection(from, state.positionM), TAU), burn: makeBurn(from.epochUnixS, rtnBasis(state), [0, 0, 0]), resultingOrbit: from };
   }
-  const d = unit(axis);
+  // A reversal (180°) can be flown about any line in the plane: take the line of apsides, so the burn is at apoapsis.
+  const d = sameLine ? pf.P : unit(axis);
   const nuA = trueAnomalyOfDirection(from, d);
   const nuB = trueAnomalyOfDirection(from, scale(d, -1));
   const nu = radiusAt(from, nuA) >= radiusAt(from, nuB) ? nuA : nuB;

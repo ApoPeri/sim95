@@ -31,9 +31,10 @@ const deg = DEG_TO_RAD;
 // Launch time (seconds after the reference midnight), coast in the parking orbit before TLI, and
 // TLI burn time: solved by Nelder–Mead for a 7,500 km far-side perilune and a 40 km vacuum
 // perigee on return (an entry flight-path angle of about −6°). The start point came from a grid
-// search over a day of launch times; re-solving from it takes a few seconds.
+// search over a day of launch times; re-solving from it takes about a minute. Solve again after any
+// change to the Moon's position or the Earth's rotation: the return is very sensitive to both.
 const reference = Date.parse(process.env.REF ?? "2027-03-03T00:00:00Z") / 1000;
-const guess = process.env.GUESS ? JSON.parse(process.env.GUESS) as number[] : [82113.00, 5797.15, 1240.94];
+const guess = process.env.GUESS ? JSON.parse(process.env.GUESS) as number[] : [82028.03, 5796.89, 1240.91];
 const RETURN_PERIGEE_M = Number(process.env.PERIGEE ?? 40e3);
 const PERILUNE_M = Number(process.env.PERILUNE ?? 7500e3);
 

@@ -5,14 +5,15 @@
 // E1 … E13, in the ICRF (J2000). Those are precessed to the mean equator and equinox of date
 // (IAU-1976) and passed through meanOfDateVectorToEci, so Moon-fixed points sit on the Moon of
 // moonPositionEciM under either Earth orientation model. The model is the mean-Earth/polar-axis
-// frame to about 0.01°; UTC stands in for TDB (a minute moves the prime meridian by 0.0004°).
+// frame to about 0.01°; TT stands in for TDB
+// (they differ by under 2 ms). UTC would not do: its 69 s lag turns the prime meridian by 0.01°, 320 m.
 import { DEG_TO_RAD } from "../constants.ts";
 import { applyMatrix, multiply, precessionAngles1976, rot1, rot2, rot3, type Matrix3 } from "../frames/earth-orientation.ts";
 import { meanOfDateVectorToEci } from "../frames/frames.ts";
+import { centuriesSinceJ2000Tt, daysSinceJ2000Tt } from "../frames/time-scales.ts";
 import type { Vector3 } from "../types.ts";
 import { finite, finiteVector } from "../validation.ts";
 
-const J2000_UNIX_S = 946728000;
 /** Mean sidereal rotation rate of the Moon, rad/s (13.17635815°/day). */
 export const MOON_ROTATION_RATE_RAD_S = 13.17635815 * DEG_TO_RAD / 86400;
 
@@ -21,7 +22,7 @@ interface LunarAngles { readonly poleRaRad: number; readonly poleDecRad: number;
 /** Pole right ascension and declination and prime meridian angle (ICRF), IAU 2009. */
 export function lunarOrientationAngles(timeUnixS: number): LunarAngles {
   finite(timeUnixS, "timeUnixS");
-  const d = (timeUnixS - J2000_UNIX_S) / 86400;
+  const d = daysSinceJ2000Tt(timeUnixS);
   const T = d / 36525;
   const e = (base: number, rate: number): number => (base + rate * d) * DEG_TO_RAD;
   const E1 = e(125.045, -0.0529921), E2 = e(250.089, -0.1059842), E3 = e(260.008, 13.0120009);
@@ -45,7 +46,7 @@ function moonFixedToMeanOfDateMatrix(timeUnixS: number): Matrix3 {
   const { poleRaRad, poleDecRad, primeMeridianRad } = lunarOrientationAngles(timeUnixS);
   // rot1/rot3 are frame rotations; a vector rotation by +a is rot(−a).
   const bodyToIcrf = multiply(multiply(rot3(-(poleRaRad + Math.PI / 2)), rot1(-(Math.PI / 2 - poleDecRad))), rot3(-primeMeridianRad));
-  const { zeta, theta, z } = precessionAngles1976((timeUnixS - J2000_UNIX_S) / 86400 / 36525);
+  const { zeta, theta, z } = precessionAngles1976(centuriesSinceJ2000Tt(timeUnixS));
   const icrfToMeanOfDate = multiply(multiply(rot3(-z), rot2(theta)), rot3(-zeta));
   return multiply(icrfToMeanOfDate, bodyToIcrf);
 }

@@ -277,6 +277,7 @@ export function flyEntry(s: State, onStep: (s: State, phase: string) => void): {
     const speed = norm(sub(s.v, earthSpin(s.r)));
     if (!interfaceLogged && h < 121.9e3) { interfaceLogged = true; events.push({ label: "Entry interface", t: s.t }); }
     if (chuteT === 0 && h < 9000 && speed < 220) { chuteT = s.t; events.push({ label: "Parachutes deploy", t: s.t }); }
+    if (h > 1000e3) throw new Error("the capsule missed the atmosphere: re-solve the free return (--solve)");
     if (h <= 0) { events.push({ label: "Splashdown", t: s.t }); return { splash: s, events }; }
     s = rk4(s, chuteT ? 0.5 : 0.05, accel);
     onStep(s, chuteT ? "chutes" : "entry");

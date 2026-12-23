@@ -9,7 +9,7 @@
       { "at": 0, "simTime": "2026-03-01T00:33:20Z", "rate": 30, "camera": { "type": "earth", "latDeg": 38, "lonDeg": -88, "altitudeKm": 22000 }, "layers": { "names": true, "sensors": true, "trails": true }, "caption": "Twenty imaging satellites, 500 km up" },
       { "at": 5, "camera": { "type": "orbit", "target": "imaging-20-sat-9", "rangeKm": 1500, "azimuthDeg": 210, "elevationDeg": 25 }, "transitionS": 5, "select": "imaging-20-sat-9", "caption": { "text": "One of them heads north towards the Great Lakes", "durationS": 6 } },
       { "at": 13, "simTime": "2026-03-01T00:38:00Z", "rate": 20, "camera": { "type": "ground", "from": "evanston", "target": "imaging-20-sat-9" }, "layers": { "sensors": false, "trails": false }, "caption": { "text": "Seen from Evanston, waiting for it to rise in the south", "durationS": 6 } },
-      { "at": 26, "camera": { "type": "ground", "from": "evanston", "target": "imaging-20-sat-9", "fovDeg": 28 }, "transitionS": 3, "caption": { "text": "Climbing to 75° as it passes overhead", "durationS": 6 } },
+      { "at": 26, "camera": { "type": "ground", "from": "evanston", "target": "imaging-20-sat-9", "fovDeg": 28 }, "transitionS": 3, "caption": { "text": "Climbing to 79° as it passes overhead", "durationS": 6 } },
       { "at": 37, "camera": { "type": "ground", "from": "evanston", "target": "imaging-20-sat-9" }, "transitionS": 3, "caption": { "text": "Setting in the north twelve minutes after it rose", "durationS": 6 } },
       { "at": 50, "camera": { "type": "earth", "latDeg": 50, "lonDeg": -88, "altitudeKm": 22000 }, "transitionS": 5, "layers": { "sensors": true, "trails": true }, "caption": null }
     ]

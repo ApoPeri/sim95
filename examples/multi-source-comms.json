@@ -527,7 +527,7 @@
         "inclinationRad": 0,
         "raanRad": 0,
         "argumentOfPeriapsisRad": 0,
-        "meanAnomalyRad": 5.123575205182142,
+        "meanAnomalyRad": 5.130782894959857,
         "epochUnixS": 1789430400
       },
       "propagator": "twoBody",
@@ -545,7 +545,7 @@
         "inclinationRad": 0,
         "raanRad": 0,
         "argumentOfPeriapsisRad": 0,
-        "meanAnomalyRad": 6.170772756378739,
+        "meanAnomalyRad": 6.177980446156454,
         "epochUnixS": 1789430400
       },
       "propagator": "twoBody",
@@ -563,7 +563,7 @@
         "inclinationRad": 0,
         "raanRad": 0,
         "argumentOfPeriapsisRad": 0,
-        "meanAnomalyRad": 1.9819825515923473,
+        "meanAnomalyRad": 1.9891902413700624,
         "epochUnixS": 1789430400
       },
       "propagator": "twoBody",
@@ -576,12 +576,12 @@
       "color": "#ffd166",
       "groupId": "balloon-net",
       "orbit": {
-        "semiMajorAxisM": 6401344.475032178,
-        "eccentricity": 1.2243667236958555e-16,
-        "inclinationRad": 0.6952773819627399,
-        "raanRad": 0.6309563988770615,
+        "semiMajorAxisM": 6401344.475032181,
+        "eccentricity": 3.6339995590368977e-16,
+        "inclinationRad": 0.6952773818657213,
+        "raanRad": 0.6381640933447521,
         "argumentOfPeriapsisRad": 0,
-        "meanAnomalyRad": 4.744670005472056,
+        "meanAnomalyRad": 4.7446700018707375,
         "epochUnixS": 1789430400
       },
       "ephemeris": {

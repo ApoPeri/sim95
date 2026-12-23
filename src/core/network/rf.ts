@@ -34,22 +34,33 @@ export function atmosphericLossDb(elevationDeg: number, frequencyMHz: number): n
   return zenithDb * Math.min(airMass, 40);
 }
 
+// ITU-R P.838-3 regression coefficients: Gaussians [height, centre, width] in log10 of the frequency
+// in GHz, plus a straight line [slope, intercept].
+interface RainFit { readonly gaussians: readonly (readonly [number, number, number])[]; readonly line: readonly [number, number] }
+const RAIN_LOG_K_H: RainFit = { gaussians: [[-5.33980, -0.10008, 1.13098], [-0.35351, 1.26970, 0.45400], [-0.23789, 0.86036, 0.15354], [-0.94158, 0.64552, 0.16817]], line: [-0.18961, 0.71147] };
+const RAIN_LOG_K_V: RainFit = { gaussians: [[-3.80595, 0.56934, 0.81061], [-3.44965, -0.22911, 0.51059], [-0.39902, 0.73042, 0.11899], [0.50167, 1.07319, 0.27195]], line: [-0.16398, 0.63297] };
+const RAIN_ALPHA_H: RainFit = { gaussians: [[-0.14318, 1.82442, -0.55187], [0.29591, 0.77564, 0.19822], [0.32177, 0.63773, 0.13164], [-5.37610, -0.96230, 1.47828], [16.1721, -3.29980, 3.43990]], line: [0.67849, -1.95537] };
+const RAIN_ALPHA_V: RainFit = { gaussians: [[-0.07771, 2.33840, -0.76284], [0.56727, 0.95545, 0.54039], [-0.20238, 1.14520, 0.26809], [-48.2991, 0.791669, 0.116226], [48.5833, 0.791459, 0.116479]], line: [-0.053739, 0.83433] };
+
+function rainFit(fit: RainFit, logGHz: number): number {
+  return fit.gaussians.reduce((sum, [height, centre, width]) => sum + height * Math.exp(-(((logGHz - centre) / width) ** 2)), fit.line[0] * logGHz + fit.line[1]);
+}
+
+/** Specific attenuation of rain (dB/km) for circular polarization, ITU-R P.838-3 (1–1000 GHz). */
+export function rainSpecificAttenuationDbKm(frequencyGHz: number, rainRateMmHr: number): number {
+  const logGHz = Math.log10(frequencyGHz);
+  const kH = 10 ** rainFit(RAIN_LOG_K_H, logGHz), kV = 10 ** rainFit(RAIN_LOG_K_V, logGHz);
+  const k = (kH + kV) / 2;
+  const alpha = (kH * rainFit(RAIN_ALPHA_H, logGHz) + kV * rainFit(RAIN_ALPHA_V, logGHz)) / (2 * k);
+  return k * rainRateMmHr ** alpha;
+}
+
+/** Rain loss (dB): uniform rain up to 4 km along the slant path, which is capped at 30 km. */
 export function rainLossDb(elevationDeg: number, frequencyMHz: number, rainRateMmHr: number): number {
   if (elevationDeg <= 0 || frequencyMHz < 1000) return 0;
-  const frequencyGHz = frequencyMHz / 1000;
-  let k: number;
-  let alpha: number;
-  if (frequencyGHz < 2) { k = 0.0000387; alpha = 0.912; }
-  else if (frequencyGHz < 4) { k = 0.000154; alpha = 1.0; }
-  else if (frequencyGHz < 8) { k = 0.00175; alpha = 1.15; }
-  else if (frequencyGHz < 15) { k = 0.0101; alpha = 1.276; }
-  else if (frequencyGHz < 25) { k = 0.0367; alpha = 1.154; }
-  else if (frequencyGHz < 40) { k = 0.124; alpha = 0.985; }
-  else { k = 0.187; alpha = 0.963; }
-  const gamma = k * Math.pow(rainRateMmHr, alpha);
   const rainHeightKm = 4;
   const effectivePathKm = rainHeightKm / Math.sin(elevationDeg * DEG_TO_RAD);
-  return gamma * Math.min(effectivePathKm, 30);
+  return rainSpecificAttenuationDbKm(frequencyMHz / 1000, rainRateMmHr) * Math.min(effectivePathKm, 30);
 }
 
 export function ionosphericLossDb(elevationDeg: number, frequencyMHz: number): number {

@@ -10,10 +10,10 @@
       "color": "#ffd24e",
       "groupId": null,
       "orbit": {
-        "semiMajorAxisM": 6970560.340703962,
+        "semiMajorAxisM": 6970560.3407039605,
         "eccentricity": 0.0001,
         "inclinationRad": 0.9005898940290741,
-        "raanRad": 4.149462961067034,
+        "raanRad": 4.156731170637645,
         "argumentOfPeriapsisRad": 0,
         "meanAnomalyRad": 5.243171715208572,
         "epochUnixS": 1796505000
@@ -32,7 +32,7 @@
         "semiMajorAxisM": 6778137,
         "eccentricity": 0.0001,
         "inclinationRad": 0.9005898940290741,
-        "raanRad": 4.142132578208656,
+        "raanRad": 4.149400787779268,
         "argumentOfPeriapsisRad": 0,
         "meanAnomalyRad": 5.187344710645509,
         "epochUnixS": 1796505000

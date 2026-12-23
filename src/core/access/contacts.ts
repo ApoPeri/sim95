@@ -26,6 +26,8 @@ const maximumDurationS = 7 * 86400;
 const maximumSamples = 10000;
 const maximumEvaluations = 5000000;
 const transitionToleranceS = 0.1;
+const peakToleranceS = 0.01;
+const goldenRatio = (Math.sqrt(5) - 1) / 2;
 
 export function predictContacts(mission: Mission, satelliteId: string, stationId: string, options: ContactOptions): readonly ContactWindow[] {
   if (!options || typeof options !== "object" || Array.isArray(options)) throw new RangeError("contact options must be an object");
@@ -71,28 +73,61 @@ export function predictContacts(mission: Mission, satelliteId: string, stationId
     }
     return lower.visible ? lower : upper;
   };
+  // Golden-section search for the highest elevation between the samples either side of the best one.
+  // Near the zenith the elevation changes by up to a degree a second, so a sampled peak can be far too low.
+  const refineMaximum = (lower: ContactSample, best: ContactSample, upper: ContactSample): ContactSample => {
+    let from = lower.timeUnixS, to = upper.timeUnixS, highest = best;
+    const probe = (timeUnixS: number): ContactSample => {
+      const candidate = sample(timeUnixS);
+      if (candidate.visible && candidate.elevationRad > highest.elevationRad) highest = candidate;
+      return candidate;
+    };
+    if (to - from <= peakToleranceS) return best;
+    let first = probe(to - goldenRatio * (to - from));
+    let second = probe(from + goldenRatio * (to - from));
+    while (to - from > peakToleranceS && first.timeUnixS > from && second.timeUnixS < to && first.timeUnixS < second.timeUnixS) {
+      if (first.elevationRad >= second.elevationRad) {
+        to = second.timeUnixS;
+        second = first;
+        first = probe(to - goldenRatio * (to - from));
+      } else {
+        from = first.timeUnixS;
+        first = second;
+        second = probe(from + goldenRatio * (to - from));
+      }
+    }
+    return highest;
+  };
   const windows: ContactWindow[] = [];
   let previous = sample(startUnixS);
   let windowStart: ContactSample | null = previous.visible ? previous : null;
-  let sampledMaximum: ContactSample | null = windowStart;
+  // The best sample of the open window, with its neighbours inside the window.
+  let peak: { before: ContactSample; best: ContactSample; after: ContactSample } | null = windowStart && { before: windowStart, best: windowStart, after: windowStart };
+  let latest: ContactSample | null = windowStart;
   let clippedStart = previous.visible;
   const recordMaximum = (candidate: ContactSample): void => {
-    if (candidate.visible && (sampledMaximum === null || candidate.elevationRad > sampledMaximum.elevationRad)) sampledMaximum = candidate;
+    if (!candidate.visible) return;
+    if (peak === null || latest === null) peak = { before: candidate, best: candidate, after: candidate };
+    else if (candidate.elevationRad > peak.best.elevationRad) peak = { before: latest, best: candidate, after: candidate };
+    else if (peak.best === latest) peak = { ...peak, after: candidate };
+    latest = candidate;
   };
   const finishWindow = (end: ContactSample, clippedEnd: boolean): void => {
-    if (windowStart !== null && sampledMaximum !== null && end.timeUnixS > windowStart.timeUnixS) {
+    if (windowStart !== null && peak !== null && end.timeUnixS > windowStart.timeUnixS) {
+      const maximum = refineMaximum(peak.before, peak.best, peak.after);
       windows.push({
         startUnixS: windowStart.timeUnixS,
         endUnixS: end.timeUnixS,
         durationS: end.timeUnixS - windowStart.timeUnixS,
-        maxElevationRad: sampledMaximum.elevationRad,
-        timeOfMaxElevationUnixS: sampledMaximum.timeUnixS,
+        maxElevationRad: maximum.elevationRad,
+        timeOfMaxElevationUnixS: maximum.timeUnixS,
         clippedStart,
         clippedEnd,
       });
     }
     windowStart = null;
-    sampledMaximum = null;
+    peak = null;
+    latest = null;
   };
   for (let index = 1; index <= intervalCount; index += 1) {
     const timeUnixS = index === intervalCount ? endUnixS : startUnixS + index * stepS;
@@ -102,7 +137,7 @@ export function predictContacts(mission: Mission, satelliteId: string, stationId
       const boundary = refineTransition(previous, current);
       if (current.visible) {
         windowStart = boundary;
-        sampledMaximum = boundary;
+        recordMaximum(boundary);
         clippedStart = false;
       } else {
         recordMaximum(boundary);

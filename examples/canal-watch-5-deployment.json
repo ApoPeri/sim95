@@ -115,7 +115,7 @@
           "id": "raise",
           "name": "Raise to 500 km",
           "kind": "qLaw",
-          "startUnixS": 1780618973.2413895,
+          "startUnixS": 1780623574.8223987,
           "maxDurationS": 2592000,
           "target": {
             "semiMajorAxisM": 6878137,
@@ -205,7 +205,7 @@
           "id": "raise",
           "name": "Raise to 500 km",
           "kind": "qLaw",
-          "startUnixS": 1780618973.2413895,
+          "startUnixS": 1780623574.8223987,
           "maxDurationS": 2592000,
           "target": {
             "semiMajorAxisM": 6878137,
@@ -295,7 +295,7 @@
           "id": "raise",
           "name": "Raise to 500 km",
           "kind": "qLaw",
-          "startUnixS": 1780618973.2413895,
+          "startUnixS": 1780623574.8223987,
           "maxDurationS": 2592000,
           "target": {
             "semiMajorAxisM": 6878137,
@@ -385,7 +385,7 @@
           "id": "raise",
           "name": "Raise to 500 km",
           "kind": "qLaw",
-          "startUnixS": 1780618973.2413895,
+          "startUnixS": 1780623574.8223987,
           "maxDurationS": 2592000,
           "target": {
             "semiMajorAxisM": 6878137,
@@ -475,7 +475,7 @@
           "id": "raise",
           "name": "Raise to 500 km",
           "kind": "qLaw",
-          "startUnixS": 1780618973.2413895,
+          "startUnixS": 1780623574.8223987,
           "maxDurationS": 2592000,
           "target": {
             "semiMajorAxisM": 6878137,
@@ -565,7 +565,7 @@
           "id": "raise",
           "name": "Raise to 500 km",
           "kind": "qLaw",
-          "startUnixS": 1780618973.2413895,
+          "startUnixS": 1780623574.8223987,
           "maxDurationS": 2592000,
           "target": {
             "semiMajorAxisM": 6878137,
@@ -655,7 +655,7 @@
           "id": "raise",
           "name": "Raise to 500 km",
           "kind": "qLaw",
-          "startUnixS": 1780618973.2413895,
+          "startUnixS": 1780623574.8223987,
           "maxDurationS": 2592000,
           "target": {
             "semiMajorAxisM": 6878137,
@@ -745,7 +745,7 @@
           "id": "raise",
           "name": "Raise to 500 km",
           "kind": "qLaw",
-          "startUnixS": 1780618973.2413895,
+          "startUnixS": 1780623574.8223987,
           "maxDurationS": 2592000,
           "target": {
             "semiMajorAxisM": 6878137,
@@ -835,7 +835,7 @@
           "id": "raise",
           "name": "Raise to 500 km",
           "kind": "qLaw",
-          "startUnixS": 1780618973.2413895,
+          "startUnixS": 1780623574.8223987,
           "maxDurationS": 2592000,
           "target": {
             "semiMajorAxisM": 6878137,
@@ -925,7 +925,7 @@
           "id": "raise",
           "name": "Raise to 500 km",
           "kind": "qLaw",
-          "startUnixS": 1780618973.2413895,
+          "startUnixS": 1780623574.8223987,
           "maxDurationS": 2592000,
           "target": {
             "semiMajorAxisM": 6878137,
@@ -1000,7 +1000,7 @@
   ],
   "movers": [],
   "study": {
-    "summary": "Each plane's two satellites share a launch and are released together at 450 km. A satellite in the lower orbit goes around faster, so it pulls ahead of one that has already climbed to 500 km. Satellite A starts its climb after one day of checkout. Satellite B starts the same climb 3 d 0 h later, so it spends that much longer in the faster, lower orbit and ends up half an orbit ahead. Both use a 13 mN Hall thruster that only fires in sunlight. The pair finishes 179.7° apart; a 20/10/0 pattern needs 180°.",
+    "summary": "Each plane's two satellites share a launch and are released together at 450 km. A satellite in the lower orbit goes around faster, so it pulls ahead of one that has already climbed to 500 km. Satellite A starts its climb after one day of checkout. Satellite B starts the same climb 3 d 2 h later, so it spends that much longer in the faster, lower orbit and ends up half an orbit ahead. Both use a 13 mN Hall thruster that only fires in sunlight. The pair finishes 179.8° apart; a 20/10/0 pattern needs 180°.",
     "objective": "Show that the in-plane spacing can be set with the same thruster that raises the orbit, without a separate phasing burn.",
     "questions": [
       "How long does each climb take, and how much propellant does it use?",
@@ -1037,18 +1037,18 @@
       "assetId": "canal-1a"
     },
     {
-      "timeOffsetS": 346973,
+      "timeOffsetS": 351575,
       "label": "Satellites B start raising",
       "assetId": "canal-1b",
       "notes": "B starts the same climb as A, three days later."
     },
     {
-      "timeOffsetS": 1358466,
+      "timeOffsetS": 1375395,
       "label": "Satellites A reach 500 km",
       "assetId": "canal-1a"
     },
     {
-      "timeOffsetS": 1618641,
+      "timeOffsetS": 1623584,
       "label": "Satellites B reach 500 km",
       "assetId": "canal-1b"
     }

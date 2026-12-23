@@ -118,6 +118,7 @@ export interface GainPattern {
 export interface SensorRfAdvanced {
   readonly enabled: boolean;
   readonly frequencyMHz: number;
+  /** Received Eb/N0 to reach (dB). The name is historical: the link budget adds 10·log10(rate/bandwidth), so this is per bit, not per hertz. */
   readonly targetSnrDb: number;
   readonly rxGainDbi: number;
   readonly noiseFigureDb: number;

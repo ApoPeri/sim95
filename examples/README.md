@@ -30,8 +30,8 @@ site across a few days.
    cinematic script. Changing a setting re-runs the same window rather than advancing it.
 5. **CSV...** lists every pass with start, end, duration and peak elevation.
 
-Over three days from the epoch, Evanston sees 198 passes from all 20 satellites, the best reaching
-about 85° elevation. Svalbard sees far more, since the orbits are near-polar.
+Over three days from the epoch, Evanston sees 204 passes from all 20 satellites, the best reaching
+about 89° elevation. Svalbard sees far more, since the orbits are near-polar.
 
 ### The study
 
@@ -50,8 +50,8 @@ Open it and press **Run Analyses** on the **Report** tab. Or from the command li
 node src/cli/sim95.ts run examples/leo-imaging-passes.json
 ```
 
-Over one day the baseline never images Evanston. The 600 km orbit brings Evanston's longest gap
-down to about 5 h, and the wider imager brings Sydney's down to about 7 h.
+Over one day the baseline images Evanston twice, with a gap of about 22 h. The 600 km orbit brings
+that gap down to about 5 h, and the wider imager brings Sydney's from about 19 h to about 13 h.
 
 Regenerate the file after changing the generator with `node tools/generate/make-imaging-scenario.mjs`.
 
@@ -104,8 +104,8 @@ Germany. It was written to test how far a scenario file alone can go.
 Over one day the mesh alone serves the ship and the airliner about 83% of the time. GEO closes
 both to 100%. It does nothing for the Arctic site (2.5%) until the mask drops to 3°, since the
 60°W relay sits at about 6.7° there; then the site is served 100% of the day. All five sources
-are connected at once 0.1% of the day on the mesh, and 21.4% with GEO and the low Arctic mask.
-The Pacific UAV and the balloon, each served about 40–46% of the day, become the limit: that is
+are connected at once 0.1% of the day on the mesh, and 21.3% with GEO and the low Arctic mask.
+The Pacific UAV and the balloon, each served about 40–45% of the day, become the limit: that is
 the next thing to fix.
 
 Regenerate with `node tools/generate/make-comms-scenario.ts`. `--pairs` writes the same study as one
@@ -197,9 +197,9 @@ physics and set in a crowded sky.
 - **The flight** is one ephemeris table built by `tools/generate/free-return.ts`. A heavy
   launcher lifts off from Pad 39A at sunset on 3 March 2027 and flies a guided ascent to a
   185 km parking orbit. A 21-minute TLI burn (3.3 km/s) follows. The capsule then coasts under
-  Earth J2, Moon and Sun gravity past the far side at 7,383 km and climbs to 463,178 km, farther
+  Earth J2, Moon and Sun gravity past the far side at 7,461 km and climbs to 463,845 km, farther
   than Apollo 13's record. It returns on its own 12.1 days after launch: a lifting entry at
-  11.0 km/s and 6.6 g, then parachutes into the Atlantic at 14.2°N 46.1°W. The generator solves
+  11.0 km/s and 7.8 g, then parachutes into the Atlantic at 13.1°N 55.7°W. The generator solves
   the launch time, the coast and the burn (Nelder–Mead) so that the Moon's gravity bends the path
   home with no further burn.
 - **The launcher** is drawn at true size (98 m) on the pad and through ascent, with the capsule
@@ -213,7 +213,7 @@ physics and set in a crowded sky.
   - the Deep Space Network, a recovery ship and helicopter, and an airliner using the mesh.
 - **Analyses**:
   - The crew's route to the DSN, with and without the lunar relays. Behind the Moon, Earth is
-    hidden for 43 minutes, and only the relays close that gap.
+    hidden for 44 minutes, and only the relays close that gap.
   - Distance from Earth, against the Apollo 13 record.
   - Altitude above the Moon.
   - Ascent altitude, entry speed and sunlight on the capsule.

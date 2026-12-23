@@ -100,7 +100,7 @@ test("each pass reports its highest elevation and anchors the annotation at that
   for (const pass of analysis.passes) {
     assert.ok(pass.maxElevationRad >= maskRad);
     assert.ok(pass.timeOfMaxElevationUnixS >= pass.startUnixS && pass.timeOfMaxElevationUnixS <= pass.endUnixS);
-    // The sampled apex need not be the closest point of the track, but it always sits
+    // The highest point need not be the closest point of the track, but it always sits
     // above the mask, so it is inside both pass endpoints, which sit on the mask.
     const apexAngle = centralAngleRad(stationEcefM, pass.apex.groundTrack!);
     for (const endpoint of [pass.tracks.groundTrack![0]!, pass.tracks.groundTrack![PASS_TRACK_SAMPLES - 1]!]) {

@@ -250,8 +250,8 @@ test("the shipped evening-pass cinematic directs the imaging example and catches
     const pose = resolveCameraShot(shot, frame.camera.to.elapsedS, mission, snapshot);
     assert.ok(pose.sky && dot(subtract(pose.targetM, pose.positionM), pose.sky.up) > 0, `looks below the horizon at ${t}s`);
   }
-  // The caption promises a 75° pass.
-  assert.ok(highest > 74 && highest < 76, `peak ${highest}`);
+  // The caption promises a 79° pass.
+  assert.ok(highest > 78.5 && highest < 79.5, `peak ${highest}`);
 });
 
 test("a script that names its scenario file opens it only when the open scenario lacks the script's ids", async () => {

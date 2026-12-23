@@ -179,7 +179,7 @@ const mission = {
       }),
     },
     {
-      id: "relays", name: "Lunar relays", color: "#7fdbff", role: "Relay pair",
+      id: "relays", name: "Lunar relays", color: "#7fdbff", role: "Relay pair", centralBody: "moon" as const,
       network: network({
         linkColor: "#7fdbff", downlinkColor: "#4ec9ff", maximumRangeM: 25_000_000, maxIslPerSatellite: 1, maxCrossLinks: 1, maxDownlinks: 1,
         linkType: "rf", linkCapacityGbps: 0.05, role: "Relay: Ka-band trunk to the DSN",

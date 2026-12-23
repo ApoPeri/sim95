@@ -350,7 +350,7 @@ function fromMoon(point: TrailPoint): { readonly position: Vector3; readonly vel
   return seen;
 }
 
-const EARTH_ROTATION_RAD_S = 7.2921150e-5;
+const EARTH_ROTATION_RAD_S = 7.2921159e-5;
 /**
  * d/dt of a trail point's ECI, ECEF or ground position, in render units per second: exact for
  * ECI; for the Earth-fixed ones the velocity turned into the rotating frame (about the pole,

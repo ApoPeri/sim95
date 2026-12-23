@@ -126,6 +126,6 @@ const mission = {
   view: { timeRate: 60, display: { isl: true, downlinks: true, moverLinks: true, route: true, names: true } },
 };
 
-const out = new URL(`../examples/${pairsOnly ? "multi-source-comms-pairs" : "multi-source-comms"}.json`, import.meta.url);
+const out = new URL(`../../examples/${pairsOnly ? "multi-source-comms-pairs" : "multi-source-comms"}.json`, import.meta.url);
 writeFileSync(out, `${serializeMission(mission as never)}\n`);
 console.log(`Wrote ${out.pathname}: ${mission.satellites.length} satellites, ${mission.analyses.length} analyses`);

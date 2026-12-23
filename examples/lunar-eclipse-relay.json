@@ -67,6 +67,7 @@
         },
         "interConstellationLinks": []
       },
+      "centralBody": "moon",
       "role": "Relay pair"
     }
   ],
@@ -77,12 +78,12 @@
       "color": "#ffd166",
       "groupId": "surface",
       "orbit": {
-        "semiMajorAxisM": 393549238.7474561,
-        "eccentricity": 0.05258031089717669,
-        "inclinationRad": 0.49450988334782287,
-        "raanRad": 6.204891764684116,
-        "argumentOfPeriapsisRad": 1.8416108007063396,
-        "meanAnomalyRad": 0.8749857570966864,
+        "semiMajorAxisM": 391866649.6338983,
+        "eccentricity": 0.050257175120686746,
+        "inclinationRad": 0.4943966450726313,
+        "raanRad": 6.204931549827883,
+        "argumentOfPeriapsisRad": 1.7860481717538317,
+        "meanAnomalyRad": 0.9309640880737327,
         "epochUnixS": 1772496000
       },
       "ephemeris": {
@@ -125,12 +126,12 @@
       "color": "#ff9f43",
       "groupId": "surface",
       "orbit": {
-        "semiMajorAxisM": 394733638.57061476,
-        "eccentricity": 0.053909301737560214,
-        "inclinationRad": 0.49445155534567303,
-        "raanRad": 6.205046295337603,
-        "argumentOfPeriapsisRad": 1.8740361647457533,
-        "meanAnomalyRad": 0.8415855404053412,
+        "semiMajorAxisM": 393040731.89966506,
+        "eccentricity": 0.05148562289513622,
+        "inclinationRad": 0.49433829150360103,
+        "raanRad": 6.205086498392579,
+        "argumentOfPeriapsisRad": 1.8213049663839413,
+        "meanAnomalyRad": 0.8947295750838062,
         "epochUnixS": 1772496000
       },
       "ephemeris": {
@@ -174,10 +175,10 @@
       "groupId": "relays",
       "orbit": {
         "semiMajorAxisM": 6542400.000000003,
-        "eccentricity": 0.5999327463927607,
-        "inclinationRad": 1.7299053532553048,
-        "raanRad": 1.189844780876503,
-        "argumentOfPeriapsisRad": 1.9221255483500705,
+        "eccentricity": 0.5999327463927608,
+        "inclinationRad": 1.729918547651671,
+        "raanRad": 1.1898084517300607,
+        "argumentOfPeriapsisRad": 1.922119685346237,
         "meanAnomalyRad": 3.141592653589793,
         "epochUnixS": 1772496000
       },
@@ -230,10 +231,10 @@
       "groupId": "relays",
       "orbit": {
         "semiMajorAxisM": 6542400.000000003,
-        "eccentricity": 0.5999327463927607,
-        "inclinationRad": 1.7299053532553048,
-        "raanRad": 1.189844780876503,
-        "argumentOfPeriapsisRad": 1.9221255483500705,
+        "eccentricity": 0.5999327463927608,
+        "inclinationRad": 1.729918547651671,
+        "raanRad": 1.1898084517300607,
+        "argumentOfPeriapsisRad": 1.922119685346237,
         "meanAnomalyRad": 0,
         "epochUnixS": 1772496000
       },

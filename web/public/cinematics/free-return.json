@@ -8,7 +8,7 @@
     "keyframes": [
       {
         "at": 0,
-        "simTime": "2027-03-03T21:58:33Z",
+        "simTime": "2027-03-03T21:57:08Z",
         "rate": 90,
         "camera": {
           "type": "earth",
@@ -58,7 +58,7 @@
       },
       {
         "at": 17,
-        "simTime": "2027-03-03T22:48:24Z",
+        "simTime": "2027-03-03T22:46:59Z",
         "rate": 1,
         "camera": {
           "type": "orbit",
@@ -157,7 +157,7 @@
       },
       {
         "at": 52,
-        "simTime": "2027-03-04T00:33:56Z",
+        "simTime": "2027-03-04T00:32:31Z",
         "rate": 45,
         "camera": {
           "type": "orbit",
@@ -186,13 +186,13 @@
       },
       {
         "at": 64,
-        "simTime": "2027-03-04T21:16:07Z",
+        "simTime": "2027-03-04T21:14:42Z",
         "rate": 6000,
         "camera": {
           "type": "orbit",
           "target": "capsule",
           "rangeKm": 20000,
-          "azimuthDeg": 218,
+          "azimuthDeg": 188,
           "elevationDeg": 80,
           "fovDeg": 50
         },
@@ -208,13 +208,13 @@
       },
       {
         "at": 71,
-        "simTime": "2027-03-06T16:56:28Z",
+        "simTime": "2027-03-06T17:01:46Z",
         "rate": 120,
         "camera": {
           "type": "orbit",
           "target": "capsule",
           "rangeKm": 12000,
-          "azimuthDeg": 14,
+          "azimuthDeg": 218,
           "elevationDeg": 80,
           "fovDeg": 50
         },
@@ -228,13 +228,13 @@
       },
       {
         "at": 77,
-        "simTime": "2027-03-06T19:42:01Z",
+        "simTime": "2027-03-06T19:47:57Z",
         "rate": 30,
         "camera": {
           "type": "orbit",
           "target": "capsule",
           "rangeKm": 2500,
-          "azimuthDeg": 12,
+          "azimuthDeg": 16,
           "elevationDeg": 80,
           "fovDeg": 25
         },
@@ -243,13 +243,13 @@
           "links": false
         },
         "caption": {
-          "text": "Earth sets behind the Moon: 43 minutes with no line of sight home",
+          "text": "Earth sets behind the Moon: 44 minutes with no line of sight home",
           "durationS": 6
         }
       },
       {
         "at": 85,
-        "simTime": "2027-03-06T19:56:01Z",
+        "simTime": "2027-03-06T20:01:57Z",
         "rate": 60,
         "camera": {
           "type": "orbit",
@@ -271,13 +271,13 @@
       },
       {
         "at": 92,
-        "simTime": "2027-03-06T18:55:28Z",
+        "simTime": "2027-03-06T19:00:46Z",
         "rate": 30,
         "camera": {
           "type": "orbit",
           "target": "capsule",
           "rangeKm": 5000,
-          "azimuthDeg": 208,
+          "azimuthDeg": 52,
           "elevationDeg": 64,
           "fovDeg": 55
         },
@@ -285,19 +285,19 @@
           "names": false
         },
         "caption": {
-          "text": "Perilune, 7,383 km above the far side, Earth and Moon in one frame",
+          "text": "Perilune, 7,461 km above the far side, Earth and Moon in one frame",
           "durationS": 6
         }
       },
       {
         "at": 99,
-        "simTime": "2027-03-06T20:26:08Z",
+        "simTime": "2027-03-06T20:32:38Z",
         "rate": 30,
         "camera": {
           "type": "orbit",
           "target": "capsule",
           "rangeKm": 2500,
-          "azimuthDeg": 162,
+          "azimuthDeg": 158,
           "elevationDeg": 80,
           "fovDeg": 25
         },
@@ -308,7 +308,7 @@
       },
       {
         "at": 108,
-        "simTime": "2027-03-06T19:56:28Z",
+        "simTime": "2027-03-06T20:01:46Z",
         "rate": 0,
         "camera": {
           "type": "orbit",
@@ -342,13 +342,13 @@
       },
       {
         "at": 116,
-        "simTime": "2027-03-09T08:34:28Z",
+        "simTime": "2027-03-09T09:00:58Z",
         "rate": 1200,
         "camera": {
           "type": "orbit",
           "target": "capsule",
           "rangeKm": 40000,
-          "azimuthDeg": 342,
+          "azimuthDeg": 200,
           "elevationDeg": 68,
           "fovDeg": 80
         },
@@ -357,13 +357,13 @@
           "links": false
         },
         "caption": {
-          "text": "463,178 km out: farther from Earth than any crew has flown",
+          "text": "463,845 km out: farther from Earth than any crew has flown",
           "durationS": 6
         }
       },
       {
         "at": 123,
-        "simTime": "2027-03-16T00:23:52Z",
+        "simTime": "2027-03-16T01:10:50Z",
         "rate": 25,
         "camera": {
           "type": "orbit",
@@ -379,7 +379,7 @@
           "links": false
         },
         "caption": {
-          "text": "Home at 11.0 km/s, into the night side, through 6.6 g",
+          "text": "Home at 11.0 km/s, into the night side, through 7.8 g",
           "durationS": 6
         }
       },
@@ -397,7 +397,7 @@
       },
       {
         "at": 135,
-        "simTime": "2027-03-16T00:39:53Z",
+        "simTime": "2027-03-16T01:26:10Z",
         "rate": 30,
         "camera": {
           "type": "ground",
@@ -412,23 +412,23 @@
           "trails": false
         },
         "caption": {
-          "text": "Under parachutes at 14.2°N 46.1°W, beneath the satellites they flew past",
+          "text": "Under parachutes at 13.1°N 55.7°W, beneath the satellites they flew past",
           "durationS": 6
         }
       },
       {
         "at": 143,
-        "simTime": "2027-03-16T00:55:23Z",
+        "simTime": "2027-03-16T01:41:40Z",
         "rate": 120,
         "camera": {
           "type": "earth",
-          "latDeg": 14.187467324025038,
-          "lonDeg": -46.06815417592992,
+          "latDeg": 13.085691001025292,
+          "lonDeg": -55.727362754887544,
           "altitudeKm": 8000,
           "fovDeg": 45
         },
         "caption": {
-          "text": "Splashdown, 12.1 days and 2,151,149 km after liftoff",
+          "text": "Splashdown, 12.1 days and 2,152,206 km after liftoff",
           "durationS": 5
         }
       },
@@ -436,8 +436,8 @@
         "at": 149,
         "camera": {
           "type": "earth",
-          "latDeg": 14.187467324025038,
-          "lonDeg": -46.06815417592992,
+          "latDeg": 13.085691001025292,
+          "lonDeg": -55.727362754887544,
           "altitudeKm": 60000,
           "fovDeg": 45
         },

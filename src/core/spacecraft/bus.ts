@@ -35,6 +35,10 @@ import { cross, dot, magnitude, scale, subtract } from "../vector.ts";
 export const SOLAR_CONSTANT_W_M2 = 1361;
 export const EARTH_IR_W_M2 = 237;
 export const EARTH_ALBEDO = 0.3;
+/** The Moon's Bond albedo. */
+export const MOON_ALBEDO = 0.12;
+/** Infrared of the lunar night side (about 100 K), W/m². */
+export const MOON_NIGHT_IR_W_M2 = 6;
 export const STEFAN_BOLTZMANN = 5.670374419e-8;
 export const EARTH_MEAN_RADIUS_M = 6371008.8;
 const astronomicalUnitM = 149597870700;
@@ -163,8 +167,10 @@ export interface BusEnvironment {
 
 // Instantaneous geometry and incident fluxes; independent of the bus's history. `centre` is
 // the body the satellite orbits (the Moon's state for a lunar satellite): attitude, nadir, the
-// beta angle and the planet's view factor are taken about it. Its albedo and infrared fluxes
-// still use the Earth's constants.
+// beta angle, the view factor and the albedo and infrared fluxes are that body's. The Earth's
+// infrared is its global mean day and night. The Moon has no air and hardly conducts, so its day side
+// re-emits the sunlight it absorbs on the spot: the infrared below follows the Sun's height there
+// (about 1200 W/m² under a high Sun) and falls to a few W/m² at night.
 export function busEnvironment(bus: SatelliteBus, state: CartesianState<"ECI">, centre?: AttitudeCentre): BusEnvironment {
   const axes = satelliteBodyAxes(bus, state, centre);
   const sunEci = sunPositionEciM(state.timeUnixS);
@@ -180,13 +186,15 @@ export function busEnvironment(bus: SatelliteBus, state: CartesianState<"ECI">, 
   const solarFluxWm2 = SOLAR_CONSTANT_W_M2 * (astronomicalUnitM / sunDistance) ** 2;
   const earthView = Math.min(1, ((centre?.radiusM ?? EARTH_MEAN_RADIUS_M) / radius) ** 2);
   const subSatelliteSunCos = Math.max(0, -dot(nadirEci, unit(sunEci)));
+  const albedo = centre ? MOON_ALBEDO : EARTH_ALBEDO;
+  const bodyIrWm2 = centre ? (1 - MOON_ALBEDO) * solarFluxWm2 * subSatelliteSunCos + MOON_NIGHT_IR_W_M2 : EARTH_IR_W_M2;
   const surface = (normal: Vector3): SurfaceEnvironment => {
     const sunIncidenceCos = Math.max(0, dot(normal, sunBody));
     const viewFactor = earthView * Math.max(0, dot(normal, nadirBody));
     return {
       solarWm2: solarFluxWm2 * illumination * sunIncidenceCos,
-      albedoWm2: EARTH_ALBEDO * solarFluxWm2 * subSatelliteSunCos * viewFactor,
-      earthIrWm2: EARTH_IR_W_M2 * viewFactor,
+      albedoWm2: albedo * solarFluxWm2 * subSatelliteSunCos * viewFactor,
+      earthIrWm2: bodyIrWm2 * viewFactor,
       sunIncidenceCos,
     };
   };
