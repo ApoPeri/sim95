@@ -12,7 +12,7 @@ test("the Report tab shows a scenario's study, runs its analyses across cases an
   await expect(page.locator("#report-empty")).toBeVisible();
 
   await page.locator('[data-menu="scenarios"]').click();
-  await page.locator('[data-action="scenario:leo-imaging-passes.json"]').click();
+  await page.locator('[data-menu="scenarios"] [data-action="scenario:leo-imaging-passes.json"]').click();
   await expect(page).toHaveTitle(/LEO imaging passes/);
   // The saved view sets the clock rate.
   await expect(page.locator("#time-rate")).toHaveValue("30");

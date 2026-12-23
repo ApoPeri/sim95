@@ -23,6 +23,13 @@ export interface StudyTable {
   readonly rows: readonly (readonly StudyCell[])[];
 }
 
+/** A headline figure as a number, for plots and sweeps; null when it has no value (no pass, no route). */
+export interface StudyFigure {
+  readonly label: string;
+  readonly value: number | null;
+  readonly unit: string;
+}
+
 export interface StudyAnalysisResult {
   readonly analysisId: string;
   readonly kind: StudyAnalysis["kind"];
@@ -31,6 +38,8 @@ export interface StudyAnalysisResult {
   readonly caseName: string;
   /** Headline figures, in display order. */
   readonly summary: readonly (readonly [string, string])[];
+  /** The same figures as numbers, where they are numbers. */
+  readonly figures?: readonly StudyFigure[];
   readonly table: StudyTable;
   readonly error?: string;
 }
@@ -146,7 +155,10 @@ function longestGapS(startUnixS: number, endUnixS: number, intervals: readonly {
   return Math.max(longest, endUnixS - cursor);
 }
 
-function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?: CoverageVisibilityKernel): Pick<StudyAnalysisResult, "summary" | "table"> {
+const figure = (label: string, value: number, unit = ""): StudyFigure => ({ label, value: Number.isFinite(value) ? value : null, unit });
+
+/** Runs one analysis on one scenario. */
+export function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?: CoverageVisibilityKernel): Required<Pick<StudyAnalysisResult, "summary" | "figures" | "table">> {
   const span = window(mission, analysis);
   const endUnixS = span.startUnixS + span.durationS;
   switch (analysis.kind) {
@@ -170,6 +182,7 @@ function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?:
       }
       return {
         summary: [["Passes", String(passes)], ["Total contact", hours(total)], ["Longest gap with no station (worst satellite)", hours(worstGap)]],
+        figures: [figure("Passes", passes), figure("Total contact", total / 3600, "h"), figure("Longest gap", worstGap / 3600, "h")],
         table: { headers: ["Satellite", "Station", "Passes", "Contact (min)", "Mean pass (min)", "Longest gap (h)", "Max elevation (deg)"], rows },
       };
     }
@@ -194,6 +207,8 @@ function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?:
       return {
         summary: [["Time covered (area-weighted)", percent(weight ? covered / weight : 0)], ["Area seen at least once", percent(weight ? seen / weight : 0)],
           ["Mean revisit gap", hours(weight ? gap / weight : 0)], ["Worst revisit gap", hours(worst)], ["Grid cells", String(cells.length)]],
+        figures: [figure("Time covered", weight ? covered / weight * 100 : 0, "%"), figure("Area seen", weight ? seen / weight * 100 : 0, "%"),
+          figure("Mean revisit gap", (weight ? gap / weight : 0) / 3600, "h"), figure("Worst revisit gap", worst / 3600, "h")],
         table: { headers: ["Latitude band (deg)", "Cells", "Mean time covered (%)", "Worst gap (h)"],
           rows: [...bands.entries()].sort((a, b) => a[0] - b[0]).map(([band, entry]) => [`${band} to ${band + 15}`, entry.n, round(entry.fraction / entry.n * 100, 1), round(entry.gap / 3600, 2)]) },
       };
@@ -215,6 +230,8 @@ function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?:
       return {
         summary: [["Windows", String(next.value.windows.length)], ["Total sensor time", minutes(total)],
           ...gaps.map(([id, gap]) => [`Longest gap, ${name(mission, id)}`, hours(gap)] as const)],
+        figures: [figure("Windows", next.value.windows.length), figure("Sensor time", total / 60, "min"),
+          ...gaps.map(([id, gap]) => figure(`Longest gap, ${name(mission, id)}`, gap / 3600, "h"))],
         table: { headers: ["Target", "Windows", "Total (min)", "Mean revisit (h)", "Longest gap (h)", "Observers"],
           rows: [...byTarget].map(([id, entry]) => [name(mission, id), entry.windows.length, round(entry.windows.reduce((sum, item) => sum + item.durationS, 0) / 60, 2),
             entry.windows.length ? round(span.durationS / (entry.windows.length + 1) / 3600, 2) : null, round(longestGapS(span.startUnixS, endUnixS, entry.windows) / 3600, 2), entry.observers.size]) },
@@ -259,6 +276,9 @@ function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?:
           ["Longest outage", minutes(longestOutage)],
           ...(margins.length ? [["Worst link margin on route", `${margins[0]!.toFixed(1)} dB`] as const] : []),
         ],
+        figures: [figure("Route available", connected / samples * 100, "%"), figure("Mean latency", latencies.reduce((a, b) => a + b, 0) / latencies.length * 1000, "ms"),
+          figure("p95 latency", p95 * 1000, "ms"), figure("Mean hops", hops / connected), figure("Longest outage", longestOutage / 60, "min"),
+          ...(margins.length ? [figure("Worst link margin", margins[0]!, "dB")] : [])],
         table: { headers: ["Outage start (UTC)", "Duration (min)"], rows: outages },
       };
     }
@@ -275,7 +295,7 @@ function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?:
         }
         return [station.name, round(daylight / (steps + 1) * 100, 1), transitions] as StudyCell[];
       });
-      return { summary: [["Stations", String(stations.length)]], table: { headers: ["Station", "Daylight (%)", "Sunrises + sunsets"], rows } };
+      return { summary: [["Stations", String(stations.length)]], figures: rows.map(row => figure(`Daylight, ${row[0]}`, Number(row[1]), "%")), table: { headers: ["Station", "Daylight (%)", "Sunrises + sunsets"], rows } };
     }
     case "metric": return runMetric(mission, analysis, span);
     case "controlLoop": {
@@ -288,6 +308,7 @@ function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?:
           ...comparison.results.filter(result => result !== chosen).map(result => [`Hold, ${result.pathName}`, percent(result.meanHoldFraction)] as const),
           ["Ground time", mission.controlLoop!.groundWindows?.length ? "scheduled windows" : "whenever a station sees the satellite"],
         ],
+        figures: comparison.results.map(result => figure(`Hold, ${result.pathName}`, result.meanHoldFraction * 100, "%")),
         table: { headers: ["Command path", "Hold (%)", "Path open (%)", "Target seen (%)", "Latency p95 (s)", "Latency max (s)"], rows },
       };
     }

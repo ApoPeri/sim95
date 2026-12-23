@@ -1,0 +1,125 @@
+// What to image and how, taken from the imaging window's fields once, so that a clip or a live
+// view goes on as it began whatever the fields say next.
+import { DEG_TO_RAD } from "../../core/constants.ts";
+import type { NeiModel, NeiRenderOptions } from "../../core/imaging/nei.ts";
+import { type OpticalRenderOptions, opticalViewFromMission } from "../../core/imaging/optical.ts";
+import type { SceneKind } from "../../core/imaging/scene.ts";
+import { sensorGroundView } from "../../core/imaging/sensor-view.ts";
+import { type SpaceLook, spaceLook } from "../../core/imaging/space-view.ts";
+import type { GeodeticPosition, GroundAsset, Mission } from "../../core/types.ts";
+import { format } from "../dom.ts";
+import type { SarJob, SceneSource } from "./imaging-protocol.ts";
+import { fetchGround, MAP_ATTRIBUTION } from "./map-source.ts";
+import { parsePlace } from "./place.ts";
+
+export type Mode = "optical" | "sar" | "nei";
+
+/** The target list's entry for a typed latitude and longitude, and the id its stand-in station carries. */
+export const ANY_PLACE = "imaging:any-place";
+/** Target entries that follow a sensor of the imaging satellite: this and the sensor's id, or nothing for straight down. */
+export const BORESIGHT = "imaging:boresight:";
+/** Lowest a satellite may stand over the target: a camera, and a radar. */
+const MIN_ELEVATION_RAD = { optical: 5 * DEG_TO_RAD, sar: 10 * DEG_TO_RAD };
+
+/** Nothing to image at this time. `brief` fits on a small picture. */
+export class NoPicture extends Error {
+  readonly brief: string;
+  constructor(message: string, brief: string) { super(message); this.brief = brief; }
+}
+/** The satellite is below the target's horizon, or too near it: another time will do. */
+export class NotInView extends NoPicture {}
+
+export interface Aim {
+  readonly mode: Mode;
+  /** The camera or radar satellite; for NEI the observer. */
+  readonly satelliteId: string;
+  readonly satelliteName: string;
+  readonly targetId: string;
+  readonly targetName: string;
+  readonly place: string;
+  readonly sizeM: number;
+}
+export interface Ground { readonly kind: SceneKind | "map"; readonly seed: number }
+export interface OpticalShot {
+  readonly settings: Pick<OpticalRenderOptions, "sensor" | "atmosphere" | "shadows">;
+  readonly sun: { readonly elevationRad: number; readonly azimuthRad: number } | undefined;
+  readonly stretch: boolean;
+  /** The camera grows with the range. */
+  readonly fit: boolean;
+}
+export interface SarShot extends Pick<SarJob, "receiverIds" | "systems" | "options"> { readonly minDb: number; readonly maxDb: number }
+export interface NeiShot { readonly model: NeiModel; readonly settings: Omit<NeiRenderOptions, "scene" | "model" | "noiseSeed"> & { readonly seed: number } }
+export interface Shot extends Aim {
+  readonly ground: Ground;
+  readonly optical: OpticalShot | null;
+  readonly sar: SarShot | null;
+  readonly nei: NeiShot | null;
+}
+
+export interface Place { readonly id: string; readonly position: GeodeticPosition; /** A sensor's footprint. */ readonly widthM?: number | null }
+
+export function placeOf(mission: Mission, aim: Aim, timeUnixS: number): Place {
+  if (aim.targetId.startsWith(BORESIGHT)) {
+    if (!aim.satelliteId) throw new Error("Add a satellite first.");
+    const view = sensorGroundView(mission, aim.satelliteId, aim.targetId.slice(BORESIGHT.length) || null, timeUnixS);
+    if (!view) throw new NoPicture("The sensor points off the Earth at this time.", "Off Earth");
+    return { id: aim.targetId, position: view.center, widthM: view.widthM };
+  }
+  if (aim.targetId === ANY_PLACE) return { id: ANY_PLACE, position: parsePlace(aim.place) };
+  const station: GroundAsset | undefined = mission.stations.find(item => item.id === aim.targetId && item.body !== "moon");
+  if (!station) throw new Error("Pick a target.");
+  return station;
+}
+
+/** The sky a camera's sensor sees when it points off the Earth; null when it points at it. */
+export function spaceOf(mission: Mission, aim: Aim, timeUnixS: number): SpaceLook | null {
+  const sensorId = aim.mode === "optical" && aim.targetId.startsWith(BORESIGHT) ? aim.targetId.slice(BORESIGHT.length) : "";
+  if (!sensorId || !aim.satelliteId || sensorGroundView(mission, aim.satelliteId, sensorId, timeUnixS)) return null;
+  return spaceLook(mission, aim.satelliteId, sensorId, timeUnixS);
+}
+
+/** Satellites higher than this get a longer lens and a wider mirror to match, m. */
+const CAMERA_RANGE_M = 1_000_000;
+/** The camera for a range: as set, or grown so that a high satellite sees as fine as a low one. */
+export function cameraAt({ settings, fit }: OpticalShot, sensorLocalM: readonly number[]): OpticalShot["settings"] {
+  const growth = fit ? Math.max(1, Math.hypot(...sensorLocalM) / CAMERA_RANGE_M) : 1, { sensor } = settings;
+  return growth === 1 || !sensor ? settings : { ...settings, sensor: { ...sensor, ...(sensor.ifovRad ? { ifovRad: sensor.ifovRad / growth } : {}), ...(sensor.apertureDiameterM ? { apertureDiameterM: sensor.apertureDiameterM * growth } : {}) } };
+}
+
+/** Side of the square to image: the Size field, or a sensor's footprint if that is smaller. */
+export const sceneSizeM = (aim: Aim, place: Place): number => place.widthM ? Math.min(aim.sizeM, Math.max(200, Math.round(place.widthM / 100) * 100)) : aim.sizeM;
+
+export type OpticalView = ReturnType<typeof opticalViewFromMission>;
+
+/** The satellite, Sun and Moon from the target; refuses a satellite too low to image it. */
+export function viewOf(mission: Mission, aim: Aim, place: Place, timeUnixS: number, sun?: OpticalShot["sun"]): OpticalView {
+  const view = opticalViewFromMission(mission, { center: place.position }, aim.satelliteId, timeUnixS, sun);
+  const elevation = Math.asin(view.sensorLocalM[2] / Math.hypot(...view.sensorLocalM)), least = MIN_ELEVATION_RAD[aim.mode === "sar" ? "sar" : "optical"];
+  if (elevation < least) {
+    if (place.id.startsWith(BORESIGHT)) throw new NoPicture(`${aim.satelliteName} looks too close to the horizon to image.`, "Too low");
+    throw new NotInView(`${aim.satelliteName} is at ${format(elevation / DEG_TO_RAD, 1)}° elevation from the target at this time (it needs ${format(least / DEG_TO_RAD, 0)}°). Press Next Pass.`, "Not in view");
+  }
+  return view;
+}
+
+export interface SceneRequest {
+  readonly sizeM: number;
+  /** The cell size the sensor can use, and the most cells a side. */
+  readonly cellM: number;
+  readonly mostCells: number;
+  readonly signal: AbortSignal;
+  /** For moving pictures. */
+  readonly motion?: { readonly timeS: number; readonly anchorM: readonly [number, number] };
+  readonly mostTiles?: number;
+}
+
+export async function sceneOf(ground: Ground, place: Place, request: SceneRequest): Promise<{ source: SceneSource; note: string }> {
+  const { sizeM, motion } = request, { kind, seed } = ground, { latitudeRad, longitudeRad, heightM } = place.position, center = { latitudeRad, longitudeRad, heightM };
+  const cells = Math.min(request.mostCells, Math.max(64, Math.round(sizeM / request.cellM)));
+  const wide = place.widthM && place.widthM > sizeM + 100 ? `Footprint ${format(place.widthM / 1000, 1)} km  scene ${format(sizeM / 1000, 1)} km` : "";
+  // Synthetic scenes are the same wherever they stand, and nothing in them moves but the sea.
+  if (kind !== "map") return { source: { key: [latitudeRad, longitudeRad, heightM, kind, sizeM, seed, cells].join("|"), kind, center, sizeM, cells, seed }, note: wide };
+  const { ground: tiles, key: groundKey, note } = await fetchGround(center, sizeM, request.signal, request.mostTiles);
+  const key = [latitudeRad, longitudeRad, heightM, groundKey, sizeM, seed, cells, motion?.timeS ?? 0, motion?.anchorM.join() ?? ""].join("|");
+  return { source: { key, kind, center, sizeM, cells, seed, ground: tiles, groundKey, ...(motion ?? {}) }, note: [wide, note, `Map: ${MAP_ATTRIBUTION}`].filter(Boolean).join("\n") };
+}

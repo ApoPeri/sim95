@@ -37,24 +37,29 @@ test("Analysis > Access and Lighting write the legacy reports to the results pan
   await expect(page.locator("#analysis-output")).toContainText("Lighting Times Report");
   await expect(page.locator("#analysis-output")).toContainText("Current sun position:");
   await expect(page.locator("#analysis-output")).toContainText(/Tokyo: (Daylight|Night) \(\d+\.\d° from subsolar\)/);
+  // The clock runs on, and the report stays as it was, dated.
+  const output = page.locator("#analysis-output"), before = await output.textContent(), clock = await page.locator("#sim-time").textContent();
+  await expect(page.locator("#playback-state")).toHaveText("Playing");
+  await expect(page.locator("#sim-time")).not.toHaveText(clock!);
+  expect(before).toMatch(/UTC \d{4}-\d\d-\d\dT/);
+  await expect(output).toHaveText(before!);
   await page.locator('[data-tab="properties"]').click();
   await action(page, "analysis", "show-results");
   await expect(page.locator("#tab-analysis")).toBeVisible();
   await expect(page.locator("#results-modal")).toBeHidden();
 });
 
-test("Help menu shows the legacy help and shortcut dialogs; Edit > Delete needs no confirmation", async ({ page }) => {
+test("Help > Keyboard Shortcuts opens in the app; Edit > Delete needs no confirmation", async ({ page }) => {
   const messages: string[] = [];
   page.on("dialog", dialog => { messages.push(dialog.message()); void dialog.accept(); });
-  await action(page, "help", "help-contents");
   await action(page, "help", "help-shortcuts");
-  await expect.poll(() => messages.length).toBe(2);
-  expect(messages[0]).toContain("oldreliable Help");
-  expect(messages[1]).toContain("Keyboard Shortcuts:");
+  await expect(page.locator("#shortcuts-modal")).toContainText("Play / pause");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#shortcuts-modal")).toBeHidden();
   await page.locator("#object-tree .tree-item").filter({ hasText: "Sat-8" }).first().click();
   await action(page, "edit", "delete");
   await expect(page.locator("#classic-status")).toHaveText("Deleted");
-  expect(messages).toHaveLength(2);
+  expect(messages).toHaveLength(0);
   await expect(page.locator("#object-tree .tree-item").filter({ hasText: "Sat-8" })).toHaveCount(0);
 });
 

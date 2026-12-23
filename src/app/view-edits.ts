@@ -24,7 +24,7 @@ export function viewEditSink(context: Pick<WorkbenchContext, "getMission" | "com
       case "sensor": {
         const asset = mission.satellites.find(item => item.id === edit.satelliteId);
         const sensor = asset?.sensors.find(item => item.id === edit.sensorId);
-        if (!asset || !sensor) { report("That sensor comes from its constellation's member template; edit it there."); return; }
+        if (!asset || !sensor) { report("Set by its constellation's template; edit it there"); return; }
         const changed = { ...sensor, ...(edit.pointing ? { pointing: edit.pointing } : {}), ...(edit.geometry ? { geometry: edit.geometry } : {}) };
         const what = edit.pointing ? "re-aimed" : "field of view changed";
         context.commitMission({ ...mission, satellites: mission.satellites.map(item => item === asset ? { ...asset, sensors: asset.sensors.map(s => s === sensor ? changed : s) } : item) },
@@ -52,7 +52,7 @@ export function viewEditSink(context: Pick<WorkbenchContext, "getMission" | "com
         // The panel clears an old coverage map on change: only once the drag is over.
         if (edit.done) {
           select("coverage-region").dispatchEvent(new Event("change", { bubbles: true }));
-          report(`Coverage region set: latitude ${edit.latMinDeg}° to ${edit.latMaxDeg}°, longitude ${edit.lonMinDeg}° to ${edit.lonMaxDeg}°${edit.body === "moon" ? " on the Moon" : ""}. Run coverage to map it.`);
+          report(`Coverage region set: latitude ${edit.latMinDeg}° to ${edit.latMaxDeg}°, longitude ${edit.lonMinDeg}° to ${edit.lonMaxDeg}°${edit.body === "moon" ? " on the Moon" : ""}`);
         }
         context.requestDraw();
         return;

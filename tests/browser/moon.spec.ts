@@ -9,6 +9,7 @@ interface ViewerHandle {
 }
 
 test("the Moon is drawn, Lagrange points and the Earth–Moon rotating view follow the View menu", async ({ page }) => {
+  test.slow(); // forty zoom steps take over 30 s with software rendering
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });

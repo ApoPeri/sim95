@@ -10,7 +10,12 @@ export interface ClassicContext extends WorkbenchContext {
   runAction(name: string): void;
   showTab(tab: string): void;
   focusAsset(kind: "satellite" | "station" | "mover" | "constellation" | "moon", id: string | null): void;
+  /** The point on Earth or the Moon at the middle of the 3D view; null when it looks past both. */
+  viewCentre(): { readonly body: "earth" | "moon"; readonly latitudeRad: number; readonly longitudeRad: number } | null;
+  /** Moves the clock, and stops it there. */
   setSimulationTime(timeUnixS: number): void;
+  clockRunning(): boolean;
+  resumeClock(): void;
   setTargetPasses(overlay: PassOverlay | null): void;
   getRfFootprintStats(): { minEirpDbm: number; maxEirpDbm: number; samples: number } | null;
   getFieldFootprintStats(kind: "gsd" | "custom"): { minValue: number; maxValue: number; samples: number } | null;

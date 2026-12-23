@@ -46,7 +46,7 @@ The browser converts displayed km/degrees into metres/radians once, before scena
 - `npm run typecheck`: strict application, library, and test checks.
 - `npm run build:core`: ES modules plus declarations in `lib/`, compiled without DOM/Node types.
 - `npm run build`: typecheck, headless library, and static browser bundle in `dist/`.
-- `npm run test:browser`: production-browser integration tests using Playwright Chromium.
+- `npm run test:browser`: a quick set of production-browser integration tests using Playwright Chromium; `npm run test:browser:all` runs them all.
 - `npm run dev`: Vite with `web/` as root; not the legacy root HTML.
 
 The runtime core has no dependencies. Three.js is a locally pinned browser dependency, replacing the legacy CDN/import-map approach. Vite uses relative asset URLs for static subpath hosting. Existing output files are not deleted automatically by the configured build.
@@ -150,3 +150,19 @@ src/app/panels/classic-cinematic.ts     player: drives the clock, camera, toolba
 `geodesy.liftAboveEllipsoid` keeps every resolved shot outside the Earth, and `render-frame.liftRenderPointAboveEarth` (applied in `viewer.applyCamera` and once per rendered frame) does the same for blends, follow mode and user drags, so no camera path passes through the globe.
 
 The evaluator is a function of elapsed playback time only, so playback is deterministic and seekable. `tests/unit/cinematic.test.ts` parses and plays every example in the guide, including a check that tracking ground shots of stations only point at objects above the horizon. Ground shots resolve the observer's local east-north-up frame (`groundSkyFrame`), and the viewer draws it as the sky grid (`src/app/viewer/sky-grid.ts`).
+
+### Cinematic look and recording
+
+The Camera Editor's **Cinematic Look** and **Record Video** boxes (`src/app/panels/classic-cinematic-look.ts`) are off until used, and nothing in `src/app/cinematic/` is loaded before then.
+
+```text
+src/app/cinematic/film-light.ts     the worlds and the sky traced per pixel (sky-shader.ts), bloom, film tone curve
+src/app/cinematic/film-scale.ts     exposure for what is in view; resolution for what the machine can do
+src/app/cinematic/lunar-relief.ts   the Moon's heights solved from its slope map, in a worker
+src/app/cinematic/score.ts          the music, synthesised in a worker; music.ts plays it
+src/app/cinematic/recorder.ts       frame-by-frame recording; frame-gather.ts blends motion blur, mp4.ts writes the file
+```
+
+Film light draws behind the ordinary scene. The globe and the Moon then draw into the depth buffer only, so satellites, links, trails and handles are hidden by them exactly as before. Live, it lowers its own resolution to keep the view moving, and gives the resolution back when lowering it does not help.
+
+While recording, `OrbitViewer.setCapture` fixes the picture's size and supplies the time, and the page's own animation loop stands aside. Each frame is drawn at its own time however long that takes, so a recording does not depend on the speed of the machine. It waits for maps, trails and terrain that are still loading. The page's labels are drawn over each frame.

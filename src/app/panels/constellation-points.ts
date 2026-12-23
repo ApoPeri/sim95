@@ -44,8 +44,8 @@ export type WalkerSize =
 /** The limits as a reader needs them, one per line. */
 export function limitsText(): string {
   return [
-    `• Full satellites (sensors, links, labels, selection, analyses): up to ${count(MAX_WALKER_TOTAL)} per constellation; playback slows past about ${count(FULL_SATELLITE_COMFORT)}.`,
-    `• Points: up to ${count(MAX_MEGACONSTELLATION_MEMBERS)} across the scenario, on circular J2 orbits. Drawn only: no sensors, links, labels, selection or analyses.`,
+    `Full satellites: up to ${count(MAX_WALKER_TOTAL)} per constellation; slow past ${count(FULL_SATELLITE_COMFORT)}.`,
+    `Points: up to ${count(MAX_MEGACONSTELLATION_MEMBERS)} in the scenario; no sensors, links, labels or analyses.`,
   ].join("\n");
 }
 
@@ -53,20 +53,20 @@ export function limitsText(): string {
 export function walkerSize(total: number, elsewhere: number): WalkerSize {
   const room = MAX_MEGACONSTELLATION_MEMBERS - elsewhere;
   if (total > room) {
-    return { kind: "too-many", message: `${count(total)} satellites is over the limit of ${count(MAX_MEGACONSTELLATION_MEMBERS)} points across the scenario${elsewhere ? ` (other constellations already use ${count(elsewhere)})` : ""}.\n\n${limitsText()}` };
+    return { kind: "too-many", message: `${count(total)} satellites is over the limit of ${count(MAX_MEGACONSTELLATION_MEMBERS)} points${elsewhere ? ` (${count(elsewhere)} already used)` : ""}.\n\n${limitsText()}` };
   }
   if (total <= FULL_SATELLITE_COMFORT) return { kind: "full" };
   if (total > MAX_WALKER_TOTAL) {
-    return { kind: "points", message: `${count(total)} satellites is more than the ${count(MAX_WALKER_TOTAL)} full satellites a constellation can hold.\n\n${limitsText()}\n\nOK: generate them as points.  Cancel: stop.` };
+    return { kind: "points", message: `${count(total)} satellites: more than a constellation can hold in full.\n\n${limitsText()}\n\nOK: generate as points.` };
   }
-  return { kind: "either", message: `${count(total)} satellites will make playback and analyses slow as full satellites.\n\n${limitsText()}\n\nOK: generate them as points.  Cancel: generate full satellites anyway.` };
+  return { kind: "either", message: `${count(total)} satellites: slow in full.\n\n${limitsText()}\n\nOK: points.  Cancel: full satellites.` };
 }
 
 /** A one-line note under the Walker T field as the count grows; empty when nothing to say. */
 export function walkerHint(total: number, body: "earth" | "moon" = "earth"): string {
-  if (body === "moon") return `Around the Moon: altitude above the Moon, numerical propagation, up to ${MAX_LUNAR_CONSTELLATION} satellites.`;
+  if (body === "moon") return `Up to ${MAX_LUNAR_CONSTELLATION} satellites around the Moon.`;
   if (!Number.isFinite(total) || total <= FULL_SATELLITE_COMFORT) return "";
-  if (total > MAX_MEGACONSTELLATION_MEMBERS) return `Over the ${count(MAX_MEGACONSTELLATION_MEMBERS)} limit, even as points.`;
-  if (total > MAX_WALKER_TOTAL) return `Over ${count(MAX_WALKER_TOTAL)}: generated as points only (no sensors, links or analyses), up to ${count(MAX_MEGACONSTELLATION_MEMBERS)}.`;
-  return `Over ${count(FULL_SATELLITE_COMFORT)}: slow as full satellites; you can generate them as points instead.`;
+  if (total > MAX_MEGACONSTELLATION_MEMBERS) return `Over the ${count(MAX_MEGACONSTELLATION_MEMBERS)} limit.`;
+  if (total > MAX_WALKER_TOTAL) return `Over ${count(MAX_WALKER_TOTAL)}: points only (no sensors, links or analyses).`;
+  return `Over ${count(FULL_SATELLITE_COMFORT)}: slow in full; points offered.`;
 }

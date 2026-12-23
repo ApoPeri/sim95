@@ -1,7 +1,7 @@
 // 3D overlay for the active routed chain, drawn in the same instrument style as sensor
 // outlines and name labels: a thin hop-by-hop polyline coloured from source to target,
-// hollow geometric markers at each hop (square = satellite, triangle = ground), small
-// square packets stepping along it in the direction of travel, and a monospace range
+// hollow geometric markers at each hop (square = satellite, triangle = ground), soft pulses of
+// light running along it in the direction of travel, and a monospace range
 // readout at the middle of each hop. Nodes can be picked in screen space for hover text.
 // Buffers are allocated once per capacity and rewritten in place every frame.
 
@@ -12,8 +12,10 @@ import {
   Color,
   DynamicDrawUsage,
   Group,
+  LinearFilter,
   InterleavedBufferAttribute,
   NearestFilter,
+  Object3D,
   Points,
   PointsMaterial,
   Vector3,
@@ -34,6 +36,9 @@ export { CHAIN_SOURCE_COLOR, CHAIN_TARGET_COLOR };
 const packetSpeed = 0.3;
 const packetSpacing = 0.3;
 const maxPackets = 256;
+/** Each packet is a pulse: a bright head and a tail of fainter points this far apart (Earth radii). */
+const pulsePoints = 7;
+const pulseStep = 0.011;
 // Hop range readouts are shown only when the hop is at least this long on screen.
 const minimumLabelSpanPx = 90;
 
@@ -73,6 +78,42 @@ const triangleMarker = (context: CanvasRenderingContext2D): void => {
   outlined(context, () => { context.beginPath(); context.moveTo(16, 6); context.lineTo(26, 24); context.lineTo(6, 24); context.closePath(); });
 };
 
+/** A round spot of light, brightest at its centre. */
+const softSpot = (context: CanvasRenderingContext2D): void => {
+  const light = context.createRadialGradient(16, 16, 0, 16, 16, 16);
+  for (const [at, alpha] of [[0, 1], [0.22, 0.85], [0.5, 0.28], [1, 0]] as const) light.addColorStop(at, `rgba(255,255,255,${alpha})`);
+  context.fillStyle = light;
+  context.fillRect(0, 0, 32, 32);
+};
+
+/** Readouts closer than this in both directions would run into each other, px. */
+const LABEL_WIDTH_PX = 70, LABEL_HEIGHT_PX = 14;
+/** Furthest a readout gives way before it is left out instead, px. */
+const LABEL_MOST_SHIFT_PX = 42;
+
+/**
+ * Moves readouts that would touch apart, up and down, a little at a time so that none jumps as the
+ * links turn. Returns each one's new height, or null for one that would have to go too far.
+ */
+export function spreadLabels(labels: readonly { readonly x: number; readonly y: number }[]): (number | null)[] {
+  const heights = labels.map(label => label.y);
+  const order = labels.map((_, index) => index).sort((a, b) => labels[a]!.y - labels[b]!.y || a - b);
+  for (let pass = 0; pass < 12; pass += 1) {
+    let moved = 0;
+    for (let i = 0; i < order.length; i += 1) for (let j = i + 1; j < order.length; j += 1) {
+      const a = order[i]!, b = order[j]!;
+      // Eased in over the last few pixels sideways, so a readout passing another is pushed gradually.
+      const over = Math.min(1, Math.max(0, (LABEL_WIDTH_PX - Math.abs(labels[a]!.x - labels[b]!.x)) / 16));
+      const push = Math.max(0, LABEL_HEIGHT_PX - (heights[b]! - heights[a]!)) * over / 2;
+      heights[a]! -= push;
+      heights[b]! += push;
+      moved = Math.max(moved, push);
+    }
+    if (moved < 0.1) break;
+  }
+  return heights.map((height, index) => Math.abs(height - labels[index]!.y) > LABEL_MOST_SHIFT_PX ? null : height);
+}
+
 export interface ChainNode {
   readonly position: readonly [number, number, number];
   readonly kind: "satellite" | "ground";
@@ -80,10 +121,10 @@ export interface ChainNode {
   readonly detail: string;
 }
 
-function pointCloud(capacity: number, material: PointsMaterial): Points<BufferGeometry, PointsMaterial> {
+function pointCloud(capacity: number, material: PointsMaterial, colorSize: 3 | 4 = 3): Points<BufferGeometry, PointsMaterial> {
   const geometry = new BufferGeometry();
-  for (const name of ["position", "color"]) {
-    const attribute = new BufferAttribute(new Float32Array(capacity * 3), 3);
+  for (const [name, size] of [["position", 3], ["color", colorSize]] as const) {
+    const attribute = new BufferAttribute(new Float32Array(capacity * size), size);
     attribute.setUsage(DynamicDrawUsage);
     geometry.setAttribute(name, attribute);
   }
@@ -93,8 +134,24 @@ function pointCloud(capacity: number, material: PointsMaterial): Points<BufferGe
   return points;
 }
 
+/**
+ * Where a hop's readout is centred from the middle of its link, px, so that the line never runs
+ * through the figures: square to the link, clear of the text's box, above it. A link that swings
+ * past upright keeps its readout on the side it was (`side`, 1 or -1; 0 for none yet) until that
+ * is plainly underneath, so the text does not flicker from side to side.
+ */
+export function hopLabelOffset(across: number, down: number, characters: number, side: number): [dx: number, dy: number, side: number] {
+  let kept = side;
+  if (kept === 0 || -across * kept > 0.3) kept = across >= 0 ? 1 : -1;
+  const nx = down * kept, ny = -across * kept;
+  const clear = Math.abs(nx) * characters * 3 + Math.abs(ny) * 5 + 4;
+  return [nx * clear, ny * clear, kept];
+}
+
 export class NetworkChainOverlay {
   readonly group = new Group();
+  /** What of the route glows when glow is on: its line and packets, not its icons. */
+  readonly glowing: readonly Object3D[];
   private readonly core: LineSegments2;
   private readonly coreMaterial: LineMaterial;
   private satelliteNodes: Points<BufferGeometry, PointsMaterial>;
@@ -115,6 +172,8 @@ export class NetworkChainOverlay {
   private readonly toPoint = new Vector3();
   private labelHost: HTMLElement | null = null;
   private readonly hopLabels: HTMLSpanElement[] = [];
+  /** Which side of its link each readout is on. */
+  private readonly hopSides: number[] = [];
   private nodeColors: Color[] = [];
   /** Per shown node: hidden behind the Earth from the current camera. */
   private occluded: boolean[] = [];
@@ -128,14 +187,17 @@ export class NetworkChainOverlay {
     const iconMaterial = (map: Texture | null): PointsMaterial => new PointsMaterial({ size: 16, sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false, depthTest: false, ...(map ? { map, alphaTest: 0.1 } : {}) });
     this.satelliteNodes = pointCloud(64, iconMaterial(satellite));
     this.groundNodes = pointCloud(64, iconMaterial(ground));
-    // Packets are plain square points: no sprite, no additive bloom.
-    this.packets = pointCloud(maxPackets, new PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false }));
+    const spot = spriteTexture(softSpot);
+    if (spot) { spot.magFilter = spot.minFilter = LinearFilter; this.textures.push(spot); }
+    // Four-part colours: the last fades a pulse's tail, on a light map as on a dark one.
+    this.packets = pointCloud(maxPackets * pulsePoints, new PointsMaterial({ size: 9, sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false, ...(spot ? { map: spot } : {}) }), 4);
     this.core.frustumCulled = false;
     this.core.renderOrder = 2;
     this.packets.renderOrder = 3;
     this.satelliteNodes.renderOrder = this.groundNodes.renderOrder = 4;
     this.group.add(this.core, this.packets, this.satelliteNodes, this.groundNodes);
     this.group.visible = false;
+    this.glowing = [this.core, this.packets];
   }
 
   /**
@@ -233,17 +295,23 @@ export class NetworkChainOverlay {
     let segment = 0;
     let shown = 0;
     for (let index = 0; index < count; index += 1) {
-      const distance = phase + index * spacing;
-      // Packets near an end are left out rather than drawn black, which would show on a light map.
-      if (Math.min(distance, total - distance) <= spacing * 0.5) continue;
-      while (segment < segments - 1 && cumulative[segment + 1]! < distance) segment += 1;
-      const length = cumulative[segment + 1]! - cumulative[segment]!;
-      const t = length > 0 ? (distance - cumulative[segment]!) / length : 0;
-      const a = points[segment]!, b = points[segment + 1]!;
-      packetPositions.setXYZ(shown, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
-      const color = colorAt(distance).lerp(this.highlight, 0.6 * this.highlightScale);
-      packetColors.setXYZ(shown, color.r, color.g, color.b);
-      shown += 1;
+      const head = phase + index * spacing;
+      for (let step = pulsePoints - 1; step >= 0; step -= 1) {
+        const distance = head - step * pulseStep;
+        // Eased out towards either end, so a pulse never sits on top of a marker.
+        const clear = Math.min(1, Math.max(0, Math.min(distance, total - distance) / (spacing * 0.5) - 0.5) * 2);
+        if (clear <= 0) continue;
+        while (segment > 0 && cumulative[segment]! > distance) segment -= 1;
+        while (segment < segments - 1 && cumulative[segment + 1]! < distance) segment += 1;
+        const length = cumulative[segment + 1]! - cumulative[segment]!;
+        const t = length > 0 ? (distance - cumulative[segment]!) / length : 0;
+        const a = points[segment]!, b = points[segment + 1]!;
+        packetPositions.setXYZ(shown, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
+        const fade = 1 - step / pulsePoints;
+        const color = colorAt(distance).lerp(this.highlight, 0.75 * fade * this.highlightScale);
+        packetColors.setXYZW(shown, color.r, color.g, color.b, clear * fade * fade);
+        shown += 1;
+      }
     }
     this.upload(this.packets.geometry, shown);
   }
@@ -276,27 +344,33 @@ export class NetworkChainOverlay {
     if (!showLengths) { for (const label of this.hopLabels) label.hidden = true; return; }
     const total = this.cumulative[hops] || 1;
     const screen = (p: readonly [number, number, number], out: Vector3): Vector3 => out.set(p[0], p[1], p[2]).applyMatrix4(this.group.matrixWorld).project(camera);
-    // Readouts that would land on an earlier one (near-parallel hops) are skipped.
-    const placed: { x: number; y: number }[] = [];
+    const placed: { label: HTMLSpanElement; x: number; y: number }[] = [];
     this.hopLabels.forEach((label, index) => {
       if (index >= hops) { label.hidden = true; return; }
       const a = nodes[index]!.position, b = nodes[index + 1]!.position;
       screen(a, this.projected);
       screen(b, this.projectedB);
-      const spanPx = Math.hypot((this.projectedB.x - this.projected.x) * width / 2, (this.projectedB.y - this.projected.y) * height / 2);
+      const acrossPx = (this.projectedB.x - this.projected.x) * width / 2, downPx = (this.projected.y - this.projectedB.y) * height / 2;
+      const spanPx = Math.hypot(acrossPx, downPx);
       const mid: [number, number, number] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
       screen(mid, this.projected);
       const inView = this.projected.z <= 1 && Math.abs(this.projected.x) < 0.97 && Math.abs(this.projected.y) < 0.95;
       if (spanPx < minimumLabelSpanPx || !inView || this.behindEarth(mid, camera)) { label.hidden = true; return; }
-      const x = (this.projected.x + 1) * width / 2;
-      const y = (1 - this.projected.y) * height / 2;
-      if (placed.some(p => Math.abs(p.x - x) < 80 && Math.abs(p.y - y) < 14)) { label.hidden = true; return; }
-      placed.push({ x, y });
-      label.hidden = false;
       const km = Math.round(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * WGS84_SEMI_MAJOR_AXIS_M / 1000);
       const text = `${km.toLocaleString("en-US")} km`;
+      const [dx, dy, side] = hopLabelOffset(acrossPx / spanPx, downPx / spanPx, text.length, this.hopSides[index] ?? 0);
+      this.hopSides[index] = side;
+      const x = (this.projected.x + 1) * width / 2 + dx;
+      const y = (1 - this.projected.y) * height / 2 + dy;
+      placed.push({ label, x, y });
       if (label.textContent !== text) label.textContent = text;
       label.style.color = `#${this.mix.copy(this.source).lerp(this.target, ((this.cumulative[index]! + this.cumulative[index + 1]!) / 2) / total).lerp(this.highlight, 0.25 * this.highlightScale).getHexString()}`;
+    });
+    // Readouts that would land on each other (near-parallel hops) give way.
+    spreadLabels(placed).forEach((y, index) => {
+      const { label, x } = placed[index]!;
+      label.hidden = y === null;
+      if (y === null) return;
       label.style.left = `${x}px`;
       label.style.top = `${y}px`;
     });
@@ -369,7 +443,7 @@ export class NetworkChainOverlay {
     for (const name of ["position", "color"]) {
       const attribute = geometry.getAttribute(name) as BufferAttribute;
       attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, count * 3);
+      attribute.addUpdateRange(0, count * attribute.itemSize);
       attribute.needsUpdate = true;
     }
   }

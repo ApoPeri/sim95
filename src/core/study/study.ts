@@ -36,7 +36,7 @@ export interface StudyEvent {
 }
 
 export const STUDY_DISPLAY_KEYS = [
-  "trails", "names", "sensors", "satellites", "model", "rings", "clouds", "grid", "haze",
+  "trails", "names", "sensors", "satellites", "model", "rings", "clouds", "grid", "haze", "glow",
   "eciAxes", "ecefAxes", "moon", "lagrangePoints", "earthMoonRotating",
   "isl", "downlinks", "moverLinks", "route", "linkLengths",
 ] as const;

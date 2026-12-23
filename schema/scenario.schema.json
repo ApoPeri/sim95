@@ -3640,6 +3640,9 @@
             "haze": {
               "type": "boolean"
             },
+            "glow": {
+              "type": "boolean"
+            },
             "eciAxes": {
               "type": "boolean"
             },

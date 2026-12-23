@@ -28,8 +28,12 @@ import type { CoverageMetric, CoverageScaleStop } from "../context.ts";
 import { linkBudget } from "../../core/network/link-budget.ts";
 import { element, errorText, format, input, options, readNumber, select, tableRows, text, utc } from "../dom.ts";
 
+/** Above this many satellites the live network refreshes at most four times a second. */
+const LARGE_NETWORK_SATELLITES = 2000;
+
 type CsvCell = string | number | boolean | null;
-type Report = { title: string; body: string; headers: readonly string[]; rows: readonly (readonly CsvCell[])[]; timeUnixS: number | null };
+/** Reports say what time they are for, so they stay up while the clock runs on. */
+type Report = { title: string; body: string; headers: readonly string[]; rows: readonly (readonly CsvCell[])[] };
 
 export function initClassicAnalysis(context: ClassicContext): void {
   if (context.signal.aborted) return;
@@ -95,13 +99,13 @@ export function initClassicAnalysis(context: ClassicContext): void {
     csvButton.disabled = false;
     text("analysis-output", `${value.title}\n\n${value.body}`);
     text("results-modal-output", `${value.title}\n\n${value.body}`);
-    context.report(`${value.title} updated.`);
+    context.report(`${value.title.split("\n")[0]} updated`);
   }
   function setReport(value: Report): void {
     report = value;
     csvButton.disabled = false;
     context.showResults(value.title, value.body);
-    context.report(`${value.title} complete.`);
+    context.report(`${value.title.split("\n")[0]} complete`);
   }
   function clearReport(message: string): void {
     report = null;
@@ -112,19 +116,19 @@ export function initClassicAnalysis(context: ClassicContext): void {
     element("csv-modal").style.display = "none";
   }
   function showCsv(): void {
-    if (!report) throw new Error("Run an analysis before exporting CSV.");
+    if (!report) throw new Error("Run an analysis first");
     text("csv-modal-output", toCsv(report.headers, report.rows.map(row => row.map(value => typeof value === "boolean" ? Number(value) : value))));
     const modal = element("csv-modal");
     modal.style.display = "flex";
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
     const title = modal.querySelector(".window-titlebar > span");
-    if (title) title.textContent = `${report.title} - CSV Export`;
+    if (title) title.textContent = `${report.title} - CSV`;
     element("csv-modal-copy").focus();
   }
-  const csvButton = addButton(element("results-content"), "results-csv-btn", "Export CSV...", showCsv);
+  const csvButton = addButton(element("results-content"), "results-csv-btn", "Export CSV", showCsv);
   csvButton.disabled = true;
-  const cancelButton = addButton(element("coverage-progress-container"), "cancel-analysis", "Cancel analysis", () => cancelJob("Analysis cancelled; no cancelled result retained."));
+  const cancelButton = addButton(element("coverage-progress-container"), "cancel-analysis", "Cancel", () => cancelJob("Analysis cancelled"));
   cancelButton.disabled = true;
   element("coverage-progress-text").setAttribute("role", "status");
 
@@ -170,7 +174,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       window.maxElevationRad / DEG_TO_RAD, utc(window.timeOfMaxElevationUnixS), window.clippedStart, window.clippedEnd,
       utc(result.options.startUnixS), utc(result.options.startUnixS + result.options.durationS), result.options.stepS,
       station ? station.position.minimumElevationRad / DEG_TO_RAD : null]);
-    setReport({ title: "Geometric station contacts", timeUnixS: null,
+    setReport({ title: "Geometric station contacts",
       body: `${satellite?.name ?? result.satelliteId} / ${station?.name ?? result.stationId}\n${windowLabel(result.options)}\n${result.windows.length} sampled access windows. Station elevation mask and Earth occultation only; NOT sensor-footprint contacts. Short passes may be missed. Detected transitions refined to 0.1 s; maximum elevation is sampled. Clipped bounds indicate access extends to the analysis boundary.\n\n${result.windows.slice(0, 300).map(window => `${utc(window.startUnixS)}${window.clippedStart ? " [clipped]" : ""} — ${utc(window.endUnixS)}${window.clippedEnd ? " [clipped]" : ""}: ${format(window.durationS)} s; max ${format(window.maxElevationRad / DEG_TO_RAD)} deg`).join("\n")}\nShowing up to 300 windows; CSV includes all.`,
       headers: ["satellite_id", "satellite_name", "station_id", "station_name", "start_utc", "end_utc", "duration_s", "sampled_max_elevation_deg", "sampled_max_elevation_utc", "clipped_start", "clipped_end", "analysis_start_utc", "analysis_end_utc", "step_s", "minimum_elevation_deg"], rows });
   }
@@ -181,7 +185,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     context.setCoverage(result, selectedMetric, coverageScale);
     context.requestDraw();
     const settings = result.options;
-    setReport({ title: "Sampled coverage", timeUnixS: null,
+    setReport({ title: "Sampled coverage",
       body: `${windowLabel(settings)}\n${settings.body === "moon" ? "Lunar coverage: selenographic grid on the Moon's mean sphere (IAU Moon-fixed frame). " : ""}${result.sampleCount} time samples; ${result.cells.length} equal-area grid points, evaluated by the ${engine === "wasm" ? "WebAssembly" : "TypeScript reference"} visibility kernel. ${settings.useSensors ? `Mission sensor footprints${settings.sweep ? ", swept between samples (each sample stands for the step after it)" : ""}${settings.wholeCell ? ", whole cells (a point counts when any part of its cell is seen)" : ""}` : "Geometric visibility"}; minimum elevation ${format(settings.minimumElevationRad / DEG_TO_RAD)} deg.\nMax gap is the longest gap between consecutive accesses; a trailing gap is reported as age of data. Age of data recolors live as simulation time advances; null means never observed. Grid-point statistics are not area-weighted global coverage.\n\nLatitude deg, Longitude deg, Accesses, Coverage %, Max gap s, MTTA s, Age s, Visits\n${result.cells.slice(0, 300).map(cell => `${format(cell.latitudeRad / DEG_TO_RAD)}, ${format(cell.longitudeRad / DEG_TO_RAD)}, ${cell.accessCount}, ${format(cell.coverageFraction * 100)}, ${format(cell.maxGapS)}, ${format(cell.meanTimeToAccessS)}, ${cell.ageOfDataS === null ? "Never observed" : format(cell.ageOfDataS)}, ${cell.visits}`).join("\n")}\nShowing up to 300 cells; CSV includes all.`,
       headers: ["latitude_deg", "longitude_deg", "access_count", "coverage_fraction", "max_gap_s", "mtta_s", "age_of_data_s", "visits", "analysis_start_utc", "analysis_end_utc", "step_s", "grid_step_deg", "south_deg", "north_deg", "west_deg", "east_deg", "minimum_elevation_deg", "use_sensors", "sample_count"],
       rows: result.cells.map(cell => [cell.latitudeRad / DEG_TO_RAD, cell.longitudeRad / DEG_TO_RAD, cell.accessCount, cell.coverageFraction, cell.maxGapS, cell.meanTimeToAccessS, cell.ageOfDataS, cell.visits,
@@ -215,7 +219,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     const report = controlLoopReport(mission, result);
     loopDoneKey = loopRunningKey;
     // Results go to the panel and the Results box (CSV export) without opening a dialog.
-    setReportQuietly({ title: report.title, body: report.body, headers: report.headers, rows: report.rows, timeUnixS: null });
+    setReportQuietly({ title: report.title, body: report.body, headers: report.headers, rows: report.rows });
     element("control-loop-panel").style.display = "";
     text("control-loop-summary", report.summary);
     const full = element("control-loop-report");
@@ -236,7 +240,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     cancelButton.disabled = false;
     element("coverage-progress-container").style.display = "block";
     element(request.kind === "coverage" ? "btn-run-coverage" : "btn-run-analysis").setAttribute("aria-busy", "true");
-    text("coverage-progress-text", request.kind === "coverage" ? "Preparing coverage..." : request.kind === "controlLoop" ? "Flying each command path (worker)..." : "Finding contacts (worker)...");
+    text("coverage-progress-text", request.kind === "coverage" ? "Preparing coverage..." : request.kind === "controlLoop" ? "Flying each command path..." : "Finding contacts...");
     element("coverage-progress-bar").style.width = "0%";
     const current = (): boolean => !context.signal.aborted && activeJob === job;
     const fail = (message: string): void => {
@@ -283,12 +287,12 @@ export function initClassicAnalysis(context: ClassicContext): void {
       : { satellite: [...mission.satellites], station: [...mission.stations], mover: [...(mission.movers ?? [])] };
     const valid = new Set(pickerGroups.flatMap(([kind]) => pool[kind].map(asset => `${kind}:${asset.id}`)));
     for (const key of [...selected]) if (!valid.has(key)) selected.delete(key);
-    const updateCount = (): void => text(`analysis-${role}-count`, selected.size ? `(${selected.size})` : "");
+    const updateCount = (): void => text(`analysis-${role}-count`, selected.size ? `(${selected.size})` : valid.size ? "(all)" : "");
     picker.replaceChildren();
     if (valid.size === 0) {
       const empty = document.createElement("div");
       empty.className = "analysis-picker-empty";
-      empty.textContent = `No ${role === "observer" ? "sensor-bearing " : ""}objects in scenario.`;
+      empty.textContent = role === "observer" ? "No satellites with sensors" : "No objects";
       picker.append(empty);
       updateCount();
       return;
@@ -343,7 +347,9 @@ export function initClassicAnalysis(context: ClassicContext): void {
     // Default route: Tokyo → Atlanta (else the first two ground stations). A choice the
     // user already made is kept while its asset still exists.
     const station = (pattern: RegExp, fallback: number) => mission.stations.find(item => pattern.test(item.name)) ?? mission.stations[fallback] ?? mission.stations[0];
-    const keep = (id: string, fallback: string | undefined): string | undefined => assets.some(asset => asset.id === select(id).value) ? select(id).value : fallback;
+    // Read each select's value once: the getter scans its options, so per-asset reads are O(n²).
+    const assetIds = new Set(assets.map(asset => asset.id));
+    const keep = (id: string, fallback: string | undefined): string | undefined => { const value = select(id).value; return assetIds.has(value) ? value : fallback; };
     const defaultFrom = station(/tokyo/i, 0)?.id;
     const defaultTo = station(/atlanta/i, 1)?.id;
     options("net-metrics-sf-source", assets, keep("net-metrics-sf-source", defaultFrom ?? selection.satelliteId ?? undefined));
@@ -405,7 +411,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       body += `  Total access: ${format(total / 60, 1)} min (${format(total / durationS * 100, 1)}%)\n  Passes: ${windows.length}\n\n`;
     }
     body += "* window clipped at the analysis boundary. Transitions refined to 0.1 s; access uses sensor field of view, constraints and Earth line of sight.";
-    setReport({ title: `Contact Analysis Report\n${rule}`, timeUnixS: null, body,
+    setReport({ title: `Contact Analysis Report\n${rule}`, body,
       headers: ["target_kind", "target_id", "target_name", "observer_id", "observer_name", "sensor_id", "sensor_name", "start_utc", "end_utc", "duration_s", "clipped_start", "clipped_end"],
       rows: result.windows.map(window => {
         const target = result.targets.find(item => item.id === window.targetId)!;
@@ -420,7 +426,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       return { kind: key.slice(0, split), id: key.slice(split + 1) };
     };
     const selected = [...pickerSelections.target].map(parse).find(reference => reference.kind === "station")?.id ?? context.getSelection().stationId;
-    if (!selected) throw new Error("Select a ground target in the Targets list before drawing pass trails.");
+    if (!selected) throw new Error("Add a ground target first");
     input("pass-days").value = String(readNumber("analysis-duration") / 24);
     input("pass-step").value = String(readNumber("analysis-step"));
     select("pass-target").value = selected;
@@ -435,11 +441,14 @@ export function initClassicAnalysis(context: ClassicContext): void {
       const split = key.indexOf(":");
       return { kind: key.slice(0, split) as ContactTargetKind, id: key.slice(split + 1) };
     };
-    const observerIds = [...pickerSelections.observer].map(key => parse(key).id);
-    const targets = [...pickerSelections.target].map(parse);
-    if (observerIds.length === 0) throw new Error("Select at least one sensor-bearing observer before running.");
-    if (targets.length === 0) throw new Error("Select at least one target before running.");
-    startJob({ jobId: ++nextJobId, kind: "sensorContacts", mission: context.getMission(), observerIds, targets,
+    // Nothing ticked means everything: every satellite with a sensor, and every ground target.
+    const mission = context.getMission();
+    const observerIds = pickerSelections.observer.size ? [...pickerSelections.observer].map(key => parse(key).id) : mission.satellites.filter(asset => asset.sensors.length > 0).map(asset => asset.id);
+    const targets: ContactTargetRef[] = pickerSelections.target.size ? [...pickerSelections.target].map(parse)
+      : mission.stations.length ? mission.stations.map(asset => ({ kind: "station", id: asset.id })) : (mission.movers ?? []).map(asset => ({ kind: "mover", id: asset.id }));
+    if (observerIds.length === 0) throw new Error("Add a sensor to a satellite first");
+    if (targets.length === 0) throw new Error("Add a ground target, or tick a target");
+    startJob({ jobId: ++nextJobId, kind: "sensorContacts", mission, observerIds, targets,
       options: { startUnixS: context.getTimeUnixS(), durationS: readNumber("analysis-duration") * 3600, stepS: readNumber("analysis-step") } });
   }
   const regions: Record<string, readonly [number, number, number, number]> = {
@@ -452,7 +461,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     metric();
     const region = select("coverage-region").value;
     const body = select("coverage-body").value === "moon" ? "moon" : "earth";
-    if (body === "moon" && region !== "global" && region !== "custom" && region !== "polygon") throw new Error("On the Moon, choose the Global, Custom or Polygon region.");
+    if (body === "moon" && region !== "global" && region !== "custom" && region !== "polygon") throw new Error("On the Moon, use Global, Custom or Polygon");
     // A polygon runs on its bounding box, with only the grid points inside it kept.
     const polygon = region === "polygon" ? parseCoveragePolygon(element<HTMLTextAreaElement>("coverage-polygon").value) : null;
     const bounds = polygon ? polygonBounds(polygon)
@@ -468,12 +477,12 @@ export function initClassicAnalysis(context: ClassicContext): void {
     startJob({ jobId: ++nextJobId, kind: "coverage", mission: context.getMission(), options: settings });
   }
   function toggleCoverage(): void {
-    if (!coverage) throw new Error("Run coverage first.");
+    if (!coverage) throw new Error("Run coverage first");
     const selectedMetric = metric();
     coverageVisible = !coverageVisible;
     context.setCoverage(coverageVisible ? coverage : null, selectedMetric, coverageScale);
     context.requestDraw();
-    context.report(coverageVisible ? "Coverage visible." : "Coverage hidden.");
+    context.report(coverageVisible ? "Coverage shown" : "Coverage hidden");
   }
 
   const networkPanel = element("network-constellation-panel");
@@ -496,11 +505,11 @@ export function initClassicAnalysis(context: ClassicContext): void {
     const storeForward = select("net-metrics-analysis-mode").value === "store_forward" || input("prop-const-store-forward-enabled").checked;
     document.getElementById("net-metrics-realtime-tools")?.classList.toggle("active", !storeForward);
     document.getElementById("net-metrics-store-forward-tools")?.classList.toggle("active", storeForward);
-    text("net-metrics-endpoint-source-label", storeForward ? "Store/Forward Source:" : "Realtime Source:");
-    text("net-metrics-endpoint-dest-label", storeForward ? "Store/Forward Sink:" : "Realtime Target:");
+    text("net-metrics-endpoint-source-label", "From:");
+    text("net-metrics-endpoint-dest-label", "To:");
     text("net-metrics-analysis-note", storeForward
-      ? input("prop-const-store-forward-enabled").checked ? "Time-expanded routing across the schedule horizon. Best for small to medium constellations." : "Enable Store and Forward in constellation properties to use time-expanded routing."
-      : "Uses the current live topology and instantaneous link distances. Best for mega-constellations.");
+      ? "Routes across the schedule window, storing data between links. Slow for large constellations."
+      : "Routes over the links up now.");
   }
   select("net-metrics-analysis-mode").addEventListener("change", updateNetworkModeUI, eventOptions);
   input("prop-const-store-forward-enabled").addEventListener("change", updateNetworkModeUI, eventOptions);
@@ -553,8 +562,8 @@ export function initClassicAnalysis(context: ClassicContext): void {
   const addManualLink = (): void => {
     const fromId = select("manual-link-from").value;
     const toId = select("manual-link-to").value;
-    if (fromId === toId) { context.report("Cannot link an object to itself."); return; }
-    if (manualLinks.some(link => (link.fromId === fromId && link.toId === toId) || (link.fromId === toId && link.toId === fromId))) { context.report("Link already exists."); return; }
+    if (fromId === toId) { context.report("Choose two different objects"); return; }
+    if (manualLinks.some(link => (link.fromId === fromId && link.toId === toId) || (link.fromId === toId && link.toId === fromId))) { context.report("Already linked"); return; }
     const items = objectOptions();
     const fromName = items.find(item => item.id === fromId)?.name ?? fromId;
     const toName = items.find(item => item.id === toId)?.name ?? toId;
@@ -568,7 +577,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     manualLinks.length = 0;
     refreshManualLinksTable();
     displayEdges();
-    context.report("Manual links cleared.");
+    context.report("Manual links cleared");
   };
   populateManualLinkSelects();
   refreshManualLinksTable();
@@ -577,7 +586,9 @@ export function initClassicAnalysis(context: ClassicContext): void {
 
   const liveTopology: LiveTopologyCache = new Map();
   let lastTableRefreshMs = -Infinity;
+  let lastNetworkRefreshMs = -Infinity;
   function refreshLiveNetwork(forceTable = false): void {
+    lastNetworkRefreshMs = performance.now();
     const snapshot = context.getSnapshot();
     edges = liveNetworkEdges(context.getMission(), snapshot, liveTopology, { showIsl: input("links-show-isl").checked, showDownlinks: input("links-show-downlinks").checked, showMovers: input("links-show-mover").checked });
     networkTime = snapshot.timeUnixS;
@@ -637,7 +648,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       }),
       ...manual.slice(0, Math.max(0, 300 - autoVisible.length)).map(edge => [names.get(edge.fromId) ?? edge.fromId, names.get(edge.toId) ?? edge.toId, format(edge.rangeM / 1000), "—", "MAN"]),
     ]);
-    text("links-count", `${visible.length} visible / ${edges.length + manual.length} links (${manual.length} manual); showing up to 300. ${networkTime === null ? "" : utc(networkTime)}`);
+    text("links-count", `${visible.length} of ${edges.length + manual.length} links${manual.length ? `, ${manual.length} manual` : ""}${visible.length > 300 ? " (first 300 listed)" : ""}${networkTime === null ? "" : ` · ${utc(networkTime).slice(0, 19).replace("T", " ")}`}`);
   }
   function runNetwork(openResults: boolean): void {
     clearNetwork("Evaluating...");
@@ -659,7 +670,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       const names = new Map([...satellites, ...mission.stations, ...(mission.movers ?? [])].map(asset => [asset.id, asset.name]));
       const from = select("net-metrics-sf-source").value;
       const to = select("net-metrics-sf-dest").value;
-      if (!names.has(from) || !names.has(to)) throw new Error("Choose route endpoints in the active satellite group or ground stations.");
+      if (!names.has(from) || !names.has(to)) throw new Error("Choose endpoints in this constellation or on the ground");
       const route = routeNetwork(edges, from, to);
       activeChain = from === to ? null : { fromId: from, toId: to };
       routeChosen = true;
@@ -680,7 +691,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       text("net-metrics-topology", topology.value);
       // The live diagram (drawn by displayEdges) follows the drawn links; identical endpoints have none.
       if (!activeChain) text("net-metrics-rt-summary", `${utc(snapshot.timeUnixS)}\n${routeText}`);
-      const result: Report = { title: "Geometric network snapshot", timeUnixS: snapshot.timeUnixS,
+      const result: Report = { title: "Geometric network snapshot",
         body: `UTC ${utc(snapshot.timeUnixS)}\n${edges.length} bidirectional links. ${routeText}\n\n${element("net-metrics-analysis-note").textContent}`,
         headers: ["snapshot_utc", "from_id", "from_name", "to_id", "to_name", "kind", "range_m", "light_time_s", "link_margin_db"],
         rows: edges.map(edge => [utc(snapshot.timeUnixS), edge.fromId, names.get(edge.fromId) ?? edge.fromId, edge.toId, names.get(edge.toId) ?? edge.toId, edge.kind, edge.rangeM, edge.latencyS, margin(edge)]) };
@@ -698,7 +709,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     const group = mission.groups.find(item => item.id === selected?.groupId)
       ?? mission.groups.find(item => mission.satellites.some(sat => sat.groupId === item.id && sat.id === from))
       ?? mission.groups[0];
-    if (!group) throw new Error("Add a constellation group before running store-forward routing.");
+    if (!group) throw new Error("Add a constellation first");
     const effectiveGroup = { ...group, network: readConstellationNetwork() };
     const graph = buildStoreForwardGraph(mission, effectiveGroup, snapshot.timeUnixS);
     if (!graph.satellites.length) throw new Error(`Constellation ${group.name} has no satellites to route through.`);
@@ -720,7 +731,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       return leg.reachable ? `${format(leg.latencyS)}s/${leg.hops}h` : "x";
     })]);
     text("net-metrics-sf-matrix", [matrixHeader.join("\t"), ...matrixRows.map(row => row.join("\t"))].join("\n"));
-    const result: Report = { title: "Store-forward route", timeUnixS: snapshot.timeUnixS,
+    const result: Report = { title: "Store-forward route",
       body: `UTC ${utc(snapshot.timeUnixS)}\nConstellation ${group.name}; window ${format(graph.stepCount * graph.stepS)}s in ${format(graph.stepS)}s steps; objective ${effectiveGroup.network.storeForward.objective}.\n${routeText}`,
       headers: ["event", "time_s", "from_id", "from_name", "to_id", "to_name"],
       rows: route.events.map(event => [event.type, event.timeS, event.fromId, label(event.fromId), event.toId, label(event.toId)]) };
@@ -734,17 +745,17 @@ export function initClassicAnalysis(context: ClassicContext): void {
     const mission = context.getMission();
     const snapshot = context.getSnapshot();
     const rule = "=".repeat(40);
-    if (!mission.stations.length) { text("analysis-output", "No ground targets defined."); return; }
+    if (!mission.stations.length) { text("analysis-output", "Add a ground target first"); return; }
     const rows = mission.stations.flatMap(station => snapshot.satellites.map(satellite => {
       const observed = observeGroundStation(station.position, satellite.ecef);
       return [utc(snapshot.timeUnixS), station.id, station.name, satellite.id, observed.visible, observed.rangeM, observed.elevationRad / DEG_TO_RAD, station.position.minimumElevationRad / DEG_TO_RAD];
     }));
     const lines = mission.stations.map(station => `${station.name}: ${snapshot.satellites.filter(satellite => observeGroundStation(station.position, satellite.ecef).visible).length}/${snapshot.satellites.length} satellites in view`);
-    report = { title: `Access Report\n${rule}`, timeUnixS: snapshot.timeUnixS, body: lines.join("\n"),
+    report = { title: `Access Report\n${rule}`, body: `UTC ${utc(snapshot.timeUnixS)}\n\n${lines.join("\n")}`,
       headers: ["snapshot_utc", "station_id", "station_name", "satellite_id", "visible", "range_m", "elevation_deg", "minimum_elevation_deg"], rows };
     csvButton.disabled = false;
-    text("analysis-output", `Access Report\n${rule}\n\n${lines.join("\n")}\n`);
-    context.report("Access report generated");
+    text("analysis-output", `${report.title}\n\n${report.body}\n`);
+    context.report("Access report ready");
   }
   function runLighting(): void {
     cancelJob("Preparing lighting report...");
@@ -755,20 +766,20 @@ export function initClassicAnalysis(context: ClassicContext): void {
     const subsolar = subsolarPoint(snapshot.timeUnixS);
     const results = mission.stations.map(station => ({ station, lighting: stationLighting(station.position, snapshot.timeUnixS) }));
     const lines = results.map(({ station, lighting }) => `${station.name}: ${lighting.daylight ? "Daylight" : "Night"} (${format(lighting.subsolarDistanceRad / DEG_TO_RAD, 1)}° from subsolar)`);
-    const header = `Current sun position: ${format(subsolar.latitudeRad / DEG_TO_RAD, 1)}° lat, ${format(subsolar.longitudeRad / DEG_TO_RAD, 1)}° lon`;
-    report = { title: `Lighting Times Report\n${rule}`, timeUnixS: snapshot.timeUnixS, body: `${header}\n\n${lines.join("\n")}`,
+    const header = `UTC ${utc(snapshot.timeUnixS)}\nCurrent sun position: ${format(subsolar.latitudeRad / DEG_TO_RAD, 1)}° lat, ${format(subsolar.longitudeRad / DEG_TO_RAD, 1)}° lon`;
+    report = { title: `Lighting Times Report\n${rule}`, body: `${header}\n\n${lines.join("\n")}`,
       headers: ["snapshot_utc", "station_id", "station_name", "daylight", "sun_elevation_deg", "subsolar_distance_deg"],
       rows: results.map(({ station, lighting }) => [utc(snapshot.timeUnixS), station.id, station.name, lighting.daylight, lighting.sunElevationRad / DEG_TO_RAD, lighting.subsolarDistanceRad / DEG_TO_RAD]) };
     csvButton.disabled = false;
     text("analysis-output", `Lighting Times Report\n${rule}\n\n${header}\n\n${lines.join("\n")}\n`);
-    context.report("Lighting report generated");
+    context.report("Lighting report ready");
   }
   function runDop(): void {
     cancelJob("Preparing DOP...");
     const mission = context.getMission();
     const snapshot = context.getSnapshot();
     const station = mission.stations.find(asset => asset.id === context.getSelection().stationId);
-    if (!station) throw new Error("Select a ground station for DOP.");
+    if (!station) throw new Error("Select a ground target first");
     const directions: Vector3[] = [];
     for (const satellite of snapshot.satellites) {
       const observed = observeGroundStation(station.position, satellite.ecef);
@@ -778,7 +789,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       directions.push([cosine * Math.sin(azimuth), cosine * Math.cos(azimuth), Math.sin(observed.elevationRad)]);
     }
     const dop = dilutionOfPrecision(directions);
-    setReport({ title: "Geometric DOP", timeUnixS: snapshot.timeUnixS,
+    setReport({ title: "Geometric DOP",
       body: `${station.name}; UTC ${utc(snapshot.timeUnixS)}\n${directions.length} satellites above the station elevation mask. Equal unit range errors; dimensionless geometry only, not accuracy.\n${dop ? `HDOP ${format(dop.hdop)}; VDOP ${format(dop.vdop)}; PDOP ${format(dop.pdop)}; TDOP ${format(dop.tdop)}; GDOP ${format(dop.gdop)}` : "DOP unavailable: at least four satellites with nonsingular geometry are required."}`,
       headers: ["snapshot_utc", "station_id", "visible_satellites", "hdop", "vdop", "pdop", "tdop", "gdop"],
       rows: [[utc(snapshot.timeUnixS), station.id, directions.length, dop?.hdop ?? null, dop?.vdop ?? null, dop?.pdop ?? null, dop?.tdop ?? null, dop?.gdop ?? null]] });
@@ -787,7 +798,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     cancelJob("Preparing nadir GSD...");
     const snapshot = context.getSnapshot();
     const satellite = snapshot.satellites.find(asset => asset.id === context.getSelection().satelliteId);
-    if (!satellite) throw new Error("Select a satellite for nadir GSD.");
+    if (!satellite) throw new Error("Select a satellite first");
     const usePixelParams = input("prop-sensor-adv-gsd-use-pixels").checked;
     const pixels = readNumber("prop-sensor-adv-gsd-pixels");
     if (usePixelParams && !Number.isInteger(pixels)) throw new Error("Pixel count must be an integer.");
@@ -796,7 +807,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     const heightM = satellite.subSatellite.heightM;
     const gsd = heightM * angularResolutionRad;
     const model = usePixelParams ? "pixel IFOV (sensor width / pixels / focal length)" : "Rayleigh diffraction limit (1.22 λ / D)";
-    setReport({ title: "Nadir GSD", timeUnixS: snapshot.timeUnixS,
+    setReport({ title: "Nadir GSD",
       body: `UTC ${utc(snapshot.timeUnixS)}\n${format(gsd, 6)} m at ${format(heightM / 1000)} km WGS84 ellipsoid height, from the ${model}. Nadir value; enable the GSD footprint in the sensor's Advanced panel for off-nadir resolution.`,
       headers: ["snapshot_utc", "satellite_id", "height_m", "angular_resolution_rad", "model", "nadir_gsd_m"], rows: [[utc(snapshot.timeUnixS), satellite.id, heightM, angularResolutionRad, usePixelParams ? "pixel" : "diffraction", gsd]] });
   }
@@ -809,7 +820,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
   bind("btn-pass-trails", runPassTrails);
   bind("btn-run-coverage", runCoverage);
   bind("btn-toggle-coverage", toggleCoverage);
-  const clearAllCoverage = (): void => { cancelJob("Coverage cleared."); clearCoverage(); };
+  const clearAllCoverage = (): void => { cancelJob("Coverage cleared"); clearCoverage(); };
   bind("btn-clear-coverage", clearAllCoverage);
   for (const [name, action] of [["run-contact", runContacts], ["run-coverage", runCoverage], ["run-access", runAccess], ["run-lighting", runLighting], ["toggle-coverage", toggleCoverage], ["clear-coverage", clearAllCoverage], ["run-network", () => runNetwork(true)], ["run-dop", runDop], ["run-gsd", runGsd]] as const) context.registerAction(name, () => attempt(action));
   attempt(syncControlLoop);
@@ -817,29 +828,28 @@ export function initClassicAnalysis(context: ClassicContext): void {
     element(id).addEventListener("change", () => {
       element("coverage-custom-bounds").style.display = select("coverage-region").value === "custom" ? "block" : "none";
       element("coverage-polygon-bounds").style.display = select("coverage-region").value === "polygon" ? "block" : "none";
-      if (activeJob?.request.kind === "coverage") cancelJob("Coverage inputs changed; job cancelled.");
+      if (activeJob?.request.kind === "coverage") cancelJob("Settings changed; analysis cancelled");
       clearCoverage();
-      clearReport("Coverage inputs changed. Run analysis again.");
+      clearReport("Settings changed. Run again.");
     }, eventOptions);
   }
   select("coverage-metric").addEventListener("change", () => attempt(() => {
-    if (activeJob?.request.kind === "coverage") cancelJob("Coverage metric changed; job cancelled.");
+    if (activeJob?.request.kind === "coverage") cancelJob("Settings changed; analysis cancelled");
     context.setCoverage(null, "maxGapS");
     context.requestDraw();
     const selectedMetric = metric();
     context.setCoverage(coverageVisible ? coverage : null, selectedMetric, coverageScale);
     context.requestDraw();
   }), eventOptions);
-  bind("btn-apply-colorscale", () => {
+  for (let index = 0; index < coverageScaleColors.length; index += 1) document.getElementById(`thresh-${index}`)?.addEventListener("change", () => attempt(() => {
     coverageScale = readCoverageScale();
     renderColorScaleBar();
     context.setCoverage(coverageVisible ? coverage : null, metric(), coverageScale);
     context.requestDraw();
-    context.report(coverage ? "Color scale updated." : "Color scale updated (run coverage to see changes).");
-  });
+  }), eventOptions);
   renderColorScaleBar();
   bind("btn-open-coverage-map", () => {
-    if (!coverage) throw new Error("No coverage data. Run coverage analysis first.");
+    if (!coverage) throw new Error("Run coverage first");
     openCoverageMap(coverage, metric(), coverageScale, context.getTimeUnixS());
   });
   let foldOn = false;
@@ -852,12 +862,12 @@ export function initClassicAnalysis(context: ClassicContext): void {
     const count = context.setFoldEnabled(foldOn, foldBody());
     element("btn-toggle-fold").textContent = foldOn ? "Hide Folds" : "Show Folds";
     if (foldLegend) foldLegend.style.display = foldOn ? "flex" : "none";
-    context.report(foldOn ? `Fold of Coverage ON on ${foldBody() === "moon" ? "the Moon" : "Earth"} (${count} grid points).` : "Fold of Coverage OFF.");
+    context.report(foldOn ? `Folds shown (${count} points)` : "Folds hidden");
   });
   element("coverage-body").addEventListener("change", () => { if (foldOn) context.setFoldEnabled(true, foldBody()); }, eventOptions);
   for (const id of ["analysis-duration", "analysis-step"]) element(id).addEventListener("change", () => {
-    if (activeJob?.request.kind === "contacts") cancelJob("Contact inputs changed; job cancelled.");
-    clearReport("Contact inputs changed. Run analysis again.");
+    if (activeJob?.request.kind === "contacts" || activeJob?.request.kind === "sensorContacts") cancelJob("Settings changed; analysis cancelled");
+    clearReport("Settings changed. Run again.");
   }, eventOptions);
   networkPanel.addEventListener("change", event => {
     if (!(event.target instanceof Element) || !event.target.matches("input, select")) return;
@@ -877,19 +887,19 @@ export function initClassicAnalysis(context: ClassicContext): void {
     if (detail.hidden) return;
     const first = findings[0]!;
     const km = (value: number): string => format(value, value < 100 ? 1 : 0);
-    const size = first.steppedOver && first.narrowerThanCell ? `a strip about ${km(first.alongTrackKm)} km long and ${km(first.acrossTrackKm)} km wide`
-      : first.steppedOver ? `a patch about ${km(first.alongTrackKm)} km long` : `a strip about ${km(first.acrossTrackKm)} km wide`;
+    const size = first.steppedOver && first.narrowerThanCell ? `${km(first.alongTrackKm)} × ${km(first.acrossTrackKm)} km`
+      : first.steppedOver ? `${km(first.alongTrackKm)} km along track` : `${km(first.acrossTrackKm)} km across track`;
     const why = [
-      first.steppedOver ? `the satellite moves about ${km(first.stepTravelKm)} km between samples` : "",
-      first.narrowerThanCell ? `grid points are about ${km(first.cellKm)} km apart` : "",
-    ].filter(Boolean).join(", and ");
-    const others = findings.length > 1 ? ` ${findings.length - 1} more sensor${findings.length > 2 ? "s are" : " is"} small too.` : "";
-    detail.textContent = `In this scenario, ${first.sensorName} on ${first.satelliteName} sees ${size}, but ${why}.${others}`;
+      first.steppedOver ? `samples are ${km(first.stepTravelKm)} km apart` : "",
+      first.narrowerThanCell ? `grid points ${km(first.cellKm)} km apart` : "",
+    ].filter(Boolean).join(", ");
+    const others = findings.length > 1 ? ` ${findings.length - 1} more like it.` : "";
+    detail.textContent = `${first.satelliteName} ${first.sensorName} sees ${size}; ${why}.${others}`;
   };
   bind("btn-coverage-small-sensors", () => {
     const box = input("coverage-small-sensor");
     if (!box.checked) { box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true })); }
-    context.report("Small Sensor is on. Run coverage again to use it.");
+    context.report("Small sensor on. Run coverage again.");
   });
   bind("btn-coverage-small-sensors-help", () => {
     const help = element("coverage-small-sensors-help");
@@ -901,7 +911,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
   const unsubscribe = context.subscribe(event => {
     if (context.signal.aborted) return;
     if (event === "mission") {
-      cancelJob("Mission changed; analysis results cleared.");
+      cancelJob("Scenario changed. Run again.");
       clearCoverage();
       liveTopology.clear();
       if (activeChain) {
@@ -914,16 +924,16 @@ export function initClassicAnalysis(context: ClassicContext): void {
       attempt(syncControlLoop);
       updateSmallSensorNote();
     } else if (event === "selection") {
-      if (activeJob?.request.kind === "contacts") cancelJob("Selection changed; contact job cancelled.");
-      clearReport("Selection changed. Run analysis again.");
       attempt(() => refreshLiveNetwork(true));
       populateSelection();
     } else {
-      if (networkTime !== context.getTimeUnixS()) attempt(() => refreshLiveNetwork());
-      if (report?.timeUnixS !== null && report?.timeUnixS !== undefined && report.timeUnixS !== context.getTimeUnixS()) clearReport("Snapshot results are stale after a time change. Evaluate again.");
+      // With thousands of satellites a refresh takes most of a frame, so it runs a few times a
+      // second instead of every frame (links still follow the clock).
+      const large = context.getMission().satellites.length > LARGE_NETWORK_SATELLITES;
+      if (networkTime !== context.getTimeUnixS() && (!large || performance.now() - lastNetworkRefreshMs > 250)) attempt(() => refreshLiveNetwork());
     }
   });
-  context.signal.addEventListener("abort", () => { releaseJob(); unsubscribe(); clearCoverage(); clearNetwork("Analysis closed."); clearReport("Analysis closed."); }, { once: true });
+  context.signal.addEventListener("abort", () => { releaseJob(); unsubscribe(); clearCoverage(); clearNetwork(""); clearReport(""); }, { once: true });
   populateSelection();
   attempt(() => refreshLiveNetwork(true));
 }

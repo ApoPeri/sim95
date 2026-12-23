@@ -49,14 +49,14 @@ test.beforeEach(async ({ page }) => {
       registerAction: (name, action) => { actions.set(name, action); },
       runAction: name => { actions.get(name)?.(); },
       showResults: () => {}, showTab: () => {}, requestDraw: () => {}, setCoverage: () => {}, setFoldEnabled: () => 0, setNetworkEdges: () => {}, focusAsset: () => {}, getRfFootprintStats: () => null,
-      getFieldFootprintStats: () => null, setSimulationTime: () => {}, setTargetPasses: () => {},
+      getFieldFootprintStats: () => null, setSimulationTime: () => {}, clockRunning: () => false, resumeClock: () => {}, setTargetPasses: () => {}, viewCentre: () => null,
       getStudyBase: () => store.mission, selectStudyCase: () => {}, getStudyParameters: () => ({}), setStudyParameter: () => {}, applyStudyView: () => {}, captureStudyView: () => ({}),
     };
     initClassicDesign(context);
   });
 });
 
-test("tree expands and sensor Apply uses half-angle units, preserves drafts during time ticks, rejects invalid pointing atomically, applies radar scans and axe-blade geometry", async ({ page }) => {
+test("tree expands and sensor edits use half-angle units, preserves drafts during time ticks, rejects invalid pointing atomically, applies radar scans and axe-blade geometry", async ({ page }) => {
   const satellite = page.locator('.tree-item[data-id="satellite-4"]');
   await expect(satellite).toHaveAttribute("aria-expanded", "false");
   await satellite.locator(".tree-expander").click();
@@ -65,7 +65,7 @@ test("tree expands and sensor Apply uses half-angle units, preserves drafts duri
   await page.locator("#prop-sensor-halfangle").fill("40");
   await page.evaluate(() => window.designHarness.tick());
   await expect(page.locator("#prop-sensor-halfangle")).toHaveValue("40");
-  await page.locator("#btn-apply-sensor").click();
+  await page.keyboard.press("Tab");
   const geometry = await page.evaluate(() => window.designHarness.mission().satellites[3]!.sensors[0]!.geometry);
   expect(geometry.shape).toBe("cone");
   if (geometry.shape === "cone") expect(geometry.halfAngleRad).toBeCloseTo(40 * Math.PI / 180, 12);
@@ -74,7 +74,7 @@ test("tree expands and sensor Apply uses half-angle units, preserves drafts duri
   await page.locator("#prop-sensor-pointing").selectOption("custom");
   await page.locator("#prop-sensor-el").fill("-60");
   await page.locator("#prop-sensor-az").fill("20");
-  await page.locator("#btn-apply-sensor").click();
+  await page.keyboard.press("Tab");
   const payload = await page.evaluate(() => window.designHarness.mission().satellites[3]!.sensors[0]!);
   expect(payload.geometry.shape).toBe("rectangular");
   expect(payload.pointing.mode).toBe("custom");
@@ -82,23 +82,27 @@ test("tree expands and sensor Apply uses half-angle units, preserves drafts duri
   await page.locator("#prop-sensor-pointing").selectOption("radar");
   const before = await page.evaluate(() => JSON.stringify(window.designHarness.mission()));
   await page.locator("#prop-sensor-sweeprate").fill("10");
-  await page.locator("#btn-apply-sensor").click();
+  await page.keyboard.press("Tab");
   expect(await page.evaluate(() => window.designHarness.report)).toContain("rateRadS");
   expect(await page.evaluate(() => JSON.stringify(window.designHarness.mission()))).toBe(before);
   await page.locator("#prop-sensor-sweeprate").fill("0.1");
-  await page.locator("#btn-apply-sensor").click();
+  await page.keyboard.press("Tab");
   const radar = await page.evaluate(() => window.designHarness.mission().satellites[3]!.sensors[0]!.pointing);
   expect(radar.mode).toBe("radar");
   if (radar.mode === "radar") expect(radar.rateRadS).toBe(0.1);
   await page.locator("#prop-sensor-pointing").selectOption("nadir");
   await page.locator("#prop-sensor-shape").selectOption("axeBlade");
-  await page.locator("#btn-apply-sensor").click();
+  await page.keyboard.press("Tab");
   expect(await page.evaluate(() => window.designHarness.mission().satellites[3]!.sensors[0]!.geometry.shape)).toBe("axeBlade");
 });
 
 test("constellation creation, strict Walker generation, bulk sensors, rename, duplicate and cascade delete", async ({ page }) => {
-  page.once("dialog", dialog => dialog.accept("Study"));
+  page.on("dialog", () => { throw new Error("Adding, generating and deleting need no dialogs"); });
   await page.locator("#btn-add-constellation").click();
+  await expect(page.locator("#prop-name")).toBeFocused();
+  await page.keyboard.type("Study");
+  await page.keyboard.press("Enter");
+  expect(await page.evaluate(() => window.designHarness.mission().groups.at(-1)!.name)).toBe("Study");
   await expect(page.locator("#props-constellation")).toBeVisible();
   await page.locator("#walker-t").fill("6");
   await page.locator("#walker-p").fill("2");
@@ -112,15 +116,15 @@ test("constellation creation, strict Walker generation, bulk sensors, rename, du
   expect(await page.evaluate(() => window.designHarness.commits)).toBe(before);
   expect(await page.evaluate(() => window.designHarness.report)).toContain("multiple of planes");
   await page.locator("#prop-const-sensor-halfangle").fill("20");
-  await page.locator("#btn-apply-const-sensors").click();
+  await page.keyboard.press("Tab");
   const angles = await page.evaluate(() => window.designHarness.mission().satellites.filter(item => item.groupId !== null && item.groupId !== "group-1").map(item => item.sensors[0]!.geometry));
   for (const geometry of angles) {
     expect(geometry.shape).toBe("cone");
     if (geometry.shape === "cone") expect(geometry.halfAngleRad).toBeCloseTo(Math.PI / 9, 12);
   }
-  await page.locator("#prop-const-name").fill("Renamed Study");
+  await page.locator("#prop-name").fill("Renamed Study");
   await page.locator("#prop-const-sat-color").fill("#ff8800");
-  await page.locator("#btn-apply-constellation").click();
+  await page.keyboard.press("Tab");
   await page.evaluate(() => window.designHarness.action("duplicate"));
   expect(await page.evaluate(() => window.designHarness.mission().groups.length)).toBe(3);
   expect(await page.evaluate(() => window.designHarness.mission().satellites.length)).toBe(20);
@@ -133,48 +137,52 @@ test("constellation creation, strict Walker generation, bulk sensors, rename, du
   expect(await page.evaluate(() => window.designHarness.mission().satellites.length)).toBe(14);
 });
 
-test("Insert and Edit menu actions follow the legacy defaults, context-menu variants prompt, and select-all deletion clears the mission", async ({ page }) => {
-  await page.evaluate(() => {
-    const answers = ["Renamed Sat", "New Target", "12", "34"];
-    window.prompt = () => answers.shift() ?? null;
-    window.confirm = () => true;
-    window.designHarness.action("add-satellite");
-    window.designHarness.action("add-sensor");
-    window.designHarness.action("rename");
-    window.designHarness.action("duplicate");
-  });
+test("Insert adds each object at once with its name ready to edit, and select-all deletion clears the mission", async ({ page }) => {
+  page.on("dialog", () => { throw new Error("Adding, naming and deleting need no dialogs"); });
+  const name = page.locator("#prop-name");
+  const act = (action: string) => page.evaluate(value => window.designHarness.action(value), action);
+  await act("add-satellite");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("Sat-9");
+  await page.keyboard.type("Renamed Sat");
+  await page.keyboard.press("Enter");
+  await act("duplicate");
   const [asset, copy] = await page.evaluate(() => window.designHarness.mission().satellites.slice(8));
   expect(asset!.name).toBe("Renamed Sat");
   expect(asset!.groupId).toBe("group-1");
   expect(asset!.orbit.semiMajorAxisM).toBe(6878137);
   expect(asset!.orbit.eccentricity).toBe(0);
-  expect(asset!.sensors.map(item => item.name)).toEqual(["Sensor", "Sensor-2"]);
-  expect(asset!.sensors[1]!.constraints?.minimumElevationRad).toBeCloseTo(5 * Math.PI / 180, 12);
   expect(copy!.name).toBe("Renamed Sat-copy");
   expect(copy!.orbit.meanAnomalyRad - asset!.orbit.meanAnomalyRad).toBeCloseTo(0.1, 12);
   expect(copy!.sensors[0]!.id).not.toBe(asset!.sensors[0]!.id);
 
-  await page.locator('.tree-item[data-id="group-1"]').click();
-  await page.evaluate(() => { window.prompt = () => "Context Sat"; window.designHarness.action("context-add-satellite"); });
-  const context = await page.evaluate(() => window.designHarness.mission().satellites.at(-1)!);
-  expect(context.name).toBe("Context Sat");
-  expect(context.orbit.semiMajorAxisM).toBe(7000000);
+  await act("add-sensor");
+  await expect(page.locator("#props-sensor")).toBeVisible();
+  await expect(name).toHaveValue("Sensor-2");
+  const sensors = await page.evaluate(() => window.designHarness.mission().satellites.at(-1)!.sensors);
+  expect(sensors.map(item => item.name)).toEqual(["Sensor", "Sensor-2"]);
+  expect(sensors[1]!.constraints?.minimumElevationRad).toBeCloseTo(5 * Math.PI / 180, 12);
 
-  await page.evaluate(() => {
-    const answers = ["New Target", "12", "34"];
-    window.prompt = () => answers.shift() ?? null;
-    window.designHarness.action("add-target");
-  });
+  // Escape and a blank name both keep the old one.
+  await act("rename");
+  await name.fill("Dropped");
+  await name.press("Escape");
+  await expect(name).toHaveValue("Sensor-2");
+  await name.fill("");
+  await name.press("Enter");
+  await expect(name).toHaveValue("Sensor-2");
+
+  await act("add-target");
+  await page.keyboard.type("New Target");
+  await page.locator("#prop-lat").fill("12");
+  await page.locator("#prop-lon").fill("34");
+  await page.keyboard.press("Tab");
   const target = await page.evaluate(() => window.designHarness.mission().stations[3]!);
   expect(target.name).toBe("New Target");
   expect(target.position.latitudeRad).toBeCloseTo(12 * Math.PI / 180, 12);
-  const alerted = await page.evaluate(() => {
-    let message = "";
-    window.alert = text => { message = String(text); };
-    window.designHarness.action("add-sensor");
-    return message;
-  });
-  expect(alerted).toBe("Select a satellite, target, or mover first.");
+  expect(target.position.longitudeRad).toBeCloseTo(34 * Math.PI / 180, 12);
+  await act("add-sensor");
+  expect(await page.evaluate(() => window.designHarness.report)).toContain("Select a satellite first");
   await page.evaluate(() => window.designHarness.action("duplicate"));
   const duplicateTarget = await page.evaluate(() => window.designHarness.mission().stations[4]!);
   expect(duplicateTarget.name).toBe("New Target-copy");
@@ -189,26 +197,70 @@ test("Insert and Edit menu actions follow the legacy defaults, context-menu vari
   expect(await page.evaluate(() => window.designHarness.mission().stations.length)).toBe(0);
 });
 
-test("satellite and target Apply reject invalid edits without mutation and abort removes button handlers", async ({ page }) => {
+test("a mover's waypoints are edited in a table", async ({ page }) => {
+  await page.locator("#btn-add-mover").click();
+  await expect(page.locator("#prop-name")).toBeFocused();
+  const rows = page.locator("#prop-mover-waypoints tr");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first().locator("button")).toBeDisabled();
+  await page.locator("#btn-add-waypoint").click();
+  await page.locator("#btn-add-waypoint").click();
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(2).locator("input").first()).toHaveValue("1200");
+  await rows.nth(1).locator("input").nth(1).fill("10");
+  await page.keyboard.press("Tab");
+  // The edit keeps the keyboard in the row, on the next cell.
+  await expect(rows.nth(1).locator("input").nth(2)).toBeFocused();
+  const waypoints = () => page.evaluate(() => window.designHarness.mission().movers.at(-1)!.waypoints);
+  expect((await waypoints())[1]!.latitudeRad).toBeCloseTo(10 * Math.PI / 180, 12);
+  // A repeated time is refused.
+  await rows.nth(1).locator("input").first().fill("1200");
+  await page.keyboard.press("Tab");
+  expect((await waypoints())[1]!.timeS).toBe(600);
+  await rows.nth(1).locator("button").click();
+  await expect(rows).toHaveCount(2);
+  expect((await waypoints()).map(item => item.timeS)).toEqual([0, 1200]);
+  await page.locator("#prop-mover-type").selectOption("ship");
+  expect((await waypoints()).every(item => item.heightM === 0)).toBe(true);
+});
+
+test("satellite and target fields reject invalid edits without mutation and abort removes their handlers", async ({ page }) => {
   await page.locator("#prop-sma").fill("7100");
   await page.locator("#prop-epoch").fill("2024-01-02T03:04:05");
-  await page.locator("#btn-apply-sat").click();
+  await page.keyboard.press("Tab");
   expect(await page.evaluate(() => window.designHarness.mission().satellites[0]!.orbit.semiMajorAxisM)).toBe(7100000);
   expect(await page.evaluate(() => window.designHarness.mission().satellites[0]!.orbit.epochUnixS)).toBe(Date.parse("2024-01-02T03:04:05Z") / 1000);
   await page.locator("#prop-sma").fill("10");
   const before = await page.evaluate(() => window.designHarness.commits);
-  await page.locator("#btn-apply-sat").click();
+  await page.keyboard.press("Tab");
   expect(await page.evaluate(() => window.designHarness.commits)).toBe(before);
   await page.locator('.tree-item[data-id="station-1"]').click();
   await page.locator("#prop-lat").fill("91");
-  await page.locator("#btn-apply-target").click();
+  await page.keyboard.press("Tab");
   expect(await page.evaluate(() => window.designHarness.commits)).toBe(before);
   await page.locator("#prop-lat").fill("45");
   await page.locator("#prop-lon").fill("-120");
-  await page.locator("#btn-apply-target").click();
+  await page.keyboard.press("Tab");
   expect(await page.evaluate(() => window.designHarness.mission().stations[0]!.position.latitudeRad)).toBeCloseTo(Math.PI / 4, 12);
   await page.evaluate(() => window.designHarness.abort());
   await page.locator("#prop-lat").fill("0");
-  await page.locator("#btn-apply-target").click();
+  await page.keyboard.press("Tab");
   expect(await page.evaluate(() => window.designHarness.mission().stations[0]!.position.latitudeRad)).toBeCloseTo(Math.PI / 4, 12);
+});
+
+test("Generate Walker replaces a constellation the file defines by a rule, and a ground target offers its satellite image", async ({ page }) => {
+  page.on("dialog", dialog => dialog.accept());
+  await page.goto("/?scenario=/scenarios/canal-watch-2-phasing.json");
+  await expect(page).toHaveTitle(/Canal watch/);
+  await page.locator('#object-tree .tree-item[data-type="constellation"]').first().click();
+  await page.locator("#walker-t").fill("40");
+  await page.locator("#walker-p").fill("10");
+  await page.locator("#walker-f").fill("0");
+  await page.locator("#btn-generate-walker").click();
+  await expect(page.locator('#object-tree .tree-item[data-type="satellite"]')).toHaveCount(40);
+
+  const target = page.locator('#object-tree .tree-item[data-type="target"]').first();
+  await target.click({ button: "right" });
+  await page.locator('#context-menu [data-action="station-image"]').click();
+  await expect(page.locator("#imaging-modal")).toBeVisible();
 });

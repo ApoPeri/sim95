@@ -38,9 +38,9 @@ function formatBytes(length: number): string {
 export function initClassicEmbed(source: EmbedViewSource, signal: AbortSignal): { open(): void } {
   const close = make("button", { className: "window-btn", type: "button", textContent: "×", title: "Close" });
   close.setAttribute("aria-label", "Close");
-  const titlebar = make("div", { className: "window-titlebar" }, make("span", { textContent: "Embed Current View" }), make("div", { className: "window-buttons" }, close));
+  const titlebar = make("div", { className: "window-titlebar" }, make("span", { textContent: "Embed" }), make("div", { className: "window-buttons" }, close));
 
-  const intro = make("p", { className: "embed-dialog-intro", textContent: "Paste this into any web page to show the scenario exactly as you see it now: camera, time, case, selection and layers. The scenario rides inside the link, so there is no file to upload." });
+  const intro = make("p", { className: "embed-dialog-intro", textContent: "Paste into any web page to show the scenario as you see it now." });
 
   const simulatorInput = make("input", { type: "url", id: "embed-sim-url", spellcheck: false });
   const heightInput = make("input", { type: "text", id: "embed-height", value: "520", size: 6 });
@@ -59,7 +59,7 @@ export function initClassicEmbed(source: EmbedViewSource, signal: AbortSignal): 
   const snippet = make("textarea", { id: "embed-snippet", readOnly: true, spellcheck: false, rows: 6 });
   snippet.setAttribute("aria-label", "Embed code");
   const size = make("span", { className: "embed-dialog-size" });
-  const copy = make("button", { className: "btn", type: "button", id: "embed-copy", textContent: "Copy code" });
+  const copy = make("button", { className: "btn", type: "button", id: "embed-copy", textContent: "Copy" });
   const preview = make("a", { className: "btn embed-dialog-link", id: "embed-preview", target: "_blank", rel: "noopener", textContent: "Preview ↗" });
   const save = make("button", { className: "btn", type: "button", id: "embed-download", textContent: "Download .html" });
   const done = make("button", { className: "btn", type: "button", textContent: "Done" });
@@ -103,8 +103,8 @@ export function initClassicEmbed(source: EmbedViewSource, signal: AbortSignal): 
       preview.href = frameUrl;
       size.textContent = formatBytes(snippet.value.length);
       const notes: string[] = [];
-      if (isLocalAddress(simulatorUrl)) notes.push("The simulator address is on this computer, so the embed only works here. Put the address where the simulator is deployed (for example your GitHub Pages or Netlify URL) to use it elsewhere.");
-      if (snippet.value.length > LONG_LINK) notes.push("This scenario makes a long link. Browsers handle it, but some site editors trim long code; use Download .html if yours does.");
+      if (isLocalAddress(simulatorUrl)) notes.push("This address only works on this computer. Use the deployed one to embed elsewhere.");
+      if (snippet.value.length > LONG_LINK) notes.push("Long code: if your site editor cuts it, use Download .html.");
       warning.textContent = notes.join(" ");
       warning.hidden = notes.length === 0;
       copy.disabled = false;
@@ -133,12 +133,12 @@ export function initClassicEmbed(source: EmbedViewSource, signal: AbortSignal): 
     try {
       await navigator.clipboard.writeText(snippet.value);
       copy.textContent = "Copied ✓";
-      setTimeout(() => { copy.textContent = "Copy code"; }, 1500);
-      source.report("Embed code copied: paste it into any HTML page");
+      setTimeout(() => { copy.textContent = "Copy"; }, 1500);
+      source.report("Embed code copied");
     } catch {
       snippet.focus();
       snippet.select();
-      source.report("Select-all is ready: press Ctrl+C (⌘C) to copy the embed code");
+      source.report("Press Ctrl+C (⌘C) to copy");
     }
   }, { signal });
   save.addEventListener("click", () => {

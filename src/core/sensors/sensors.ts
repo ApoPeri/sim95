@@ -18,7 +18,7 @@ const angularRoundoffTolerance = 32 * Number.EPSILON;
 const MOON_CHECK_RADIUS_M = 100_000e3;
 // A target within this height of the Moon's mean radius counts as on its surface.
 const LUNAR_SURFACE_BAND_M = 50e3;
-const rayRadiusRoundoffFactor = 16 * Number.EPSILON;
+export const rayRadiusRoundoffFactor = 16 * Number.EPSILON;
 
 type SensorBasis = { x: Vector3; y: Vector3; z: Vector3 };
 
@@ -579,7 +579,7 @@ export function intersectEarthRay(originM: Vector3, direction: Vector3): Vector3
 
 // The shortest beam drawn for a sensor ray that misses the Earth, for satellites so low that
 // their horizon is close by.
-const MINIMUM_SPACE_BEAM_M = 2_000e3;
+export const MINIMUM_SPACE_BEAM_M = 2_000e3;
 
 /** Where a ray first meets the Moon's sphere centred at `moonM`, or null when it misses. */
 export function intersectMoonRay(originM: Vector3, direction: Vector3, moonM: Vector3): Vector3 | null {

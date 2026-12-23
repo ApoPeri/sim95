@@ -72,7 +72,7 @@ export function initClassicBus(context: ClassicContext): void {
     if (!bus) {
       const group = context.getMission().groups.find(item => item.id === asset?.groupId);
       element("btn-bus-add").style.display = group?.busModel ? "" : "none";
-      text("bus-none-text", group?.busModel ? "No solar arrays, radiator or battery modeled."
+      text("bus-none-text", group?.busModel ? "Not modeled."
         : group ? `Low-complexity satellite: no bus modeled. Turn on Bus model in ${group.name}'s constellation properties to model attitude, power and thermal.`
         : "Low-complexity satellite: no bus modeled. Bus models are enabled per constellation.");
     }
@@ -95,13 +95,13 @@ export function initClassicBus(context: ClassicContext): void {
     setField("prop-bus-heatcap", bus.thermal.heatCapacityJPerK / 1000);
     setField("prop-bus-temp0", bus.thermal.initialTemperatureK - KELVIN);
     const uniform = bus.solarArrays.every(item => item.areaM2 === array?.areaM2 && item.efficiency === array?.efficiency && item.tracking === array?.tracking);
-    input("prop-bus-array-area").title = uniform ? "Area of each solar array wing" : "Wings differ; editing applies this value to every wing";
+    input("prop-bus-array-area").title = uniform ? "Area of each solar array wing" : "Wings differ; editing sets them all";
     chartKey = "";
   }
 
   const applyBus = (): void => {
     const bus = selectedSatellite()?.bus;
-    if (!bus) throw new RangeError("Select a satellite with a bus first");
+    if (!bus) throw new RangeError("Add a bus first");
     const preset = select("prop-bus-attitude").value;
     const tracking = select("prop-bus-array-tracking").value === "fixed" ? "fixed" : "singleAxis";
     const areaM2 = readNumber("prop-bus-array-area");
@@ -134,7 +134,7 @@ export function initClassicBus(context: ClassicContext): void {
   element("btn-bus-add").addEventListener("click", () => attempt(() => replaceBus(createDefaultBus(), "Default bus added: two Sun-tracking wings, +Y radiator, 200 Wh battery, yaw-steered nadir attitude.")), events);
   element("btn-bus-offset-reset").addEventListener("click", () => attempt(() => {
     const bus = selectedSatellite()?.bus;
-    if (!bus) throw new RangeError("Select a satellite with a bus first");
+    if (!bus) throw new RangeError("Add a bus first");
     const { attitudeOffset: _offset, ...rest } = bus;
     replaceBus(rest, "Attitude offset cleared");
   }), events);

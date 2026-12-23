@@ -147,6 +147,8 @@ function prepare(texture: Texture, colour: boolean): Texture {
   texture.colorSpace = colour ? SRGBColorSpace : NoColorSpace;
   // Longitude wraps, so filtering across the antimeridian must too (see surfaceTexture).
   texture.wrapS = RepeatWrapping;
+  // Keeps the ground sharp where it is seen at a slant, towards the limb and the horizon.
+  texture.anisotropy = 8;
   return texture;
 }
 
@@ -161,9 +163,9 @@ function prepare(texture: Texture, colour: boolean): Texture {
 // and the cloud map (loadCloudTexture) loads the first time clouds are turned on.
 export async function loadEarthTextures(): Promise<EarthTextures> {
   const [day, night, normal] = await Promise.all([
-    loadTexture("textures/earth-day-4k.jpg"),
-    loadTexture("textures/earth-night-4k.jpg"),
-    loadTexture("textures/earth-normal-2k.jpg"),
+    loadTexture("textures/earth-day-4k.webp"),
+    loadTexture("textures/earth-night-4k.webp"),
+    loadTexture("textures/earth-normal-2k.webp"),
   ]);
   const textures = day && night ? { day, night } : generateTextures();
   prepare(textures.day, true);
@@ -174,9 +176,9 @@ export async function loadEarthTextures(): Promise<EarthTextures> {
 /** The full-resolution Earth maps (8K colour, 4K normal), or null if any cannot be loaded. */
 export async function loadEarthDetail(): Promise<Required<EarthTextures> | null> {
   const [day, night, normal] = await Promise.all([
-    loadTexture("textures/earth-day.jpg"),
-    loadTexture("textures/earth-night.jpg"),
-    loadTexture("textures/earth-normal.jpg"),
+    loadTexture("textures/earth-day.webp"),
+    loadTexture("textures/earth-night.webp"),
+    loadTexture("textures/earth-normal.webp"),
   ]);
   if (!day || !night || !normal) { for (const texture of [day, night, normal]) texture?.dispose(); return null; }
   return { day: prepare(day, true), night: prepare(night, true), normal: prepare(normal, false) };
@@ -184,6 +186,6 @@ export async function loadEarthDetail(): Promise<Required<EarthTextures> | null>
 
 /** The 8K cloud map, or null if it cannot be loaded. */
 export async function loadCloudTexture(): Promise<Texture | null> {
-  const clouds = await loadTexture("textures/earth-clouds.jpg");
+  const clouds = await loadTexture("textures/earth-clouds.webp");
   return clouds ? prepare(clouds, false) : null;
 }

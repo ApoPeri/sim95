@@ -84,6 +84,15 @@ export function embedFrameUrl(settings: EmbedLinkSettings): string {
   return `${url.href}#${INLINE_SCENARIO_KEY}=${settings.packedScenario}`;
 }
 
+/** A link that opens the full app, not an embed, on a packed scenario. */
+export function shareUrl(settings: Pick<EmbedLinkSettings, "simulatorUrl" | "packedScenario" | "parameters">): string {
+  const url = new URL(settings.simulatorUrl);
+  url.search = "";
+  url.hash = "";
+  for (const [id, value] of Object.entries(settings.parameters ?? {})) url.searchParams.set(`param.${id}`, typeof value === "string" ? value : JSON.stringify(value));
+  return `${url.href}#${INLINE_SCENARIO_KEY}=${settings.packedScenario}`;
+}
+
 function escapeAttribute(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }

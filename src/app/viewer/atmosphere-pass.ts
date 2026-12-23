@@ -10,6 +10,7 @@
 // The canvas holds display (sRGB) values whatever drew them, so the copy is taken from it and
 // blended in approximately linear light.
 import { FramebufferTexture, LinearFilter, Matrix3, Mesh, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, Vector2, Vector3 as ThreeVector3, type PerspectiveCamera, type WebGLRenderer } from "three";
+import { ditherShader } from "./earth-shaders.ts";
 
 /** Below this camera height the effects are at full strength, m. */
 export const ATMOSPHERE_FULL_HEIGHT_M = 2_000;
@@ -43,6 +44,7 @@ const vertex = /* glsl */ `
 `;
 
 const fragment = /* glsl */ `
+  ${ditherShader}
   uniform sampler2D tScene;
   uniform vec2 resolution;
   uniform mat4 projectionInverse;
@@ -153,7 +155,7 @@ const fragment = /* glsl */ `
     vec3 transmission = exp(-TAU * max(X - 1.0, 0.0) * 0.6);
     vec3 hazed = color * transmission + haze * (1.0 - transmission);
     color = mix(color, hazed, strength);
-    gl_FragColor = vec4(pow(max(color, 0.0), vec3(1.0 / 2.2)), 1.0);
+    gl_FragColor = vec4(dithered(pow(max(color, 0.0), vec3(1.0 / 2.2))), 1.0);
   }
 `;
 

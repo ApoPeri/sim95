@@ -744,6 +744,14 @@
         overflow-y: auto;
         min-height: 0;
       }
+      .cinematic-options {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .cinematic-options fieldset {
+        flex: 1 1 220px;
+      }
       .camera-drawer-header {
         display: flex;
         align-items: center;
@@ -1402,18 +1410,16 @@
       <div class="window-titlebar">
         <div class="title">Old Reliable - [New Scenario]</div>
         <div class="window-buttons">
-          <div class="window-btn">_</div>
-          <div class="window-btn">□</div>
-          <div class="window-btn">×</div>
+          <button type="button" class="window-btn" id="btn-window-minimize" aria-label="Minimize panels" title="Hide panels (F)">_</button>
+          <button type="button" class="window-btn" id="btn-window-maximize" aria-label="Maximize" title="Fill the browser window">□</button>
+          <button type="button" class="window-btn" id="btn-window-close" aria-label="Exit" title="Exit">×</button>
         </div>
       </div>
       <div class="menubar">
         <div class="menu-item" data-menu="file">
           File
           <div class="menu-dropdown">
-            <div class="menu-dropdown-item" data-action="new">
-              New Scenario<span class="shortcut">Ctrl+N</span>
-            </div>
+            <div class="menu-dropdown-item" data-action="new">New</div>
             <div class="menu-dropdown-item" data-action="open">
               Open...<span class="shortcut">Ctrl+O</span>
             </div>
@@ -1424,17 +1430,11 @@
               Save As...
             </div>
             <div class="menu-dropdown-separator"></div>
-            <div class="menu-dropdown-item" data-action="embed-view">
-              Embed Current View...
-            </div>
-            <div class="menu-dropdown-separator"></div>
-            <div class="menu-dropdown-item" data-action="export">
-              Export to TLE...
-            </div>
-            <div class="menu-dropdown-item" data-action="import">
-              Import TLE...
-            </div>
-            <div class="menu-dropdown-separator"></div>
+            <div class="menu-dropdown-item" data-action="share">Copy Share Link</div>
+            <div class="menu-dropdown-item" data-action="embed-view" data-advanced>Embed...</div>
+            <div class="menu-dropdown-separator" data-advanced></div>
+            <div class="menu-dropdown-item" data-action="export" data-advanced>Export TLE</div>
+            <div class="menu-dropdown-separator" data-advanced></div>
             <div class="menu-dropdown-item" data-action="exit">Exit</div>
           </div>
         </div>
@@ -1448,15 +1448,9 @@
         <div class="menu-item" data-menu="import">
           Import
           <div class="menu-dropdown" id="import-menu">
-            <div class="menu-dropdown-item" data-action="import-catalog">
-              Constellation Catalog...
-            </div>
-            <div class="menu-dropdown-item" data-action="import-file">
-              From TLE File...
-            </div>
-            <div class="menu-dropdown-item" data-action="import-paste">
-              Paste TLE Text...
-            </div>
+            <div class="menu-dropdown-item" data-action="import-catalog">Satellite Catalog...</div>
+            <div class="menu-dropdown-item" data-action="import-file" data-advanced>TLE File...</div>
+            <div class="menu-dropdown-item" data-action="import-paste" data-advanced>Paste TLE...</div>
             <div class="menu-dropdown-separator"></div>
           </div>
         </div>
@@ -1485,123 +1479,97 @@
         <div class="menu-item" data-menu="view">
           View
           <div class="menu-dropdown">
-            <div class="menu-dropdown-item" data-action="view-eci">
+            <div class="menu-dropdown-item" data-action="view-eci" data-advanced>
               ☐ ECI Axes
             </div>
-            <div class="menu-dropdown-item" data-action="view-ecef">
+            <div class="menu-dropdown-item" data-action="view-ecef" data-advanced>
               ☐ ECEF Axes
             </div>
-            <div class="menu-dropdown-separator"></div>
+            <div class="menu-dropdown-separator" data-advanced></div>
             <div class="menu-dropdown-item" data-action="view-moon">
               ☑ Moon
             </div>
-            <div class="menu-dropdown-item" data-action="view-lagrange">
-              ☐ Earth–Moon Lagrange Points
+            <div class="menu-dropdown-item" data-action="view-lagrange" data-advanced>
+              ☐ Lagrange Points
             </div>
-            <div class="menu-dropdown-item" data-action="view-em-rotating">
-              ☐ Earth–Moon Rotating View
+            <div class="menu-dropdown-item" data-action="view-em-rotating" data-advanced>
+              ☐ Rotating Earth–Moon Frame
             </div>
             <div class="menu-dropdown-separator"></div>
             <div class="menu-dropdown-item" data-action="view-trails">
-              ☑ Show Trails
-            </div>
-            <div class="menu-dropdown-item" data-action="clear-trails">
-              Clear Trails
+              ☑ Trails
             </div>
             <div class="menu-dropdown-separator"></div>
             <div class="menu-dropdown-item" data-action="view-reset">
               Reset View<span class="shortcut">Home</span>
             </div>
-            <div class="menu-dropdown-item" data-action="view-earth">
-              Focus Earth
-            </div>
-            <div class="menu-dropdown-item" data-action="view-focus-moon">
-              Focus Moon
-            </div>
+            <div class="menu-dropdown-item" data-action="view-fit">Fit All</div>
+            <div class="menu-dropdown-item" data-action="view-focus">Focus Mode<span class="shortcut">F</span></div>
+            <div class="menu-dropdown-item" data-action="view-earth">Center on Earth</div>
+            <div class="menu-dropdown-item" data-action="view-focus-moon">Center on Moon</div>
             <div class="menu-dropdown-item" data-action="view-ground">
-              Ground View from Selected Site<span class="shortcut">G</span>
+              Ground View<span class="shortcut">G</span>
             </div>
             <div class="menu-dropdown-separator"></div>
-            <div class="menu-dropdown-item" data-action="frames-settings">
+            <div class="menu-dropdown-item" data-action="toggle-desktop-icons">Desktop Icons</div>
+            <div class="menu-dropdown-item" data-action="toggle-sounds">Sounds</div>
+            <div class="menu-dropdown-item" data-action="toggle-screensaver">Screensaver After 5 Minutes</div>
+            <div class="menu-dropdown-item" data-action="start-screensaver">Start Screensaver</div>
+            <div class="menu-dropdown-separator" data-advanced></div>
+            <div class="menu-dropdown-item" data-action="frames-settings" data-advanced>
               Frames &amp; Propagator…
             </div>
           </div>
         </div>
-        <div class="menu-item" data-menu="camera">
+        <div class="menu-item" data-menu="camera" data-advanced>
           Camera
           <div class="menu-dropdown">
-            <div class="menu-dropdown-item" data-action="camera-editor">
-              Cinematic Editor...
-            </div>
+            <div class="menu-dropdown-item" data-action="camera-editor">Editor...</div>
             <div class="menu-dropdown-separator"></div>
-            <div class="menu-dropdown-item" data-action="camera-capture">
-              Capture Current View
-            </div>
-            <div class="menu-dropdown-item" data-action="camera-play">
-              Play Cinematic
-            </div>
-            <div class="menu-dropdown-item" data-action="camera-stop">
-              Stop Cinematic
-            </div>
+            <div class="menu-dropdown-item" data-action="camera-capture">Capture View</div>
+            <div class="menu-dropdown-item" data-action="camera-play">Play</div>
+            <div class="menu-dropdown-item" data-action="camera-stop">Stop</div>
           </div>
         </div>
         <div class="menu-item" data-menu="insert">
           Insert
           <div class="menu-dropdown">
-            <div class="menu-dropdown-item" data-action="add-constellation">
-              Constellation...
-            </div>
-            <div class="menu-dropdown-item" data-action="add-satellite">
-              Satellite...
-            </div>
+            <div class="menu-dropdown-item" data-action="add-constellation">Constellation</div>
+            <div class="menu-dropdown-item" data-action="add-satellite">Satellite</div>
             <div class="menu-dropdown-separator"></div>
-            <div class="menu-dropdown-item" data-action="add-target">
-              Ground Target...
-            </div>
-            <div class="menu-dropdown-separator"></div>
-            <div class="menu-dropdown-item" data-action="add-sensor">
-              Sensor...
-            </div>
-            <div class="menu-dropdown-item" data-action="add-propulsion">
-              Propulsion &amp; Maneuvers...
-            </div>
+            <div class="menu-dropdown-item" data-action="add-target">Ground Target</div>
+            <div class="menu-dropdown-item" data-action="add-mover">Mover</div>
+            <div class="menu-dropdown-separator" data-advanced></div>
+            <div class="menu-dropdown-item" data-action="add-sensor" data-advanced>Sensor</div>
+            <div class="menu-dropdown-item" data-action="add-propulsion" data-advanced>Propulsion</div>
           </div>
         </div>
         <div class="menu-item" data-menu="analysis">
           Analysis
           <div class="menu-dropdown">
-            <div class="menu-dropdown-item" data-action="run-contact">
-              Contact Analysis...
-            </div>
-            <div class="menu-dropdown-item" data-action="run-coverage">
-              Coverage Analysis...
-            </div>
-            <div class="menu-dropdown-separator"></div>
-            <div class="menu-dropdown-item" data-action="run-access">
+            <div class="menu-dropdown-item" data-action="run-contact">Contacts</div>
+            <div class="menu-dropdown-item" data-action="run-coverage" data-advanced>Coverage</div>
+            <div class="menu-dropdown-separator" data-advanced></div>
+            <div class="menu-dropdown-item" data-action="run-access" data-advanced>
               Access Report
             </div>
-            <div class="menu-dropdown-item" data-action="run-lighting">
-              Lighting Times
+            <div class="menu-dropdown-item" data-action="run-lighting" data-advanced>Lighting Report</div>
+            <div class="menu-dropdown-item" data-action="open-imaging">
+              Synthetic Imagery...
             </div>
-            <div class="menu-dropdown-separator"></div>
-            <div class="menu-dropdown-item" data-action="show-results">
-              View Results
-            </div>
+            <div class="menu-dropdown-item" data-action="open-sweep" data-advanced>Parameter Sweep...</div>
+            <div class="menu-dropdown-separator" data-advanced></div>
+            <div class="menu-dropdown-item" data-action="show-results" data-advanced>Results</div>
           </div>
         </div>
         <div class="menu-item" data-menu="help">
           Help
           <div class="menu-dropdown">
-            <div class="menu-dropdown-item" data-action="help-contents">
-              Contents<span class="shortcut">F1</span>
-            </div>
-            <div class="menu-dropdown-item" data-action="help-shortcuts">
-              Keyboard Shortcuts
-            </div>
+            <div class="menu-dropdown-item" data-action="getting-started">Getting Started</div>
+            <div class="menu-dropdown-item" data-action="tour">Guided Tour</div>
+            <div class="menu-dropdown-item" data-action="help-shortcuts">Keyboard Shortcuts<span class="shortcut">F1</span></div>
             <div class="menu-dropdown-separator"></div>
-            <div class="menu-dropdown-item" data-action="help-about">
-              About Old Reliable...
-            </div>
+            <div class="menu-dropdown-item" data-action="help-about">About</div>
           </div>
         </div>
       </div>
@@ -1647,7 +1615,7 @@
             <circle cx="12" cy="10" r="3" />
           </svg>
         </div>
-        <div class="toolbar-btn" id="btn-add-mover" title="Add Mover">
+        <div class="toolbar-btn" id="btn-add-mover" data-advanced title="Add Mover">
           <svg
             width="16"
             height="16"
@@ -1661,7 +1629,7 @@
             />
           </svg>
         </div>
-        <div class="toolbar-btn" id="btn-clear-all" title="Clear All Objects">
+        <div class="toolbar-btn" id="btn-clear-all" data-advanced title="Clear All">
           <svg
             width="16"
             height="16"
@@ -1676,11 +1644,11 @@
             />
           </svg>
         </div>
-        <div class="toolbar-separator"></div>
+        <div class="toolbar-separator" data-advanced></div>
         <div
           class="toolbar-btn"
-          id="btn-embed-view"
-          title="Embed Current View (copy an iframe for another web page)"
+          id="btn-embed-view" data-advanced
+          title="Embed"
           role="button"
           tabindex="0"
           aria-label="Embed current view"
@@ -1699,7 +1667,8 @@
           </svg>
         </div>
         <div class="toolbar-separator"></div>
-        <div class="toolbar-btn" id="btn-reverse" title="Reverse Time">
+        <div class="playback-tools" role="group" aria-label="Simulation playback">
+        <div class="toolbar-btn" id="btn-reverse" title="Reverse">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
             <polygon points="5 12 16 5 16 19" />
           </svg>
@@ -1711,55 +1680,33 @@
           </svg>
         </div>
         <div class="toolbar-btn" id="btn-play" title="Play">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-            <polygon points="5 3 19 12 5 21" />
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="#006000">
+            <path d="M4 2h2v1h2v1h1v1h2v1h2v1h1v2h-1v1h-2v1H9v1H8v1H6v1H4z" />
           </svg>
         </div>
-        <div class="toolbar-btn" id="btn-reset" title="Reset">
+        <div class="toolbar-btn" id="btn-reset" title="Back to start">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
             <rect x="6" y="6" width="12" height="12" />
           </svg>
         </div>
         <div class="toolbar-separator"></div>
-        <div class="toolbar-btn" id="btn-speed-down" title="Slow Down (÷10)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-            <circle cx="10" cy="12" r="6" />
-            <rect x="3" y="15" width="18" height="4" rx="2" />
-            <circle cx="19" cy="9" r="1.5" />
-            <rect x="18" y="10" width="2" height="6" />
-          </svg>
+        <div class="toolbar-btn" id="btn-speed-down" title="Slower (÷10)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M7 3v10H6v-1H5v-1H4v-1H3V9H2V7h1V6h1V5h1V4h1V3zM14 3v10h-1v-1h-1v-1h-1v-1h-1V9H9V7h1V6h1V5h1V4h1V3z" /></svg>
         </div>
         <span
           id="speed-display"
           style="min-width: 50px; text-align: center; font-size: 10px"
           >10x</span
         >
-        <div class="toolbar-btn" id="btn-speed-up" title="Speed Up (×10)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-            <ellipse cx="11" cy="15" rx="6" ry="4" />
-            <circle cx="16" cy="10" r="3" />
-            <ellipse
-              cx="14.5"
-              cy="5"
-              rx="1"
-              ry="4"
-              transform="rotate(20 14.5 5)"
-            />
-            <ellipse
-              cx="17.5"
-              cy="5"
-              rx="1"
-              ry="4"
-              transform="rotate(40 17.5 5)"
-            />
-            <circle cx="4" cy="14" r="2" />
-          </svg>
+        <div class="toolbar-btn" id="btn-speed-up" title="Faster (×10)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3v10h1v-1h1v-1h1v-1h1V9h1V7H6V6H5V5H4V4H3V3zM9 3v10h1v-1h1v-1h1v-1h1V9h1V7h-1V6h-1V5h-1V4h-1V3z" /></svg>
+        </div>
         </div>
         <div class="toolbar-separator"></div>
         <div
           class="toolbar-btn"
           id="btn-contact-analysis"
-          title="Contact Analysis"
+          title="Analysis"
         >
           <svg
             width="16"
@@ -1774,7 +1721,7 @@
             <line x1="6" y1="20" x2="6" y2="14" />
           </svg>
         </div>
-        <div class="toolbar-btn" id="btn-toggle-repl" title="Toggle REPL">
+        <div class="toolbar-btn" id="btn-toggle-repl" data-advanced title="REPL">
           <svg
             width="16"
             height="16"
@@ -1787,10 +1734,31 @@
             <line x1="12" y1="19" x2="20" y2="19" />
           </svg>
         </div>
+        <div class="toolbar-separator"></div>
+        <button class="toolbar-btn" id="btn-toggle-tree" aria-controls="sidebar-pane" aria-expanded="true" title="Object list">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M0 1h16v14H0z"/><path fill="#fff" d="M1 2h14v12H1z"/><path fill="#000080" d="M1 2h14v2H1zM1 5h5v9H1z"/>
+            <path fill="#808080" d="M8 6h6v1H8zm0 3h6v1H8zm0 3h4v1H8z"/>
+          </svg>
+        </button>
+        <button class="toolbar-btn" id="btn-toggle-properties" aria-controls="props-pane" aria-expanded="true" title="Properties">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M0 1h16v14H0z"/><path fill="#fff" d="M1 2h14v12H1z"/><path fill="#000080" d="M1 2h14v2H1zM10 5h5v9h-5z"/>
+            <path fill="#808080" d="M2 6h6v1H2zm0 3h6v1H2zm0 3h4v1H2z"/>
+          </svg>
+        </button>
+        <button class="toolbar-text-btn" id="btn-fit-scene" data-action="view-fit" title="Fit all">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M0 0h5v2H2v3H0zm16 0h-5v2h3v3h2zM0 16h5v-2H2v-3H0zm16 0h-5v-2h3v-3h2z"/>
+            <circle cx="8" cy="8" r="4" fill="#000080"/><path fill="#00ffff" d="M5 6h4v2H7v2H5z"/>
+          </svg>
+          Fit All
+        </button>
+        <button class="toolbar-text-btn" id="btn-focus" data-action="view-focus" aria-pressed="false" title="Hide panels (F)">Focus</button>
         <div
           class="toolbar-btn"
-          id="btn-camera-fullscreen"
-          title="Camera Fullscreen"
+          id="btn-camera-fullscreen" data-advanced
+          title="Fullscreen"
         >
           <svg
             width="16"
@@ -1812,7 +1780,7 @@
             type="button"
             class="toolbar-text-btn"
             id="btn-layers"
-            title="Display layers, map and sky"
+            title="Layers, map and sky"
             aria-haspopup="true"
             aria-expanded="false"
             aria-controls="layers-panel"
@@ -1826,16 +1794,17 @@
               <label><input type="checkbox" id="show-names" checked /> Names</label>
               <label><input type="checkbox" id="show-trails" /> Trails</label>
               <label><input type="checkbox" id="show-sensors" checked /> Sensors</label>
-              <label title="Show the selected satellite's 3D bus model"><input type="checkbox" id="show-model" /> 3D model</label>
-              <label class="indent"><input type="checkbox" id="show-rings" disabled /> Attitude rings</label>
-              <label><input type="checkbox" id="show-orbit-handles" /> Handles</label>
+              <label title="Selected satellite only"><input type="checkbox" id="show-model" /> 3D model</label>
+              <label class="indent" data-advanced><input type="checkbox" id="show-rings" disabled /> Attitude rings</label>
+              <label data-advanced><input type="checkbox" id="show-orbit-handles" /> Handles</label>
             </fieldset>
             <fieldset>
               <legend>Globe</legend>
               <label><input type="checkbox" id="show-clouds" /> Clouds</label>
               <label><input type="checkbox" id="show-grid" /> Lat/lon grid</label>
-              <label title="Atmospheric haze and aberration in views from the ground: the horizon hazes over, stars and satellites fade and redden low in the sky, colours separate and the image shimmers near the horizon"><input type="checkbox" id="show-haze" checked /> Ground haze</label>
-              <label class="select-row" title="Globe style: the lit natural Earth, a green phosphor vector map with country borders, or a flat gray map on white">
+              <label data-advanced title="Atmospheric haze, reddening and shimmer in ground views"><input type="checkbox" id="show-haze" checked /> Ground haze</label>
+              <label data-advanced title="Glow around links and city lights"><input type="checkbox" id="show-glow" /> Glow</label>
+              <label class="select-row" >
                 <span>Map</span>
                 <select id="map-theme" aria-label="Map theme">
                   <option value="natural" selected>Natural</option>
@@ -1843,7 +1812,7 @@
                   <option value="paper">Paper</option>
                 </select>
               </label>
-              <label class="select-row" title="Sky behind the scene. Auto: stars from space and at night, a sunlit sky from the ground by day">
+              <label class="select-row" title="Auto: stars from space and at night, daylight from the ground by day">
                 <span>Sky</span>
                 <select id="sky-mode" aria-label="Sky">
                   <option value="auto" selected>Auto</option>
@@ -1855,7 +1824,12 @@
           </div>
         </div>
         <div class="toolbar-spacer"></div>
-        <div class="toolbar-btn" id="btn-tutorial" title="Tutorial">
+        <button type="button" class="toolbar-text-btn" id="btn-share" data-action="share" title="Copy link">Share</button>
+        <div class="level-switch" role="group" aria-label="View">
+          <button type="button" class="toolbar-text-btn" id="btn-level-simple" data-action="level-simple" aria-pressed="true">Simple</button>
+          <button type="button" class="toolbar-text-btn" id="btn-level-advanced" data-action="level-advanced" aria-pressed="false">Advanced</button>
+        </div>
+        <div class="toolbar-btn" id="btn-tutorial" title="Guided tour">
           <img
             src="textures/earthy.png"
             alt="Tutorial"
@@ -1881,7 +1855,24 @@
       </div>
       <div class="main-content">
         <div class="sidebar" id="sidebar-pane">
-          <div class="sidebar-header">Scenario Objects</div>
+          <section id="getting-started" aria-label="Getting Started" hidden>
+            <div class="window-titlebar">Getting Started
+              <button class="window-btn" id="close-start" aria-label="Dismiss Getting Started" title="Dismiss. Reopen from Help.">&times;</button>
+            </div>
+            <div class="start-content">
+              <img src="textures/earthy.png" width="32" height="32" alt="" />
+              Drag to rotate, scroll to zoom. Right-click for actions.
+              <button class="btn" id="start-tour">Guided tour</button>
+              <b>Try a mission:</b>
+              <button class="btn" data-action="scenario:free-return.json">Lunar free return</button>
+              <button class="btn" data-action="scenario:leo-imaging-passes.json">LEO imaging passes</button>
+              <button class="btn" data-action="scenario:synthetic-imagery.json">Satellite pictures</button>
+              <button class="btn" data-action="frames-settings" data-advanced>Frames &amp; Propagator...</button>
+            </div>
+          </section>
+          <div class="sidebar-header">Objects</div>
+          <input type="search" id="object-search" aria-label="Find scenario objects" placeholder="Find"  />
+          <div id="search-status" role="status" hidden></div>
           <div class="tree-container" id="object-tree"></div>
         </div>
         <div class="h-resizer" id="left-resizer"></div>
@@ -1892,14 +1883,15 @@
             class="time-controls"
             style="position: absolute; bottom: 0; left: 0; right: 0"
           >
-            <span>Time:</span>
+            <span id="playback-state" aria-live="polite">Paused</span>
             <div class="time-display" id="sim-time">
               2024-01-01 00:00:00 UTC
             </div>
-            <span>Time Acceleration:</span>
+            <span class="rate-label">Speed:</span>
             <input
               type="number"
               id="time-rate"
+              aria-label="Playback speed"
               value="10"
               min="-3600"
               max="36000"
@@ -1923,7 +1915,7 @@
                 <span id="burn-hud-countdown" class="burn-hud-field burn-hud-countdown"></span>
                 <span id="burn-hud-dv" class="burn-hud-field burn-hud-dv"></span>
                 <span class="burn-hud-field burn-hud-prop" title="Propellant remaining"><span class="burn-hud-prop-bar"><span id="burn-hud-prop-fill"></span></span><span id="burn-hud-prop"></span></span>
-                <button id="burn-hud-jump" class="burn-hud-jump" type="button" title="Move the clock to one minute before the next burn">T−60 s</button>
+                <button id="burn-hud-jump" class="burn-hud-jump" type="button" title="Jump to one minute before the next burn">T−60 s</button>
               </div>
             </div>
           </div>
@@ -1932,68 +1924,57 @@
         <div class="h-resizer" id="right-resizer"></div>
         <div class="properties-panel" id="props-pane">
           <div class="panel-tabs">
-            <div class="panel-tab active" data-tab="properties">Props</div>
-            <div class="panel-tab" data-tab="links">Network</div>
-            <div class="panel-tab" data-tab="analysis">Covg</div>
-            <div class="panel-tab" data-tab="coord">Trails</div>
-            <div class="panel-tab" data-tab="report">Report</div>
+            <div class="panel-tab active" data-tab="properties">Properties</div>
+            <div class="panel-tab" data-tab="links" data-advanced>Network</div>
+            <div class="panel-tab" data-tab="analysis" data-advanced>Analysis</div>
+            <div class="panel-tab" data-tab="coord" data-advanced>Trails</div>
+            <div class="panel-tab" data-tab="report" data-advanced>Report</div>
           </div>
           <div class="panel-content">
             <div class="tab-page active" id="tab-properties">
-              <div
-                id="prop-common-header"
-                style="
-                  padding: 0 0 4px 0;
-                  margin-bottom: 4px;
-                  border-bottom: 1px solid #808080;
-                  display: none;
-                  font-weight: bold;
-                "
-              >
-                ID:
-                <span
-                  id="prop-id-display"
-                  style="
-                    font-weight: normal;
-                    font-family: &quot;Courier New&quot;, monospace;
-                  "
-                ></span>
+              <div id="prop-common-header" class="prop-common-header" style="display: none">
+                <label for="prop-name">Name:</label>
+                <input type="text" id="prop-name" maxlength="120" autocomplete="off" spellcheck="false" />
+                <div data-advanced>ID: <span id="prop-id-display"></span></div>
               </div>
               <div id="props-none">
-                <p style="color: #808080; text-align: center; margin-top: 20px">
-                  Select an object from the sidebar
+                <p id="props-none-text" style="color: #808080; text-align: center; margin-top: 20px">
+                  Nothing selected
                 </p>
               </div>
               <div id="props-satellite" style="display: none">
                 <p id="prop-ephemeris-note" class="prop-ephemeris-note" hidden></p>
                 <fieldset id="prop-orbit-fieldset">
                   <legend>Orbital Elements</legend>
+                  <div class="orbit-pairs">
                   <div class="form-group">
-                    <label>SMA (km):</label
+                    <label for="prop-sma" title="Semi-major axis: half the long axis of the orbit, measured from the body's center, not its surface.">SMA (km):</label
                     ><input type="number" id="prop-sma" step="1" />
                   </div>
                   <div class="form-group">
-                    <label>Ecc:</label
+                    <label for="prop-ecc" title="Eccentricity: 0 is circular. Elliptical orbits require a value below 1.">Ecc:</label
                     ><input type="number" id="prop-ecc" step="0.001" />
                   </div>
                   <div class="form-group">
-                    <label>Inc (deg):</label
+                    <label for="prop-inc" title="Inclination: angle of the orbital plane to the equator. 90 degrees is polar.">Inc (deg):</label
                     ><input type="number" id="prop-inc" step="0.1" min="0" max="180" />
                   </div>
                   <div class="form-group">
-                    <label>RAAN (deg):</label
+                    <label for="prop-raan" title="Right ascension of the ascending node: where the orbit crosses the equator moving north.">RAAN (deg):</label
                     ><input type="number" id="prop-raan" step="0.1" />
                   </div>
                   <div class="form-group">
-                    <label>AoP (deg):</label
+                    <label for="prop-argp" title="Argument of periapsis: angle from the ascending node to the closest approach.">AoP (deg):</label
                     ><input type="number" id="prop-argp" step="0.1" />
                   </div>
                   <div class="form-group">
-                    <label>MA (deg):</label
+                    <label for="prop-ma" title="Mean anomaly: orbital phase at the epoch, measured from periapsis.">MA (deg):</label
                     ><input type="number" id="prop-ma" step="0.1" />
                   </div>
-                  <div class="form-group">
-                    <label>Epoch:</label
+                  </div>
+                  <p id="orbit-feedback" role="status" hidden></p>
+                  <div class="form-group" data-advanced>
+                    <label for="prop-epoch">Epoch (UTC):</label
                     ><input
                       type="datetime-local"
                       id="prop-epoch"
@@ -2001,27 +1982,27 @@
                       style="width: 100%; font-size: 10px"
                     />
                   </div>
-                  <div class="form-group">
-                    <label title="Body the orbital elements are referred to. Moon-centred elements use ECI-parallel axes and need the numerical propagator.">Central body:</label
+                  <div class="form-group" data-advanced>
+                    <label title="The Moon needs the numerical propagator">Central body:</label
                     ><select id="prop-central-body">
                       <option value="earth">Earth</option>
                       <option value="moon">Moon</option>
                     </select>
                   </div>
-                  <div class="form-group">
-                    <label title="Place the satellite at rest in the Earth–Moon rotating frame at a libration point, at the current simulation time. Switches to the numerical propagator with Moon gravity.">Place at:</label
+                  <div class="form-group" data-advanced>
+                    <label title="At rest in the rotating frame now; switches to the numerical propagator">Place at:</label
                     ><span style="display: flex; gap: 2px"
                       ><select id="prop-lagrange-point" style="flex: 1">
-                        <option value="L1">Earth–Moon L1</option>
-                        <option value="L2">Earth–Moon L2</option>
-                        <option value="L3">Earth–Moon L3</option>
-                        <option value="L4">Earth–Moon L4</option>
-                        <option value="L5">Earth–Moon L5</option>
+                        <option value="L1">L1</option>
+                        <option value="L2">L2</option>
+                        <option value="L3">L3</option>
+                        <option value="L4">L4</option>
+                        <option value="L5">L5</option>
                       </select
                       ><button id="btn-place-lagrange" type="button">Place</button></span
                     >
                   </div>
-                  <div class="form-group">
+                  <div class="form-group" data-advanced>
                     <label>Propagator:</label
                     ><select id="prop-propagator">
                       <option value="j2">J2-perturbed Keplerian</option>
@@ -2029,7 +2010,7 @@
                       <option value="numerical">Numerical (RKF7(8), EGM96)</option>
                     </select>
                   </div>
-                  <div id="prop-force-model" style="display: none">
+                  <div id="prop-force-model" data-advanced style="display: none">
                     <div class="form-group">
                       <label title="EGM96 degree and order, 0 to 20">Gravity d×o:</label
                       ><span style="display: flex; gap: 2px"
@@ -2079,12 +2060,11 @@
                     </div>
                   </div>
                 </fieldset>
-                <button class="btn" id="btn-apply-sat">Apply</button>
-                <fieldset id="bus-config-fieldset" style="margin-top: 8px">
+                <fieldset id="bus-config-fieldset" data-advanced data-fold-default style="margin-top: 8px">
                   <legend>Attitude &amp; Bus</legend>
                   <div id="bus-none">
-                    <p id="bus-none-text" style="color: #808080; margin: 2px 0 6px">No solar arrays, radiator or battery modeled.</p>
-                    <button class="btn" id="btn-bus-add">Add default bus</button>
+                    <p id="bus-none-text" style="color: #808080; margin: 2px 0 6px">Not modeled.</p>
+                    <button class="btn" id="btn-bus-add">Add Bus</button>
                   </div>
                   <div id="bus-config">
                     <div class="form-group">
@@ -2107,7 +2087,7 @@
                         ><input type="number" id="prop-bus-el" step="1" min="-90" max="90" />
                       </div>
                     </div>
-                    <button class="btn" id="btn-bus-offset-reset">Zero offset</button>
+                    <button class="btn" id="btn-bus-offset-reset">Zero Offset</button>
                     <div class="form-group">
                       <label for="prop-bus-array-tracking">Array drive:</label
                       ><select id="prop-bus-array-tracking">
@@ -2151,21 +2131,21 @@
                       <label for="prop-bus-temp0">Initial bus temp (°C):</label
                       ><input type="number" id="prop-bus-temp0" step="1" min="-150" max="150" />
                     </div>
-                    <button class="btn" id="btn-bus-remove">Remove bus</button>
+                    <button class="btn" id="btn-bus-remove">Remove Bus</button>
                   </div>
                 </fieldset>
-                <fieldset id="bus-status-fieldset" style="margin-top: 8px">
-                  <legend>Power &amp; Thermal Status</legend>
+                <fieldset id="bus-status-fieldset" data-advanced style="margin-top: 8px">
+                  <legend>Power &amp; Thermal</legend>
                   <table id="bus-status" class="bus-status"></table>
                   <div class="bus-soc-bar" aria-hidden="true"><div id="bus-soc-fill"></div></div>
                   <canvas id="bus-chart" aria-label="Battery state of charge, array power vs load, and bus temperature over the next two orbits"></canvas>
                   <div id="bus-chart-caption" class="bus-chart-caption"></div>
                 </fieldset>
-                <fieldset id="prop-config-fieldset" style="margin-top: 8px">
+                <fieldset id="prop-config-fieldset" data-advanced style="margin-top: 8px">
                   <legend>Propulsion</legend>
                   <div id="prop-none">
-                    <p style="color: #808080; margin: 2px 0 6px">No thrusters or propellant modeled.</p>
-                    <button class="btn" id="btn-prop-add">Add default propulsion</button>
+                    <p style="color: #808080; margin: 2px 0 6px">Not modeled.</p>
+                    <button class="btn" id="btn-prop-add">Add Propulsion</button>
                   </div>
                   <div id="prop-config">
                     <div class="form-group">
@@ -2192,10 +2172,10 @@
                       <label for="prop-ep-power">Electric power at full thrust (W):</label
                       ><input type="number" id="prop-ep-power" step="10" min="0" max="1000000" />
                     </div>
-                    <button class="btn" id="btn-prop-remove">Remove propulsion</button>
+                    <button class="btn" id="btn-prop-remove">Remove Propulsion</button>
                   </div>
                 </fieldset>
-                <fieldset id="mnv-fieldset" style="margin-top: 8px">
+                <fieldset id="mnv-fieldset" data-advanced style="margin-top: 8px">
                   <legend>Maneuvers</legend>
                   <div id="mnv-unavailable" class="mnv-unavailable" role="note" hidden>
                     <span id="mnv-unavailable-text"></span>
@@ -2204,19 +2184,19 @@
                   <div id="mnv-editor">
                   <div id="mnv-gantt-wrap" class="mnv-gantt-wrap" hidden>
                     <canvas id="mnv-gantt" aria-label="Burn timeline: one lane per maneuver; click a burn to jump the clock a minute before it"></canvas>
-                    <div class="bus-chart-caption">◆ impulse (size ∝ Δv) · bar: maneuver window · solid: electric arcs · past greyed · click to jump</div>
+                    <div class="bus-chart-caption">◆ impulse · solid: electric · click to jump</div>
                   </div>
                   <table id="mnv-list" class="bus-status mnv-list"></table>
                   <div class="form-group">
                     <label for="mnv-kind">Add:</label
                     ><select id="mnv-kind">
-                      <option value="deltaV">Impulsive Δv burn (RTN)</option>
-                      <option value="coplanarTransfer">Impulsive transfer to new a, e, ω</option>
-                      <option value="planeChange">Impulsive plane change</option>
-                      <option value="lambert">Impulsive rendezvous (Lambert)</option>
-                      <option value="lowThrust">Low-thrust rendezvous (closed-form J2)</option>
-                      <option value="qLaw">Low-thrust Q-law transfer to a, e, i</option>
-                      <option value="lunarTransfer">Low-thrust transfer to a lunar orbit</option>
+                      <option value="deltaV">Impulse (RTN)</option>
+                      <option value="coplanarTransfer">Transfer to a, e, ω</option>
+                      <option value="planeChange">Plane change</option>
+                      <option value="lambert">Rendezvous (Lambert)</option>
+                      <option value="lowThrust">Low-thrust rendezvous</option>
+                      <option value="qLaw">Low-thrust transfer to a, e, i</option>
+                      <option value="lunarTransfer">Low-thrust transfer to the Moon</option>
                     </select>
                   </div>
                   <div class="form-group">
@@ -2270,19 +2250,19 @@
                         <div class="form-group"><label for="mnv-t-argp">ω (°):</label><input type="number" id="mnv-t-argp" step="0.1" /></div>
                         <div class="form-group"><label for="mnv-t-m">M (°):</label><input type="number" id="mnv-t-m" step="0.1" /></div>
                       </div>
-                      <p class="bus-hint">Mean elements at the start time.</p>
+                      <p class="bus-hint">Mean elements at start.</p>
                     </div>
                   </div>
                   <p class="bus-hint" id="mnv-hint"></p>
-                  <div id="mnv-guidance" class="mnv-guidance" hidden></div>
-                  <button class="btn" id="btn-mnv-add">Add maneuver</button>
-                  <button class="btn" id="btn-mnv-optimize" data-mnv-kinds="lambert">Cheapest in next day</button>
-                  <button class="btn" id="btn-mnv-find-duration" data-mnv-kinds="lowThrust">Find feasible duration</button>
-                  <button class="btn" id="btn-mnv-apply-fix" hidden>Apply fix</button>
+                  <div id="mnv-guidance" class="mnv-guidance" role="status" hidden></div>
+                  <button class="btn" id="btn-mnv-add">Add Maneuver</button>
+                  <button class="btn" id="btn-mnv-optimize" data-mnv-kinds="lambert">Cheapest in 24 h</button>
+                  <button class="btn" id="btn-mnv-find-duration" data-mnv-kinds="lowThrust">Find Duration</button>
+                  <button class="btn" id="btn-mnv-apply-fix" hidden>Apply Fix</button>
                   </div>
                 </fieldset>
-                <fieldset id="prop-status-fieldset" style="margin-top: 8px">
-                  <legend>Propellant &amp; Power Status</legend>
+                <fieldset id="prop-status-fieldset" data-advanced style="margin-top: 8px">
+                  <legend>Propellant &amp; Power</legend>
                   <table id="prop-status" class="bus-status"></table>
                   <div class="bus-soc-bar" aria-hidden="true"><div id="prop-fill"></div></div>
                   <div class="form-group">
@@ -2296,12 +2276,12 @@
                   <canvas id="prop-chart" aria-label="Propellant, thruster power and battery state of charge over time"></canvas>
                   <div id="prop-chart-caption" class="bus-chart-caption"></div>
                   <div class="form-group" style="margin-top: 6px">
-                    <label>Reachability overlay (current propellant):</label>
-                    <label style="display: inline"><input type="checkbox" id="reach-impulsive" /> Chemical, single impulse</label>
-                    <label style="display: inline; margin-left: 8px"><input type="checkbox" id="reach-lowthrust" /> Electric, low thrust</label>
+                    <label>Reachable region:</label>
+                    <label style="display: inline"><input type="checkbox" id="reach-impulsive" /> Chemical (orange)</label>
+                    <label style="display: inline; margin-left: 8px"><input type="checkbox" id="reach-lowthrust" /> Electric (blue)</label>
                   </div>
                   <table id="reach-status" class="bus-status"></table>
-                  <p class="bus-hint">Orange: points reachable with one chemical burn anywhere on the current orbit (Xue, Li &amp; Baoyin, JGCD 2010). Blue: radius and plane band reachable with the electric Δv (Edelbaum, 1961). Two-body, any arrival time.</p>
+                  <p class="bus-hint" title="Chemical: Xue, Li &amp; Baoyin, JGCD 2010. Electric: Edelbaum, 1961.">One burn or all electric Δv; two-body, any arrival time.</p>
                 </fieldset>
               </div>
               <div id="props-target" style="display: none">
@@ -2309,7 +2289,7 @@
                   <legend>Position</legend>
                   <div class="form-group">
                     <label>Body:</label>
-                    <select id="prop-target-body" title="Earth: geodetic WGS84 latitude and longitude. Moon: selenographic latitude and east longitude (IAU mean-Earth frame) on the mean 1737.4 km sphere">
+                    <select id="prop-target-body" title="Earth: WGS84. Moon: selenographic">
                       <option value="earth">Earth</option>
                       <option value="moon">Moon</option>
                     </select>
@@ -2323,7 +2303,6 @@
                     ><input type="number" id="prop-lon" step="0.01" />
                   </div>
                 </fieldset>
-                <button class="btn" id="btn-apply-target">Apply</button>
               </div>
               <div id="props-sensor" style="display: none">
                 <fieldset>
@@ -2426,38 +2405,38 @@
                       min="0"
                       max="90"
                       value="0"
-                      placeholder="0 = none (off-nadir minimum)"
+                      placeholder="0 = none"
                     />
                   </div>
                   <details id="prop-sensor-more-constraints" class="constraint-more">
                     <summary>More constraints</summary>
                   <div class="form-group">
                     <label>Sun Exclusion (deg):</label
-                    ><input type="number" id="prop-sensor-sun-excl" step="1" min="0" max="180" placeholder="blank = off" title="Minimum angle between the line of sight and the Sun, seen from the satellite" />
+                    ><input type="number" id="prop-sensor-sun-excl" step="1" min="0" max="180" placeholder="off" title="Minimum angle between the line of sight and the Sun, seen from the satellite" />
                   </div>
                   <div class="form-group">
                     <label>Moon Exclusion (deg):</label
-                    ><input type="number" id="prop-sensor-moon-excl" step="1" min="0" max="180" placeholder="blank = off" title="Minimum angle between the line of sight and the Moon, seen from the satellite" />
+                    ><input type="number" id="prop-sensor-moon-excl" step="1" min="0" max="180" placeholder="off" title="Minimum angle between the line of sight and the Moon, seen from the satellite" />
                   </div>
                   <div class="form-group">
                     <label>Earth Limb Excl. (deg):</label
-                    ><input type="number" id="prop-sensor-limb-excl" step="1" min="0" max="90" placeholder="blank = off" title="Minimum angle between the line of sight and Earth's limb" />
+                    ><input type="number" id="prop-sensor-limb-excl" step="1" min="0" max="90" placeholder="off" title="Minimum angle between the line of sight and Earth's limb" />
                   </div>
                   <div class="form-group">
                     <label>Sun Elev. Min (deg):</label
-                    ><input type="number" id="prop-sensor-sunel-min" step="1" min="-90" max="90" placeholder="blank = off" title="Sun elevation at the target must be at least this" />
+                    ><input type="number" id="prop-sensor-sunel-min" step="1" min="-90" max="90" placeholder="off" title="Sun elevation at the target must be at least this" />
                   </div>
                   <div class="form-group">
                     <label>Sun Elev. Max (deg):</label
-                    ><input type="number" id="prop-sensor-sunel-max" step="1" min="-90" max="90" placeholder="blank = off" title="Sun elevation at the target must be at most this" />
+                    ><input type="number" id="prop-sensor-sunel-max" step="1" min="-90" max="90" placeholder="off" title="Sun elevation at the target must be at most this" />
                   </div>
                   <div class="form-group">
                     <label>Incidence Min (deg):</label
-                    ><input type="number" id="prop-sensor-inc-min" step="1" min="0" max="90" placeholder="blank = off" title="Incidence angle at the target (0 = looking straight down)" />
+                    ><input type="number" id="prop-sensor-inc-min" step="1" min="0" max="90" placeholder="off" title="Incidence angle at the target (0 = looking straight down)" />
                   </div>
                   <div class="form-group">
                     <label>Incidence Max (deg):</label
-                    ><input type="number" id="prop-sensor-inc-max" step="1" min="0" max="90" placeholder="blank = off" title="Incidence angle at the target (90 = grazing)" />
+                    ><input type="number" id="prop-sensor-inc-max" step="1" min="0" max="90" placeholder="off" title="Incidence angle at the target (90 = grazing)" />
                   </div>
                   <div class="form-group">
                     <label>Target Lighting:</label>
@@ -2477,9 +2456,9 @@
                   </div>
                   <div class="form-group">
                     <label>Max Angular Rate (deg/s):</label
-                    ><input type="number" id="prop-sensor-max-rate" step="0.1" min="0" placeholder="blank = off" title="Maximum inertial line-of-sight rate to the target" />
+                    ><input type="number" id="prop-sensor-max-rate" step="0.1" min="0" placeholder="off" title="Maximum inertial line-of-sight rate to the target" />
                   </div>
-                    <div class="hint" id="prop-sensor-constraint-note">Sensors using these skip the fast WASM coverage path.</div>
+                    <div class="hint" id="prop-sensor-constraint-note">Coverage runs slower with these.</div>
                   </details>
                 </fieldset>
                 <fieldset>
@@ -2487,9 +2466,9 @@
                   <div class="form-group">
                     <label>Frame:</label>
                     <select id="prop-sensor-pointing">
-                      <option value="nadir">Nadir (Earth-pointing)</option>
-                      <option value="zenith">Zenith (Sky-pointing)</option>
-                      <option value="velocity">Velocity Vector</option>
+                      <option value="nadir">Nadir</option>
+                      <option value="zenith">Zenith</option>
+                      <option value="velocity">Velocity</option>
                       <option value="circularSweep">Circular Sweep</option>
                       <option value="radar">Radar (Horizon Scan)</option>
                       <option value="rasterGround">Raster (Ground)</option>
@@ -2640,13 +2619,13 @@
                         id="btn-open-slew-editor"
                         style="width: 100%"
                       >
-                        Edit Sequence...
+                        Edit...
                       </button>
                     </div>
                   </div>
                 </fieldset>
 
-                <fieldset>
+                <fieldset data-fold-default data-advanced>
                   <legend>
                     Advanced
                     
@@ -2658,7 +2637,7 @@
                         id="prop-sensor-adv-mask-pointing"
                         checked
                       />
-                      Mask by sensor pointing (slew/sweep)
+                      Mask by pointing
                     </label>
                   </div>
                   <div class="form-group">
@@ -2680,10 +2659,10 @@
                         type="checkbox"
                         id="prop-sensor-adv-gsd-use-pixels"
                       />
-                      Use sensor/pixel params
+                      From focal length and pixels
                     </label>
                     <div style="font-size: 9px; color: #555; margin-top: 2px">
-                      Default is diffraction-limited from mirror diameter and wavelength.
+                      Otherwise diffraction-limited.
                     </div>
                   </div>
                   <div class="form-group">
@@ -2848,7 +2827,7 @@
                   <div class="form-group" style="margin-top: 4px">
                     <label>
                       <input type="checkbox" id="prop-sensor-adv-rf-enabled" />
-                      RF link budget (required EIRP)
+                      RF link budget (EIRP)
                     </label>
                   </div>
                   <div
@@ -3054,7 +3033,7 @@
                         id="prop-sensor-adv-rf-gp-status"
                         style="font-size: 10px; color: #444; margin-bottom: 4px"
                       >
-                        Using constant gain (no pattern)
+                        Constant gain
                       </div>
                       <input
                         type="file"
@@ -3110,7 +3089,7 @@
                           class="btn"
                           id="prop-sensor-adv-custom-vars"
                           style="font-size: 10px; padding: 2px 8px"
-                          title="Show available variables"
+                          
                         >
                           Variables
                         </button>
@@ -3147,7 +3126,7 @@ radialAccelMps2</textarea
                         id="prop-sensor-adv-custom-example"
                         style="width: 100%"
                       >
-                        <option value="">Choose a starter…</option>
+                        <option value="">Choose…</option>
                         <option value="solar">Solar lighting quality (0–1)</option>
                         <option value="magnetic">Geomagnetic intensity (µT)</option>
                         <option value="radialVelocity">Range rate (m/s)</option>
@@ -3255,19 +3234,10 @@ radialAccelMps2</textarea
                   </div>
                 </fieldset>
 
-                <button class="btn" id="btn-apply-sensor">Apply</button>
               </div>
               <div id="props-mover" style="display: none">
                 <fieldset>
-                  <legend>Mover Properties</legend>
-                  <div class="form-group">
-                    <label>Name:</label
-                    ><input
-                      type="text"
-                      id="prop-mover-name"
-                      style="width: 100%"
-                    />
-                  </div>
+                  <legend>Mover</legend>
                   <div class="form-group">
                     <label>Type:</label>
                     <select id="prop-mover-type">
@@ -3279,62 +3249,37 @@ radialAccelMps2</textarea
                   </div>
                   <div class="form-group">
                     <label>Body:</label>
-                    <select id="prop-mover-body" title="Earth: waypoints are geodetic (WGS84). Moon: waypoints are selenographic, heights above the mean 1737.4 km radius">
+                    <select id="prop-mover-body" title="Earth: WGS84. Moon: selenographic, heights above 1737.4 km">
                       <option value="earth">Earth</option>
                       <option value="moon">Moon</option>
                     </select>
                   </div>
                   <div class="form-group">
                     <label
-                      ><input type="checkbox" id="prop-mover-loop" /> Loop
-                      Path</label
+                      ><input type="checkbox" id="prop-mover-loop" /> Loop</label
                     >
                   </div>
                 </fieldset>
                 <fieldset>
                   <legend>Waypoints</legend>
-                  <div
-                    id="prop-mover-waypoints"
-                    style="
-                      background: white;
-                      border: 1px inset;
-                      padding: 4px;
-                      max-height: 100px;
-                      overflow-y: auto;
-                    "
-                  ></div>
+                  <table class="waypoint-table">
+                    <thead><tr><th>t (s)</th><th>Lat (°)</th><th>Lon (°)</th><th>Alt (km)</th><th></th></tr></thead>
+                    <tbody id="prop-mover-waypoints"></tbody>
+                  </table>
                   <div style="margin-top: 4px">
                     <button
                       class="btn"
                       id="btn-add-waypoint"
                       style="font-size: 10px"
-                    >
-                      + Add
-                    </button>
-                    <button
-                      class="btn"
-                      id="btn-edit-waypoints"
-                      style="font-size: 10px"
-                    >
-                      Edit...
-                    </button>
+                    >Add Waypoint</button>
                   </div>
                 </fieldset>
-                <button class="btn" id="btn-apply-mover">Apply</button>
               </div>
               <div id="props-constellation" style="display: none">
                 <fieldset>
-                  <legend>Constellation Info</legend>
+                  <legend>Constellation</legend>
                   <div class="form-group">
-                    <label>Name:</label
-                    ><input
-                      type="text"
-                      id="prop-const-name"
-                      style="width: 100%"
-                    />
-                  </div>
-                  <div class="form-group">
-                    <label for="prop-const-body" title="The body every member orbits. Changing it moves the members at the same altitudes.">Central body:</label
+                    <label for="prop-const-body" title="Members keep their altitudes">Central body:</label
                     ><select id="prop-const-body">
                       <option value="earth">Earth</option>
                       <option value="moon">Moon</option>
@@ -3348,16 +3293,16 @@ radialAccelMps2</textarea
                   <div class="form-group">
                     <label
                       for="prop-const-bus-model"
-                      title="Model attitude, solar arrays, battery and radiator for every satellite in this constellation. Off: low-complexity satellites (orbit and sensors only)."
+                      title="Attitude, power and thermal for every member"
                       >Bus model:</label
-                    ><span><input type="checkbox" id="prop-const-bus-model" /> attitude, power, thermal</span>
+                    ><span><input type="checkbox" id="prop-const-bus-model" /></span>
                   </div>
                 </fieldset>
                 <fieldset>
-                  <legend>Walker Generator (T/P/F)</legend>
+                  <legend>Walker</legend>
                   <div style="display: flex; gap: 4px; align-items: center">
                     <label style="flex: 1; text-align: center"
-                      >T:<br /><input
+                      >Satellites (T):<br /><input
                         type="number"
                         id="walker-t"
                         value="24"
@@ -3366,7 +3311,7 @@ radialAccelMps2</textarea
                         style="width: 100%"
                     /></label>
                     <label style="flex: 1; text-align: center"
-                      >P:<br /><input
+                      >Planes (P):<br /><input
                         type="number"
                         id="walker-p"
                         value="3"
@@ -3375,7 +3320,7 @@ radialAccelMps2</textarea
                         style="width: 100%"
                     /></label>
                     <label style="flex: 1; text-align: center"
-                      >F:<br /><input
+                      >Phasing (F):<br /><input
                         type="number"
                         id="walker-f"
                         value="1"
@@ -3417,14 +3362,12 @@ radialAccelMps2</textarea
                     class="btn"
                     id="btn-generate-walker"
                     style="width: 100%; margin-top: 4px"
-                  >
-                    Generate Walker
-                  </button>
+                  >Generate</button>
                 </fieldset>
                 <fieldset>
-                  <legend>Visual Properties</legend>
+                  <legend>Colors</legend>
                   <div class="form-group">
-                    <label>Satellite Color:</label
+                    <label>Satellites:</label
                     ><input
                       type="color"
                       id="prop-const-sat-color"
@@ -3433,7 +3376,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Sensor Color:</label
+                    <label>Sensors:</label
                     ><input
                       type="color"
                       id="prop-const-sensor-color"
@@ -3442,7 +3385,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Trail Color:</label
+                    <label>Trails:</label
                     ><input
                       type="color"
                       id="prop-const-trail-color"
@@ -3451,7 +3394,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                 </fieldset>
-                <fieldset data-constellation-network-section="true">
+                <fieldset data-constellation-network-section="true" data-advanced>
                   <legend>Inter-Satellite Links</legend>
                   <div class="form-group">
                     <label
@@ -3489,7 +3432,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                 </fieldset>
-                <fieldset data-constellation-network-section="true">
+                <fieldset data-constellation-network-section="true" data-advanced>
                   <legend>Downlink</legend>
                   <div class="form-group">
                     <label>Downlink Color:</label
@@ -3512,7 +3455,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                 </fieldset>
-                <fieldset data-constellation-network-section="true">
+                <fieldset data-constellation-network-section="true" data-advanced>
                   <legend>Network Topology</legend>
                   <div class="form-group">
                     <label>Topology Algorithm:</label>
@@ -3611,8 +3554,8 @@ radialAccelMps2</textarea
                     </select>
                   </div>
                 </fieldset>
-                <fieldset data-constellation-network-section="true">
-                  <legend>Cross-Constellation Links</legend>
+                <fieldset data-constellation-network-section="true" data-advanced>
+                  <legend>Link Limits</legend>
                   <div class="form-group">
                     <label>Max Cross-Links:</label>
                     <input
@@ -3639,17 +3582,17 @@ radialAccelMps2</textarea
                   <div class="form-group">
                     <label
                       for="prop-const-downlinks-enabled"
-                      title="Off for satellites that only link in space (they relay through another constellation)"
+                      title="Off: links in space only"
                       >Downlinks:</label
-                    ><span><input type="checkbox" id="prop-const-downlinks-enabled" checked /> link to ground stations</span>
+                    ><span><input type="checkbox" id="prop-const-downlinks-enabled" checked /></span>
                   </div>
                 </fieldset>
-                <fieldset data-constellation-network-section="true">
-                  <legend>Inter-Constellation Links</legend>
+                <fieldset data-constellation-network-section="true" data-advanced>
+                  <legend>Links to Constellations</legend>
                   <div class="form-group">
-                    <label>Add Link to Constellation:</label>
+                    <label>Constellation:</label>
                     <select id="prop-const-target-constellation">
-                      <option value="">-- Select Constellation --</option>
+                      <option value="">Choose…</option>
                     </select>
                   </div>
                   <div class="form-group">
@@ -3686,9 +3629,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <button type="button" id="btn-add-inter-link">
-                      Add Inter-Constellation Link
-                    </button>
+                    <button type="button" id="btn-add-inter-link">Add Link</button>
                   </div>
                   <div
                     id="inter-link-list"
@@ -3702,7 +3643,7 @@ radialAccelMps2</textarea
                     <!-- Inter-constellation links will be listed here -->
                   </div>
                 </fieldset>
-                <fieldset data-constellation-network-section="true">
+                <fieldset data-constellation-network-section="true" data-advanced>
                   <legend>Network Metrics</legend>
                   <div class="form-group">
                     <label>Active ISLs:</label>
@@ -3725,13 +3666,13 @@ radialAccelMps2</textarea
                     <span id="net-metrics-topology">-</span>
                   </div>
                   <div class="form-group">
-                    <label>Analysis Mode:</label>
+                    <label>Routing:</label>
                     <select id="net-metrics-analysis-mode">
                       <option value="realtime">
-                        Realtime (Mega-Constellation)
+                        Realtime
                       </option>
                       <option value="store_forward">
-                        Store and Forward (Small-Med)
+                        Store and forward
                       </option>
                     </select>
                   </div>
@@ -3773,12 +3714,12 @@ radialAccelMps2</textarea
                     </div>
                   </div>
                 </fieldset>
-                <fieldset>
+                <fieldset data-advanced>
                   <legend>All Sensors</legend>
                   <div class="form-group">
                     <label>Shape:</label>
                     <select id="prop-const-sensor-shape">
-                      <option value="">-- No Change --</option>
+                      <option value="">No change</option>
                       <option value="cone">Conical</option>
                       <option value="rect">Rectangular</option>
                       <option value="axeBlade">Axe Blade (Dual)</option>
@@ -3823,21 +3764,13 @@ radialAccelMps2</textarea
                   <div class="form-group">
                     <label>Pointing:</label>
                     <select id="prop-const-sensor-pointing">
-                      <option value="">-- No Change --</option>
-                      <option value="nadir">Nadir (Earth-pointing)</option>
-                      <option value="zenith">Zenith (Sky-pointing)</option>
-                      <option value="velocity">Velocity Vector</option>
+                      <option value="">No change</option>
+                      <option value="nadir">Nadir</option>
+                      <option value="zenith">Zenith</option>
+                      <option value="velocity">Velocity</option>
                     </select>
                   </div>
-                  <button
-                    class="btn"
-                    id="btn-apply-const-sensors"
-                    style="width: 100%; margin-top: 4px"
-                  >
-                    Apply to All Sensors
-                  </button>
                 </fieldset>
-                <button class="btn" id="btn-apply-constellation">Apply</button>
               </div>
             </div>
             <div class="tab-page" id="tab-links">
@@ -3862,7 +3795,7 @@ radialAccelMps2</textarea
                   >
                   <label
                     ><input type="checkbox" id="links-show-mover" />
-                    Mover→Sat</label
+                    Movers</label
                   >
                   <label
                     title="Highlight the evaluated realtime route as a live chain"
@@ -3952,7 +3885,7 @@ radialAccelMps2</textarea
               <fieldset>
                 <legend>Manual Links</legend>
                 <div style="margin-bottom: 4px; font-size: 10px; color: #444">
-                  Add persistent links between any two objects.
+                  
                 </div>
                 <div class="form-group">
                   <label>From:</label
@@ -4047,20 +3980,13 @@ radialAccelMps2</textarea
               <fieldset>
                 <legend>
                   Results
-                  <span
-                    id="results-toggle"
-                    style="cursor: pointer; margin-left: 4px; font-size: 10px"
-                    >[▼]</span
-                  >
                 </legend>
                 <div id="results-content">
                   <div
                     class="analysis-results"
                     id="analysis-output"
                     style="height: 80px; overflow: hidden; position: relative"
-                  >
-                    Ready.
-                  </div>
+                  >No results yet.</div>
                   <div style="text-align: center; margin-top: 2px">
                     <button
                       class="btn"
@@ -4073,7 +3999,7 @@ radialAccelMps2</textarea
                 </div>
               </fieldset>
               <fieldset>
-                <legend>Contact Analysis</legend>
+                <legend>Contacts</legend>
                 <div class="form-group">
                   <label>Duration (hrs):</label
                   ><input type="number" id="analysis-duration" value="24" />
@@ -4084,7 +4010,7 @@ radialAccelMps2</textarea
                 </div>
                 <div class="form-group">
                   <label>
-                    Observers (needs sensor):
+                    Observers:
                     <span
                       class="analysis-count"
                       id="analysis-observer-count"
@@ -4111,24 +4037,20 @@ radialAccelMps2</textarea
                   ></div>
                 </div>
                 <div style="display: flex; gap: 4px">
-                  <button class="btn" id="btn-run-analysis" style="flex: 1">
-                    Run Contact
-                  </button>
+                  <button class="btn" id="btn-run-analysis" style="flex: 1">Find Contacts</button>
                   <button
                     class="btn"
                     id="btn-pass-trails"
                     style="flex: 1"
-                    title="Draw the active trails for every pass over the selected ground target across this contact window, and move the clock to its end"
-                  >
-                    Pass Trails
-                  </button>
+                    title="Draw every pass over the first chosen ground target"
+                  >Pass Trails</button>
                 </div>
               </fieldset>
               <fieldset>
-                <legend>Coverage Analysis</legend>
+                <legend>Coverage</legend>
                 <div class="form-group">
                   <label>Body:</label>
-                  <select id="coverage-body" style="width: 100%" title="Map coverage of the Earth or of the Moon (lunar maps use Global or Custom regions)">
+                  <select id="coverage-body" style="width: 100%" >
                     <option value="earth">Earth</option>
                     <option value="moon">Moon</option>
                   </select>
@@ -4146,8 +4068,8 @@ radialAccelMps2</textarea
                   </select>
                   </div>
                   <div style="display: flex; gap: 4px; margin-top: 4px">
-                  <button type="button" data-action="coverage-draw-region" style="flex: 1">Draw rectangle</button>
-                  <button type="button" data-action="coverage-draw-polygon" style="flex: 1">Draw polygon</button>
+                  <button type="button" data-action="coverage-draw-region" style="flex: 1">Draw Box</button>
+                  <button type="button" data-action="coverage-draw-polygon" style="flex: 1">Draw Polygon</button>
                   </div>
                 </div>
                 <div style="display: flex; gap: 4px">
@@ -4218,7 +4140,7 @@ radialAccelMps2</textarea
                 </div>
                 <div id="coverage-polygon-bounds" style="display: none">
                   <div class="form-group">
-                    <label>Polygon (lat, lon per line, deg):</label
+                    <label>Lat, lon per line (deg):</label
                     ><textarea
                       id="coverage-polygon"
                       rows="4"
@@ -4253,21 +4175,19 @@ radialAccelMps2</textarea
                 <div class="form-group">
                   <label
                     ><input type="checkbox" id="coverage-use-sensors" checked />
-                    Use Sensor Footprints</label
+                    Use sensor footprints</label
                   >
                 </div>
                 <div class="form-group small-sensor-option">
                   <label
-                    title="For sensors that see only a small patch or a thin strip: follow the patch between samples, and count each grid point as the area around it."
-                    ><input type="checkbox" id="coverage-small-sensor" />
-                    Small Sensor</label
+                    title="Follow narrow footprints between samples"
+                    ><input type="checkbox" id="coverage-small-sensor" /> Small sensor</label
                   >
                   <button
                     type="button"
                     class="btn info-btn"
                     id="btn-coverage-small-sensors-help"
-                    title="What does Small Sensor do?"
-                    aria-label="What does Small Sensor do?"
+                    title="About small sensors" aria-label="About small sensors"
                     aria-expanded="false"
                     aria-controls="coverage-small-sensors-help"
                   >
@@ -4275,35 +4195,13 @@ radialAccelMps2</textarea
                   </button>
                 </div>
                 <div id="coverage-small-sensors" class="small-sensor-note" role="status" hidden>
-                  <span id="coverage-small-sensors-text">Are you using a small sensor?</span>
-                  <button type="button" class="btn" id="btn-coverage-small-sensors">
-                    Turn On Small Sensor
-                  </button>
+                  <span id="coverage-small-sensors-text">Narrow footprint: coverage may look patchy.</span>
+                  <button type="button" class="btn" id="btn-coverage-small-sensors">Turn On Small Sensor</button>
                 </div>
                 <div id="coverage-small-sensors-help" class="small-sensor-note small-sensor-help" hidden>
-                  <p><b>What does Small Sensor do?</b></p>
-                  <p id="coverage-small-sensors-detail" hidden></p>
-                  <p>
-                    Some sensors only see a small patch of the ground at a time. The coverage check
-                    works like a camera taking a snapshot every Step. Between two snapshots, a
-                    satellite can fly farther than its patch is long. Then the patch jumps right over
-                    places it really did see, and those places look like they were missed. Small
-                    Sensor follows the patch the whole way from one snapshot to the next, so nothing
-                    gets skipped.
-                  </p>
-                  <p>
-                    The map is also built from points spread out on a grid. If the strip a sensor sees
-                    is thinner than the space between points, some points land inside a strip and
-                    some land in the gaps. The map then looks striped, even though the area around
-                    every point was seen. Small Sensor treats each point as the square around it, and
-                    counts it as seen when any part of that square is seen. The map then shows how
-                    often each area is seen, and the Grid Res sets how big those areas are.
-                  </p>
-                  <p>
-                    It only changes how coverage is counted. It does not change the orbits or the
-                    sensors, and it lets you keep a long Step, so the check stays fast.
-                  </p>
-                </div>
+                      <p id="coverage-small-sensors-detail" hidden></p>
+                      <p>Follows the footprint between samples and counts a whole grid cell when any part of it is seen. Orbits and sensors are unchanged.</p>
+                    </div>
                 <div class="form-group">
                   <label>Metric:</label>
                   <select id="coverage-metric">
@@ -4313,13 +4211,11 @@ radialAccelMps2</textarea
                   </select>
                 </div>
                 <div style="display: flex; gap: 4px; margin-top: 4px">
-                  <button class="btn" id="btn-run-coverage" style="flex: 1">
-                    Run Coverage
-                  </button>
+                  <button class="btn" id="btn-run-coverage" style="flex: 1">Run Coverage</button>
                   <button
                     class="btn"
                     id="btn-open-coverage-map"
-                    title="Open 2D coverage map"
+                    
                     style="padding: 0 8px"
                   >
                     2D Map
@@ -4327,7 +4223,7 @@ radialAccelMps2</textarea
                   <button
                     class="btn"
                     id="btn-toggle-coverage"
-                    title="Toggle visibility"
+                    title="Show or hide coverage"
                   >
                     <svg
                       width="16"
@@ -4400,8 +4296,7 @@ radialAccelMps2</textarea
               <fieldset>
                 <legend>Folds of Coverage</legend>
                 <div style="font-size: 11px; color: #999; margin-bottom: 4px">
-                  Shows instantaneous number of sensors covering each point on
-                  Earth.
+                  Sensors covering each point now.
                 </div>
                 <button
                   class="btn"
@@ -4526,7 +4421,7 @@ radialAccelMps2</textarea
                 </div>
               </fieldset>
               <fieldset>
-                <legend>Color Scale (Gap)</legend>
+                <legend>Color Scale</legend>
                 <div id="coverage-colorscale" style="margin-bottom: 6px">
                   <div
                     style="
@@ -4723,13 +4618,6 @@ radialAccelMps2</textarea
                     <span>Never seen</span>
                   </div>
                 </div>
-                <button
-                  class="btn"
-                  id="btn-apply-colorscale"
-                  style="width: 100%; margin-top: 4px"
-                >
-                  Apply Scale
-                </button>
               </fieldset>
             </div>
             <div class="tab-page" id="tab-coord">
@@ -4747,7 +4635,7 @@ radialAccelMps2</textarea
                     max="1000"
                     step="0.25"
                     style="width: 48px"
-                    title="Trail length behind the vehicle, in orbits of each satellite"
+                    title="Length in orbits"
                     aria-label="ECI Trail (Inertial) length (orbits)"
                   /><span style="font-size: 9px">orbits</span>
                 </div>
@@ -4763,7 +4651,7 @@ radialAccelMps2</textarea
                     max="1000"
                     step="0.25"
                     style="width: 48px"
-                    title="Trail length behind the vehicle, in orbits of each satellite"
+                    title="Length in orbits"
                     aria-label="ECEF Trail (Fixed) length (orbits)"
                   /><span style="font-size: 9px">orbits</span>
                 </div>
@@ -4779,8 +4667,24 @@ radialAccelMps2</textarea
                     max="1000"
                     step="0.25"
                     style="width: 48px"
-                    title="Trail length behind the vehicle, in orbits of each satellite"
+                    title="Length in orbits"
                     aria-label="Ground Track length (orbits)"
+                  /><span style="font-size: 9px">orbits</span>
+                </div>
+                <div class="form-group trail-kind-row" style="display: flex; align-items: center; gap: 4px" title="The path near the Moon as seen from the Moon: a captured spacecraft draws loops about it, not a wave along its orbit">
+                  <label style="flex: 1"
+                    ><input type="checkbox" id="coord-show-moon-trail" /> Moon-centred Trail</label
+                  >
+                  <input
+                    type="number"
+                    id="coord-moon-trail-revs"
+                    value="1"
+                    min="0"
+                    max="1000"
+                    step="0.25"
+                    style="width: 48px"
+                    title="Length in orbits"
+                    aria-label="Moon-centred Trail length (orbits)"
                   /><span style="font-size: 9px">orbits</span>
                 </div>
               </fieldset>
@@ -4791,8 +4695,7 @@ radialAccelMps2</textarea
                   <select id="pass-target" style="width: 100%"></select>
                 </div>
                 <div style="font-size: 9px; color: #444; margin-bottom: 2px">
-                  Draws whichever Orbit Trails above are checked, cropped to each
-                  pass. Ground track is used when none are.
+                  Draws the trails checked above, or ground track.
                 </div>
                 <div style="display: flex; gap: 4px">
                   <div class="form-group" style="flex: 1">
@@ -4818,20 +4721,20 @@ radialAccelMps2</textarea
                   <button class="btn" id="btn-pass-clear" style="flex: 1; font-size: 9px; padding: 2px 4px">Clear</button>
                   <button class="btn" id="btn-pass-csv" style="flex: 1; font-size: 9px; padding: 2px 4px">CSV...</button>
                 </div>
-                <div id="pass-status" role="status" style="margin-top: 2px; font-size: 9px; color: #444; white-space: pre-wrap">Pick a ground target and find its passes.</div>
+                <div id="pass-status" role="status" style="margin-top: 2px; font-size: 9px; color: #444; white-space: pre-wrap"></div>
               </fieldset>
-              <fieldset>
-                <legend>RPO Relative Motion</legend>
+              <fieldset data-fold-default>
+                <legend>Relative Motion</legend>
                 <div class="form-group">
-                  <label>Chief Satellite:</label>
+                  <label>Chief:</label>
                   <select id="coord-rpo-chief"></select>
                 </div>
                 <div class="form-group">
-                  <label>Deputy Satellite:</label>
+                  <label>Deputy:</label>
                   <select id="coord-rpo-deputy"></select>
                 </div>
                 <div class="form-group">
-                  <label>Relative Motion Frame:</label>
+                  <label>Frame:</label>
                   <select id="coord-rpo-frame">
                     <option value="RTN">RTN</option>
                     <option value="LVLH">LVLH</option>
@@ -4840,8 +4743,7 @@ radialAccelMps2</textarea
                 </div>
                 <div class="form-group">
                   <label
-                    ><input type="checkbox" id="coord-rpo-enabled" /> Show
-                    Relative Trail</label
+                    ><input type="checkbox" id="coord-rpo-enabled" /> Show trail</label
                   >
                 </div>
                 <div class="form-group">
@@ -4872,7 +4774,7 @@ radialAccelMps2</textarea
                   </select>
                 </div>
                 <div class="form-group">
-                  <label for="coord-trail-lead-revs" title="Also draw the path ahead of the vehicle, in orbits">Lead (orbits ahead):</label>
+                  <label for="coord-trail-lead-revs" >Lead (orbits ahead):</label>
                   <input
                     type="number"
                     id="coord-trail-lead-revs"
@@ -4884,7 +4786,7 @@ radialAccelMps2</textarea
                   />
                 </div>
                 <div class="form-group">
-                  <label title="Longest gap between trail points. Points are added where the path bends, so curves stay smooth at any step.">Max step (sec):</label>
+                  <label title="Longest gap between trail points">Max step (sec):</label>
                   <input
                     type="number"
                     id="coord-trail-step"
@@ -4899,8 +4801,7 @@ radialAccelMps2</textarea
             </div>
             <div class="tab-page" id="tab-report">
               <div id="report-empty" class="report-empty">
-                This scenario carries no study. Add <code>study</code>, <code>cases</code>, <code>events</code>
-                or <code>analyses</code> to the scenario file to describe it here; see docs/studies.md.
+                No study in this scenario. See docs/studies.md to add one.
               </div>
               <fieldset id="report-study-box" hidden>
                 <legend>Study</legend>
@@ -4928,7 +4829,7 @@ radialAccelMps2</textarea
                 <legend>Control Loop</legend>
                 <div id="control-loop-summary" class="bus-chart-caption"></div>
                 <canvas id="control-loop-chart" aria-label="Follower range to the target over the run for each command path"></canvas>
-                <div class="bus-chart-caption">Range to the target per follower (hold limit dashed); ground time shaded; target burns marked. Click the chart to seek the clock. Runs automatically for scenarios with a <code>controlLoop</code> block.</div>
+                <div class="bus-chart-caption">Range per follower. Dashed: hold limit. Shaded: ground time. Click to jump.</div>
                 <pre id="control-loop-report" class="control-loop-report" hidden></pre>
               </fieldset>
               <fieldset id="report-events-box" hidden>
@@ -4942,8 +4843,8 @@ radialAccelMps2</textarea
               <fieldset>
                 <legend>View</legend>
                 <div class="report-actions">
-                  <button class="btn" id="report-save-view" title="Store the camera, clock rate, selection and display toggles in the scenario, so the file opens this way">Save View to Scenario</button>
-                  <button class="btn" id="report-apply-view" title="Restore the view stored in the scenario">Restore Saved View</button>
+                  <button class="btn" id="report-save-view" title="The file opens with this camera, speed, selection and layers">Save View</button>
+                  <button class="btn" id="report-apply-view" >Restore View</button>
                 </div>
               </fieldset>
             </div>
@@ -4953,7 +4854,7 @@ radialAccelMps2</textarea
       <div id="camera-drawer" class="camera-drawer">
         <div class="camera-drawer-inner">
           <div class="camera-drawer-header">
-            <div class="camera-drawer-title">Camera Cinematic Editor</div>
+            <div class="camera-drawer-title">Camera Editor</div>
             <div class="camera-drawer-actions">
               <button
                 class="btn"
@@ -4966,7 +4867,7 @@ radialAccelMps2</textarea
           </div>
           <div class="camera-workspace">
             <fieldset>
-              <legend>Cinematic Mode</legend>
+              <legend>Keyframe Playback</legend>
               <div class="form-group">
                 <label
                   ><input type="checkbox" id="camera-cinematic-loop" checked />
@@ -5014,24 +4915,64 @@ radialAccelMps2</textarea
                 id="camera-cinematic-status"
                 style="margin-top: 2px; font-size: 9px; color: #444"
               >
-                No keyframes saved yet.
+                
               </div>
             </fieldset>
             <fieldset>
-              <legend>Scripted Cinematic</legend>
+              <legend>Script</legend>
               <div style="display: flex; gap: 2px; flex-wrap: wrap">
                 <button class="btn" id="btn-cinematic-load" style="flex: 1; padding: 2px 4px; font-size: 9px">Load File...</button>
                 <button class="btn" id="btn-cinematic-paste" style="flex: 1; padding: 2px 4px; font-size: 9px">Paste...</button>
                 <button class="btn" id="btn-cinematic-stop" style="flex: 1; padding: 2px 4px; font-size: 9px" disabled>Stop</button>
-                <button class="btn" id="btn-cinematic-guide" style="flex: 1; padding: 2px 4px; font-size: 9px" title="Copy the format guide to give to a language model">Copy Guide</button>
+                <button class="btn" id="btn-cinematic-guide" style="flex: 1; padding: 2px 4px; font-size: 9px" title="Format guide, ready to give to an AI">Copy Guide</button>
               </div>
               <input type="file" id="cinematic-file" accept=".json,application/json" style="display: none" />
               <div id="cinematic-paste-area" style="display: none; margin-top: 4px">
                 <textarea id="cinematic-source" rows="6" spellcheck="false" style="width: 100%; box-sizing: border-box; font: 10px monospace" placeholder='{ "format": "sim95-cinematic", "version": 1, ... }'></textarea>
                 <button class="btn" id="btn-cinematic-run" style="width: 100%; margin-top: 2px; font-size: 9px">Play Script</button>
               </div>
-              <div id="cinematic-status" role="status" style="margin-top: 2px; font-size: 9px; color: #444; white-space: pre-wrap">Load a sim95-cinematic JSON script.</div>
+              <div id="cinematic-status" role="status" style="margin-top: 2px; font-size: 9px; color: #444; white-space: pre-wrap"></div>
             </fieldset>
+            <div class="cinematic-options">
+            <fieldset>
+              <legend>Cinematic Look</legend>
+              <div class="form-group">
+                <label title="Physical air and clouds, camera exposure, bloom and film colours. Slower: the picture softens if the graphics card cannot keep up. Natural map only."
+                  ><input type="checkbox" id="cinematic-film-light" /> Film light</label
+                >
+              </div>
+              <div class="form-group" style="margin-left: 16px">
+                <label title="The Moon's mountains and craters stand up and cast shadows. Takes some seconds to prepare."
+                  ><input type="checkbox" id="cinematic-lunar-terrain" disabled /> Lunar terrain</label
+                >
+              </div>
+              <div class="form-group">
+                <label title="Plays while ticked, and goes into recordings"><input type="checkbox" id="cinematic-music" /> Music</label>
+              </div>
+              <div id="cinematic-look-status" role="status" style="font-size: 9px; color: #444"></div>
+            </fieldset>
+            <fieldset>
+              <legend>Record Video</legend>
+              <div style="display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; align-items: center; font-size: 10px">
+                <label for="record-size">Size</label>
+                <select id="record-size">
+                  <option value="1280x720">1280 × 720</option>
+                  <option value="1920x1080" selected>1920 × 1080</option>
+                  <option value="2560x1440">2560 × 1440</option>
+                  <option value="3840x2160">3840 × 2160 (4K)</option>
+                  <option value="1080x1920">1080 × 1920 (upright)</option>
+                </select>
+                <label for="record-fps">Frames/s</label>
+                <select id="record-fps"><option>24</option><option selected>30</option><option>60</option></select>
+                <label for="record-blur" title="Moments blended into each frame. More is smoother and slower.">Motion blur</label>
+                <select id="record-blur"><option value="1" selected>Off</option><option value="4">Light (4×)</option><option value="8">Smooth (8×)</option><option value="16">Finest (16×)</option></select>
+                <label for="record-length" title="A script that is playing is recorded whole, from its start">Length (s)</label>
+                <input type="number" id="record-length" value="10" min="0.5" max="600" step="0.5" style="width: 60px" />
+              </div>
+              <button class="btn" id="btn-record-video" style="width: 100%; margin-top: 4px; padding: 2px 4px; font-size: 9px">Record...</button>
+              <div id="record-status" role="status" style="margin-top: 2px; font-size: 9px; color: #444"></div>
+            </fieldset>
+            </div>
             <fieldset>
               <legend>Keyframes</legend>
               <div
@@ -5047,11 +4988,11 @@ radialAccelMps2</textarea
                 "
               >
                 <div style="padding: 4px; color: #808080">
-                  Capture the current view to create a cinematic keyframe.
+                  No keyframes.
                 </div>
               </div>
               <div style="margin-top: 4px; font-size: 10px; color: #444">
-                Drag rows to reorder. Edit Time and Speed→Next inline.
+                Name · time (s) · speed to next. Drag to reorder.
               </div>
             </fieldset>
           </div>
@@ -5147,9 +5088,7 @@ help()</textarea
             class="analysis-results"
             id="results-modal-output"
             style="height: 100%; width: 100%; resize: vertical"
-          >
-            Ready.
-          </div>
+          >No results yet.</div>
         </div>
         <div
           style="
@@ -5218,9 +5157,7 @@ help()</textarea
               white-space: pre;
             "
             id="csv-modal-output"
-          >
-            Ready.
-          </div>
+          ></div>
         </div>
         <div
           style="
@@ -5246,7 +5183,7 @@ help()</textarea
     >
       <div class="window tle-modal-window">
         <div class="window-titlebar">
-          <span>Import TLEs &amp; Constellations</span>
+          <span>Import Satellites</span>
           <div class="window-buttons">
             <button class="window-btn" id="tle-import-modal-close" type="button">×</button>
           </div>
@@ -5254,23 +5191,17 @@ help()</textarea
         <div class="tle-modal-body">
           <div class="tle-mode-bar">
             <div class="tle-mode-tabs" role="tablist" aria-label="Import source">
-              <button class="btn tle-mode-tab active" id="tle-import-catalog-btn" type="button" role="tab" aria-selected="true">
-                Constellation Catalog
-              </button>
-              <button class="btn tle-mode-tab" id="tle-import-file-btn" type="button" role="tab" aria-selected="false">
-                From File...
-              </button>
-              <button class="btn tle-mode-tab" id="tle-import-paste-btn" type="button" role="tab" aria-selected="false">
-                Paste TLE
-              </button>
+              <button class="btn tle-mode-tab active" id="tle-import-catalog-btn" type="button" role="tab" aria-selected="true">Catalog</button>
+              <button class="btn tle-mode-tab" id="tle-import-file-btn" type="button" role="tab" aria-selected="false">File</button>
+              <button class="btn tle-mode-tab" id="tle-import-paste-btn" type="button" role="tab" aria-selected="false">Paste</button>
             </div>
             <div class="tle-source-controls" id="tle-source-controls">
               <label for="tle-catalog-source">Source:</label>
               <select id="tle-catalog-source" aria-label="TLE catalog source">
-                <option value="local" selected>Local Snapshot</option>
+                <option value="local" selected>Local snapshot</option>
                 <option value="live">Live (CelesTrak)</option>
               </select>
-              <button class="btn tle-btn-sm" id="tle-catalog-refresh" type="button" title="Reload the selected constellation">
+              <button class="btn tle-btn-sm" id="tle-catalog-refresh" type="button" >
                 Refresh
               </button>
               <span class="tle-source-meta" id="tle-source-meta"></span>
@@ -5283,7 +5214,7 @@ help()</textarea
               <input
                 type="text"
                 id="tle-constellation-search"
-                placeholder="Filter constellations..."
+                placeholder="Find constellation"
                 aria-label="Filter constellations"
               />
               <div class="tle-constellation-list" id="tle-constellation-list" role="listbox" aria-label="Constellations"></div>
@@ -5298,7 +5229,7 @@ help()</textarea
               </div>
 
               <fieldset class="tle-filter-box">
-                <legend>Filter Satellites</legend>
+                <legend>Filter</legend>
                 <div class="tle-filter-row">
                   <label class="tle-filter-grow">
                     <span>Name / NORAD / ID</span>
@@ -5379,7 +5310,7 @@ help()</textarea
 
               <div class="tle-selection-bar">
                 <div class="tle-selection-actions">
-                  <button class="btn tle-btn-sm" id="tle-select-all" type="button">Select All Filtered</button>
+                  <button class="btn tle-btn-sm" id="tle-select-all" type="button">Select All</button>
                   <button class="btn tle-btn-sm" id="tle-select-none" type="button">Select None</button>
                   <button class="btn tle-btn-sm" id="tle-select-invert" type="button">Invert</button>
                 </div>
@@ -5412,10 +5343,10 @@ help()</textarea
           <div id="tle-import-file-area" class="tle-file-area" style="display: none">
             <div class="tle-dropzone" id="tle-dropzone">
               <div style="margin-bottom: 8px; font-weight: bold">
-                Drop TLE file here or click to browse
+                Drop a .tle or .txt file, or click to browse
               </div>
               <div style="font-size: 10px; color: #666">
-                Supports .tle and .txt files — loaded satellites open in the filterable table
+                
               </div>
               <input
                 type="file"
@@ -5429,23 +5360,18 @@ help()</textarea
           <!-- Paste area -->
           <div id="tle-import-paste-area" class="tle-paste-area" style="display: none">
             <div style="margin-bottom: 4px; font-size: 11px">
-              Paste TLE data below (two-line or three-line element format):
+              
             </div>
             <textarea
               id="tle-import-textarea"
               class="tle-textarea"
-              placeholder="Paste TLE data here...&#10;&#10;Example:&#10;ISS (ZARYA)&#10;1 25544U 98067A   26337.51782528  .00016717  00000-0  10270-3 0  9005&#10;2 25544  51.6416 247.4627 0006706 130.5360 325.0288 15.72125391563537"
+              placeholder="ISS (ZARYA)&#10;1 25544U 98067A   26337.51782528  .00016717  00000-0  10270-3 0  9005&#10;2 25544  51.6416 247.4627 0006706 130.5360 325.0288 15.72125391563537"
             ></textarea>
             <div style="display: flex; gap: 6px; margin-top: 4px">
               <button class="btn tle-btn-sm" id="tle-import-paste-clear" type="button">
                 Clear
               </button>
-              <button class="btn tle-btn-sm" id="tle-import-paste-preview" type="button">
-                Load into Filter Table
-              </button>
-              <button class="btn tle-btn-sm" id="tle-import-paste-import" type="button" style="margin-left: auto">
-                Quick Import All
-              </button>
+              <button class="btn tle-btn-sm" id="tle-import-paste-preview" type="button">Filter...</button>
             </div>
           </div>
 
@@ -5453,18 +5379,18 @@ help()</textarea
           <div class="tle-collection-bar">
             <div class="tle-collection-row">
               <label class="tle-collection-name">
-                <span>Collection Name:</span>
+                <span>Name:</span>
                 <input type="text" id="tle-collection-name" value="TLE Import" />
               </label>
               <label class="tle-collection-color">
                 <span>Color:</span>
                 <input type="color" id="tle-collection-color" value="#ffaa00" />
               </label>
-              <label class="tle-collection-check" title="Set the scenario clock to the median epoch of the imported TLEs for accurate SGP4 propagation">
+              <label class="tle-collection-check" title="Median epoch; keeps SGP4 accurate">
                 <input type="checkbox" id="tle-sync-epoch" checked />
-                Sync clock to TLE epoch
+                Set clock to TLE epoch
               </label>
-              <label class="tle-collection-check" title="Replace existing satellites and constellations instead of appending">
+              <label class="tle-collection-check" >
                 <input type="checkbox" id="tle-replace-existing" />
                 Replace existing
               </label>
@@ -5474,7 +5400,7 @@ help()</textarea
               <div class="tle-sensor-fields">
                 <label>Shape:</label>
                 <select id="tle-sensor-shape">
-                  <option value="none">None (no sensor)</option>
+                  <option value="none">None</option>
                   <option value="cone" selected>Cone</option>
                   <option value="rect">Rectangular</option>
                   <option value="axeBlade">Axe Blade</option>
@@ -5507,15 +5433,52 @@ help()</textarea
           <div class="tle-footer-hint" id="tle-footer-hint"></div>
           <div class="tle-footer-actions">
             <button id="tle-import-cancel" class="btn" type="button">Cancel</button>
-            <button id="tle-import-confirm" class="btn tle-btn-primary" type="button" disabled>
-              Create Collection
-            </button>
+            <button id="tle-import-confirm" class="btn tle-btn-primary" type="button" disabled>Import</button>
           </div>
         </div>
       </div>
     </div>
+    <!-- Parametric Sweep (src/app/panels/classic-sweep.ts) -->
+    <div id="sweep-modal" class="sweep-overlay" style="display: none">
+      <div class="window" id="sweep-window" aria-label="Parametric Sweep">
+        <div class="window-titlebar">
+          <span>Parameter Sweep</span>
+          <div class="window-buttons"><button class="window-btn" id="sweep-modal-close" aria-label="Close">×</button></div>
+        </div>
+        <div id="sweep-body">
+          <div id="sweep-setup">
+            <fieldset id="sweep-variables">
+              <legend>Variables</legend>
+              <table>
+                <thead><tr><th>Object</th><th>Variable</th><th>From</th><th>To</th><th>Steps</th><th></th></tr></thead>
+                <tbody id="sweep-rows"></tbody>
+              </table>
+              <button class="btn" id="sweep-add" type="button">Add Variable</button>
+            </fieldset>
+            <fieldset id="sweep-results">
+              <legend>Analyses</legend>
+              <div id="sweep-analyses"></div>
+              <div id="sweep-duration-row"><label for="sweep-duration">Duration (h):</label> <input type="number" id="sweep-duration" value="24" min="0.1" max="168" step="1" /></div>
+            </fieldset>
+          </div>
+          <div id="sweep-actions">
+            <button class="btn" id="sweep-run" type="button">Run</button>
+            <button class="btn" id="sweep-load" type="button" disabled>Load Run</button>
+            <button class="btn" id="sweep-csv" type="button" disabled>Export CSV</button>
+            <progress id="sweep-progress" max="1" value="0" hidden></progress>
+            <span id="sweep-status" role="status"></span>
+          </div>
+          <div id="sweep-output" hidden>
+            <div id="sweep-plot" role="group" aria-label="Parallel coordinates plot, one line per run"></div>
+            <div id="sweep-axes" role="group" aria-label="Axes"></div>
+            <div id="sweep-table-wrap"><table class="report-table" id="sweep-table"></table></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- Synthetic Imagery (optical and SAR, src/app/panels/classic-imaging.ts) -->
     <div
-      id="tutorial-modal"
+      id="imaging-modal"
       style="
         display: none;
         position: fixed;
@@ -5523,99 +5486,283 @@ help()</textarea
         left: 0;
         right: 0;
         bottom: 0;
-        background: rgba(0, 0, 0, 0.5);
-        z-index: 10000;
+        background: rgba(0, 0, 0, 0.35);
+        z-index: 9999;
         align-items: center;
         justify-content: center;
       "
     >
-      <div
-        class="window"
-        style="position: relative; width: 460px; max-width: calc(100vw - 24px)"
-      >
+      <div class="window" style="position: relative; width: 920px; max-width: 98vw; max-height: 96vh; overflow: auto">
         <div class="window-titlebar">
-          <span>SpaceSim95 Tutorial</span>
+          <span>Synthetic Imagery</span>
           <div class="window-buttons">
-            <button class="window-btn" id="tutorial-modal-close">&#215;</button>
+            <button class="window-btn" id="imaging-modal-minimize" type="button" title="Live view" aria-label="Minimize to a live view">_</button>
+            <button class="window-btn" id="imaging-modal-close" aria-label="Close">×</button>
           </div>
         </div>
-        <div
-          style="
-            padding: 16px;
-            background: var(--win95-bg);
-            color: #000;
-            font-size: 10px;
-            line-height: 1.5;
-          "
-        >
-          <div style="display: flex; gap: 12px; align-items: flex-start">
-            <img
-              src="textures/earthy.png"
-              alt="Tutorial guide"
-              style="width: 72px; height: 72px; flex: 0 0 auto"
-            />
-            <div>
-              <div
-                style="font-size: 14px; font-weight: bold; margin-bottom: 4px"
-              >
-                Quick Start Guide
-              </div>
-              <div style="color: #444">
-                Use this guide to build a constellation and understand how the
-                object tree and active property menu work together.
-              </div>
+        <div id="img-layout">
+          <div id="img-setup">
+            <div style="display: flex; gap: 2px; margin: 4px 0">
+              <button class="btn" id="img-tab-optical" type="button" style="flex: 1" aria-pressed="true">Optical</button>
+              <button class="btn" id="img-tab-sar" type="button" style="flex: 1" aria-pressed="false">SAR</button>
+              <button class="btn" id="img-tab-nei" type="button" style="flex: 1" aria-pressed="false" title="Non-Earth imaging: one satellite photographs another">NEI</button>
             </div>
+            <div id="img-places" role="group" aria-label="Places"></div>
+            <fieldset id="img-scene-controls">
+              <div class="form-group" data-mode="optical"><label for="img-opt-sat">Satellite:</label><select id="img-opt-sat" style="width: 100%"></select></div>
+              <div class="form-group" data-mode="sar"><label for="img-sar-tx">Transmitter:</label><select id="img-sar-tx" style="width: 100%"></select></div>
+              <div class="form-group"><label for="img-target">Target:</label><select id="img-target" style="width: 100%"></select></div>
+              <div class="form-group" id="img-place-row" style="display: none">
+                <label for="img-place">Latitude, longitude (°):</label>
+                <input type="text" id="img-place" value="51.5007, -0.1246" style="width: 100%" autocomplete="off" spellcheck="false" />
+              </div>
+              <div style="display: flex; gap: 4px">
+                <div class="form-group" style="flex: 1">
+                  <label for="img-scene">Scene:</label>
+                  <select id="img-scene" style="width: 100%">
+                    <option value="map" selected title="Tiles from openfreemap.org and s3.amazonaws.com">Real map</option>
+                    <option value="canal">Canal + ships</option>
+                    <option value="port">Port</option>
+                    <option value="urban">Urban</option>
+                    <option value="rural">Rural</option>
+                  </select>
+                </div>
+                <div class="form-group" style="width: 84px"><label for="img-size">Width (m):</label><input type="number" id="img-size" value="800" min="200" max="6000" step="100" style="width: 100%" /></div>
+              </div>
+              <div style="display: flex; gap: 4px" data-mode="optical">
+                <div class="form-group" style="flex: 1">
+                  <label for="img-light">Light:</label>
+                  <select id="img-light" style="width: 100%">
+                    <option value="real" selected>Clock time</option>
+                    <option value="midday">Midday</option>
+                    <option value="low">Low Sun</option>
+                    <option value="night">Night</option>
+                    <option value="custom" hidden>Custom</option>
+                  </select>
+                </div>
+                <div class="form-group" style="flex: 1">
+                  <label for="img-weather">Weather:</label>
+                  <select id="img-weather" style="width: 100%">
+                    <option value="clear" selected>Clear</option>
+                    <option value="haze">Haze</option>
+                    <option value="cloud">Clouds</option>
+                    <option value="wind">Windy</option>
+                    <option value="custom" hidden>Custom</option>
+                  </select>
+                </div>
+              </div>
+            </fieldset>
+            <div id="img-nei-controls" style="display: none">
+              <fieldset>
+                <legend>Satellites</legend>
+                <div class="form-group"><label>Observer (camera):</label><select id="img-nei-observer" style="width: 100%"></select></div>
+                <div class="form-group"><label>Target:</label><select id="img-nei-target" style="width: 100%"></select></div>
+                <div class="form-group">
+                  <label>Target model:</label>
+                  <select id="img-nei-model" style="width: 100%">
+                    <option value="spaceplane" selected>Spaceplane (procedural)</option>
+                    <option value="shape">Scenario vehicle shape</option>
+                    <option value="box">Box bus 2 × 1 m</option>
+                    <option value="obj">OBJ file...</option>
+                  </select>
+                </div>
+                <div id="img-nei-obj-row" style="display: none">
+                  <div style="display: flex; gap: 4px; align-items: flex-end">
+                    <div class="form-group" style="flex: 1">
+                      <label>OBJ axes:</label>
+                      <select id="img-nei-obj-axes" style="width: 100%">
+                        <option value="+x,+z" selected>+X nose, +Z up</option>
+                        <option value="-y,+z">-Y nose, +Z up</option>
+                        <option value="+y,+z">+Y nose, +Z up</option>
+                        <option value="-z,+y">-Z nose, +Y up</option>
+                        <option value="+z,+y">+Z nose, +Y up</option>
+                      </select>
+                    </div>
+                    <div class="form-group" style="width: 56px"><label>Scale:</label><input type="number" id="img-nei-obj-scale" value="1" min="0.001" max="1000" step="0.1" /></div>
+                  </div>
+                  <input type="file" id="img-nei-obj-file" accept=".obj,.mtl" multiple style="width: 100%; font-size: 10px" />
+                  <div id="img-nei-obj-name" style="font-size: 9px; color: #444">Pick an .obj, and its .mtl if it has one.</div>
+                </div>
+              </fieldset>
+              <fieldset data-more>
+                <legend>Telescope</legend>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Aperture (m):</label><input type="number" id="img-nei-aperture" value="1.1" min="0.05" max="10" step="0.05" /></div>
+                  <div class="form-group" style="flex: 1"><label>Focal (m):</label><input type="number" id="img-nei-focal" value="13.3" min="0.1" max="100" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label>Pixel (µm):</label><input type="number" id="img-nei-pitch" value="8" min="1" max="50" step="0.5" /></div>
+                </div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1">
+                    <label>Bands:</label>
+                    <select id="img-nei-bands" style="width: 100%"><option value="rgb" selected>RGB</option><option value="pan">Pan</option></select>
+                  </div>
+                  <div class="form-group" style="flex: 1"><label>MTF blur (px):</label><input type="number" id="img-nei-mtf" value="0.55" min="0" max="5" step="0.05" /></div>
+                  <div class="form-group" style="flex: 1"><label>Jitter (µrad):</label><input type="number" id="img-nei-jitter" value="0.1" min="0" max="20" step="0.05" /></div>
+                </div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Exposure (ms):</label><input type="number" id="img-nei-exposure" value="0.4" min="0" max="50" step="0.1" /></div>
+                  <label style="flex: 1; align-self: flex-end"><input type="checkbox" id="img-nei-noise" checked /> Noise</label>
+                </div>
+              </fieldset>
+              <fieldset data-more>
+                <legend>Frame and lighting</legend>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1">
+                    <label>Frame (px):</label>
+                    <select id="img-nei-frame" style="width: 100%"><option value="128">128</option><option value="160" selected>160</option><option value="192">192</option><option value="256">256</option><option value="384">384</option></select>
+                  </div>
+                  <div class="form-group" style="flex: 1">
+                    <label>Enlarge:</label>
+                    <select id="img-nei-upsample" style="width: 100%"><option value="1">×1</option><option value="2">×2</option><option value="3">×3</option><option value="4" selected>×4</option><option value="6">×6</option></select>
+                  </div>
+                  <div class="form-group" style="flex: 1"><label>Rotate (°):</label><input type="number" id="img-nei-rotation" value="35" min="-180" max="180" step="5" /></div>
+                </div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Cloud (%):</label><input type="number" id="img-nei-cloud" value="30" min="0" max="100" step="5" /></div>
+                  <div class="form-group" style="flex: 1"><label>Seed:</label><input type="number" id="img-nei-seed" value="1" min="1" max="9999" step="1" /></div>
+                  <div class="form-group" style="flex: 1"><label>Max range (km):</label><input type="number" id="img-nei-max-range" value="300" min="5" max="5000" step="10" title="Next Opportunity looks for the target within this range, sunlit and seen from its lit side" /></div>
+                </div>
+                <label><input type="checkbox" id="img-nei-shadows" checked /> Shadows</label>
+                <label style="margin-left: 6px"><input type="checkbox" id="img-nei-earthshine" checked /> Earth-shine</label>
+                <button class="btn" id="btn-img-nei-obj" type="button" style="margin-left: 6px; font-size: 10px" title="Download the target model as OBJ, e.g. to edit it in Blender">Model OBJ...</button>
+              </fieldset>
+            </div>
+            <div id="img-optical-controls">
+              <fieldset data-more>
+                <legend>Camera</legend>
+                <div style="display: flex; gap: 4px" data-more>
+                  <div class="form-group" style="flex: 1"><label>IFOV (µrad):</label><input type="number" id="img-opt-ifov" value="3" min="0.2" max="200" step="0.5" /></div>
+                  <div class="form-group" style="flex: 1"><label>Aperture (m):</label><input type="number" id="img-opt-aperture" value="0.35" min="0.02" max="5" step="0.05" /></div>
+                </div>
+                <label data-more><input type="checkbox" id="img-opt-fit" checked /> Scale with altitude</label>
+                <div class="form-group" data-more>
+                  <label>Exposure:</label>
+                  <select id="img-opt-exposure" style="width: 100%">
+                    <option value="fixed" selected>Fixed (daytime gain)</option>
+                    <option value="auto">Auto (gain up to 64×)</option>
+                    <option value="night">Night mode (gain up to 5000×)</option>
+                  </select>
+                </div>
+              </fieldset>
+              <fieldset data-more>
+                <legend>Light and weather</legend>
+                <label><input type="checkbox" id="img-opt-sun-override" /> Override the Sun</label>
+                <div class="form-group" style="display: flex; align-items: center; gap: 4px">
+                  <label style="width: 64px">Elevation</label><input type="range" id="img-opt-sun-el" min="-30" max="90" step="1" value="35" style="flex: 1" disabled /><span id="img-opt-sun-el-value" style="width: 32px">35°</span>
+                </div>
+                <div class="form-group" style="display: flex; align-items: center; gap: 4px">
+                  <label style="width: 64px">Azimuth</label><input type="range" id="img-opt-sun-az" min="0" max="359" step="1" value="135" style="flex: 1" disabled /><span id="img-opt-sun-az-value" style="width: 32px">135°</span>
+                </div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Visibility (km):</label><input type="number" id="img-opt-visibility" value="23" min="1" max="200" step="1" /></div>
+                  <div class="form-group" style="flex: 1"><label>Cloud (%):</label><input type="number" id="img-opt-cloud" value="0" min="0" max="100" step="5" /></div>
+                  <div class="form-group" style="flex: 1"><label>Wind (m/s):</label><input type="number" id="img-opt-wind" value="5" min="0" max="30" step="1" /></div>
+                </div>
+                <label><input type="checkbox" id="img-opt-shadows" checked /> Cast shadows</label>
+                <label style="margin-left: 8px"><input type="checkbox" id="img-opt-stretch" checked /> Stretch for display</label>
+              </fieldset>
+            </div>
+            <div id="img-sar-controls" style="display: none">
+              <fieldset data-more>
+                <legend>Radar</legend>
+                <div style="display: flex; gap: 4px" data-more>
+                  <div class="form-group" style="flex: 1">
+                    <label>Band:</label>
+                    <select id="img-sar-band" style="width: 100%">
+                      <option value="L">L 1.27 GHz</option>
+                      <option value="S">S 3.2 GHz</option>
+                      <option value="C">C 5.405 GHz</option>
+                      <option value="X" selected>X 9.65 GHz</option>
+                      <option value="Ku">Ku 13.5 GHz</option>
+                      <option value="Ka">Ka 35.75 GHz</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="flex: 1"><label>Bandwidth (MHz):</label><input type="number" id="img-sar-bw" value="150" min="5" max="1200" step="5" /></div>
+                </div>
+                <div style="display: flex; gap: 4px" data-more>
+                  <div class="form-group" style="flex: 1"><label>Avg power (W):</label><input type="number" id="img-sar-power" value="500" min="1" max="20000" step="50" /></div>
+                  <div class="form-group" style="flex: 1"><label>Antenna (m²):</label><input type="number" id="img-sar-tx-area" value="3.2" min="0.05" max="100" step="0.1" /></div>
+                </div>
+              </fieldset>
+              <fieldset data-more>
+                <legend>Receivers (multistatic)</legend>
+                <div id="img-sar-receivers" style="background: white; border: 2px inset var(--win95-bg); padding: 2px 4px; height: 84px; overflow-y: auto"></div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Passive rx antenna (m²):</label><input type="number" id="img-sar-rx-area" value="1" min="0.01" max="100" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1">
+                    <label>Combine:</label>
+                    <select id="img-sar-combine" style="width: 100%">
+                      <option value="incoherent" selected>Incoherent</option>
+                      <option value="coherent">Coherent (synchronised)</option>
+                    </select>
+                  </div>
+                </div>
+              </fieldset>
+              <fieldset data-more>
+                <legend>Image formation</legend>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Doppler res (m):</label><input type="number" id="img-sar-res" value="1.5" min="0.2" max="50" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1">
+                    <label>Weighting:</label>
+                    <select id="img-sar-weighting" style="width: 100%"><option value="hann" selected>Hann</option><option value="uniform">Uniform</option></select>
+                  </div>
+                  <div class="form-group" style="flex: 1">
+                    <label>Focus on:</label>
+                    <select id="img-sar-focus" style="width: 100%"><option value="datum" selected>Datum</option><option value="terrain">Terrain</option></select>
+                  </div>
+                </div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1">
+                    <label>Show:</label>
+                    <select id="img-sar-show" style="width: 100%"><option value="combined">Combined</option></select>
+                  </div>
+                  <div class="form-group" style="width: 56px"><label>Min dB:</label><input type="number" id="img-sar-min" value="-25" min="-60" max="20" step="1" /></div>
+                  <div class="form-group" style="width: 56px"><label>Max dB:</label><input type="number" id="img-sar-max" value="5" min="-40" max="40" step="1" /></div>
+                </div>
+                <label><input type="checkbox" id="img-sar-noise" checked /> Receiver noise (NESZ)</label>
+              </fieldset>
+            </div>
+            <fieldset id="img-extent" data-more>
+              <legend>Scene</legend>
+              <div style="display: flex; gap: 4px">
+                <div class="form-group" style="flex: 1"><label>Seed:</label><input type="number" id="img-seed" value="1" min="1" max="9999" step="1" /></div>
+              </div>
+            </fieldset>
+            <fieldset id="img-video-options" data-more>
+              <legend>Video</legend>
+              <div style="display: flex; gap: 4px">
+                <div class="form-group" style="flex: 1"><label for="img-video-span">Span (s):</label><input type="number" id="img-video-span" value="10" min="1" max="600" step="1" /></div>
+                <div class="form-group" style="flex: 1"><label for="img-video-speed">Speed (×):</label><input type="number" id="img-video-speed" value="1" min="0.1" max="100" step="1" /></div>
+                <div class="form-group" style="flex: 1"><label for="img-video-fps">Frames/s:</label><input type="number" id="img-video-fps" value="8" min="1" max="30" step="1" /></div>
+              </div>
+            </fieldset>
+            <button class="btn" id="btn-img-more" type="button" aria-expanded="true" style="width: 100%">Fewer options &lt;&lt;</button>
           </div>
-
-          <div
-            style="
-              border: 2px inset var(--win95-bg);
-              background: white;
-              padding: 10px;
-              margin: 12px 0 10px 0;
-              max-height: 320px;
-              overflow-y: auto;
-            "
-          >
-            <b>1. Build a constellation</b><br />
-            Click the constellation toolbar button or use the Insert menu to add
-            a constellation. Select the constellation in the left tree to edit
-            its name, colors, Walker settings, network settings, and bulk sensor
-            defaults.<br /><br />
-
-            <b>2. Inspect a satellite</b><br />
-            Expand the constellation in the tree and click an individual
-            satellite. The active property panel switches to the satellite
-            editor, where you can inspect orbit elements and other
-            satellite-specific settings.<br /><br />
-
-            <b>3. Inspect a sensor</b><br />
-            Expand a satellite and click its sensor. The active property panel
-            changes again, this time showing sensor geometry, pointing, advanced
-            overlays, and access constraints such as elevation and range.<br /><br />
-
-            <b>4. Understand the active menu</b><br />
-            The left tree and the property panel are linked. Whatever you click
-            in the tree becomes the active object, and the property menu on the
-            right updates to match that object type. Constellation clicks show
-            constellation controls, satellite clicks show satellite controls,
-            and sensor clicks show sensor controls.<br /><br />
-
-            <b>5. Use the tree as your workflow</b><br />
-            A typical flow is: create a constellation, expand it, inspect a
-            satellite, then inspect its sensor. That is the fastest way to move
-            between high-level constellation settings and low-level payload
-            settings.
-          </div>
-
-          <div style="display: flex; justify-content: center; gap: 8px">
-            <button id="tutorial-modal-ok" class="btn" style="min-width: 80px">
-              OK
-            </button>
+          <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+            <div style="background: #000; overflow: hidden; border: 2px inset var(--win95-bg); aspect-ratio: 1; max-height: 70vh; display: flex; align-items: center; justify-content: center">
+              <canvas id="img-canvas" width="512" height="512" style="width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated" aria-label="Synthetic image"></canvas>
+            </div>
+            <div style="display: flex; gap: 4px">
+              <button class="btn" id="btn-img-live" type="button" style="flex: 1; font-weight: bold">Live View</button>
+              <button class="btn" id="btn-img-render" data-more type="button" style="flex: 1">Render</button>
+              <button class="btn" id="btn-img-pass" type="button" style="flex: 1" title="Move the clock to the next highest pass of the imaging satellite over the target">Next Pass</button>
+              <button class="btn" id="btn-img-video" type="button" style="flex: 1">Video</button>
+              <button class="btn" id="btn-img-save" type="button" style="flex: 1">Save...</button>
+            </div>
+            <div id="img-player" style="display: none; align-items: center; gap: 6px">
+              <button class="btn" id="btn-img-play" type="button" style="width: 56px">Pause</button>
+              <input type="range" id="img-frame" min="0" max="0" step="1" value="0" style="flex: 1" aria-label="Video frame" />
+              <span id="img-frame-time" style="width: 112px; text-align: right; font-variant-numeric: tabular-nums"></span>
+            </div>
+            <div style="display: flex; gap: 6px; align-items: flex-start">
+              <div id="img-status" role="status" style="flex: 1; font-family: &quot;Courier New&quot;, monospace; font-size: 10px; white-space: pre-wrap; background: white; border: 2px inset var(--win95-bg); padding: 3px; min-height: 44px"></div>
+              <canvas id="img-kspace" data-more width="170" height="170" style="background: white; border: 2px inset var(--win95-bg); display: none" title="Ground-plane k-space support of each transmitter–receiver pair" aria-label="k-space support"></canvas>
+            </div>
           </div>
         </div>
       </div>
     </div>
+
     <!-- About Dialog (Win95 Theme) -->
     <div
       id="about-modal"
@@ -5637,7 +5784,7 @@ help()</textarea
         style="position: relative; width: 380px; overflow: visible"
       >
         <div class="window-titlebar">
-          <span>About SpaceSim95</span>
+          <span>About Old Reliable</span>
           <div class="window-buttons">
             <button class="window-btn" id="about-modal-close">&#215;</button>
           </div>
@@ -5668,31 +5815,10 @@ help()</textarea
               margin-bottom: 2px;
             "
           >
-            SpaceSim95
+            Old Reliable
           </div>
           <div style="font-size: 11px; color: #444; margin-bottom: 8px">
             Version 0.0.2 (Alpha)
-          </div>
-          <div
-            style="
-              border: 2px inset var(--win95-bg);
-              background: white;
-              padding: 10px;
-              margin: 8px 0;
-              text-align: left;
-              font-size: 10px;
-              font-family: &quot;MS Sans Serif&quot;, Tahoma, sans-serif;
-              line-height: 1.5;
-              max-height: 160px;
-              overflow-y: auto;
-            "
-          >
-            <b>LICENSE NOTICE</b><br /><br />
-            This software is free and open source under the
-            <b>MIT License</b>. You may use, copy, modify, merge, publish and
-            redistribute it, provided the copyright and license notice are kept.<br /><br />
-            It is a non-commercial project: there are no paid tiers,
-            subscriptions or licences to buy.
           </div>
           <div
             style="
@@ -5717,14 +5843,20 @@ help()</textarea
           "
         >
           <div style="display: flex; justify-content: center; gap: 8px">
-            <button id="about-modal-tour" class="btn" style="min-width: 90px">
-              Take Tour
-            </button>
             <button id="about-modal-ok" class="btn" style="min-width: 80px">
               OK
             </button>
           </div>
         </div>
+      </div>
+    </div>
+    <div id="shortcuts-modal" class="shortcuts-overlay" style="display: none">
+      <div class="window" aria-label="Keyboard Shortcuts">
+        <div class="window-titlebar">
+          <span>Keyboard Shortcuts</span>
+          <div class="window-buttons"><button class="window-btn" id="shortcuts-modal-close" aria-label="Close">&#215;</button></div>
+        </div>
+        <table id="shortcuts-table"></table>
       </div>
     </div>
     <!-- Slew Sequence Editor Modal -->
@@ -5753,14 +5885,14 @@ help()</textarea
         "
       >
         <div class="window-titlebar">
-          <span>Slew Sequence Editor</span>
+          <span>Slew Sequence</span>
           <div class="window-buttons">
             <button class="window-btn" id="slew-modal-close">×</button>
           </div>
         </div>
         <div style="padding: 8px; background: var(--win95-bg); color: #000">
           <fieldset>
-            <legend>Current Sequence</legend>
+            <legend>Sequence</legend>
             <div
               id="slew-modal-list"
               style="
@@ -5775,9 +5907,9 @@ help()</textarea
             ></div>
           </fieldset>
           <fieldset>
-            <legend>Add New Step</legend>
+            <legend>Add Step</legend>
             <div class="form-group">
-              <label>Time (sec from start):</label>
+              <label>Time (s from start):</label>
               <input
                 type="number"
                 id="slew-modal-time"
@@ -5828,18 +5960,23 @@ help()</textarea
       </div>
     </div>
     <div class="context-menu" id="context-menu">
-      <div class="context-menu-item" data-action="body-add-satellite" data-for="earth moon" title="A satellite on its own in a low circular orbit around this body">Add Satellite Here</div>
-      <div class="context-menu-item" data-action="body-add-target" data-for="earth moon" title="A ground station on this body, at the point you right-clicked (or a latitude and longitude you give)">Add Ground Station Here</div>
-      <div class="context-menu-item" data-action="body-add-mover" data-for="earth moon" title="A mover on this body, starting at the point you right-clicked (or a latitude and longitude you give)">Add Mover Here</div>
-      <div class="context-menu-item" data-action="waypoint-insert" data-for="waypoint" title="A new waypoint halfway along the next leg (or just beyond the last one)">Insert Waypoint After</div>
-      <div class="context-menu-item" data-action="waypoint-delete" data-for="waypoint" title="Remove this waypoint; the mover goes straight from the one before to the one after">Delete Waypoint</div>
-      <div class="context-menu-item" data-action="add-satellite" data-hide-for="earth moon waypoint">Add Satellite</div>
-      <div class="context-menu-item" data-action="add-sensor" data-hide-for="earth moon waypoint">Add Sensor</div>
-      <div class="context-menu-item" data-action="rename" data-hide-for="earth moon waypoint">Rename...</div>
-      <div class="context-menu-separator" data-for="constellation"></div>
-      <div class="context-menu-item" data-action="orbit-handles-group" data-for="constellation" title="Handles on one member's orbit that move every satellite in the constellation together">Orbit Handles (All Members)</div>
-      <div class="context-menu-separator" data-hide-for="earth moon waypoint"></div>
-      <div class="context-menu-item" data-action="delete" data-hide-for="earth moon waypoint">Delete</div>
+      <div class="context-menu-item" data-action="place-image" data-for="earth">Satellite Image Here...</div>
+      <div class="context-menu-item" data-action="body-add-satellite" data-for="earth moon" title="Circular low orbit passing over this point">Add Satellite Here</div>
+      <div class="context-menu-item" data-action="body-add-target" data-for="earth moon">Add Ground Target Here</div>
+      <div class="context-menu-item" data-action="body-add-mover" data-for="earth moon">Add Mover Here</div>
+      <div class="context-menu-item" data-action="waypoint-insert" data-for="waypoint">Insert Waypoint After</div>
+      <div class="context-menu-item" data-action="waypoint-delete" data-for="waypoint">Delete Waypoint</div>
+      <div class="context-menu-item" data-action="add-constellation" data-for="blank root-const">Add Constellation</div>
+      <div class="context-menu-item" data-action="add-satellite" data-for="blank root-const root-ungrouped constellation">Add Satellite</div>
+      <div class="context-menu-item" data-action="add-target" data-for="blank root-targets">Add Ground Target</div>
+      <div class="context-menu-item" data-action="add-mover" data-for="blank root-movers">Add Mover</div>
+      <div class="context-menu-item" data-action="add-sensor" data-for="sensor">Add Sensor</div>
+      <div class="context-menu-item" data-action="station-image" data-for="target">Satellite Image...</div>
+      <div class="context-menu-item" data-action="orbit-handles-group" data-for="constellation" title="Move every member together">Orbit Handles</div>
+      <div class="context-menu-item" data-action="rename" data-for="constellation target mover sensor">Rename</div>
+      <div class="context-menu-item" data-action="duplicate" data-for="constellation target mover sensor">Duplicate</div>
+      <div class="context-menu-separator" data-for="constellation target mover sensor"></div>
+      <div class="context-menu-item" data-action="delete" data-for="constellation target mover sensor">Delete</div>
     </div>
     <div
       id="custom-vars-modal"

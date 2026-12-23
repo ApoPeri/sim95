@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
+// The trail is one instance per piece, so its instance count says how much is drawn.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const counts = (page: Page) => page.evaluate(() => { const viewer = (window as any).__viewer; return { body: viewer.eciTrail.geometry.drawRange.count as number, ends: viewer.eciTrailEnds.geometry.drawRange.count as number }; });
+const counts = (page: Page) => page.evaluate(() => { const viewer = (window as any).__viewer; return { body: viewer.eciTrail.geometry.instanceCount as number, ends: viewer.eciTrailEnds.geometry.drawRange.count as number }; });
 
 test("trails are drawn for the selected satellite or all of them, joined to each vehicle every frame", async ({ page }) => {
   // The comms example: 28 satellites, starting at an off-grid time so the head piece is drawn.

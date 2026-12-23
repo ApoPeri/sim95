@@ -79,13 +79,13 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
     for (const node of document.querySelectorAll<HTMLElement>("[data-mnv-manual]")) node.style.display = manual ? "" : "none";
     element("mnv-start-label").textContent = kind === "lambert" || kind === "lowThrust" ? "Departure (UTC):" : kind === "deltaV" ? "Burn time (UTC):" : "Earliest start (UTC):";
     const hints: Record<string, string> = {
-      deltaV: "Chemical burn in the radial / along-track / orbit-normal frame.",
-      coplanarTransfer: "Two chemical burns through a 180° transfer ellipse; keeps the orbit plane.",
-      planeChange: "One chemical burn at the line of nodes; keeps a and e.",
-      lambert: "Two chemical burns; meets the target's position and velocity at arrival.",
-      lowThrust: "Electric thruster, closed-form J2 transfer (B, C, A, coast + E, C, A arcs). Needs days to weeks.",
-      qLaw: "Electric thruster, Q-law: each orbit flies the fixed steering law that closes on the target a, e, i fastest; off in eclipse. Ends when the target is reached.",
-      lunarTransfer: "Electric thruster: Q-law spiral phased with the Moon, encounter and capture under Earth-Moon-Sun gravity, then Q-law to the lunar orbit above (Moon-centred a, e, i). Works at 0.5–1.5 mm/s² thrust/mass (1 mm/s²: thrust in mN = mass in kg) and takes about 6 km/s from GEO, 7 from GTO, 10.5 from LEO, so size the tank with margin. The encounter is sensitive: if a well-sized transfer misses, nudge the thrust 10–20% or the start a few days.",
+      deltaV: "Chemical burn: radial, along-track, normal.",
+      coplanarTransfer: "Two chemical burns in the orbit plane.",
+      planeChange: "One chemical burn at the node; keeps a and e.",
+      lambert: "Two chemical burns; matches the target on arrival.",
+      lowThrust: "Electric; takes days to weeks.",
+      qLaw: "Electric (Q-law); off in eclipse.",
+      lunarTransfer: "Electric; needs 0.5–1.5 mm/s² (1 mm/s²: thrust in mN = mass in kg) and about 6 km/s from GEO, 7 from GTO, 10.5 from LEO. If it misses the Moon, change the thrust 10–20% or the start a few days.",
     };
     element("mnv-hint").textContent = hints[kind] ?? "";
     swapQLawTarget(kind);
@@ -136,7 +136,7 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
     box.className = level === "ok" || level === null ? "mnv-guidance" : `mnv-guidance ${level}`;
     box.textContent = text;
     fixBtn.hidden = fix === null;
-    fixBtn.textContent = fix ? `Apply fix: ${fix.summary}` : "Apply fix";
+    fixBtn.textContent = fix ? `Apply Fix: ${fix.summary}` : "Apply Fix";
   }
 
   /**
@@ -144,20 +144,39 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
    * is on show its fix stays, until the user edits the form (formEdited).
    */
   function scheduleGuidance(): void {
-    if (failedAdd || justPlanned) return;
     clearTimeout(guidanceTimer);
-    guidanceTimer = setTimeout(() => { try { updateGuidance(); } catch { showGuidance(null); } }, 150);
+    if (failedAdd || justPlanned) return;
+    showGuidance(null);
+    guidanceTimer = setTimeout(() => {
+      try { updateGuidance(); } catch (error) { showGuidance("err", errorText(error)); }
+    }, 150);
+  }
+  context.signal.addEventListener("abort", () => clearTimeout(guidanceTimer), { once: true });
+
+  // Check before readNumber can clamp a draft. Preview and Add must use the same values.
+  function checkManeuverFields(kind: string): void {
+    for (const field of element("mnv-editor").querySelectorAll<HTMLInputElement>('input[type="number"]')) {
+      const kinds = field.closest<HTMLElement>("[data-mnv-kinds]")?.dataset.mnvKinds;
+      if (kinds && !kinds.split(" ").includes(kind)) continue;
+      if (field.closest("[data-mnv-manual]") && select("mnv-target").value !== "manual") continue;
+      const label = field.labels?.[0]?.textContent ?? field.id;
+      if (!Number.isFinite(field.valueAsNumber)) throw new RangeError(`${label} Enter a number.`);
+      if (field.validity.rangeUnderflow || field.validity.rangeOverflow) {
+        throw new RangeError(`${label} ${field.validationMessage}`);
+      }
+    }
   }
 
   function updateGuidance(): void {
     const kind = select("mnv-kind").value;
     const asset = selectedSatellite();
-    if (!asset || asset.tle || asset.propagator === "numerical" || (kind !== "lowThrust" && kind !== "qLaw" && kind !== "lunarTransfer")) {
+    if (!asset || asset.tle || asset.ephemeris || asset.propagator === "numerical") {
       showGuidance(null);
       return;
     }
     const prop = asset.propulsion ?? createDefaultPropulsion();
-    const start = (() => { try { return readUtc("mnv-start"); } catch { return context.getTimeUnixS(); } })();
+    const start = readUtc("mnv-start");
+    checkManeuverFields(kind);
     const timeline = maneuverTimeline(asset);
     const phase = timeline.elementsAt(start);
     const chaser = propagateMeanElementsJ2Or(phase, start);
@@ -167,11 +186,28 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
       showGuidance("warn", `Starts before ${blocking.name} ends (${utcInput(blocking.endUnixS).replace("T", " ")} UTC); set the start after it.`);
       return;
     }
+    if (timeline.maneuvers.some(item => item.kind === "lunarTransfer" && item.status === "planned")) {
+      showGuidance("err", "Maneuvers after lunar capture are not supported.");
+      return;
+    }
+    if (kind !== "lowThrust" && kind !== "qLaw" && kind !== "lunarTransfer") {
+      // Resolve just the proposed burns from the cached phase, not previous electric transfers.
+      const remaining = vehicle.massKg - prop.dryMassKg;
+      const preview = new ManeuverTimeline({
+        orbit: phase.elements, propagator: phase.propagator,
+        propulsion: { ...prop, propellantMassKg: remaining }, maneuvers: [readManeuver(asset)],
+      }).maneuvers[0]!;
+      if (preview.status === "skipped") { showGuidance("warn", `Not feasible: ${preview.message}`); return; }
+      if (preview.deltaVMps < 1e-6) { showGuidance("warn", "No orbit change. Adjust the target or burn components."); return; }
+      const span = preview.endUnixS - start;
+      const when = span > 0 ? `${duration(span)} from start` : "instantaneous";
+      showGuidance("ok", `Ready: ${preview.deltaVMps.toFixed(1)} m/s, ${when}. Uses ${preview.propellantKg.toFixed(2)} of ${remaining.toFixed(2)} kg propellant${asset.propulsion ? "." : " (default propulsion)."}`);
+      return;
+    }
     let g: TransferGuidance;
     if (kind === "lowThrust") {
       if (phase.propagator !== "j2") { showGuidance("err", "Closed-form low-thrust requires the J2 propagator."); return; }
-      let target: OrbitalElements;
-      try { target = readTarget(asset, start); } catch { showGuidance(null); return; }
+      const target = readTarget(asset, start);
       const hours = Number(input("mnv-duration").value);
       if (!(hours > 0)) { showGuidance("err", "Enter a positive transfer duration."); return; }
       g = lowThrustGuidance(chaser, target, start, start + hours * 3600, vehicle);
@@ -180,7 +216,6 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
       const e = Number(input("mnv-q-e").value);
       const iDeg = Number(input("mnv-q-i").value);
       const days = Number(input("mnv-q-days").value);
-      if (![aKm, e, iDeg, days].every(Number.isFinite) || aKm <= 0 || e < 0 || e >= 0.95 || days <= 0) { showGuidance(null); return; }
       const target = { semiMajorAxisM: aKm * 1000, eccentricity: e, inclinationRad: iDeg * DEG };
       g = kind === "qLaw" ? qLawGuidance(chaser, target, days * 86400, vehicle) : lunarTransferGuidance(chaser, target, vehicle);
     }
@@ -238,10 +273,10 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
             ...(fix.electricThrustN !== undefined ? { electricThrustN: fix.electricThrustN } : {}),
           },
         };
-      }, `Propulsion changed for the transfer: ${fix.summary}.`);
+      }, `Propulsion changed: ${fix.summary}`);
     }
     fixIntoForm(fix, (() => { try { return readUtc("mnv-start"); } catch { return context.getTimeUnixS(); } })());
-    if (fix.extraPropellantKg === undefined && fix.electricThrustN === undefined) context.report(`Form updated (${fix.summary}). Press Add maneuver to plan it.`);
+    if (fix.extraPropellantKg === undefined && fix.electricThrustN === undefined) context.report(`Form updated: ${fix.summary}`);
     scheduleGuidance();
   }
 
@@ -262,10 +297,10 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
     // visible for TLE and numerical satellites and say why it is unavailable, rather than
     // hiding it, so planned maneuvers never disappear silently.
     element("mnv-fieldset").style.display = asset ? "block" : "none";
-    const blocked = asset?.tle ? "TLE satellites follow SGP4; maneuvers need orbital elements." : asset?.propagator === "numerical" ? `Numerical propagation ignores maneuvers${asset.maneuvers?.length ? ` (${asset.maneuvers.length} planned, not flown)` : ""}.` : "";
+    const blocked = asset?.ephemeris ? "Flown from an ephemeris table." : asset?.tle ? "TLE satellites can't maneuver." : asset?.propagator === "numerical" ? `Numerical propagation ignores maneuvers${asset.maneuvers?.length ? ` (${asset.maneuvers.length} planned, not flown)` : ""}.` : "";
     element("mnv-unavailable").hidden = !blocked;
     element("mnv-unavailable-text").textContent = blocked;
-    element("btn-mnv-use-j2").hidden = Boolean(asset?.tle);
+    element("btn-mnv-use-j2").hidden = Boolean(asset?.tle || asset?.ephemeris || asset?.centralBody === "moon");
     element("mnv-editor").setAttribute("aria-disabled", blocked ? "true" : "false");
     for (const control of element("mnv-editor").querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button, textarea")) control.disabled = Boolean(blocked);
     element("prop-status-fieldset").style.display = propulsion ? "block" : "none";
@@ -312,7 +347,7 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.textContent = "No maneuvers planned.";
-      td.style.color = "#808080";
+      td.style.color = "#404040";
       tr.append(td);
       table.replaceChildren(tr);
       return;
@@ -391,6 +426,7 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
   function addManeuver(): void {
     const asset = selectedSatellite();
     if (!asset) throw new RangeError("Select a satellite first");
+    checkManeuverFields(select("mnv-kind").value);
     const maneuver = readManeuver(asset);
     const candidate: SatelliteAsset = { ...asset, propulsion: asset.propulsion ?? createDefaultPropulsion(), maneuvers: [...(asset.maneuvers ?? []), maneuver] };
     // Resolve before committing so an infeasible goal is reported instead of stored.
@@ -401,7 +437,7 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
         failedAdd = { base: asset, candidate, maneuverId: maneuver.id };
         showGuidance("warn", `Not planned: ${resolved.message}`, resolved.fix);
       }
-      throw new RangeError(`${maneuver.name}: ${resolved.message}${resolved.fix ? ` Click "Apply fix" to try ${resolved.fix.summary}.` : ""}`);
+      throw new RangeError(`${maneuver.name}: ${resolved.message}${resolved.fix ? ` Fix: ${resolved.fix.summary}.` : ""}`);
     }
     justPlanned = true;
     showGuidance(null);
@@ -420,10 +456,11 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
       departureStartUnixS: start, departureEndUnixS: start + 86400, minTimeOfFlightS: 0.2 * period, maxTimeOfFlightS: 1.5 * period,
       departureSteps: 96, timeOfFlightSteps: 40, propagator,
     });
-    if (!best) throw new RangeError("No Lambert solution found in the next day");
+    if (!best) throw new RangeError("No rendezvous found in the next 24 h");
     input("mnv-start").value = utcInput(best.departureUnixS);
     setField("mnv-duration", (best.arrivalUnixS - best.departureUnixS) / 3600);
-    context.report(`Cheapest Lambert rendezvous in the next day: ${best.totalDeltaVMps.toFixed(1)} m/s, departing ${utcInput(best.departureUnixS)} UTC. Press Add maneuver to plan it.`);
+    formEdited();
+    context.report(`Cheapest: ${best.totalDeltaVMps.toFixed(1)} m/s, departing ${utcInput(best.departureUnixS)} UTC`);
   }
 
   function findLowThrustDuration(): void {
@@ -441,12 +478,12 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
     const est = estimateLowThrustTransfer(chaser, target, accel);
     if (est.domainError) throw new RangeError(est.domainError);
     const best = findFeasibleLowThrustTransfer(chaser, target, { departureUnixS: start, maxAccelerationMps2: accel });
-    if (!best) throw new RangeError("No feasible closed-form window found up to 365 days; increase electric thrust or use Q-law transfer.");
+    if (!best) throw new RangeError("Nothing feasible within 365 days; raise the electric thrust or use a low-thrust transfer");
     const hours = Math.ceil((best.arrivalUnixS - start) / 3600);
     setField("mnv-duration", hours);
     rdvDurations.lowThrust = String(hours);
-    scheduleGuidance();
-    context.report(`Feasible low-thrust rendezvous found: ${hours} h (${(hours / 24).toFixed(1)} d), Δv ${best.deltaVMps.toFixed(1)} m/s. Press Add maneuver to plan it.`);
+    formEdited();
+    context.report(`Feasible: ${hours} h (${(hours / 24).toFixed(1)} d), Δv ${best.deltaVMps.toFixed(1)} m/s`);
   }
 
   const attempt = (action: () => void): void => {
@@ -460,7 +497,7 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
   // has none, then bring the section into view.
   context.registerAction("add-propulsion", () => attempt(() => {
     const asset = selectedSatellite();
-    if (!asset) throw new RangeError("Select a satellite first, then choose Insert → Propulsion & Maneuvers.");
+    if (!asset) throw new RangeError("Select a satellite first");
     context.showTab("properties");
     if (!asset.propulsion) replaceSatellite(item => ({ ...item, propulsion: createDefaultPropulsion() }), "Default propulsion added: 150 kg dry, 30 kg propellant, 220 s chemical, 20 mN / 1500 s / 400 W electric.");
     queueMicrotask(() => {
@@ -493,9 +530,7 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
     context.report("Trying the fix…");
     requestAnimationFrame(() => setTimeout(() => attempt(applyFix), 0));
   }, events);
-  for (const id of ["mnv-start", "mnv-duration", "mnv-q-a", "mnv-q-e", "mnv-q-i", "mnv-q-days", "mnv-t-a", "mnv-t-e", "mnv-t-i", "mnv-t-raan", "mnv-t-argp", "mnv-t-m"]) {
-    element(id).addEventListener("input", formEdited, events);
-  }
+  element("mnv-editor").addEventListener("input", formEdited, events);
   element("prop-chart-span").addEventListener("change", () => { chartKey = ""; update(); }, events);
 
   // ---------------------------------------------------------------- status

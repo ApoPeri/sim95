@@ -36,7 +36,7 @@ test("original desktop shell boots locally with working WebGL and a known physic
   });
   await boot(page);
   await expect(page.locator("#main-window > .window-titlebar .title")).toContainText("Old Reliable");
-  expect(await page.locator(".panel-tab").allTextContents()).toEqual(["Props", "Network", "Covg", "Trails", "Report"]);
+  expect(await page.locator(".panel-tab").allTextContents()).toEqual(["Properties", "Network", "Analysis", "Trails", "Report"]);
   await expect(page.locator(".orbit-canvas")).toBeVisible();
   await expect(page.locator("#viewer-error")).toBeHidden();
   const observation = JSON.parse((await page.locator("#canvas-container").getAttribute("data-observation"))!);
@@ -48,7 +48,7 @@ test("original desktop shell boots locally with working WebGL and a known physic
   const left = (await page.locator("#sidebar-pane").boundingBox())!;
   const view = (await page.locator("#viewport-pane").boundingBox())!;
   const right = (await page.locator("#props-pane").boundingBox())!;
-  expect(left.width).toBe(180);
+  expect(left.width).toBe(212);
   expect(right.width).toBe(300);
   expect(left.x + left.width).toBeLessThan(view.x);
   expect(view.x + view.width).toBeLessThan(right.x);
@@ -93,17 +93,20 @@ test("forward, pause, reverse, rate, and reset use the explicit simulation clock
   await expect(page.locator("#sim-time")).toHaveAttribute("datetime", PINNED_EPOCH_ISO);
 });
 
-test("original satellite Apply is atomic and undo restores the previous orbit", async ({ page }) => {
+test("a satellite edit is atomic and undo restores the previous orbit", async ({ page }) => {
   await boot(page);
   await openSatellite(page);
   const before = await page.locator("#canvas-container").getAttribute("data-eci");
   await page.locator("#prop-ecc").fill("0.5");
-  await page.locator("#btn-apply-sat").click();
+  await expect(page.locator("#orbit-feedback")).toContainText("Raise SMA");
+  await expect(page.locator("#prop-ecc")).toHaveAttribute("aria-invalid", "true");
+  await page.keyboard.press("Tab");
   await expect(page.locator("#classic-status")).toContainText("periapsis");
   expect(await page.locator("#canvas-container").getAttribute("data-eci")).toBe(before);
   await page.locator("#prop-ecc").fill("0.001");
+  await expect(page.locator("#orbit-feedback")).toBeHidden();
   await page.locator("#prop-sma").fill("7200");
-  await page.locator("#btn-apply-sat").click();
+  await page.keyboard.press("Tab");
   await expect(page.locator("#canvas-container")).not.toHaveAttribute("data-eci", before!);
   await action(page, "edit", "undo");
   await expect(page.locator("#canvas-container")).toHaveAttribute("data-eci", before!);
@@ -120,7 +123,7 @@ test("geostationary edit retains near-zero Earth-fixed velocity", async ({ page 
   await page.locator("#prop-ecc").fill("0");
   await page.locator("#prop-inc").fill("0");
   await page.locator("#prop-propagator").selectOption("twoBody");
-  await page.locator("#btn-apply-sat").click();
+  await page.keyboard.press("Tab");
   await expect.poll(async () => {
     const state = JSON.parse((await page.locator("#canvas-container").getAttribute("data-ecef"))!);
     return Math.hypot(...state.velocityMps);
@@ -139,7 +142,7 @@ test("save/open validates JSON before replacing the scenario and reads epochs as
   await boot(page);
   const downloadEvent = page.waitForEvent("download");
   await action(page, "file", "save");
-  expect((await downloadEvent).suggestedFilename()).toBe("scenario.json");
+  expect((await downloadEvent).suggestedFilename()).toMatch(/^[a-z0-9-]+\.json$/);
   await page.locator("#scenario-file").setInputFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from('{"version":99}') });
   await expect(page.locator("#classic-status")).toContainText("Import rejected");
   await expect(page.locator("#sim-time")).toHaveAttribute("datetime", PINNED_EPOCH_ISO);
@@ -192,7 +195,7 @@ for (const failure of ["download", "webgl"] as const) {
     await expect(page.locator("#viewer-error")).toContainText("Telemetry");
     await openSatellite(page);
     await page.locator("#prop-sma").fill("7200");
-    await page.locator("#btn-apply-sat").click();
+    await page.keyboard.press("Tab");
     await page.locator("#btn-play").click();
     await expect(page.locator("#sim-time")).not.toHaveAttribute("datetime", PINNED_EPOCH_ISO);
   });
@@ -230,7 +233,45 @@ test("original split panes can be resized and narrow layouts remain accessible",
   expect((await page.locator("#sidebar-pane").boundingBox())!.width).toBeGreaterThan(220);
   await page.setViewportSize({ width: 390, height: 844 });
   await openSatellite(page);
-  await page.locator("#btn-apply-sat").scrollIntoViewIfNeeded();
-  await expect(page.locator("#btn-apply-sat")).toBeVisible();
+  await page.locator("#prop-ma").scrollIntoViewIfNeeded();
+  await expect(page.locator("#prop-ma")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("search reaches collapsed objects and focus mode restores the chosen panes", async ({ page }) => {
+  await boot(page);
+  await page.locator('[data-key="group-1"] .tree-expander').click();
+  const search = page.locator("#object-search");
+  await search.fill("satellite-3");
+  await search.press("Enter");
+  await expect(page.locator("#prop-id-display")).toHaveText("satellite-3");
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await page.locator("#btn-toggle-properties").click();
+  await page.locator("#btn-focus").click();
+  await expect(page.locator("#sidebar-pane")).toBeHidden();
+  await page.locator("#btn-play").click();
+  await expect(page.locator("#playback-state")).toHaveText("Playing");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#sidebar-pane")).toBeVisible();
+  await expect(page.locator("#props-pane")).toBeHidden();
+  await page.locator("#btn-toggle-properties").click();
+  await expect(page.locator("#props-pane")).toBeVisible();
+});
+
+test("Fit All frames the demo and maneuver previews never modify the plan", async ({ page }) => {
+  await boot(page);
+  await expect(page.locator(".orbit-canvas")).toBeVisible();
+  const distance = () => page.evaluate(() => Math.hypot(...(window as unknown as { __viewer: { captureCamera(): { position: number[] } } }).__viewer.captureCamera().position));
+  const close = await distance();
+  await page.locator("#btn-fit-scene").click();
+  await expect.poll(distance).toBeGreaterThan(close * 2);
+  await expect(page.locator("#mnv-guidance")).toContainText("10.0 m/s");
+  await page.locator("#mnv-dv-t").fill("500");
+  await expect(page.locator("#mnv-guidance")).toContainText("Not feasible");
+  await page.locator("#mnv-kind").selectOption("lunarTransfer");
+  await expect(page.locator("#mnv-guidance")).toContainText("Typical thrust time");
+  await expect(page.locator("#btn-mnv-apply-fix")).toBeVisible();
+  await expect(page.locator("#mnv-list")).toContainText("No maneuvers planned");
+  await expect(page.locator("#prop-none")).toBeVisible();
 });

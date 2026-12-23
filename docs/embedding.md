@@ -12,13 +12,20 @@ The loader can come before or after the element. A page script anywhere after th
 buttons that jump to the study's key moments, the results and a conclusion. Run `npm run build`,
 then `npm run preview`, and open `/embed-demo/`.
 
-## The quickest way: Embed Current View
+## A link to the whole app
+
+**Share** in the toolbar (or File > Copy Share Link) copies a link that opens the full simulator on
+the scene as it is now: scenario, time, camera, selection, layers and study parameters. It carries the
+scenario in the fragment, as an embed does, so nothing is uploaded. Live imagery views, coverage maps
+and analysis results are not in it.
+
+## The quickest way: Embed
 
 In the simulator, set the scene up as you want readers to see it, then press the `</>` button in
-the toolbar (or File > Embed Current View...). The dialog gives a ready-to-paste `<iframe>` that
+the toolbar (or File > Embed...). The dialog gives a ready-to-paste `<iframe>` that
 shows the scenario exactly as it is on screen: camera, time, case, study parameters, selection,
 display layers and globe style. Choose whether it starts playing and whether it shows the clock bar,
-the scenario name and parameter sliders, then Copy code, or Download .html for a page that holds
+the scenario name and parameter sliders, then Copy, or Download .html for a page that holds
 only the embed.
 
 The scenario travels inside the link, in the `#scenario=` fragment (the scenario JSON with the
@@ -138,7 +145,7 @@ with `/?cinematic=cinematics/lunar-eclipse-relay.json`.
 | Option | Meaning |
 | --- | --- |
 | `embed=1` | Show only the 3D view and a compact clock bar (play, time, rate, case, "Open ↗") |
-| `#scenario=` | A whole scenario packed into the fragment, as Embed Current View writes it; used instead of `scenario=` |
+| `#scenario=` | A whole scenario packed into the fragment, as File > Embed writes it; used instead of `scenario=` |
 | `scenario=` | Scenario file URL, relative to the simulator page. The build's own examples are at `scenarios/<file>.json` |
 | `cinematic=` | Cinematic script URL, relative to the simulator page; plays once the scenario is open |
 | `case=` | Study case to show instead of the file's `activeCase`; `case=base` shows the base scenario |

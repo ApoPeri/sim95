@@ -1,0 +1,149 @@
+// Runs imaging jobs on a small pool of workers, so the globe keeps moving while an image renders.
+import { getEarthOrientationModel } from "../../core/frames/frames.ts";
+import type { NeiImage, NeiRenderOptions } from "../../core/imaging/nei.ts";
+import type { OpticalImage, OpticalRenderOptions } from "../../core/imaging/optical.ts";
+import type { SpaceLook } from "../../core/imaging/space-view.ts";
+import type { SarImage } from "../../core/imaging/sar.ts";
+import { NO_MAP_DATA } from "./imaging-protocol.ts";
+import type { ImagingJob, ImagingRequest, ImagingResponse, ImagingResults, SarJob, SceneSource } from "./imaging-protocol.ts";
+
+/** Rows go out in more bands than workers, so one slow band does not hold up the rest. */
+const BANDS_PER_WORKER = 3;
+
+/** Splits `rows` into contiguous bands. */
+export function rowBands(rows: number, bands: number): { start: number; end: number }[] {
+  const count = Math.max(1, Math.min(rows, Math.floor(bands)));
+  return Array.from({ length: count }, (_, k) => ({ start: Math.floor(rows * k / count), end: Math.floor(rows * (k + 1) / count) }));
+}
+
+interface Slot { readonly worker: Worker; sceneKey: string | null; groundKey: string | null }
+
+export interface ClipFrame { readonly source: SceneSource; readonly options: OpticalRenderOptions }
+
+export class ImagingClient {
+  private readonly slots: Slot[] = [];
+  private readonly waiting = new Map<number, { resolve(value: never): void; reject(error: Error): void }>();
+  private nextId = 1;
+  private readonly size: number;
+
+  constructor(size = Math.max(1, Math.min(4, (globalThis.navigator?.hardwareConcurrency ?? 4) - 2))) { this.size = size; }
+
+  private slot(index: number): Slot {
+    const existing = this.slots[index];
+    if (existing) return existing;
+    const worker = new Worker(new URL("./imaging-worker.ts", import.meta.url), { type: "module" });
+    worker.addEventListener("message", (event: MessageEvent<ImagingResponse>) => {
+      const { data } = event, job = this.waiting.get(data.id);
+      this.waiting.delete(data.id);
+      if (!job) return;
+      if ("error" in data) job.reject(new Error(data.error)); else job.resolve(data.result as never);
+    });
+    // A worker that cannot start never answers: fail everything waiting, and start afresh next time.
+    worker.addEventListener("error", event => { this.stop(new Error(event.message || "The image renderer could not start.")); });
+    return this.slots[index] = { worker, sceneKey: null, groundKey: null };
+  }
+
+  private post<K extends ImagingJob["kind"]>(slot: Slot, job: Extract<ImagingJob, { kind: K }>, transfer: ArrayBuffer[] = []): Promise<ImagingResults[K]> {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.waiting.set(id, { resolve: resolve as (value: never) => void, reject });
+      const request: ImagingRequest = { id, eop: getEarthOrientationModel().eop ?? null, job };
+      slot.worker.postMessage(request, transfer);
+    });
+  }
+
+  private async load(slot: Slot, source: SceneSource): Promise<void> {
+    if (slot.sceneKey === source.key) return;
+    slot.sceneKey = source.key;
+    const { ground, ...rest } = source, known = source.groundKey !== undefined && slot.groundKey === source.groundKey;
+    if (!known) slot.groundKey = source.groundKey ?? slot.groundKey;
+    try { await this.post(slot, { kind: "scene", source: known || !ground ? rest : source }); } catch (error) { slot.sceneKey = slot.groundKey = null; throw error; }
+  }
+
+  async optical(source: SceneSource, options: OpticalRenderOptions): Promise<OpticalImage> {
+    const bands = rowBands(source.cells, this.size * BANDS_PER_WORKER), radiance = new Float32Array(source.cells ** 2 * 3);
+    let next = 0;
+    await Promise.all(Array.from({ length: this.size }, async (_, index) => {
+      const slot = this.slot(index);
+      await this.load(slot, source);
+      for (let band = bands[next++]; band; band = bands[next++]) {
+        radiance.set(await this.post(slot, { kind: "opticalRows", sceneKey: source.key, options, rowStart: band.start, rowEnd: band.end }), band.start * source.cells * 3);
+      }
+    }));
+    const { seed, cells, sizeM } = source;
+    return this.post(this.slot(0), { kind: "opticalFinish", patch: { seed, cells, sizeM, cellM: sizeM / cells }, options, radiance }, [radiance.buffer]);
+  }
+
+  async sar(source: SceneSource, job: SarJob): Promise<SarImage> {
+    const slot = this.slot(0);
+    await this.load(slot, source);
+    return this.post(slot, { kind: "sar", sceneKey: source.key, job });
+  }
+
+  nei(options: NeiRenderOptions): Promise<NeiImage> { return this.post(this.slot(0), { kind: "nei", options }); }
+
+  /** Renders a clip, each worker taking the next frame; `onFrame` gets them as they finish, not in order. Stops at the first failure or when `signal` aborts. */
+  async clip(count: number, frame: (index: number) => Promise<ClipFrame>, onFrame: (index: number, image: OpticalImage) => void, signal: AbortSignal): Promise<void> {
+    await this.each(count, signal, async (slot, index) => {
+      const { source, options } = await frame(index);
+      signal.throwIfAborted();
+      await this.load(slot, source);
+      onFrame(index, await this.post(slot, { kind: "opticalFrame", sceneKey: source.key, options }));
+    });
+  }
+
+  async neiClip(count: number, frame: (index: number) => NeiRenderOptions, onFrame: (index: number, image: NeiImage) => void, signal: AbortSignal): Promise<void> {
+    await this.each(count, signal, async (slot, index) => { onFrame(index, await this.post(slot, { kind: "nei", options: frame(index) })); });
+  }
+
+  private async each(count: number, signal: AbortSignal, work: (slot: Slot, index: number) => Promise<void>): Promise<void> {
+    let next = 0, failed = false;
+    await Promise.all(Array.from({ length: Math.min(this.size, count) }, async (_, worker) => {
+      while (next < count && !failed) {
+        const index = next++;
+        signal.throwIfAborted();
+        try { await work(this.slot(worker), index); } catch (error) { failed = true; throw error; }
+      }
+    }));
+  }
+
+  // Live views: each has a lane, and a lane always has the same worker, whose caches then fit it.
+  private readonly lanes: Promise<unknown>[] = [];
+  private live<T>(lane: number, work: (slot: Slot) => Promise<T>): Promise<T> {
+    const index = lane % this.size, done = (this.lanes[index] ?? Promise.resolve()).then(() => work(this.slot(index)));
+    this.lanes[index] = done.catch(() => undefined);
+    return done;
+  }
+
+  /** Posts a job with its scene, but the map tiles only when the worker turns out not to have them. */
+  private async withGround<T>(source: SceneSource, slot: Slot, post: (source: SceneSource) => Promise<T>): Promise<T> {
+    const { ground, ...rest } = source;
+    if (!ground || slot.groundKey !== source.groundKey) { slot.groundKey = source.groundKey ?? slot.groundKey; return post(source); }
+    try { return await post(rest); } catch (error) { if (error instanceof Error && error.message === NO_MAP_DATA) return post(source); throw error; }
+  }
+
+  liveOptical(lane: number, source: SceneSource, options: OpticalRenderOptions): Promise<OpticalImage> {
+    return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveOptical", source: sent, options })));
+  }
+
+  liveSar(lane: number, source: SceneSource, job: SarJob): Promise<SarImage> {
+    return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveSar", source: sent, job })));
+  }
+
+  // The maps take tens of megabytes, so one worker does all of these. They render in a few milliseconds.
+  liveSpace(look: SpaceLook, sizePx: number): Promise<Uint8ClampedArray> { return this.live(0, () => this.space(look, sizePx)); }
+  space(look: SpaceLook, sizePx: number): Promise<Uint8ClampedArray> {
+    return this.post(this.slot(0), { kind: "space", look, sizePx, textures: new URL("textures/", document.baseURI).href });
+  }
+
+  liveNei(lane: number, options: NeiRenderOptions): Promise<NeiImage> { return this.live(lane, slot => this.post(slot, { kind: "nei", options })); }
+
+  /** Ends the workers and fails what they were doing. */
+  stop(reason = new Error("Rendering was stopped.")): void {
+    for (const slot of this.slots) slot?.worker.terminate();
+    this.slots.length = 0;
+    const jobs = [...this.waiting.values()];
+    this.waiting.clear();
+    for (const job of jobs) job.reject(reason);
+  }
+}

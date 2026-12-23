@@ -55,7 +55,7 @@ export function initClassicPasses(context: ClassicContext): void {
   // the same window, so toggling a trail does not walk the analysis forward.
   const findPasses = (startUnixS = context.getTimeUnixS()): void => {
     const stationId = select("pass-target").value;
-    if (!stationId) throw new Error("Add a ground target before finding passes.");
+    if (!stationId) throw new Error("Add a ground target first");
     const kinds = activeTrails();
     const durationS = readNumber("pass-days") * 86400;
     const result = analyzeTargetPasses(context.getMission(), stationId, { startUnixS, durationS, stepS: readNumber("pass-step"), tracks: kinds });
@@ -68,21 +68,20 @@ export function initClassicPasses(context: ClassicContext): void {
     const trails = kinds.map(kind => trackLabels[kind]).join(" + ");
     const windowText = `${utc(startUnixS).slice(0, 16)} to ${utc(startUnixS + durationS).slice(0, 16)}`;
     if (result.passes.length === 0) {
-      status(`No passes over ${targetName(stationId)} between ${windowText}. Sampled visibility above the target's elevation mask.`);
+      status(`No passes over ${targetName(stationId)} in ${windowText}`);
       return;
     }
     const best = result.passes.reduce((highest, pass) => pass.maxElevationRad > highest.maxElevationRad ? pass : highest);
     const satellites = new Set(result.passes.map(pass => pass.satelliteId)).size;
     status([
       `${result.passes.length} passes over ${targetName(stationId)} from ${satellites} satellites`,
-      `${windowText} · ${trails} cropped to each pass · clock moved to the end`,
+      `${windowText} · ${trails} cropped to each pass`,
       `Best: ${satelliteName(best.satelliteId)} at ${utc(best.timeOfMaxElevationUnixS).slice(11, 19)}, ${format(best.maxElevationRad / DEG_TO_RAD, 1)}° max elevation`,
-      `Ring drawn for ${format(result.referenceAltitudeM / 1000, 0)} km altitude; ${select("pass-draw").selectedOptions[0]?.textContent?.toLowerCase() ?? "nearby passes"} drawn, and each lights up as it crosses.`,
     ].join("\n"));
   };
 
   const exportCsv = (): void => {
-    if (!analysis) throw new Error("Find passes before exporting them.");
+    if (!analysis) throw new Error("Find passes first");
     const rows = analysis.passes.map(pass => [
       utc(pass.startUnixS), utc(pass.endUnixS), pass.durationS, pass.satelliteId, satelliteName(pass.satelliteId),
       analysis!.stationId, targetName(analysis!.stationId), pass.maxElevationRad / DEG_TO_RAD, utc(pass.timeOfMaxElevationUnixS),

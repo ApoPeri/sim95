@@ -20,11 +20,17 @@ The normal map is published as TIFF, which browsers cannot decode; it is stored 
 high-quality JPEG conversion (`sips -s format jpeg`), resized to 4K. The night
 and cloud maps are the published JPEGs, unmodified, as is the Natural Earth III day map.
 
+The app loads WebP copies of these four Earth maps, which are about a third of the size. The JPEGs
+are the masters: the WebP files are encoded from them, and `tools/cinematic` reads them directly.
+All are made with `cwebp -m 6 -sharp_yuv -metadata icc -q <quality>`: 78 for the day and night maps,
+75 for the clouds and 90 for the normal map.
+
 Smaller copies load at startup, because sending an 8K map to the GPU blocks the page for about
-200 ms: `earth-day-4k.jpg` and `earth-night-4k.jpg` (4096 x 2048), `earth-normal-2k.jpg`
-(2048 x 1024), `moon-color-2k.jpg` (2048 x 1024) and `moon-normal-1k.jpg` (1024 x 512). Each is
-the full map above resized with `sips -Z <width> -s format jpeg -s formatOptions 88` (90 for the
-Moon normal map, 92 for the Earth one). The full maps replace them when the camera comes close.
+200 ms: `earth-day-4k.webp` and `earth-night-4k.webp` (4096 x 2048), `earth-normal-2k.webp`
+(2048 x 1024), `moon-color-2k.jpg` (2048 x 1024) and `moon-normal-1k.jpg` (1024 x 512). The Earth
+ones are encoded from the JPEG masters as above, with `-resize <width> <height>`. The Moon ones are
+the full maps resized with `sips -Z <width> -s format jpeg -s formatOptions 88` (90 for the normal
+map). The full maps replace them when the camera comes close.
 
 `earthy.png` is unrelated original artwork for the tutorial toolbar button.
 

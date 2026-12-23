@@ -31,7 +31,7 @@ test("Import menu sits right of Scenarios, imports Jilin-1 with default sensor a
 
   // Sample 10 satellites and customize collection name
   await page.locator("#tle-filter-limit").selectOption("10");
-  await expect(page.locator("#tle-import-confirm")).toContainText("Create Collection (10)");
+  await expect(page.locator("#tle-import-confirm")).toContainText("Import (10)");
   await page.locator("#tle-collection-name").fill("Jilin-1 Test");
   await page.locator("#tle-import-confirm").click();
 
@@ -76,7 +76,7 @@ test("Import dialog discovers 100+ constellations and filters Starlink by launch
   // Filter by launch year and sample 25
   await page.locator("#tle-filter-year-min").fill("2024");
   await page.locator("#tle-filter-limit").selectOption("25");
-  await expect(page.locator("#tle-import-confirm")).toContainText("Create Collection (25)");
+  await expect(page.locator("#tle-import-confirm")).toContainText("Import (25)");
 
   await page.locator("#tle-import-confirm").click();
   await expect(page.locator("#tle-import-modal")).toBeHidden();

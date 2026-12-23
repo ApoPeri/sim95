@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BufferAttribute, BufferGeometry, LineBasicMaterial, LineSegments, Vector3 as ThreeVector3 } from "three";
+import { BufferGeometry, type InstancedBufferGeometry, type InterleavedBufferAttribute, LineBasicMaterial, LineSegments, Vector3 as ThreeVector3 } from "three";
+import { moonPositionEciM } from "../../src/core/environment/moon.ts";
 import { createDefaultMission } from "../../src/core/scenario/mission.ts";
 import { trailPeriodS, trailPoint } from "../../src/core/view/trail-cache.ts";
 import { TrailArena } from "../../src/app/viewer/trail-arena.ts";
@@ -48,11 +49,13 @@ test("the arena uploads only the cells that enter or leave the window", () => {
   const arena = new TrailArena(line, false, point => [point.eci[0] / 6378137, point.eci[2] / 6378137, -point.eci[1] / 6378137]);
   const camera = new ThreeVector3(0, 0, 10);
   const set = new TrailSet();
+  // Each segment is an instance: its two ends interleaved in one buffer.
+  const ends = () => (line.geometry.getAttribute("curveP0") as InterleavedBufferAttribute).data;
+  const segments = (): number => (line.geometry as InstancedBufferGeometry).instanceCount;
   const vertices = (): number => {
-    const { start, count } = line.geometry.drawRange;
-    const array = (line.geometry.getAttribute("position") as BufferAttribute).array;
+    const array = ends().array;
     let live = 0;
-    for (let v = start; v < start + count; v += 2) if (array[v * 3] !== array[v * 3 + 3] || array[v * 3 + 1] !== array[v * 3 + 4] || array[v * 3 + 2] !== array[v * 3 + 5]) live += 2;
+    for (let s = 0; s < segments(); s += 1) if (array[s * 6] !== array[s * 6 + 3] || array[s * 6 + 1] !== array[s * 6 + 4] || array[s * 6 + 2] !== array[s * 6 + 5]) live += 2;
     return live;
   };
   const expected = (): number => { const span = set.spans.eci[0]!; let n = 0; for (let i = span.first; i < span.last; i += 1) n += (span.cache.cell(i)!.points.length - 1) * 2; return n; };
@@ -65,7 +68,7 @@ test("the arena uploads only the cells that enter or leave the window", () => {
   set.update(mission, [leo], t0 + 3 * grid, lengths, Infinity);
   arena.sync(set.spans.eci, () => ({ r: 1, g: 1, b: 1 }), null, camera);
   assert.equal(line.geometry, geometry, "no reallocation");
-  const ranges = (line.geometry.getAttribute("position") as BufferAttribute).updateRanges;
+  const ranges = ends().updateRanges;
   assert.equal(ranges.length, 2);
   const uploaded = ranges.reduce((sum, range) => sum + range.count, 0) / 3;
   assert.ok(uploaded < expected() / 4, `uploaded ${uploaded} of ${expected()} vertices`);
@@ -76,5 +79,69 @@ test("the arena uploads only the cells that enter or leave the window", () => {
     arena.sync(set.spans.eci, () => ({ r: 1, g: 1, b: 1 }), null, camera);
   }
   assert.equal(vertices(), expected());
-  assert.ok(line.geometry.drawRange.count <= 4 * expected());
+  assert.ok(segments() * 2 <= 4 * expected());
+});
+
+test("an edited satellite's whole trail stays up until the new one is whole", () => {
+  const set = new TrailSet();
+  set.update(mission, [leo], t0, lengths, Infinity);
+  const old = set.spans.eci[0]!;
+  const edit = (raanRad: number) => { const satellite = { ...leo, orbit: { ...leo.orbit, raanRad } }; return { satellite, mission: { ...mission, satellites: [satellite] } }; };
+  // A drag: a new definition every frame, with no time to fill a trail in.
+  for (let frame = 1; frame <= 5; frame += 1) {
+    const next = edit(leo.orbit.raanRad + frame * 0.01);
+    set.update(next.mission, [next.satellite], t0, lengths, -1);
+    assert.equal(set.spans.eci[0]!.cache, old.cache, "the old trail is still drawn");
+    assert.equal(set.spans.eci[0]!.last - set.spans.eci[0]!.first, old.last - old.first, "and whole");
+    assert.equal(set.complete, false, "so the caller keeps drawing");
+  }
+  // Time to finish the fill under way, then the latest edit.
+  const last = edit(leo.orbit.raanRad + 0.05);
+  set.update(last.mission, [last.satellite], t0, lengths, Infinity);
+  set.update(last.mission, [last.satellite], t0, lengths, Infinity);
+  assert.notEqual(set.spans.eci[0]!.cache, old.cache);
+  assert.equal(set.complete, true);
+  const head = trailPoint(last.satellite, t0).eci;
+  assert.deepEqual(set.ends.eci[0]!.pairs.at(-1)![1].eci, head, "joined to the edited satellite");
+});
+
+test("another scenario reusing an id never shows the old trail", () => {
+  const set = new TrailSet();
+  set.update(mission, [leo], t0, lengths, Infinity);
+  const old = set.spans.eci[0]!.cache;
+  const other = { ...leo, orbit: { ...leo.orbit, inclinationRad: 1 } };
+  set.update({ ...mission, satellites: [other] }, [other], t0 + 40 * 86400, lengths, -1);
+  assert.notEqual(set.spans.eci[0]!.cache, old);
+});
+
+test("a copied satellite that flies the same path keeps its cells; the store copies on every commit", () => {
+  const set = new TrailSet();
+  set.update(mission, [leo], t0, lengths, Infinity);
+  const old = set.spans.eci[0]!.cache;
+  const copy = { ...structuredClone(leo), name: "Renamed", color: "#123456" };
+  set.update({ ...mission, satellites: [copy] }, [copy], t0, lengths, -1);
+  assert.equal(set.spans.eci[0]!.cache, old);
+  assert.equal(set.spans.eci[0]!.color, "#123456");
+  assert.equal(set.complete, true);
+});
+
+test("the Moon-centred trail holds only the stretch near the Moon", () => {
+  const at = mission.epochUnixS + 86_400, moonM = moonPositionEciM(at);
+  // Nowhere near the Moon: asked for, and empty.
+  const far = new TrailSet();
+  far.update(mission, [leo], at, { eci: 1, ecef: null, ground: null, moon: 1, lead: 0, stepS: 30 }, Infinity);
+  assert.ok(far.spans.eci[0]!.last > far.spans.eci[0]!.first);
+  assert.equal(far.spans.moon[0]!.first, far.spans.moon[0]!.last);
+  assert.equal(far.ends.moon[0]!.pairs.length, 0);
+  // In lunar orbit: the whole of it, always within reach of the Moon.
+  const orbiter = { ...leo, id: "lunar", centralBody: "moon" as const, propagator: "numerical" as const, forceModel: { gravityDegree: 0, gravityOrder: 0, sunGravity: false, moonGravity: true, drag: false, solarRadiationPressure: false, massKg: 500, dragAreaM2: 0, dragCoefficient: 2.2, srpAreaM2: 0, reflectivityCoefficient: 1.4 }, orbit: { ...leo.orbit, semiMajorAxisM: 2_500_000, eccentricity: 0.01, epochUnixS: mission.epochUnixS } };
+  const near = new TrailSet();
+  near.update({ ...mission, satellites: [orbiter] }, [orbiter], at, { eci: 1, ecef: null, ground: null, moon: 1, lead: 0, stepS: 60 }, Infinity);
+  const [span] = near.spans.moon, [whole] = near.spans.eci;
+  assert.deepEqual([span!.first, span!.last], [whole!.first, whole!.last]);
+  for (let index = span!.first; index < span!.last; index += 1) for (const point of span!.cache.cell(index)!.points) {
+    const moon = moonPositionEciM(point.t), distance = Math.hypot(point.eci[0] - moon[0], point.eci[1] - moon[1], point.eci[2] - moon[2]);
+    assert.ok(Math.abs(distance - 2_500_000) < 200_000);
+  }
+  assert.ok(Math.hypot(...moonM) > 3.5e8);
 });

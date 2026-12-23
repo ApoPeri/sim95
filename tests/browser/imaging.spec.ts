@@ -1,0 +1,269 @@
+import { expect, test, type Page } from "@playwright/test";
+import { encodeVectorTile } from "../unit/vector-tile-fixture.ts";
+
+async function openImaging(page: Page, scene = "canal"): Promise<void> {
+  await page.goto("/");
+  await expect(page.locator(".orbit-canvas")).toBeVisible();
+  await page.evaluate(() => document.querySelector<HTMLElement>('[data-action="scenario:synthetic-imagery.json"]')!.click());
+  await expect(page.locator(".tree-item", { hasText: "Optical-1" })).toBeVisible();
+  await page.evaluate(kind => { document.querySelector<HTMLSelectElement>("#img-scene")!.value = kind; document.querySelector<HTMLElement>('[data-action="open-imaging"]')!.click(); }, scene);
+  await expect(page.locator("#imaging-modal")).toBeVisible();
+}
+
+/** Distinct grey levels in the image: a blank or failed one has next to none. */
+const tones = (page: Page): Promise<number> => page.locator("#img-canvas").evaluate((canvas: HTMLCanvasElement) => {
+  const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height), seen = new Set<number>();
+  for (let k = 0; k < data.length; k += 4) seen.add(data[k]!);
+  return seen.size;
+});
+
+test("optical and radar images render without asking any other site", async ({ page }) => {
+  const elsewhere: string[] = [];
+  page.on("request", request => { const url = new URL(request.url()); if (/^http/.test(url.protocol) && !/^(localhost|127\.0\.0\.1)$/.test(url.hostname)) elsewhere.push(url.host); });
+  await openImaging(page);
+  await page.locator("#img-target").selectOption({ index: 0 });
+  await page.locator("#btn-img-pass").click();
+  await expect(page.locator("#img-status")).toContainText("Clock moved");
+  await expect(page.locator("#img-status")).toContainText("GSD", { timeout: 20_000 });
+  expect(await tones(page)).toBeGreaterThan(60);
+  await page.locator("#img-tab-sar").click();
+  await page.locator("#btn-img-pass").click();
+  await expect(page.locator("#img-status")).toContainText("NESZ", { timeout: 20_000 });
+  expect(await tones(page)).toBeGreaterThan(60);
+  expect(elsewhere).toEqual([]);
+});
+
+test("a real map is fetched for any place, credited, and its absence explained", async ({ page }) => {
+  let up = true;
+  const tile = Buffer.from(encodeVectorTile([
+    { layer: "building", type: 3, tags: { render_height: 30 }, paths: [[[500, 500], [3500, 500], [3500, 3500], [500, 3500]]] },
+    { layer: "transportation", type: 2, tags: { class: "primary" }, paths: [[[0, 2000], [4096, 2000]]] },
+  ]));
+  await page.route("https://tiles.openfreemap.org/**", route => !up ? route.abort() : route.request().url().endsWith("/planet")
+    ? route.fulfill({ json: { tiles: ["https://tiles.openfreemap.org/planet/test/{z}/{x}/{y}.pbf"] } })
+    : route.fulfill({ body: tile, contentType: "application/x-protobuf" }));
+  await page.route("https://s3.amazonaws.com/**", route => route.fulfill({ status: 404 }));
+  await page.goto("/");
+  await expect(page.locator("#img-scene")).toHaveValue("map");
+  await openImaging(page, "map");
+  await page.locator("#img-target").selectOption("imaging:any-place");
+  await page.locator("#img-place").fill("nowhere");
+  await page.locator("#btn-img-render").click();
+  await expect(page.locator("#img-status")).toContainText("latitude, longitude");
+  await page.locator("#img-place").fill("51.5007, -0.1246");
+  await page.locator("#btn-img-pass").click();
+  await expect(page.locator("#img-status")).toContainText("OpenStreetMap", { timeout: 20_000 });
+  await expect(page.locator("#img-status")).toContainText("level ground");
+  expect(await tones(page)).toBeGreaterThan(30);
+
+  up = false;
+  await page.locator("#img-place").fill("48.8584, 2.2945");
+  await page.locator("#btn-img-render").click();
+  await expect(page.locator("#img-status")).toContainText("needs the internet");
+  await expect(page.locator("#btn-img-render")).toBeEnabled();
+});
+
+test("the sensor's own view is imaged, and a video plays, stops and saves", async ({ page }) => {
+  test.slow();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await openImaging(page);
+  await expect(page.locator("#img-target")).toHaveValue("imaging:boresight:");
+  await expect(page.locator("#btn-img-pass")).toBeDisabled();
+  await expect(page.locator("#img-status")).toContainText("GSD", { timeout: 30_000 });
+  await page.locator("#img-target").selectOption({ index: 0 });
+  await page.locator("#btn-img-pass").click();
+  await expect(page.locator("#img-status")).toContainText("Clock moved");
+  await expect(page.locator("#btn-img-render")).toBeEnabled({ timeout: 30_000 });
+  await page.locator("#img-size").fill("300");
+  await page.locator("#img-video-span").fill("1");
+  await page.locator("#img-video-fps").fill("4");
+  await page.locator("#btn-img-video").click();
+  await expect(page.locator("#img-status")).toContainText("4 frames", { timeout: 60_000 });
+  await expect(page.locator("#btn-img-play")).toHaveText("Pause");
+  await page.locator("#btn-img-play").click();
+  await page.locator("#img-frame").fill("3");
+  await expect(page.locator("#img-frame-time")).toHaveText(/^\d\d:\d\d:\d\d\.\dZ$/);
+  const download = page.waitForEvent("download");
+  await page.locator("#btn-img-save").click();
+  expect((await download).suggestedFilename()).toMatch(/\.(mp4|webm)$/);
+  await page.locator("#img-video-span").fill("600");
+  await page.locator("#btn-img-video").click();
+  await expect(page.locator("#img-status")).toContainText("at most 160");
+  await page.locator("#img-video-span").fill("30");
+  await page.locator("#btn-img-video").click();
+  await page.locator("#btn-img-video", { hasText: "Stop" }).click();
+  await expect(page.locator("#btn-img-video")).toHaveText("Video");
+  await page.locator("#btn-img-render").click();
+  await expect(page.locator("#img-player")).toBeHidden({ timeout: 60_000 });
+  expect(errors).toEqual([]);
+});
+
+test("live views run several at once, follow the clock and open again as they were", async ({ page }) => {
+  test.slow();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await openImaging(page);
+  await page.locator("#img-target").selectOption({ index: 0 });
+  await page.locator("#btn-img-pass").click();
+  await expect(page.locator("#img-status")).toContainText("GSD", { timeout: 30_000 });
+  await page.locator("#imaging-modal-minimize").click();
+  await expect(page.locator("#imaging-modal")).toBeHidden();
+  const views = page.locator(".live-view");
+  await expect(views).toHaveCount(1);
+  await page.evaluate(() => document.querySelector<HTMLElement>('[data-action="open-imaging"]')!.click());
+  await page.locator("#img-target").selectOption({ index: 1 });
+  await page.locator("#btn-img-live").click();
+  await expect(views).toHaveCount(2);
+  const frames = () => views.locator("canvas").evaluateAll(nodes => nodes.map(node => Number(node.dataset.frames ?? 0)));
+  await expect.poll(async () => Math.min(...await frames()), { timeout: 30_000 }).toBeGreaterThan(0);
+  // The clock stands still: so do the pictures.
+  await page.waitForTimeout(500);
+  const before = await frames();
+  await page.waitForTimeout(700);
+  expect(await frames()).toEqual(before);
+  await page.locator("#btn-play").click();
+  await expect.poll(async () => (await frames()).every((count, index) => count > before[index]! + 1), { timeout: 30_000 }).toBe(true);
+  await page.locator("#btn-pause").click();
+  const from = (await views.first().boundingBox())!;
+  await page.mouse.move(from.x + 60, from.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 160, from.y - 20, { steps: 4 });
+  await page.mouse.up();
+  const to = (await views.first().boundingBox())!;
+  expect(Math.round(to.x - from.x)).toBe(100);
+  expect(Math.round(to.y - from.y)).toBe(-100);
+  // Neither dragging nor sizing takes it over the clock's bar.
+  const bar = (await page.locator(".time-controls").boundingBox())!.y, foot = async () => { const box = (await views.first().boundingBox())!; return box.y + box.height; };
+  await page.mouse.move(to.x + 60, to.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 60, bar + 40, { steps: 4 });
+  await page.mouse.up();
+  expect(await foot()).toBeLessThanOrEqual(bar);
+  const low = (await views.first().boundingBox())!;
+  await page.mouse.move(low.x + low.width - 4, low.y + low.height - 4);
+  await page.mouse.down();
+  await page.mouse.move(low.x + low.width + 60, bar + 40, { steps: 4 });
+  await page.mouse.up();
+  expect(await foot()).toBeLessThanOrEqual(bar);
+  await page.mouse.move(low.x + 60, low.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(low.x + 60, 160, { steps: 4 });
+  await page.mouse.up();
+  const second = await page.locator("#img-target option").nth(1).textContent();
+  await views.nth(1).hover();
+  await views.nth(1).getByRole("button", { name: "Restore" }).click();
+  await expect(page.locator("#imaging-modal")).toBeVisible();
+  await expect(page.locator("#img-target option:checked")).toHaveText(second!);
+  await expect(page.locator("#img-scene")).toHaveValue("canal");
+  await expect(views).toHaveCount(1);
+  await page.locator("#imaging-modal-close").click();
+  await views.first().hover();
+  await views.first().getByRole("button", { name: "Close" }).click();
+  await expect(views).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a satellite's menu opens a live close-up of the ground under its boresight", async ({ page }) => {
+  await page.route("https://tiles.openfreemap.org/**", route => route.request().url().endsWith("/planet")
+    ? route.fulfill({ json: { tiles: ["https://tiles.openfreemap.org/planet/test/{z}/{x}/{y}.pbf"] } }) : route.fulfill({ status: 404 }));
+  await page.route("https://s3.amazonaws.com/**", route => route.fulfill({ status: 404 }));
+  await page.goto("/");
+  await page.locator('#object-tree .tree-item[data-type="satellite"]').nth(2).click({ button: "right" });
+  await page.locator("#satellite-context-menu .context-menu-item", { hasText: "Live View" }).click();
+  const view = page.locator(".live-view");
+  await expect(view).toHaveCount(1);
+  await expect.poll(() => view.locator("canvas").getAttribute("data-frames"), { timeout: 30_000 }).not.toBeNull();
+  await expect(view.locator(".live-view-credit")).toBeVisible();
+  await view.hover();
+  await view.getByRole("button", { name: "Restore" }).click();
+  await expect(page.locator("#img-status")).toContainText(/scene 0\.8 km/, { timeout: 30_000 });
+});
+
+/** A made-up town for every tile, so no test asks the real service. */
+async function fakeMap(page: Page): Promise<void> {
+  const tile = Buffer.from(encodeVectorTile([
+    { layer: "building", type: 3, tags: { render_height: 30 }, paths: [[[500, 500], [3500, 500], [3500, 3500], [500, 3500]]] },
+    { layer: "transportation", type: 2, tags: { class: "primary" }, paths: [[[0, 2000], [4096, 2000]]] },
+  ]));
+  await page.route("https://tiles.openfreemap.org/**", route => route.request().url().endsWith("/planet")
+    ? route.fulfill({ json: { tiles: ["https://tiles.openfreemap.org/planet/test/{z}/{x}/{y}.pbf"] } })
+    : route.fulfill({ body: tile, contentType: "application/x-protobuf" }));
+  await page.route("https://s3.amazonaws.com/**", route => route.fulfill({ status: 404 }));
+}
+
+test("a place button sets everything up; dragging, scrolling and light change the picture", async ({ page }) => {
+  test.slow();
+  await fakeMap(page);
+  await page.goto("/");
+  await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  const status = page.locator("#img-status"), ready = page.locator("#btn-img-render"), london = page.getByRole("button", { name: "London", exact: true });
+  await london.click();
+  await expect(london).toHaveAttribute("aria-pressed", "true");
+  await expect(status).toContainText(/max elevation\.[^]*OpenStreetMap/, { timeout: 30_000 });
+  await expect(ready).toBeEnabled();
+  const box = (await page.locator("#img-canvas").boundingBox())!;
+  await page.mouse.move(box.x + 200, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 320, box.y + 200, { steps: 4 });
+  await page.mouse.up();
+  await expect(london).toHaveAttribute("aria-pressed", "false");
+  const [latitude, longitude] = (await page.locator("#img-place").inputValue()).split(",").map(Number);
+  expect(latitude).toBeCloseTo(51.5007, 3);
+  expect(longitude).toBeLessThan(-0.1246);
+  await page.mouse.wheel(0, 200);
+  await expect.poll(async () => Number(await page.locator("#img-size").inputValue())).toBeGreaterThan(800);
+  await page.locator("#img-light").selectOption("night");
+  await expect(page.locator("#img-opt-exposure")).toHaveValue("night");
+  await expect(status).toContainText("NIGHT", { timeout: 30_000 });
+  await page.locator("#img-opt-cloud").fill("20");
+  await page.locator("#img-opt-cloud").blur();
+  await expect(page.locator("#img-weather")).toHaveValue("custom");
+
+  // The demo's clock ran: it waits at the pass, and runs on for a live view.
+  await expect(page.locator("#playback-state")).toHaveText("Paused");
+  await page.locator("#btn-img-live").click();
+  await expect(page.locator("#playback-state")).toHaveText("Playing");
+  await expect.poll(async () => Number(await page.locator(".live-view canvas").getAttribute("data-frames")), { timeout: 30_000 }).toBeGreaterThan(2);
+  await page.locator(".live-view").hover();
+  await page.locator(".live-view").getByRole("button", { name: "Restore" }).click();
+
+  // The radar looks from the same satellite, at the same place.
+  await page.locator("#img-light").selectOption("real");
+  await expect(ready).toBeEnabled({ timeout: 30_000 });
+  const camera = await page.locator("#img-opt-sat").inputValue();
+  await expect(ready).toBeEnabled({ timeout: 30_000 });
+  await page.locator("#img-tab-sar").click();
+  await expect(page.locator("#img-sar-tx")).toHaveValue(camera);
+  await expect(status).toContainText("(mono)", { timeout: 60_000 });
+});
+
+test("the globe's menu images the place clicked", async ({ page }) => {
+  await fakeMap(page);
+  await page.goto("/");
+  const canvas = page.locator(".orbit-canvas");
+  await expect(canvas).toBeVisible();
+  const box = (await canvas.boundingBox())!, item = page.locator('#context-menu [data-action="place-image"]');
+  await expect(async () => {
+    await page.mouse.click(box.x + box.width / 2 + 20, box.y + box.height / 2 + 30, { button: "right" });
+    await expect(item).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await item.click();
+  await expect(page.locator("#img-target")).toHaveValue("imaging:any-place");
+  await expect(page.locator("#img-status")).toContainText(/max elevation|No satellite passes/, { timeout: 30_000 });
+});
+
+test("one satellite images another: the spaceplane renders and saves as a model, with no JPEG setting", async ({ page }) => {
+  await page.goto("/?scenario=scenarios/nei-spaceplane.json");
+  await expect(page.locator(".tree-item", { hasText: "Imager-1" })).toBeVisible();
+  await page.evaluate(() => document.querySelector<HTMLElement>('[data-action="open-imaging"]')!.click());
+  await page.locator("#img-tab-nei").click();
+  await expect(page.locator("#img-nei-model")).toHaveValue("spaceplane");
+  await expect(page.locator("#img-nei-controls")).not.toContainText("JPEG");
+  await page.locator("#btn-img-pass").click();
+  await expect(page.locator("#img-status")).toContainText("GSD", { timeout: 20_000 });
+  expect(await tones(page)).toBeGreaterThan(60);
+  const saved = page.waitForEvent("download");
+  await page.locator("#btn-img-nei-obj").click();
+  expect((await saved).suggestedFilename()).toBe("sim95-nei-spaceplane.obj");
+});

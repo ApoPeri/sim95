@@ -1,0 +1,982 @@
+import { DEG_TO_RAD } from "../../core/constants.ts";
+import { predictContacts } from "../../core/access/contacts.ts";
+import { meanStretch, type OpticalPicture, opticalStretch, type OpticalStretch, opticalToRgba, opticalViewFromMission, type OpticalImage } from "../../core/imaging/optical.ts";
+import { sarToRgba, SAR_BANDS, type SarImage } from "../../core/imaging/sar.ts";
+import { meshToObj, parseObj, vehicleShapeMesh, type SignedAxis, type TriangleMesh } from "../../core/imaging/mesh.ts";
+import { findNeiOpportunity, neiModelMesh, neiSceneFromMission, neiToRgba, type NeiImage, type NeiModel } from "../../core/imaging/nei.ts";
+import type { GeodeticPosition, GroundAsset, Mission } from "../../core/types.ts";
+import { ImagingClient } from "../imaging/imaging-client.ts";
+import { spaceLook } from "../../core/imaging/space-view.ts";
+import { ecefToLocal, localFrame } from "../../core/imaging/geometry.ts";
+import { geodeticToEcef } from "../../core/frames/geodesy.ts";
+import { type LiveView, LiveViews } from "../imaging/live-views.ts";
+import { LIGHTS, PLACES, WEATHERS } from "../imaging/presets.ts";
+import { tileCount } from "../imaging/map-source.ts";
+import { type Aim, ANY_PLACE, BORESIGHT, cameraAt, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, type Place, placeOf, type SarShot, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf } from "../imaging/shot.ts";
+import { DETAIL_LEVEL_EVENT, isSimple } from "../detail-level.ts";
+import type { ClassicContext } from "../classic-context.ts";
+import { download, element, errorText, format, input, options, readNumber, select, text, utc } from "../dom.ts";
+
+/** Longest clip, and the most map tiles one may need. */
+const MOST_SAR_ELEVATION_RAD = 72 * DEG_TO_RAD, MOST_CANDIDATES = 24, MAX_FRAMES = 160, SPACE_PX = 768, MAX_CLIP_TILES = 300;
+/** Frames either side whose display stretch a moving view shares. */
+const STRETCH_REACH = 4;
+
+interface Clip { readonly frames: (ImageData | undefined)[]; readonly times: readonly number[]; readonly fps: number }
+
+const PAIR_COLOURS = ["#c00000", "#0040c0", "#008000", "#a000a0", "#c06000", "#007080", "#606000", "#404040"];
+const deg = (radians: number, digits = 1) => format(radians / DEG_TO_RAD, digits);
+const km = (metres: number) => format(metres / 1000, 0);
+
+/** Analysis → Synthetic Imagery: optical and (multistatic) SAR images of a ground target, and NEI images of one satellite by another, at the clock time. */
+export function initClassicImaging(context: ClassicContext, openModal: (id: string) => void): void {
+  if (context.signal.aborted) return;
+  const eventOptions = { signal: context.signal };
+  let mode: Mode = "optical";
+  let lastSar: SarImage | null = null;
+  let lastOptical: OpticalImage | null = null;
+  let lastNei: NeiImage | null = null;
+  let neiTargetSeen = "";
+  let objFile: { name: string; obj: string; mtl?: string } | null = null;
+  let objCache: { key: string; mesh: TriangleMesh } | null = null;
+  let rendering = false;
+  // Changes made while an image renders ask for one more, with the settings as they are then.
+  let again = false;
+  const client = new ImagingClient();
+  context.signal.addEventListener("abort", () => client.stop(), { once: true });
+  let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // The status in full, and in short for when the options are folded away.
+  let report = { full: "", plain: "" };
+  const fewer = (): boolean => element("imaging-modal").classList.contains("fewer-options");
+  let clip: Clip | null = null;
+  let clipping: AbortController | null = null;
+  const showReport = (): void => text("img-status", fewer() ? report.plain : report.full);
+  const status = (full: string, plain = full): void => { report = { full, plain }; showReport(); };
+  const setFewer = (on: boolean): void => {
+    element("imaging-modal").classList.toggle("fewer-options", on);
+    element("btn-img-more").setAttribute("aria-expanded", String(!on));
+    text("btn-img-more", on ? "More options >>" : "Fewer options <<");
+    if (report.full) showReport();
+  };
+  const mission = () => context.getMission();
+  const earthStations = () => mission().stations.filter(station => station.body !== "moon");
+  const earthSatellites = () => mission().satellites.filter(satellite => satellite.centralBody !== "moon");
+
+  // First choice: what is already picked; then an asset whose role or name says what it is; then the selection.
+  const preferred = <T extends { id: string; name: string; role?: string }>(items: readonly T[], current: string, pattern: RegExp, exclude?: RegExp): string | null => {
+    if (items.some(item => item.id === current)) return current;
+    const match = items.find(item => pattern.test(`${item.role ?? ""} ${item.name}`) && !(exclude?.test(`${item.role ?? ""} ${item.name}`)));
+    return match?.id ?? null;
+  };
+  const populate = (): void => {
+    const satellites = earthSatellites();
+    options("img-opt-sat", satellites, preferred(satellites, select("img-opt-sat").value, /optical|imager|camera/i) ?? context.getSelection().satelliteId);
+    options("img-sar-tx", satellites, preferred(satellites, select("img-sar-tx").value, /sar|radar/i, /receiver|passive|\brx\b/i) ?? context.getSelection().satelliteId);
+    populateTargets();
+    populateReceivers();
+    populateNei();
+  };
+
+  const imagingSatelliteId = (): string => select(mode === "sar" ? "img-sar-tx" : "img-opt-sat").value;
+  /** Whether the imaging satellite can see a place now. */
+  const inView = (stationId: string): boolean => {
+    const seen = { ...aim(), satelliteId: imagingSatelliteId(), targetId: stationId };
+    try { viewOf(mission(), seen, placeOf(mission(), seen, context.getTimeUnixS()), context.getTimeUnixS()); return true; } catch { return false; }
+  };
+  const populateTargets = (): void => {
+    const stations = earthStations(), satellite = earthSatellites().find(item => item.id === imagingSatelliteId());
+    const views = satellite ? (satellite.sensors.length > 0 ? satellite.sensors.map(sensor => ({ id: `${BORESIGHT}${sensor.id}`, name: satellite.sensors.length > 1 ? `Boresight: ${sensor.name}` : "Sensor boresight" })) : [{ id: BORESIGHT, name: "Nadir" }]) : [];
+    const rows = [...stations, ...views, { id: ANY_PLACE, name: "Latitude, longitude..." }], was = select("img-target").value;
+    // A sensor of the satellite before becomes one of this satellite's.
+    const kept = was.startsWith(BORESIGHT) && !rows.some(row => row.id === was) ? views[0]?.id ?? "" : was;
+    // At first: the scenario's target or the selected station if the satellite sees it now, else what its sensor sees.
+    const first = [preferred(stations, "", /target/i), context.getSelection().stationId].find(id => id && satellite && stations.some(station => station.id === id) && inView(id));
+    options("img-target", rows, rows.some(row => row.id === kept) ? kept : first ?? views[0]?.id ?? rows[0]!.id);
+    showPlaceRow();
+  };
+
+  const markPlaces = (): void => {
+    const now = select("img-target").value === ANY_PLACE ? input("img-place").value.trim() : "";
+    for (const button of element("img-places").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.place === now));
+  };
+
+  const showPlaceRow = (): void => {
+    const boresight = select("img-target").value.startsWith(BORESIGHT);
+    element<HTMLButtonElement>("btn-img-pass").disabled = mode !== "nei" && boresight;
+    markPlaces();
+    element("img-place-row").style.display = select("img-target").value === ANY_PLACE ? "block" : "none";
+  };
+
+  const nameIn = (id: string): string => select(id).selectedOptions[0]?.textContent ?? "";
+  const satelliteField = (): string => mode === "optical" ? "img-opt-sat" : mode === "sar" ? "img-sar-tx" : "img-nei-observer";
+  const targetField = (): string => mode === "nei" ? "img-nei-target" : "img-target";
+  const aim = (): Aim => ({
+    mode, satelliteId: select(satelliteField()).value, satelliteName: nameIn(satelliteField()),
+    targetId: select(targetField()).value, targetName: select(targetField()).value === ANY_PLACE ? PLACES.find(item => item.place === input("img-place").value.trim())?.name ?? input("img-place").value.trim() : nameIn(targetField()),
+    place: input("img-place").value, sizeM: readNumber("img-size"),
+  });
+  const ground = (): Ground => ({ kind: select("img-scene").value as Ground["kind"], seed: Math.round(readNumber("img-seed")) });
+
+  let txSeen = "";
+  const populateReceivers = (): void => {
+    const box = element("img-sar-receivers");
+    const checked = new Set([...box.querySelectorAll<HTMLInputElement>("input:checked")].map(node => node.value));
+    const tx = select("img-sar-tx").value;
+    // The transmitter's own receiver goes with it when the radar moves to another satellite.
+    if (tx !== txSeen && checked.delete(txSeen)) checked.add(tx);
+    txSeen = tx;
+    if (checked.size === 0) checked.add(tx);
+    const rows = [
+      ...earthSatellites().map(satellite => ({ id: satellite.id, label: satellite.id === tx ? `${satellite.name} (monostatic)` : satellite.name })),
+      ...earthStations().filter(station => station.id !== select("img-target").value).map(station => ({ id: station.id, label: `${station.name} (ground)` })),
+    ];
+    box.replaceChildren(...rows.map(row => {
+      const label = document.createElement("label");
+      label.style.display = "block";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = row.id;
+      box.checked = checked.has(row.id);
+      label.append(box, ` ${row.label}`);
+      return label;
+    }));
+  };
+
+  const populateNei = (): void => {
+    const satellites = earthSatellites();
+    options("img-nei-observer", satellites, preferred(satellites, select("img-nei-observer").value, /\bnei\b|imager|camera|optical|observer/i, /target/i) ?? context.getSelection().satelliteId);
+    const observer = select("img-nei-observer").value;
+    const others = satellites.filter(satellite => satellite.id !== observer);
+    options("img-nei-target", others, preferred(others, select("img-nei-target").value, /spaceplane|target/i));
+    defaultNeiModel();
+  };
+
+  // A new target gets the model its role suggests: the spaceplane, its scenario shape, or a box.
+  const defaultNeiModel = (): void => {
+    const target = earthSatellites().find(satellite => satellite.id === select("img-nei-target").value);
+    if (!target || target.id === neiTargetSeen) return;
+    neiTargetSeen = target.id;
+    const role = `${(target as { role?: string }).role ?? ""} ${target.name}`;
+    select("img-nei-model").value = /spaceplane|space plane|orbital vehicle/i.test(role) ? "spaceplane" : target.shape ? "shape" : "box";
+    showObjRow();
+  };
+
+  const showObjRow = (): void => { element("img-nei-obj-row").style.display = select("img-nei-model").value === "obj" ? "block" : "none"; };
+
+  const neiModel = (): NeiModel => {
+    const choice = select("img-nei-model").value;
+    if (choice === "spaceplane") return { kind: "spaceplane" };
+    const target = earthSatellites().find(satellite => satellite.id === select("img-nei-target").value);
+    if (choice === "shape") {
+      if (!target?.shape) throw new Error(`${target?.name ?? "The target"} has no vehicle shape in the scenario. Pick another model.`);
+      return { kind: "mesh", mesh: vehicleShapeMesh(target.shape, target.color) };
+    }
+    if (choice === "box") return { kind: "mesh", mesh: vehicleShapeMesh({ kind: "box", lengthM: 2, diameterM: 1 }, target?.color ?? "#c8c8c8") };
+    if (!objFile) throw new Error("Choose an .obj file for the target model (and its .mtl, if it has one).");
+    const [forward, up] = select("img-nei-obj-axes").value.split(",") as [SignedAxis, SignedAxis];
+    const scaleValue = readNumber("img-nei-obj-scale");
+    const key = [objFile.name, objFile.obj.length, objFile.mtl?.length ?? 0, forward, up, scaleValue].join("|");
+    if (objCache?.key !== key) objCache = { key, mesh: parseObj(objFile.obj, { forward, up, scale: scaleValue, ...(objFile.mtl ? { mtl: objFile.mtl } : {}) }) };
+    return { kind: "mesh", mesh: objCache.mesh };
+  };
+
+  const loadObj = async (): Promise<void> => {
+    const files = [...(input("img-nei-obj-file").files ?? [])];
+    const obj = files.find(file => /\.obj$/i.test(file.name));
+    if (!obj) { text("img-nei-obj-name", "Pick an .obj file (and optionally its .mtl)."); return; }
+    const mtl = files.find(file => /\.mtl$/i.test(file.name));
+    objFile = { name: obj.name, obj: await obj.text(), ...(mtl ? { mtl: await mtl.text() } : {}) };
+    objCache = null;
+    try {
+      const mesh = neiModel().kind === "mesh" ? (neiModel() as { mesh: TriangleMesh }).mesh : null;
+      text("img-nei-obj-name", `${obj.name}${mtl ? ` + ${mtl.name}` : ""}: ${mesh ? (mesh.indices.length / 3).toLocaleString() : "?"} triangles`);
+      schedule();
+    } catch (error) {
+      objFile = null;
+      text("img-nei-obj-name", errorText(error));
+    }
+  };
+
+  const paint = (picture: ImageData): void => {
+    const canvas = element<HTMLCanvasElement>("img-canvas");
+    if (canvas.width !== picture.width || canvas.height !== picture.height) { canvas.width = picture.width; canvas.height = picture.height; }
+    canvas.getContext("2d")?.putImageData(picture, 0, 0);
+    canvas.style.transform = "";
+    canvas.dataset.sizeM = input("img-size").value;
+  };
+  /** Shows a still, which takes the place of any clip. */
+  const draw = (rgba: Uint8ClampedArray, width: number, height: number): void => {
+    setClip(null);
+    paint(new ImageData(new Uint8ClampedArray(rgba), width, height));
+  };
+
+  let playing = 0, shown = 0;
+  const showFrame = (index: number): void => {
+    const picture = clip?.frames[index];
+    if (!clip || !picture) return;
+    shown = index;
+    paint(picture);
+    input("img-frame").value = String(index);
+    text("img-frame-time", `${utc(clip.times[index]!).slice(11, 21)}Z`);
+  };
+  const play = (on: boolean): void => {
+    if (playing) clearInterval(playing);
+    playing = 0;
+    if (on && clip) {
+      const { frames, fps } = clip;
+      // While a clip renders, play what there is so far.
+      playing = window.setInterval(() => {
+        if (element("imaging-modal").style.display === "none") return;
+        const next = (shown + 1) % frames.length;
+        showFrame(frames[next] ? next : 0);
+      }, 1000 / fps);
+    }
+    text("btn-img-play", playing ? "Pause" : "Play");
+  };
+  const setClip = (next: Clip | null): void => {
+    play(false);
+    clip = next;
+    shown = 0;
+    element("img-player").style.display = next ? "flex" : "none";
+    if (next) input("img-frame").max = String(next.frames.length - 1);
+  };
+  context.signal.addEventListener("abort", () => play(false), { once: true });
+
+  /** Renders the seconds after the clock time as a clip, showing it as it comes in. */
+  const renderClip = async (): Promise<void> => {
+    const fps = readNumber("img-video-fps"), speed = readNumber("img-video-speed"), spanS = readNumber("img-video-span");
+    const count = Math.round(spanS / speed * fps);
+    if (count < 2) throw new Error("Lengthen the span or lower the speed.");
+    if (count > MAX_FRAMES) throw new Error(`${count} frames: at most ${MAX_FRAMES}. Shorten the span, raise the speed or lower the frame rate.`);
+    const start = context.getTimeUnixS(), times = Array.from({ length: count }, (_, k) => start + k * speed / fps);
+    const abort = new AbortController(), signal = AbortSignal.any([abort.signal, context.signal]);
+    const frames: Clip["frames"] = new Array(count).fill(undefined);
+    let done = 0, head = "", note = "";
+    const arrived = (index: number, picture: { rgba: Uint8ClampedArray; width: number; height: number }): void => {
+      if (signal.aborted) return;
+      frames[index] = new ImageData(new Uint8ClampedArray(picture.rgba), picture.width, picture.height);
+      done += 1;
+      if (index === 0) { setClip({ frames, times, fps }); showFrame(0); play(true); }
+      status(done < count ? `Rendering frame ${done} of ${count}…` : [`${utc(start).slice(0, 19)}Z  ${format(spanS, 1)} s at ×${format(speed, 1)}  ${count} frames`, head, note].filter(Boolean).join("\n"));
+    };
+    clipping = abort;
+    text("btn-img-video", "Stop");
+    try {
+      if (mode === "nei") {
+        const observer = select("img-nei-observer").value, seen = select("img-nei-target").value;
+        if (!observer || !seen) throw new Error("NEI needs two satellites in the scenario: an observer and a target.");
+        const flown = mission(), model = neiModel(), settings = neiSettings(), upsample = Number(select("img-nei-upsample").value);
+        await client.neiClip(count, index => ({ scene: neiSceneFromMission(flown, observer, seen, times[index]!), model, ...settings, noiseSeed: settings.seed + index }), (index, image) => arrived(index, neiToRgba(image, upsample)), signal);
+        return;
+      }
+      const at = aim(), under = ground(), lens = opticalShot(), { sun, stretch: stretched } = lens, flown = mission();
+      if (!at.satelliteId) throw new Error("Add a satellite to carry the camera.");
+      if (spaceOf(flown, at, start)) {
+        for (let index = 0; index < count; index += 1) {
+          signal.throwIfAborted();
+          arrived(index, { rgba: await client.space(spaceLook(flown, at.satelliteId, at.targetId.slice(BORESIGHT.length), times[index]!), SPACE_PX), width: SPACE_PX, height: SPACE_PX });
+        }
+        return;
+      }
+      const places = times.map(time => placeOf(flown, at, time)), views = places.map((place, index) => viewOf(flown, at, place, times[index]!, sun));
+      // One size for the whole clip, and every frame placed on the ground of the first.
+      const sizeM = Math.max(...places.map(place => sceneSizeM(at, place))), origin = localFrame(places[0]!.position);
+      const fixed = places.every(place => place.position === places[0]!.position || (place.position.latitudeRad === places[0]!.position.latitudeRad && place.position.longitudeRad === places[0]!.position.longitudeRad));
+      const tiles = under.kind === "map" ? tileCount(places.map(place => place.position), sizeM) : 0;
+      if (tiles > MAX_CLIP_TILES) throw new Error(`This clip crosses ${tiles} map tiles: at most ${MAX_CLIP_TILES}. Shorten the span.`);
+      head = fixed ? "" : `Boresight moves ${format(Math.hypot(...ecefToLocal(origin, geodeticToEcef(places.at(-1)!.position))) / 1000, 1)} km`;
+      const linear = !stretched, stretches: (OpticalStretch | undefined)[] = [], waiting = new Map<number, OpticalPicture>();
+      const develop = (index: number, stretch: OpticalStretch | "linear"): void => {
+        const picture = waiting.get(index)!;
+        waiting.delete(index);
+        arrived(index, { rgba: opticalToRgba(picture, stretch), width: picture.width, height: picture.height });
+      };
+      status("Rendering…");
+      await client.clip(count, async index => {
+        const place = places[index]!, [east, north] = ecefToLocal(origin, geodeticToEcef(place.position));
+        const built = await sceneOf(under, place, { sizeM, cellM: 0.8, mostCells: 512, signal, motion: { timeS: times[index]!, anchorM: [east, north] } });
+        note = built.note;
+        return { source: built.source, options: { ...views[index]!, ...cameraAt(lens, views[index]!.sensorLocalM), seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: 512 } };
+      }, (index, image) => {
+        waiting.set(index, { width: image.width, height: image.height, bits: image.bits, dn: image.dn, whiteBalance: image.whiteBalance, geometry: image.geometry });
+        if (linear) { develop(index, "linear"); return; }
+        // No flicker: a fixed view keeps the first frame's stretch, a moving one takes the mean of the frames about each.
+        if (index === 0 || !fixed) stretches[index] = opticalStretch(image);
+        for (const at of [...waiting.keys()]) {
+          if (fixed) { if (stretches[0]) develop(at, stretches[0]); continue; }
+          const near = Array.from({ length: 2 * STRETCH_REACH + 1 }, (_, k) => at - STRETCH_REACH + k).filter(k => k >= 0 && k < count).map(k => stretches[k]);
+          if (near.every(item => item !== undefined)) develop(at, meanStretch(near as OpticalStretch[]));
+        }
+      }, signal);
+    } catch (error) {
+      if (!abort.signal.aborted) throw error;
+      // Stopped by hand: keep the frames up to the first gap.
+      const gap = frames.indexOf(undefined), whole = gap < 0 ? count : gap;
+      setClip(whole > 1 ? { frames: frames.slice(0, whole), times, fps } : null);
+      play(true);
+      status(["Stopped.", note].filter(Boolean).join("\n"));
+    } finally {
+      clipping = null;
+      text("btn-img-video", "Video");
+    }
+  };
+
+  const drawArrow = (context2d: CanvasRenderingContext2D, x: number, y: number, dx: number, dy: number, colour: string, label: string): void => {
+    context2d.strokeStyle = colour; context2d.fillStyle = colour; context2d.lineWidth = Math.max(1.5, context2d.canvas.width / 300);
+    context2d.beginPath(); context2d.moveTo(x, y); context2d.lineTo(x + dx, y + dy); context2d.stroke();
+    const angle = Math.atan2(dy, dx), head = context2d.canvas.width / 70;
+    context2d.beginPath();
+    context2d.moveTo(x + dx, y + dy);
+    context2d.lineTo(x + dx - head * Math.cos(angle - 0.4), y + dy - head * Math.sin(angle - 0.4));
+    context2d.lineTo(x + dx - head * Math.cos(angle + 0.4), y + dy - head * Math.sin(angle + 0.4));
+    context2d.fill();
+    context2d.font = `${Math.round(context2d.canvas.width / 45)}px sans-serif`;
+    context2d.fillText(label, x + dx + 3, y + dy + 3);
+  };
+
+  const opticalShot = (): OpticalShot => {
+    const exposure = select("img-opt-exposure").value;
+    return {
+      settings: {
+        sensor: {
+          ifovRad: readNumber("img-opt-ifov") * 1e-6, apertureDiameterM: readNumber("img-opt-aperture"),
+          exposure: exposure === "fixed" ? "fixed" : "auto", maxExposureGain: exposure === "night" ? 5000 : 64,
+        },
+        atmosphere: { visibilityKm: readNumber("img-opt-visibility"), cloudCover: readNumber("img-opt-cloud") / 100, windSpeedMS: readNumber("img-opt-wind") },
+        shadows: input("img-opt-shadows").checked,
+      },
+      sun: input("img-opt-sun-override").checked ? { elevationRad: readNumber("img-opt-sun-el") * DEG_TO_RAD, azimuthRad: readNumber("img-opt-sun-az") * DEG_TO_RAD } : undefined,
+      stretch: input("img-opt-stretch").checked,
+      fit: input("img-opt-fit").checked,
+    };
+  };
+
+  /** The scene of a still, saying so while its map is fetched. */
+  const still = async (at: Aim, place: Place, cellM: number, mostCells: number) => {
+    const under = ground();
+    if (under.kind === "map") status("Fetching the map…");
+    const made = await sceneOf(under, place, { sizeM: sceneSizeM(at, place), cellM, mostCells, signal: context.signal });
+    status(at.mode === "sar" ? "Simulating SAR collection…" : "Rendering…");
+    return made;
+  };
+
+  const renderOpticalImage = async (): Promise<void> => {
+    const at = aim();
+    if (!at.satelliteId) throw new Error("Add a satellite to carry the camera.");
+    const time = context.getTimeUnixS(), lens = opticalShot(), { sun } = lens, space = spaceOf(mission(), at, time);
+    if (space) {
+      const rgba = await client.space(space, SPACE_PX);
+      lastOptical = null;
+      draw(rgba, SPACE_PX, SPACE_PX);
+      status(`${utc(time).slice(0, 16)}Z  space`);
+      return;
+    }
+    const place = placeOf(mission(), at, time), view = viewOf(mission(), at, place, time, sun);
+    const { source, note } = await still(at, place, 0.8, 1024), settings = cameraAt(lens, view.sensorLocalM);
+    const image = await client.optical(source, { ...view, ...settings, maxPixels: 1024 });
+    lastOptical = image;
+    drawOptical();
+    const g = image.geometry, r = image.radiometry;
+    status([
+      `${utc(time).slice(0, 19)}Z  ${image.lighting.toUpperCase()}${sun ? "  (Sun overridden)" : ""}`,
+      `Sun   el ${deg(g.sunElevationRad)}°  az ${deg(g.sunAzimuthRad, 0)}°   shadow of 10 m: ${Number.isFinite(g.shadowLengthPer10mM) ? `${format(g.shadowLengthPer10mM, 1)} m` : "none (Sun down)"}`,
+      `View  zenith ${deg(g.viewZenithRad)}°  az ${deg(g.viewAzimuthRad, 0)}°  range ${km(g.rangeM)} km   lean of 10 m: ${format(g.reliefDisplacementPer10mM, 1)} m`,
+      `GSD ${format(g.gsdM, 2)} m  pixel ${format(image.pixelM, 2)} m${g.sceneLimited ? "  (finer than the scene's cells)" : ""}   phase ${deg(g.phaseAngleRad, 0)}°  glint ${deg(g.glintAngleRad, 0)}°`,
+      g.moonElevationRad !== null ? `Moon  el ${deg(g.moonElevationRad)}°  ${format((g.moonIlluminatedFraction ?? 0) * 100, 0)}% lit` : "",
+      `Irradiance (green) beam ${format(r.beamIrradiance, 1)}  sky ${format(r.diffuseIrradiance, 2)} W/m²/µm   haze ${format(r.pathRadianceFraction * 100, 0)}% of signal`,
+      `Gain ×${format(r.exposureGain, 1)}  signal ${format(r.meanSignalElectrons, 0)} e⁻  SNR ${format(r.snr, 1)}  saturated ${format(r.saturatedFraction * 100, 1)}%`,
+      note,
+    ].filter(Boolean).join("\n"), [`${utc(time).slice(0, 16)}Z  ${image.lighting.toUpperCase()}  range ${km(g.rangeM)} km  pixel ${format(image.pixelM, 2)} m`, note].filter(Boolean).join("\n"));
+  };
+
+  const drawOptical = (): void => {
+    if (lastOptical) draw(opticalToRgba(lastOptical, input("img-opt-stretch").checked ? "auto" : "linear"), lastOptical.width, lastOptical.height);
+  };
+
+  const neiSettings = (): NeiShot["settings"] => ({
+    sensor: {
+      apertureDiameterM: readNumber("img-nei-aperture"), focalLengthM: readNumber("img-nei-focal"), pixelPitchM: readNumber("img-nei-pitch") * 1e-6,
+      bands: select("img-nei-bands").value as "rgb" | "pan", mtfBlurPx: readNumber("img-nei-mtf"), jitterRad: readNumber("img-nei-jitter") * 1e-6,
+      exposureS: readNumber("img-nei-exposure") / 1000, noise: input("img-nei-noise").checked,
+    },
+    frameSizePx: Number(select("img-nei-frame").value),
+    imageRotationRad: readNumber("img-nei-rotation") * DEG_TO_RAD,
+    cloudCover: readNumber("img-nei-cloud") / 100,
+    seed: Math.round(readNumber("img-nei-seed")),
+    shadows: input("img-nei-shadows").checked,
+    earthShine: input("img-nei-earthshine").checked,
+  });
+
+  const drawNei = (): void => {
+    if (!lastNei) return;
+    const out = neiToRgba(lastNei, Number(select("img-nei-upsample").value));
+    draw(out.rgba, out.width, out.height);
+  };
+
+  const renderNeiImage = async (): Promise<void> => {
+    const observer = select("img-nei-observer").value, target = select("img-nei-target").value;
+    if (!observer || !target) throw new Error("NEI needs two satellites in the scenario: an observer and a target.");
+    const time = context.getTimeUnixS();
+    const name = (id: string) => select(id).selectedOptions[0]?.textContent ?? "";
+    const pair = `${name("img-nei-observer")} → ${name("img-nei-target")}`;
+    const image = await client.nei({ scene: neiSceneFromMission(mission(), observer, target, time), model: neiModel(), ...neiSettings() });
+    lastNei = image;
+    drawNei();
+    const g = image.geometry, r = image.radiometry;
+    status([
+      `${utc(time).slice(0, 19)}Z  ${pair}`,
+      `Range ${format(g.rangeM / 1000, 1)} km  IFOV ${format(g.ifovRad * 1e6, 3)} µrad  GSD ${format(g.gsdM * 100, 1)} cm  frame ${format(g.frameWidthM, 1)} m`,
+      `Target ${g.sunlit ? "sunlit" : "IN EARTH SHADOW"}  Sun ${deg(g.sunElevationAtTargetRad)}° above its horizon  phase ${deg(g.phaseAngleRad, 0)}°`,
+      `View ${deg(g.viewZenithAtTargetRad)}° from the target's zenith  look ${deg(g.lookDepressionRad)}° below the observer's horizon`,
+      `Background ${g.background}  smear ${format(g.smearPx, 1)} px  relative speed ${format(g.relativeSpeedMps, 0)} m/s`,
+      `Target spans ${format(g.targetSpanPx, 0)} px  diffraction σ ${format(g.diffractionBlurPx, 2)} px  SNR ${format(r.snr, 0)}  saturated ${format(r.saturatedFraction * 100, 1)}%`,
+      g.targetSpanPx < 3 ? "! The target is only a few pixels across at this range: press Next Opportunity." : "",
+    ].filter(Boolean).join("\n"), `${utc(time).slice(0, 16)}Z  ${pair}\nRange ${format(g.rangeM / 1000, 1)} km  GSD ${format(g.gsdM * 100, 1)} cm${g.sunlit ? "" : "  IN EARTH SHADOW"}`);
+  };
+
+  const selectedReceivers = (): string[] => [...element("img-sar-receivers").querySelectorAll<HTMLInputElement>("input:checked")].map(node => node.value);
+
+  const sarShot = (): SarShot => {
+    const receiverIds = selectedReceivers();
+    if (receiverIds.length === 0) throw new Error("Tick at least one receiver (the transmitter itself is the monostatic channel).");
+    return {
+      receiverIds,
+      systems: {
+        transmitter: {
+          centerFrequencyHz: SAR_BANDS[select("img-sar-band").value as keyof typeof SAR_BANDS], bandwidthHz: readNumber("img-sar-bw") * 1e6,
+          averagePowerW: readNumber("img-sar-power"), antennaAreaM2: readNumber("img-sar-tx-area"),
+        },
+        receiver: { antennaAreaM2: readNumber("img-sar-rx-area") },
+      },
+      options: {
+        windSpeedMS: readNumber("img-opt-wind"), crossRangeResolutionM: readNumber("img-sar-res"),
+        weighting: select("img-sar-weighting").value as "hann" | "uniform", focus: select("img-sar-focus").value as "datum" | "terrain",
+        combine: select("img-sar-combine").value as "incoherent" | "coherent", thermalNoise: input("img-sar-noise").checked,
+      },
+      minDb: readNumber("img-sar-min"), maxDb: readNumber("img-sar-max"),
+    };
+  };
+
+  const renderSarImage = async (): Promise<void> => {
+    const at = aim();
+    if (!at.satelliteId) throw new Error("Add a satellite to carry the radar.");
+    const { receiverIds, systems, options } = sarShot(), time = context.getTimeUnixS();
+    const flown = mission(), place = placeOf(flown, at, time);
+    const [east, north, up] = viewOf(flown, at, place, time).sensorLocalM;
+    // Just picked: wait for a pass that is not nearly overhead, where range smears out.
+    if (seek && !at.targetId.startsWith(BORESIGHT) && Math.atan2(up, Math.hypot(east, north)) > MOST_SAR_ELEVATION_RAD) throw new NotInView(`${at.satelliteName} is nearly overhead.`, "Too high");
+    const { source, note } = await still(at, place, 1.6, 640);
+    const image = await client.sar(source, { mission: flown, transmitterId: at.satelliteId, receiverIds, timeUnixS: time, systems, options });
+    lastSar = image;
+    const show = select("img-sar-show");
+    const previous = show.value;
+    show.replaceChildren(new Option(image.pairs.length > 1 ? `Combined (${image.combine})` : "Image", "combined"), ...image.pairs.map((pair, index) => new Option(`Pair ${index + 1}: ${pair.receiverName}`, String(index))));
+    show.value = [...show.options].some(option => option.value === previous) ? previous : "combined";
+    drawSar();
+    drawKSpace(image);
+    status([
+      `${utc(time).slice(0, 19)}Z  λ ${format(image.wavelengthM * 100, 2)} cm  pixel ${format(image.pixelM, 2)} m  ${image.scatterers.toLocaleString()} scatterers`,
+      ...image.pairs.flatMap((pair, index) => [
+        `${index + 1} ${pair.receiverName}${pair.monostatic ? " (mono)" : ""}: β ${deg(pair.bistaticAngleRad)}°  inc tx ${deg(pair.transmitterIncidenceRad)}° rx ${deg(pair.receiverIncidenceRad)}°`,
+        `   res range ${format(pair.rangeResolutionM, 2)} m × Doppler ${format(pair.dopplerResolutionM, 2)} m at ${deg(pair.gradientAngleRad, 0)}°  cell ${format(pair.resolutionCellAreaM2, 1)} m²`,
+        `   aperture ${format(pair.apertureTimeS, 2)} s  NESZ ${format(pair.neszDb, 1)} dB  layover ${format(Math.hypot(...pair.layoverPerMetre), 2)} m/m  fD ${format(pair.dopplerCentroidHz / 1000, 1)} kHz`,
+        ...(pair.farFieldRatio < 20 ? [`   ! receiver only ${format(pair.farFieldRatio, 0)}× the scene away: far-field model is approximate`] : []),
+      ]),
+      ...(note ? [note] : []),
+    ].join("\n"), [`${utc(time).slice(0, 16)}Z  pixel ${format(image.pixelM, 2)} m`, note].filter(Boolean).join("\n"));
+  };
+
+  const drawSar = (): void => {
+    if (!lastSar) return;
+    const image = lastSar;
+    const show = select("img-sar-show").value;
+    const pairIndex = show === "combined" ? -1 : Number(show);
+    const data = pairIndex < 0 ? image.sigma0 : image.pairImages[pairIndex]!;
+    draw(sarToRgba(data, image.width, image.height, readNumber("img-sar-min"), readNumber("img-sar-max")), image.width, image.height);
+    const context2d = element<HTMLCanvasElement>("img-canvas").getContext("2d");
+    if (!context2d) return;
+    // Per pair: the direction of increasing range, and where a 20 m tall point lays over to.
+    const pairs = pairIndex < 0 ? image.pairs.map((pair, index) => [pair, index] as const) : [[image.pairs[pairIndex]!, pairIndex] as const];
+    const length = image.width / 10;
+    pairs.forEach(([pair, index], row) => {
+      const x = image.width * 0.12, y = image.height * (0.92 - row * 0.1);
+      const colour = PAIR_COLOURS[index % PAIR_COLOURS.length]!;
+      drawArrow(context2d, x, y, pair.rangeDirection[0] * length, -pair.rangeDirection[1] * length, colour, `${index + 1} range`);
+      const shift = 20 / image.pixelM;
+      drawArrow(context2d, x + length * 2.2, y, pair.layoverPerMetre[0] * shift, -pair.layoverPerMetre[1] * shift, colour, "20 m layover");
+    });
+  };
+
+  const drawKSpace = (image: SarImage): void => {
+    const canvas = element<HTMLCanvasElement>("img-kspace");
+    canvas.style.display = "block";
+    const context2d = canvas.getContext("2d");
+    if (!context2d) return;
+    const corners = image.pairs.flatMap(pair => pair.kSupport);
+    const cx = corners.reduce((sum, corner) => sum + corner[0], 0) / corners.length;
+    const cy = corners.reduce((sum, corner) => sum + corner[1], 0) / corners.length;
+    // Patches are often tiny against their separation: draw each enlarged about its own centre.
+    const centres = image.pairs.map(pair => [pair.kSupport.reduce((sum, c) => sum + c[0], 0) / 4, pair.kSupport.reduce((sum, c) => sum + c[1], 0) / 4] as const);
+    const patchReach = Math.max(1e-9, ...image.pairs.flatMap((pair, index) => pair.kSupport.map(c => Math.hypot(c[0] - centres[index]![0], c[1] - centres[index]![1]))));
+    const spread = Math.max(...centres.map(c => Math.max(Math.abs(c[0] - cx), Math.abs(c[1] - cy))));
+    const enlarge = Math.max(1, Math.min(1e4, Math.floor(spread * 0.3 / patchReach)));
+    const reach = Math.max(1e-6, spread + patchReach * enlarge);
+    const size = canvas.width, scale = size * 0.42 / reach;
+    context2d.clearRect(0, 0, size, size);
+    context2d.strokeStyle = "#c0c0c0";
+    context2d.beginPath(); context2d.moveTo(size / 2, 0); context2d.lineTo(size / 2, size); context2d.moveTo(0, size / 2); context2d.lineTo(size, size / 2); context2d.stroke();
+    image.pairs.forEach((pair, index) => {
+      context2d.fillStyle = `${PAIR_COLOURS[index % PAIR_COLOURS.length]!}55`;
+      context2d.strokeStyle = PAIR_COLOURS[index % PAIR_COLOURS.length]!;
+      context2d.beginPath();
+      const [px, py] = centres[index]!;
+      pair.kSupport.forEach((corner, k) => {
+        const kx = px + (corner[0] - px) * enlarge, ky = py + (corner[1] - py) * enlarge;
+        const x = size / 2 + (kx - cx) * scale, y = size / 2 - (ky - cy) * scale;
+        if (k === 0) context2d.moveTo(x, y); else context2d.lineTo(x, y);
+      });
+      context2d.closePath(); context2d.fill(); context2d.stroke();
+    });
+    context2d.fillStyle = "#000";
+    context2d.font = "9px sans-serif";
+    context2d.fillText(`k-space ±${format(reach, 1)} rad/m`, 3, 10);
+    if (enlarge > 1) context2d.fillText(`patches drawn ×${enlarge}`, 3, 21);
+    image.pairs.forEach((_pair, index) => {
+      context2d.fillStyle = PAIR_COLOURS[index % PAIR_COLOURS.length]!;
+      context2d.fillText(String(index + 1), size / 2 + (centres[index]![0] - cx) * scale + 4, size / 2 - (centres[index]![1] - cy) * scale - 4);
+    });
+    context2d.fillStyle = "#000";
+    context2d.fillText(`centre ${format(Math.hypot(cx, cy), 0)} rad/m`, 3, size - 4);
+  };
+
+  // Where Next Pass moved the clock, said above the pictures of that time.
+  let moved = { note: "", timeUnixS: NaN };
+  // A target or satellite just picked may move the clock to when one sees the other; nothing else does.
+  let seek = false, videoNext = false;
+  // A jump stops the clock, so the window's picture stays that of the pass.
+  let held = false;
+  const jump = (timeUnixS: number): void => { held ||= context.clockRunning(); context.setSimulationTime(timeUnixS); };
+  const run = async (video = false): Promise<void> => {
+    if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
+    if (rendering) { again = !clipping; videoNext ||= video && !clipping; return; }
+    rendering = true;
+    const button = element<HTMLButtonElement>("btn-img-render");
+    button.disabled = true;
+    let sought = false, first = true;
+    try {
+      do {
+        again = false;
+        // Video, asked for while a picture was being made, comes after it.
+        const rendered = mode, videoNow = first ? video : videoNext;
+        first = videoNext = false;
+        status("Rendering…");
+        try {
+          if (videoNow) await renderClip(); else if (rendered === "optical") await renderOpticalImage(); else if (rendered === "sar") await renderSarImage(); else await renderNeiImage();
+          if (moved.timeUnixS === context.getTimeUnixS() && !videoNow) status(`${moved.note}\n${report.full}`, `${moved.note}\n${report.plain}`);
+        } catch (error) {
+          if (context.signal.aborted) return;
+          // A satellite that cannot see the target just picked waits until it can.
+          if (seek && !sought && rendered === mode && error instanceof NotInView) {
+            try {
+              sought = true;
+              nextPass();
+              again = true;
+            } catch (failure) { status(errorText(failure)); }
+            continue;
+          }
+          status(errorText(error));
+        }
+        // The tab changed meanwhile: show that sensor's picture, not this one.
+        if (mode !== rendered) setMode(mode);
+      } while (again);
+    } finally {
+      rendering = false;
+      seek = false;
+      button.disabled = false;
+    }
+  };
+
+  /** Renders shortly, once the changes stop coming. */
+  const schedule = (): void => {
+    if (pendingTimer) clearTimeout(pendingTimer);
+    pendingTimer = setTimeout(() => { pendingTimer = null; if (element("imaging-modal").style.display !== "none" && !clipping) void run(); }, 200);
+  };
+
+  const setMode = (next: Mode): void => {
+    mode = next;
+    element("img-scene-controls").style.display = next === "nei" ? "none" : "block";
+    for (const row of element("imaging-modal").querySelectorAll<HTMLElement>("[data-mode]")) row.hidden = row.dataset.mode !== next;
+    element("img-optical-controls").style.display = next === "optical" ? "block" : "none";
+    element("img-sar-controls").style.display = next === "sar" ? "block" : "none";
+    element("img-nei-controls").style.display = next === "nei" ? "block" : "none";
+    element("img-kspace").style.display = next === "sar" && lastSar ? "block" : "none";
+    // NEI products are already resampled smoothly; ground images show their pixels.
+    element("img-canvas").style.imageRendering = next === "nei" ? "auto" : "pixelated";
+    populateTargets();
+    element<HTMLButtonElement>("btn-img-video").disabled = next === "sar" && !clipping;
+    text("btn-img-pass", next === "nei" ? "Next Opportunity" : "Next Pass");
+    element("btn-img-pass").title = next === "nei"
+      ? "Move the clock to the next closest approach with the target in range, sunlit and seen from its lit side"
+      : "Move the clock to the next highest pass of the imaging satellite over the target";
+    for (const [id, tab] of [["img-tab-optical", "optical"], ["img-tab-sar", "sar"], ["img-tab-nei", "nei"]] as const) {
+      element(id).setAttribute("aria-pressed", String(next === tab));
+      element(id).style.fontWeight = next === tab ? "bold" : "normal";
+    }
+  };
+
+  const nextOpportunity = (): void => {
+    const observer = select("img-nei-observer").value, target = select("img-nei-target").value;
+    if (!observer || !target) throw new Error("Pick an observer and a target first.");
+    const maxRangeM = readNumber("img-nei-max-range") * 1000;
+    const found = findNeiOpportunity(mission(), observer, target, context.getTimeUnixS(), { maxRangeM });
+    if (!found) throw new Error(`No time in the next three days with the target within ${format(maxRangeM / 1000, 0)} km, sunlit and in view. Raise Max range.`);
+    jump(found.timeUnixS);
+    context.requestDraw();
+    populate();
+    const g = found.geometry;
+    status([
+      `Clock moved to the next opportunity: ${utc(found.timeUnixS).slice(0, 19)}Z`,
+      `Closest approach ${format(found.rangeM / 1000, 1)} km (window ${utc(found.startUnixS).slice(11, 19)}–${utc(found.endUnixS).slice(11, 19)}Z within ${format(maxRangeM / 1000, 0)} km)`,
+      `GSD at the default telescope ${format(g.gsdM * 100, 1)} cm, Sun ${deg(g.sunElevationAtTargetRad)}° up, phase ${deg(g.phaseAngleRad, 0)}°, background ${g.background}. Press Render.`,
+    ].join("\n"));
+  };
+
+  /** The mission with a typed place added as a station, for predicting passes over it; the scenario itself is untouched. */
+  const withPlace = (base: Mission, place: { id: string; name: string; position: GeodeticPosition }): Mission => {
+    if (place.id !== ANY_PLACE) return base;
+    const station = { id: ANY_PLACE, name: place.name, position: { ...place.position, minimumElevationRad: 20 * DEG_TO_RAD } } as GroundAsset;
+    return { ...base, stations: [...base.stations, station] };
+  };
+
+  /** A satellite's next pass over the target that makes a good picture, or else its next one. */
+  const passOf = (satelliteId: string, startUnixS: number, durationS: number) => {
+    const base = mission(), at = aim(), place = { ...placeOf(base, at, context.getTimeUnixS()), name: at.targetName };
+    const windows = predictContacts(withPlace(base, place), satelliteId, at.targetId, { startUnixS, durationS, stepS: 30 });
+    // Radar smears range out when it looks nearly straight down, and a daytime exposure shows nothing at night: pass over those.
+    const sunUp = (timeUnixS: number): boolean => {
+      try { return opticalViewFromMission(base, { center: place.position }, satelliteId, timeUnixS).illumination.sunLocal[2] > Math.sin(8 * DEG_TO_RAD); } catch { return true; }
+    };
+    const wanted = mode === "sar" ? (window: typeof windows[number]) => window.maxElevationRad < MOST_SAR_ELEVATION_RAD
+      : select("img-opt-exposure").value === "night" || input("img-opt-sun-override").checked ? () => true : (window: typeof windows[number]) => sunUp(window.timeOfMaxElevationUnixS);
+    const usable = windows.findIndex(wanted), skipped = Math.max(0, usable);
+    return { best: windows[skipped], skipped, usable };
+  };
+
+  /** Gives the target the satellite that passes it first, high enough to see it well, and moves the clock there. */
+  const firstToPass = (): void => {
+    const satellites = earthSatellites(), step = Math.max(1, Math.ceil(satellites.length / MOST_CANDIDATES)), field = satelliteField();
+    if (satellites.length === 0) throw new Error("Add a satellite first.");
+    let found: { satelliteId: string; name: string; timeUnixS: number; elevationRad: number; score: number } | null = null;
+    for (let index = 0; index < satellites.length; index += step) {
+      const { id, name } = satellites[index]!;
+      let pass: ReturnType<typeof passOf>;
+      try { pass = passOf(id, context.getTimeUnixS(), 86400); } catch { continue; }
+      if (!pass.best) continue;
+      // A low pass or a dark one is worth waiting past.
+      const { timeOfMaxElevationUnixS: timeUnixS, maxElevationRad: elevationRad } = pass.best;
+      const score = timeUnixS + (elevationRad < 35 * DEG_TO_RAD ? 6 * 3600 : 0) + (pass.usable < 0 ? 5 * 86400 : 0);
+      if (!found || score < found.score) found = { satelliteId: id, name, timeUnixS, elevationRad, score };
+    }
+    if (!found) throw new Error("No satellite passes this place in the next day.");
+    select(field).value = found.satelliteId;
+    populateReceivers();
+    jump(found.timeUnixS);
+    context.requestDraw();
+    moved = { note: `${found.name}: ${utc(found.timeUnixS).slice(0, 19)}Z, ${deg(found.elevationRad)}° max elevation.`, timeUnixS: context.getTimeUnixS() };
+  };
+
+  /** Images a place from whichever satellite gets there first. */
+  const goTo = (place: string, sizeM?: number): void => {
+    if (mode === "nei") setMode("optical");
+    select("img-target").value = ANY_PLACE;
+    input("img-place").value = place;
+    if (sizeM) input("img-size").value = String(sizeM);
+    if (select("img-scene").value !== "map") select("img-scene").value = "map";
+    showPlaceRow();
+    seek = false;
+    firstToPass();
+    schedule();
+  };
+
+  const nextPass = (): void => {
+    if (mode === "nei") { nextOpportunity(); return; }
+    const satelliteId = imagingSatelliteId();
+    if (!satelliteId || !select("img-target").value) throw new Error("Pick a target and a satellite first.");
+    const { best, skipped, usable } = passOf(satelliteId, context.getTimeUnixS() + 60, 2 * 86400);
+    if (!best) throw new Error("No pass above the target's elevation mask in the next two days.");
+    const why = skipped > 0 ? ` Skipped ${skipped} ${mode === "sar" ? "nearly overhead" : "night"} pass${skipped > 1 ? "es" : ""}.`
+      : usable < 0 ? (mode === "sar" ? " Nearly overhead." : " Sun down.") : "";
+    jump(best.timeOfMaxElevationUnixS);
+    context.requestDraw();
+    populate();
+    status(`Clock moved to the next pass: ${utc(best.timeOfMaxElevationUnixS).slice(0, 19)}Z, ${deg(best.maxElevationRad)}° max elevation.${why}`);
+    moved = { note: report.full, timeUnixS: context.getTimeUnixS() };
+  };
+
+  const saveBlob = (blob: Blob, extension: string): void => {
+    const named = mode !== "nei" && select("img-target").value === ANY_PLACE ? input("img-place").value : (mode === "nei" ? select("img-nei-target") : select("img-target")).selectedOptions[0]?.textContent ?? "target";
+    const stamp = utc(clip?.times[0] ?? context.getTimeUnixS()).slice(0, 19).replace(/[:]/g, "");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `sim95-${mode}-${named.replace(/[^\w-]+/g, "_")}-${stamp}.${extension}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+
+  /** Plays the clip through once into a recorder. */
+  const saveVideo = async (from: Clip): Promise<void> => {
+    const type = ["video/mp4", "video/webm"].find(item => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(item));
+    if (!type) throw new Error("This browser cannot record video.");
+    play(false);
+    const button = element<HTMLButtonElement>("btn-img-save"), before = report;
+    button.disabled = true;
+    try {
+      const recorder = new MediaRecorder(element<HTMLCanvasElement>("img-canvas").captureStream(), { mimeType: type, videoBitsPerSecond: 8e6 }), parts: Blob[] = [];
+      recorder.addEventListener("dataavailable", event => { if (event.data.size > 0) parts.push(event.data); });
+      const stopped = new Promise(resolve => recorder.addEventListener("stop", resolve, { once: true }));
+      recorder.start();
+      for (let index = 0; index < from.frames.length && clip === from; index += 1) {
+        showFrame(index);
+        status(`Saving frame ${index + 1} of ${from.frames.length}…`);
+        await new Promise(resolve => setTimeout(resolve, 1000 / from.fps));
+      }
+      recorder.stop();
+      await stopped;
+      if (clip === from) saveBlob(new Blob(parts, { type }), type === "video/mp4" ? "mp4" : "webm");
+    } finally {
+      button.disabled = false;
+      status(before.full, before.plain);
+      play(true);
+    }
+  };
+
+  const save = (): void => {
+    if (clipping) throw new Error("Wait for the video, or press Stop.");
+    if (clip) { saveVideo(clip).catch(error => status(errorText(error))); return; }
+    element<HTMLCanvasElement>("img-canvas").toBlob(blob => { if (blob) saveBlob(blob, "png"); }, "image/png");
+  };
+
+  const attempt = (action: () => void) => () => { try { action(); } catch (error) { status(errorText(error)); } };
+  const on = (id: string, event: string, action: () => void) => element(id).addEventListener(event, attempt(action), eventOptions);
+
+  setFewer(isSimple());
+  document.addEventListener(DETAIL_LEVEL_EVENT, () => setFewer(isSimple()), eventOptions);
+  on("btn-img-more", "click", () => setFewer(!fewer()));
+  let offered: string | null = null;
+  const show = (): void => {
+    populate();
+    setMode(mode);
+    openModal("imaging-modal");
+    schedule();
+  };
+
+  // Every field of the window by id, but the video's and what only changes the picture's display.
+  const fieldNodes = (): (HTMLInputElement | HTMLSelectElement)[] => [...element("imaging-modal").querySelectorAll<HTMLInputElement | HTMLSelectElement>("input[id]:not([type=file]), select[id]")].filter(node => node.id !== "img-frame");
+  const isBox = (node: Element): node is HTMLInputElement => node instanceof HTMLInputElement && node.type === "checkbox";
+  const liveView = (): LiveView => {
+    const at = aim(), shot: Shot = { ...at, ground: ground(), optical: mode === "optical" ? opticalShot() : null, sar: mode === "sar" ? sarShot() : null, nei: mode === "nei" ? { model: neiModel(), settings: neiSettings() } : null };
+    if (!at.satelliteId || !at.targetId) throw new Error(mode === "nei" ? "NEI needs two satellites in the scenario: an observer and a target." : "Add a satellite first.");
+    if (at.targetId === ANY_PLACE) placeOf(mission(), at, context.getTimeUnixS());
+    return { shot, fields: Object.fromEntries(fieldNodes().map(node => [node.id, isBox(node) ? node.checked : node.value])) };
+  };
+  const reopen = ({ shot, fields }: LiveView): void => {
+    mode = shot.mode;
+    populate();
+    // The satellite first: the targets offered depend on it.
+    select(satelliteField()).value = shot.satelliteId;
+    if (mode === "nei") populateNei(); else { populateTargets(); populateReceivers(); }
+    for (const node of fieldNodes()) {
+      const value = fields[node.id];
+      if (typeof value === "boolean") { if (isBox(node)) node.checked = value; } else if (value !== undefined) node.value = value;
+    }
+    for (const box of element("img-sar-receivers").querySelectorAll<HTMLInputElement>("input")) if (shot.sar) box.checked = shot.sar.receiverIds.includes(box.value);
+    showSun();
+    showObjRow();
+    show();
+  };
+  // The clock runs on, if it ran, once the window makes way for the 3D view and its live views.
+  const watch = new MutationObserver(() => {
+    if (!held || element("imaging-modal").style.display !== "none") return;
+    held = false;
+    context.resumeClock();
+  });
+  watch.observe(element("imaging-modal"), { attributeFilter: ["style"] });
+  context.signal.addEventListener("abort", () => watch.disconnect(), { once: true });
+  const views = new LiveViews(context, { open: reopen, busy: () => rendering });
+  const minimize = (): void => {
+    views.add(liveView(), element("img-canvas").getBoundingClientRect());
+    clipping?.abort();
+    play(false);
+    element("imaging-modal").style.display = "none";
+  };
+  on("imaging-modal-minimize", "click", minimize);
+  on("btn-img-live", "click", minimize);
+  // From a satellite's or a station's own menu.
+  context.registerAction("satellite-live-view", () => {
+    const { satelliteId } = context.getSelection();
+    try {
+      if (!satelliteId || !earthSatellites().some(item => item.id === satelliteId)) throw new Error("Imagery is of the Earth: pick a satellite that orbits it.");
+      mode = "optical";
+      populate();
+      select("img-opt-sat").value = satelliteId;
+      populateTargets();
+      select("img-target").value = [...select("img-target").options].find(option => option.value.startsWith(BORESIGHT))!.value;
+      setMode("optical");
+      views.add(liveView());
+    } catch (error) { context.report(errorText(error)); }
+  });
+  context.registerAction("station-image", () => {
+    const { stationId } = context.getSelection();
+    if (mode === "nei") mode = "optical";
+    populate();
+    if (stationId && earthStations().some(item => item.id === stationId)) select("img-target").value = stationId;
+    show();
+  });
+  context.registerAction("place-image", () => {
+    const { latitudeRad, longitudeRad } = element("context-menu").dataset;
+    if (latitudeRad === undefined || longitudeRad === undefined) return;
+    populate();
+    if (mode === "nei") mode = "optical";
+    show();
+    try { goTo(`${(Number(latitudeRad) / DEG_TO_RAD).toFixed(4)}, ${(Number(longitudeRad) / DEG_TO_RAD).toFixed(4)}`); } catch (error) { status(errorText(error)); }
+  });
+  element("img-places").replaceChildren(...PLACES.map(({ name, place, sizeM }) => {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "btn"; button.textContent = name; button.dataset.place = place;
+    button.setAttribute("aria-pressed", "false");
+    button.addEventListener("click", attempt(() => goTo(place, sizeM)));
+    return button;
+  }));
+
+  // Light and weather set the finer fields under More options; changing one of those makes them "Custom".
+  const SUN_FIELDS = ["img-opt-sun-override", "img-opt-sun-el", "img-opt-sun-az", "img-opt-exposure"], AIR_FIELDS = ["img-opt-visibility", "img-opt-cloud", "img-opt-wind"];
+  const showSun = (): void => {
+    const own = input("img-opt-sun-override").checked;
+    input("img-opt-sun-el").disabled = input("img-opt-sun-az").disabled = !own;
+    text("img-opt-sun-el-value", `${input("img-opt-sun-el").value}°`);
+    text("img-opt-sun-az-value", `${input("img-opt-sun-az").value}°`);
+  };
+  on("img-light", "change", () => {
+    const light = LIGHTS[select("img-light").value];
+    input("img-opt-sun-override").checked = Boolean(light);
+    if (light) input("img-opt-sun-el").value = String(light.sunDeg);
+    select("img-opt-exposure").value = light?.exposure ?? "fixed";
+    showSun();
+  });
+  on("img-weather", "change", () => {
+    const weather = WEATHERS[select("img-weather").value];
+    if (weather) AIR_FIELDS.forEach((id, index) => { input(id).value = String(weather[index]); });
+  });
+  for (const id of SUN_FIELDS) on(id, "change", () => { select("img-light").value = "custom"; showSun(); });
+  for (const id of AIR_FIELDS) on(id, "change", () => { select("img-weather").value = "custom"; });
+
+  // The picture itself: drag to move over the ground, scroll to zoom.
+  const picture = element<HTMLCanvasElement>("img-canvas");
+  const movable = (): boolean => mode !== "nei" && select("img-scene").value === "map" && !clip && !clipping;
+  /** The ground now shown: its middle, and its width. */
+  const shownGround = () => { const at = aim(), place = placeOf(mission(), at, context.getTimeUnixS()); return { position: place.position, sizeM: sceneSizeM(at, place) }; };
+  let grip: { x: number; y: number; dx: number; dy: number } | null = null;
+  picture.addEventListener("pointermove", event => {
+    picture.classList.toggle("movable", movable());
+    if (!grip) return;
+    grip.dx = event.clientX - grip.x; grip.dy = event.clientY - grip.y;
+    picture.style.transform = `translate(${grip.dx}px, ${grip.dy}px)`;
+  }, eventOptions);
+  picture.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !movable()) return;
+    grip = { x: event.clientX, y: event.clientY, dx: 0, dy: 0 };
+    picture.setPointerCapture(event.pointerId);
+  }, eventOptions);
+  picture.addEventListener("pointercancel", () => { grip = null; picture.style.transform = ""; }, eventOptions);
+  picture.addEventListener("pointerup", attempt(() => {
+    const held = grip;
+    grip = null;
+    if (!held || Math.hypot(held.dx, held.dy) < 4) { picture.style.transform = ""; return; }
+    const { position, sizeM } = shownGround(), metres = sizeM / Math.min(picture.clientWidth, picture.clientHeight) / 6_371_000 / DEG_TO_RAD;
+    const latitude = Math.max(-84, Math.min(84, position.latitudeRad / DEG_TO_RAD + held.dy * metres)), longitude = position.longitudeRad / DEG_TO_RAD - held.dx * metres / Math.cos(position.latitudeRad);
+    select("img-target").value = ANY_PLACE;
+    input("img-place").value = `${latitude.toFixed(5)}, ${(((longitude + 180) % 360 + 360) % 360 - 180).toFixed(5)}`;
+    showPlaceRow();
+    schedule();
+  }), eventOptions);
+  picture.addEventListener("wheel", event => {
+    if (!movable()) return;
+    event.preventDefault();
+    const field = input("img-size"), before = Number(field.value) || 800;
+    const next = Math.min(Number(field.max), Math.max(Number(field.min), before * Math.exp(Math.max(-60, Math.min(60, event.deltaY)) * 0.004)));
+    field.value = String(Math.round(next / 10) * 10);
+    picture.style.transform = `scale(${(Number(picture.dataset.sizeM) || before) / next})`;
+    schedule();
+  }, { signal: context.signal, passive: false });
+
+  // Any change renders again, but for the video's settings and what is only display.
+  element("imaging-modal").addEventListener("change", event => {
+    const node = event.target;
+    if (node instanceof HTMLElement && !/^img-(video-|frame$|nei-upsample|nei-obj-file|nei-max-range|opt-stretch|sar-(show|min|max)$)/.test(node.id)) {
+      if (/^img-(opt-sat|sar-tx|target|place)$/.test(node.id)) seek = true;
+      schedule();
+    }
+  }, eventOptions);
+
+  context.registerAction("open-imaging", () => {
+    // The satellite last picked in the scenario, if it was picked since.
+    const { satelliteId } = context.getSelection();
+    if (satelliteId && satelliteId !== offered && earthSatellites().some(item => item.id === satelliteId)) { options("img-opt-sat", earthSatellites(), satelliteId); offered = satelliteId; }
+    const opened = select("img-target").value !== "";
+    show();
+    // The first time, Simple starts with a picture of the scenario's ground target rather than of wherever a sensor points.
+    const stations = earthStations();
+    if (opened || !fewer() || mode === "nei" || stations.length === 0 || !select("img-target").value.startsWith(BORESIGHT)) return;
+    select("img-target").value = preferred(stations, "", /target/i) ?? stations[0]!.id;
+    showPlaceRow();
+    try { firstToPass(); } catch { populateTargets(); }
+  });
+  /** The camera and the radar look from the same satellite at the same place. */
+  const toGround = (next: "optical" | "sar"): void => {
+    if (mode !== "nei" && mode !== next) {
+      const satelliteId = imagingSatelliteId(), field = next === "sar" ? "img-sar-tx" : "img-opt-sat";
+      if ([...select(field).options].some(option => option.value === satelliteId)) select(field).value = satelliteId;
+      seek = true;
+    }
+    setMode(next);
+    populateReceivers();
+    schedule();
+  };
+  on("img-tab-optical", "click", () => toGround("optical"));
+  on("img-tab-sar", "click", () => toGround("sar"));
+  on("img-tab-nei", "click", () => { setMode("nei"); schedule(); });
+  on("img-nei-observer", "change", populateNei);
+  on("img-nei-target", "change", defaultNeiModel);
+  on("img-nei-model", "change", showObjRow);
+  element("img-nei-obj-file").addEventListener("change", () => { void loadObj(); }, eventOptions);
+  on("img-nei-upsample", "change", drawNei);
+  on("btn-img-nei-obj", "click", () => {
+    const model = neiModel();
+    const name = (select("img-nei-target").selectedOptions[0]?.textContent ?? "target").replace(/[^\w-]+/g, "_");
+    download(`sim95-nei-${model.kind === "spaceplane" ? "spaceplane" : name}.obj`, meshToObj(neiModelMesh(model)), "text/plain");
+  });
+  on("btn-img-render", "click", () => { populate(); void run(); });
+  on("btn-img-video", "click", () => { if (clipping) clipping.abort(); else { populate(); void run(true); } });
+  on("btn-img-play", "click", () => play(!playing));
+  on("img-frame", "input", () => { play(false); showFrame(Number(input("img-frame").value)); });
+  on("btn-img-pass", "click", () => { nextPass(); void run(); });
+  on("btn-img-save", "click", save);
+  on("img-sar-tx", "change", () => { populateTargets(); populateReceivers(); });
+  on("img-opt-sat", "change", populateTargets);
+  on("img-place", "change", markPlaces);
+  on("img-target", "change", () => { populateReceivers(); showPlaceRow(); });
+  on("img-scene", "change", showPlaceRow);
+  input("img-place").addEventListener("keydown", event => { if (event.key === "Enter") { seek = true; schedule(); } }, eventOptions);
+  on("img-sar-show", "change", drawSar);
+  on("img-sar-min", "change", drawSar);
+  on("img-sar-max", "change", drawSar);
+  for (const [id, label] of [["img-opt-sun-el", "img-opt-sun-el-value"], ["img-opt-sun-az", "img-opt-sun-az-value"]] as const) {
+    on(id, "input", () => { text(label, `${input(id).value}°`); schedule(); });
+  }
+  // The stretch is only for display: no need to render again.
+  on("img-opt-stretch", "change", () => { if (mode === "optical" && !clip) drawOptical(); });
+  context.subscribe(event => {
+    if (event === "mission" && element("imaging-modal").style.display !== "none") populate();
+  });
+}

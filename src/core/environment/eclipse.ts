@@ -49,3 +49,12 @@ export function solarIlluminationFractionEarthMoon(satelliteM: Vector3, sunM: Ve
   );
   return Math.min(earth, moon);
 }
+
+/**
+ * Radii of the Earth's umbra and penumbra (m) at `distanceM` behind it, for a Sun `sunDistanceM`
+ * away. The Earth counts as 2 % larger, for the air that also blocks sunlight (Danjon's rule).
+ */
+export function earthShadowRadiiM(distanceM: number, sunDistanceM: number): { readonly umbraM: number; readonly penumbraM: number } {
+  const earth = WGS84_SEMI_MAJOR_AXIS_M * 1.02;
+  return { umbraM: earth - distanceM * (SUN_RADIUS_M - earth) / sunDistanceM, penumbraM: earth + distanceM * (SUN_RADIUS_M + earth) / sunDistanceM };
+}

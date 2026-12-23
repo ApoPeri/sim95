@@ -16,6 +16,9 @@ const layerCheckboxes: Readonly<Record<Exclude<keyof LayerSpec, "links" | "folds
   sensors: ["show-sensors"],
   satellites: ["show-satellites"],
   trails: ["show-trails"],
+  filmLight: ["cinematic-film-light"],
+  lunarTerrain: ["cinematic-lunar-terrain"],
+  music: ["cinematic-music"],
 };
 const linkCheckboxes = ["links-show-isl", "links-show-downlinks", "links-show-mover"];
 
@@ -57,6 +60,8 @@ export interface CinematicPlayer {
   stop(message?: string): void;
   pause(): void;
   resume(): void;
+  /** Goes back to the start of the script that is playing and lets it run; its length in seconds, or null when none plays. */
+  rewind(): number | null;
   state(): CinematicState | null;
   /** Called whenever a cinematic starts, pauses, resumes or ends. */
   subscribe(listener: () => void): () => void;
@@ -192,6 +197,12 @@ export function initClassicCinematic(context: ClassicContext, getViewer: () => O
       active.pauseRequested = false;
       context.requestDraw();
       changed();
+    },
+    rewind(): number | null {
+      if (!active) return null;
+      Object.assign(active, { startWallMs: null, appliedLayers: {}, appliedSelection: undefined, pausedAtMs: null, pauseRequested: false, scriptTimeS: 0 });
+      changed();
+      return active.prepared.script.timeline.durationS;
     },
     state(): CinematicState | null {
       if (!active) return null;

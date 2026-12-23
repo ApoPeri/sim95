@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "name": "Synthetic imagery: optical and multistatic SAR",
+  "epochUnixS": 1796428800,
+  "groups": [],
+  "satellites": [
+    {
+      "id": "optical-1",
+      "name": "Optical-1",
+      "color": "#ffd24e",
+      "groupId": null,
+      "orbit": {
+        "semiMajorAxisM": 6898137,
+        "eccentricity": 0.0001,
+        "inclinationRad": 1.7008233560684742,
+        "raanRad": 3.995174004658839,
+        "argumentOfPeriapsisRad": 0,
+        "meanAnomalyRad": 0,
+        "epochUnixS": 1796428800
+      },
+      "propagator": "j2",
+      "sensors": [],
+      "role": "Optical imager",
+      "notes": "520 km sun-synchronous, 10:30 descending node. RGB camera, 3 µrad IFOV (about 1.6 m GSD at nadir), 35 cm aperture."
+    },
+    {
+      "id": "sar-tx",
+      "name": "SAR-Tx",
+      "color": "#ff6a4e",
+      "groupId": null,
+      "orbit": {
+        "semiMajorAxisM": 6898137,
+        "eccentricity": 0.0001,
+        "inclinationRad": 1.7008233560684742,
+        "raanRad": 5.95866941315246,
+        "argumentOfPeriapsisRad": 0,
+        "meanAnomalyRad": 0,
+        "epochUnixS": 1796428800
+      },
+      "propagator": "j2",
+      "sensors": [],
+      "role": "SAR transmitter",
+      "notes": "520 km dawn–dusk sun-synchronous (always lit, as SAR prefers for power). X-band, 150 MHz, 500 W average, 3.2 m² antenna."
+    },
+    {
+      "id": "sar-rx-a",
+      "name": "SAR-Rx A",
+      "color": "#4ec9ff",
+      "groupId": null,
+      "orbit": {
+        "semiMajorAxisM": 6898137,
+        "eccentricity": 0.0001,
+        "inclinationRad": 1.7008233560684742,
+        "raanRad": 5.95866941315246,
+        "argumentOfPeriapsisRad": 0,
+        "meanAnomalyRad": -0.008726646259971648,
+        "epochUnixS": 1796428800
+      },
+      "propagator": "j2",
+      "sensors": [],
+      "role": "Passive SAR receiver",
+      "notes": "Trails SAR-Tx by 0.5° (about 60 km) in the same orbit: a small along-track bistatic angle, nearly monostatic images."
+    },
+    {
+      "id": "sar-rx-b",
+      "name": "SAR-Rx B",
+      "color": "#8aff7a",
+      "groupId": null,
+      "orbit": {
+        "semiMajorAxisM": 6898137,
+        "eccentricity": 0.0001,
+        "inclinationRad": 1.7008233560684742,
+        "raanRad": 5.9865946811843695,
+        "argumentOfPeriapsisRad": 0,
+        "meanAnomalyRad": -0.004363323129985824,
+        "epochUnixS": 1796428800
+      },
+      "propagator": "j2",
+      "sensors": [],
+      "role": "Passive SAR receiver",
+      "notes": "Orbit plane 1.6° east of SAR-Tx: a cross-track baseline of about 180 km, so a wider bistatic angle and different layover."
+    }
+  ],
+  "stations": [
+    {
+      "id": "suez-canal",
+      "name": "Suez Canal (Ismailia)",
+      "position": {
+        "latitudeRad": 0.533721685259866,
+        "longitudeRad": 0.5642649471697667,
+        "heightM": 10,
+        "minimumElevationRad": 0.6108652381980153
+      },
+      "role": "Imaging target: canal scene"
+    },
+    {
+      "id": "port-said",
+      "name": "Port Said",
+      "position": {
+        "latitudeRad": 0.5455899241734274,
+        "longitudeRad": 0.5639158813193679,
+        "heightM": 5,
+        "minimumElevationRad": 0.6108652381980153
+      },
+      "role": "Imaging target: port scene"
+    },
+    {
+      "id": "hilltop-rx",
+      "name": "Hilltop receiver",
+      "position": {
+        "latitudeRad": 0.533721685259866,
+        "longitudeRad": 0.5628075972443515,
+        "heightM": 400,
+        "minimumElevationRad": 0
+      },
+      "role": "Ground SAR receiver (hitchhiker)",
+      "notes": "A passive receiver on a 400 m hill 8 km west of the canal target, looking down on it from about 3° above its horizon. Tick it as a receiver to form a space–ground bistatic image."
+    }
+  ],
+  "movers": [],
+  "study": {
+    "summary": "Satellites and ground targets for synthetic imagery. Open Analysis → Synthetic Imagery, pick a target and a satellite, use Next Pass, and render optical or SAR images at the clock time.",
+    "objective": "Show how lighting changes an optical image and how receiver geometry changes a multistatic SAR image of the same scene.",
+    "questions": [
+      "How do shadow length, haze and noise change from noon to dusk for the optical imager?",
+      "How do resolution, layover and NESZ differ between the monostatic, along-track and cross-track receivers?",
+      "What does combining the receivers incoherently or coherently do to speckle and resolution?"
+    ],
+    "assumptions": [
+      "J2 propagation.",
+      "Procedural scenes (src/core/imaging/scene.ts) stand in for the ground; they are not maps of the real sites."
+    ],
+    "limitations": [
+      "Image-domain SAR simulation (no raw phase history), single-scattering atmosphere, no antenna patterns or ambiguities."
+    ],
+    "tags": [
+      "imaging",
+      "SAR",
+      "multistatic",
+      "optical",
+      "lighting",
+      "example"
+    ],
+    "durationS": 86400
+  }
+}

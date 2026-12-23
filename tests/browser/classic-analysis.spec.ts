@@ -7,8 +7,8 @@ test("classic sensor contacts use the observer/target pickers and export structu
   await page.locator('[data-tab="analysis"]').click();
   await expect(page.locator("#analysis-observer-picker .analysis-picker-group-header")).toHaveCount(1);
   await expect(page.locator("#analysis-target-picker .analysis-picker-group-header")).toHaveCount(3);
-  await page.locator("#btn-run-analysis").click();
-  await expect(page.locator("#classic-status")).toContainText("Select at least one sensor-bearing observer");
+  // Nothing ticked runs everything.
+  await expect(page.locator("#analysis-observer-count")).toHaveText("(all)");
   await page.locator("#analysis-observer-picker .analysis-picker-group-header input").check();
   await page.locator("#analysis-target-picker .analysis-picker-group").filter({ hasText: "Ground Targets" }).locator(".analysis-picker-group-header input").check();
   await expect(page.locator("#analysis-target-count")).toHaveText("(3)");
@@ -42,11 +42,11 @@ test("classic global coverage completes and reports the equal-area grid", async 
 test("classic network links stay drawn while the simulation plays", async ({ page }) => {
   await page.goto("/");
   await page.locator('[data-tab="links"]').click();
-  await expect(page.locator("#links-count")).toContainText("visible");
+  await expect(page.locator("#links-count")).toContainText("links");
   const before = await page.locator("#links-count").textContent();
   await page.locator("#btn-play").click();
   await expect(page.locator("#links-count")).not.toHaveText(before ?? "");
-  await expect(page.locator("#links-count")).toContainText("visible");
+  await expect(page.locator("#links-count")).toContainText("links");
   await expect(page.locator("#links-count")).not.toContainText("Evaluate");
   await page.locator("#btn-pause").click();
 });

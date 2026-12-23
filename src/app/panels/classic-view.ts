@@ -17,8 +17,11 @@ const TRAIL_MAX_REVS = 1000;
 
 export function initClassicView(context: ClassicContext, getViewer: () => OrbitViewer | undefined): {
   renderOptions(): Partial<ViewerOptions>;
-  refresh(): void;
+  /** Follows a changed mission or selection. `recompute`: the reference frames changed too, so every cached trail is wrong. */
+  refresh(recompute?: boolean): void;
   tick(wallMs: number): void;
+  /** Trails on show are still being worked out. */
+  trailsPending(): boolean;
 } {
   const input = (id: string): HTMLInputElement | null => document.getElementById(id) as HTMLInputElement | null;
   const checked = (id: string, fallback = false): boolean => input(id)?.checked ?? fallback;
@@ -36,7 +39,8 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   const menuCheck = (action: string, label: string, value: boolean): void => {
     const item = document.querySelector<HTMLElement>(`[data-action="${action}"]`);
     if (!item) return;
-    item.textContent = `${value ? "[x]" : "[ ]"} ${label}`;
+    // The check mark is drawn from aria-checked (classic-chrome.css).
+    item.textContent = label;
     item.setAttribute("role", "menuitemcheckbox");
     item.setAttribute("aria-checked", String(value));
   };
@@ -66,26 +70,27 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   let currentWallMs: number | undefined;
   let draggedFrameId: number | undefined;
 
-  const trailVisible = (): boolean => checked("coord-show-eci-trail") || checked("coord-show-ecef-trail") || checked("coord-show-ground-track");
+  const trailVisible = (): boolean => checked("coord-show-eci-trail") || checked("coord-show-ecef-trail") || checked("coord-show-ground-track") || checked("coord-show-moon-trail");
   const syncTrails = (): void => {
     const toolbar = input("show-trails");
     const active = trailVisible();
     if (toolbar) toolbar.checked = active;
-    menuCheck("view-trails", "Show Trails", active);
+    menuCheck("view-trails", "Trails", active);
   };
   // Each trail kind's length behind the vehicle, in orbits of each satellite; the lead is shared.
   const revs = (id: string, fallback: number): number => {
     const value = input(id)?.valueAsNumber ?? fallback;
-    if (!Number.isFinite(value) || value < 0 || value > TRAIL_MAX_REVS) throw new RangeError(`Trail lengths must be within 0 to ${TRAIL_MAX_REVS} orbits.`);
+    if (!Number.isFinite(value) || value < 0 || value > TRAIL_MAX_REVS) throw new RangeError(`Trail length: 0 to ${TRAIL_MAX_REVS} orbits`);
     return value;
   };
   const trailLengths = (): TrailLengths => {
     const step = input("coord-trail-step")?.valueAsNumber ?? 30;
-    if (!Number.isFinite(step) || step < 1 || step > 3600) throw new RangeError("Trail max step must be within 1 to 3600 seconds.");
+    if (!Number.isFinite(step) || step < 1 || step > 3600) throw new RangeError("Trail step: 1 to 3600 s");
     return {
       eci: checked("coord-show-eci-trail") ? revs("coord-eci-trail-revs", 1) : null,
       ecef: checked("coord-show-ecef-trail") ? revs("coord-ecef-trail-revs", 0.25) : null,
       ground: checked("coord-show-ground-track") ? revs("coord-ground-track-revs", 1) : null,
+      moon: checked("coord-show-moon-trail") ? revs("coord-moon-trail-revs", 1) : null,
       lead: revs("coord-trail-lead-revs", 0),
       stepS: step,
     };
@@ -133,13 +138,13 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   // Trails tab. Off clears all three.
   const toolbarTrails = (): void => {
     const on = checked("show-trails");
-    for (const [id, value] of [["coord-show-ecef-trail", on], ["coord-show-eci-trail", false], ["coord-show-ground-track", false]] as const) {
+    for (const [id, value] of [["coord-show-ecef-trail", on], ["coord-show-eci-trail", false], ["coord-show-ground-track", false], ["coord-show-moon-trail", false]] as const) {
       const control = input(id);
       if (control) control.checked = value;
     }
     changeTrails();
   };
-  for (const id of ["show-orbit-handles", "show-names", "show-satellites", "show-sensors", "show-clouds", "show-grid", "show-haze", "sky-mode", "map-theme"]) bind(id, "change", () => context.requestDraw());
+  for (const id of ["show-orbit-handles", "show-names", "show-satellites", "show-sensors", "show-clouds", "show-grid", "show-haze", "show-glow", "sky-mode", "map-theme"]) bind(id, "change", () => context.requestDraw());
   const syncModelToggles = (): void => {
     const rings = document.getElementById("show-rings") as HTMLInputElement | null;
     const model = document.getElementById("show-model") as HTMLInputElement | null;
@@ -176,7 +181,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   });
   context.signal.addEventListener("abort", unsubscribeSensorLimit);
   bind("show-trails", "change", toolbarTrails);
-  for (const id of ["coord-show-eci-trail", "coord-show-ecef-trail", "coord-show-ground-track"]) bind(id, "change", changeTrails);
+  for (const id of ["coord-show-eci-trail", "coord-show-ecef-trail", "coord-show-ground-track", "coord-show-moon-trail"]) bind(id, "change", changeTrails);
 
   // RPO relative-motion trail — deputy's position relative to the chief, anchored at the chief.
   let rpoPoints: readonly Vector3[] | null = null;
@@ -196,7 +201,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     const frameDef = document.getElementById("coord-rpo-frame-def");
     if (!checked("coord-rpo-enabled") || !config) {
       rpoPoints = null;
-      if (frameDef) frameDef.textContent = "Select chief/deputy satellites.";
+      if (frameDef) frameDef.textContent = "Choose two satellites";
       return;
     }
     const { chief, deputy, frame } = config;
@@ -243,7 +248,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   populateRpo();
   for (const id of ["coord-rpo-chief", "coord-rpo-deputy", "coord-rpo-frame", "coord-rpo-enabled"]) bind(id, "change", changeRpo);
   // Lengths reuse the cached cells: no need to clear them.
-  for (const id of ["coord-eci-trail-revs", "coord-ecef-trail-revs", "coord-ground-track-revs", "coord-trail-lead-revs", "coord-trail-step"]) {
+  for (const id of ["coord-eci-trail-revs", "coord-ecef-trail-revs", "coord-ground-track-revs", "coord-moon-trail-revs", "coord-trail-lead-revs", "coord-trail-step"]) {
     bind(id, "input", () => { updateTrails(); context.requestDraw(); });
   }
   bind("coord-trail-scope", "change", changeTrails);
@@ -264,13 +269,13 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   });
   register("view-lagrange", () => {
     showLagrangePoints = !showLagrangePoints;
-    menuCheck("view-lagrange", "Earth–Moon Lagrange Points", showLagrangePoints);
+    menuCheck("view-lagrange", "Lagrange Points", showLagrangePoints);
     context.requestDraw();
   });
   register("view-em-rotating", () => {
     earthMoonRotating = !earthMoonRotating;
-    menuCheck("view-em-rotating", "Earth–Moon Rotating View", earthMoonRotating);
-    context.report(earthMoonRotating ? "Earth–Moon rotating view: Earth at the centre, the Moon fixed on the +x axis; ECI trails are drawn in the rotating frame" : "Inertial (ECI) view");
+    menuCheck("view-em-rotating", "Rotating Earth–Moon Frame", earthMoonRotating);
+    context.report(earthMoonRotating ? "Rotating Earth–Moon frame" : "Inertial (ECI) frame");
     context.requestDraw();
   });
   register("view-trails", () => {
@@ -278,17 +283,10 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     if (toolbar) toolbar.checked = !toolbar.checked;
     toolbarTrails();
   });
-  register("clear-trails", () => {
-    trailSet.clear();
-    rpoDirty = true;
-    rebuildRpo();
-    changeTrails();
-    context.report("Trails refreshed");
-  });
 
   const cameraStatus = (): void => {
     const status = document.getElementById("camera-cinematic-status");
-    if (status) status.textContent = `${playing ? "Playing. " : ""}${frames.length} keyframe${frames.length === 1 ? "" : "s"}. Session-only camera path; wall-clock playback does not change simulation time.`;
+    if (status) status.textContent = `${playing ? "Playing. " : ""}${frames.length} keyframe${frames.length === 1 ? "" : "s"}, not saved with the scenario`;
     const play = document.getElementById("btn-camera-play") as HTMLButtonElement | null;
     const stop = document.getElementById("btn-camera-stop") as HTMLButtonElement | null;
     if (play) { play.disabled = playing; play.textContent = playing ? "Playing" : "Play"; }
@@ -304,7 +302,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   const requireViewer = (): OrbitViewer | undefined => {
     const viewer = getViewer();
     if (!viewer?.captureCamera()) {
-      context.report("Camera controls require an available WebGL view. Mission calculations remain available.");
+      context.report("The 3D view is unavailable");
       return undefined;
     }
     return viewer;
@@ -313,7 +311,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     const list = document.getElementById("camera-keyframe-list");
     if (!list) return;
     list.replaceChildren();
-    if (frames.length === 0) list.textContent = "Capture the current view to create a cinematic keyframe.";
+    if (frames.length === 0) list.textContent = "No keyframes";
     frames.forEach((frame, index) => {
       const row = document.createElement("div");
       row.draggable = true;
@@ -326,7 +324,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       time.type = "number";
       time.step = "0.1";
       time.value = String(frame.timeS);
-      time.title = "Time offset in seconds; differences set transition durations, not mission time.";
+      time.title = "Seconds from the start of the shot";
       time.setAttribute("aria-label", `Keyframe ${index + 1} time seconds`);
       const speed = document.createElement("input");
       speed.type = "number";
@@ -397,12 +395,12 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   const captureCamera = (): void => {
     const view = requireViewer()?.captureCamera();
     if (!view) return;
-    if (frames.length >= 100) { context.report("Camera keyframes are limited to 100; delete or clear frames first."); return; }
+    if (frames.length >= 100) { context.report("100 keyframes at most"); return; }
     stopCamera();
     const id = nextFrameId++;
     frames.push({ ...view, id, label: `View ${id}`, timeS: context.getTimeUnixS() - context.getMission().epochUnixS, speedToNext: 1 });
     openDrawer();
-    context.report(`Captured View ${id}. Edit Time and Speed to set playback durations.`);
+    context.report(`Captured View ${id}`);
   };
   const playCamera = (): void => {
     const viewer = requireViewer();
@@ -421,7 +419,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     stopCamera();
     frames = [];
     renderFrames();
-    context.report("Camera keyframes cleared.");
+    context.report("Keyframes cleared");
   };
   for (const [name, action] of [["camera-editor", openDrawer], ["camera-capture", captureCamera], ["camera-play", () => { openDrawer(); playCamera(); }], ["camera-stop", stopCamera], ["camera-clear", clearCamera]] as const) register(name, action);
   bind("btn-camera-capture", "click", captureCamera);
@@ -431,6 +429,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
   bind("camera-cinematic-loop", "change", () => { stopCamera(); });
   bind("camera-drawer-close", "click", () => document.getElementById("camera-drawer")?.classList.remove("open"));
   register("view-reset", () => { stopCamera(); requireViewer()?.resetView(); context.requestDraw(); });
+  register("view-fit", () => { stopCamera(); requireViewer()?.fitScene(); context.requestDraw(); });
   register("view-earth", () => { stopCamera(); requireViewer()?.focusEarth(); context.requestDraw(); });
   register("view-focus-moon", () => { stopCamera(); requireViewer()?.focusOn("moon", null); context.requestDraw(); });
   // Ground-to-space: stand at the selected ground station (or mover) and look up, following the
@@ -447,10 +446,10 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       : selection.stationId && stations.some(item => item.id === selection.stationId) ? { kind: "station" as const, id: selection.stationId }
       : stations[0] ? { kind: "station" as const, id: stations[0].id }
       : movers[0] ? { kind: "mover" as const, id: movers[0].id } : null;
-    if (!site) { context.report("Ground view needs a ground station or mover: add one first."); return; }
+    if (!site) { context.report("Add a ground target or mover first"); return; }
     stopCamera();
     const trackId = selection.satelliteId && mission.satellites.some(item => item.id === selection.satelliteId) ? selection.satelliteId : null;
-    if (!viewer.enterGroundView(site.kind, site.id, trackId)) { context.report("Ground view is unavailable while a cinematic plays."); return; }
+    if (!viewer.enterGroundView(site.kind, site.id, trackId)) { context.report("Stop the camera playback first"); return; }
     context.requestDraw();
   };
   register("view-ground", toggleGroundView);
@@ -477,20 +476,24 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
     document.body.classList.remove("camera-fullscreen");
   }, { once: true });
 
-  const refresh = (): void => {
+  const refresh = (recompute = false): void => {
     if (context.signal.aborted) return;
     syncTrails();
-    rebuildTrails();
+    // Trails of satellites that still fly the same path are kept: clearing them on every edit made
+    // them blink through a drag, while they filled in again.
+    if (recompute) trailSet.clear();
+    updateTrails();
     cameraStatus();
   };
   menuCheck("view-eci", "ECI Axes", showEciAxes);
   menuCheck("view-ecef", "ECEF Axes", showEcefAxes);
   menuCheck("view-moon", "Moon", showMoon);
-  menuCheck("view-lagrange", "Earth–Moon Lagrange Points", showLagrangePoints);
-  menuCheck("view-em-rotating", "Earth–Moon Rotating View", earthMoonRotating);
+  menuCheck("view-lagrange", "Lagrange Points", showLagrangePoints);
+  menuCheck("view-em-rotating", "Rotating Earth–Moon Frame", earthMoonRotating);
   renderFrames();
   refresh();
   return {
+    trailsPending: () => trailVisible() && !trailSet.complete,
     renderOptions: () => ({
       showOrbits: false,
       showGroundTrack: false,
@@ -504,6 +507,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       showGrid: checked("show-grid"),
       skyMode: skyMode(),
       atmosphereEffects: checked("show-haze", true),
+      glow: checked("show-glow"),
       mapTheme: mapTheme(),
       showFootprints: checked("show-sensors", true),
       showEciAxes,
@@ -514,6 +518,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       showEciTrail: checked("coord-show-eci-trail"),
       showEcefTrail: checked("coord-show-ecef-trail"),
       showTrailGroundTrack: checked("coord-show-ground-track"),
+      showMoonTrail: checked("coord-show-moon-trail"),
       trails: trailSet.spans,
       trailEnds: trailSet.ends,
       rpoTrail: rpoPoints ?? [],
@@ -535,7 +540,7 @@ export function initClassicView(context: ClassicContext, getViewer: () => OrbitV
       }
       if (!playing) return;
       const viewer = getViewer();
-      if (!viewer?.captureCamera()) { stopCamera(); context.report("Camera playback stopped: WebGL view unavailable."); return; }
+      if (!viewer?.captureCamera()) { stopCamera(); context.report("Camera playback stopped: 3D view unavailable"); return; }
       playbackStartWallMs ??= wallMs;
       try {
         const sample = sampleCameraPath(frames, Math.max(0, wallMs - playbackStartWallMs) / 1000, checked("camera-cinematic-loop", true));

@@ -1,0 +1,583 @@
+import type { Mission, Vector3 } from "../types.ts";
+import { finite, inRange, positive } from "../validation.ts";
+import { ecefToLocal, localFrame, missionPlatform, normalize3, rayBlocked, surfaceNormals, wallFacets, type PlatformTrack } from "./geometry.ts";
+import { gaussianSource } from "./optical.ts";
+import { MATERIAL, MATERIAL_NAMES, MATERIAL_PROPERTIES, seededRandom, valueNoise, type SyntheticScene } from "./scene.ts";
+import { waterField, type WaterField } from "./ocean.ts";
+
+/**
+ * Synthetic aperture radar imagery: monostatic, bistatic and multistatic.
+ *
+ * One transmitter illuminates the scene; each receiver (the transmitter itself for
+ * monostatic, or any other satellite or ground station) forms its own image. For one
+ * transmitter–receiver pair the measured phase of a point r is the bistatic range
+ * R(r) = |T − r| + |R − r| times the wavenumber, so over the band and the synthetic aperture
+ * the pair samples the scene's reflectivity at spatial frequencies
+ *
+ *   k = (2π f / c) · (û_T + û_R),       f across the band, û over the aperture,
+ *
+ * where û_T and û_R are unit vectors from the scene to the transmitter and receiver. That
+ * patch of k-space is the pair's whole story:
+ *
+ * - its extent along û_T + û_R (set by the bandwidth) gives the bistatic range resolution,
+ *   c / (B |û_T + û_R|_ground); monostatic this is the familiar c / (2B sin θ);
+ * - its extent across (set by how fast û_T + û_R turns during the aperture) gives the
+ *   Doppler (cross-range) resolution, λ / (T |d(û_T + û_R)/dt|_ground);
+ * - the angle between the two is the skew of the resolution cell, which a bistatic geometry
+ *   can make far from square; and the cell area is (2π)² / |det|;
+ * - points off the focus surface map along the iso-range and iso-Doppler contours, giving
+ *   layover toward the pair (the displacement solved per metre of height).
+ *
+ * The image is formed in the image domain: every scatterer is laid down as the pair's point
+ * response, the inverse Fourier transform of its k-space patch (sinc × sinc on the skewed
+ * axes, with optional Hann weighting), carrying the exact carrier phase. That is what
+ * backprojection of the pair's phase history would produce under the far-field, small-scene
+ * linearisation, at a tiny fraction of the cost. Speckle arises from the fixed random phase
+ * of each scatterer; shadow from line-of-sight tests to both ends of the pair; double bounce
+ * from wall–ground dihedrals at building and hull feet; and the bistatic radar equation sets
+ * the noise-equivalent sigma-zero of each pair.
+ *
+ * Multistatic images combine the pairs: incoherently (summed intensity: speckle falls as the
+ * pairs decorrelate), or coherently (summed complex images: the k-space patches add, which
+ * sharpens the response if the receivers are phase-synchronised, with grating lobes where
+ * the patches leave gaps).
+ *
+ * Not modelled: raw echo data and range migration (the linearised model is exact only for
+ * a scene small against the range), antenna patterns, ambiguities, platform motion errors,
+ * polarimetry, and multiple bounces beyond the wall–ground dihedral.
+ */
+
+export const SPEED_OF_LIGHT_M_S = 299_792_458;
+const BOLTZMANN = 1.380649e-23;
+const T0_K = 290;
+const DEG = Math.PI / 180;
+
+export interface SarTransmitter {
+  readonly centerFrequencyHz: number;
+  readonly bandwidthHz: number;
+  /** Mean transmitted power (peak × duty cycle), W. */
+  readonly averagePowerW: number;
+  readonly antennaAreaM2: number;
+  readonly antennaEfficiency: number;
+  /** System and propagation losses, dB. */
+  readonly lossesDb: number;
+}
+
+export interface SarReceiver {
+  readonly antennaAreaM2: number;
+  readonly antennaEfficiency: number;
+  readonly noiseFigureDb: number;
+}
+
+export const DEFAULT_SAR_TRANSMITTER: SarTransmitter = {
+  centerFrequencyHz: 9.65e9, bandwidthHz: 150e6, averagePowerW: 500, antennaAreaM2: 3.2, antennaEfficiency: 0.6, lossesDb: 3,
+};
+
+export const DEFAULT_SAR_RECEIVER: SarReceiver = { antennaAreaM2: 3.2, antennaEfficiency: 0.6, noiseFigureDb: 3 };
+
+export const SAR_BANDS = {
+  L: 1.27e9, S: 3.2e9, C: 5.405e9, X: 9.65e9, Ku: 13.5e9, Ka: 35.75e9,
+} as const;
+
+export type SarCombine = "incoherent" | "coherent";
+
+export interface SarCollectionOptions {
+  /** Wind at 10 m, m/s and clockwise from north: raises waves and sea clutter. */
+  readonly windSpeedMS?: number;
+  readonly windFromRad?: number;
+  /** Patchy, K-distributed clutter (the default) rather than uniform materials. */
+  readonly texture?: boolean;
+  /** Centre of the aperture. */
+  readonly timeUnixS: number;
+  readonly transmitter: PlatformTrack;
+  readonly transmitterSystem?: Partial<SarTransmitter>;
+  /** Receivers; one with the transmitter's id is the monostatic channel. */
+  readonly receivers: readonly { readonly track: PlatformTrack; readonly system?: Partial<SarReceiver> }[];
+  /** Requested Doppler (cross-range) resolution; sets each pair's aperture time. */
+  readonly crossRangeResolutionM?: number;
+  /** Spectral weighting of the response: uniform (sinc, −13 dB sidelobes) or Hann (−31 dB, 1.6× wider). */
+  readonly weighting?: "uniform" | "hann";
+  /** Focus on the flat datum, or on the bare-earth terrain (terrain layover removed, buildings still lay over). */
+  readonly focus?: "datum" | "terrain";
+  readonly combine?: SarCombine;
+  /** Add receiver noise at each pair's NESZ. */
+  readonly thermalNoise?: boolean;
+  readonly seed?: number;
+  /** Output pixel size; default half the finest resolution, but no finer than half a scene cell. */
+  readonly pixelM?: number;
+  readonly maxPixels?: number;
+  /** Longest aperture allowed, s. */
+  readonly maxApertureS?: number;
+}
+
+/** Geometry and performance of one transmitter–receiver pair at the aperture centre. */
+export interface SarPairGeometry {
+  readonly receiverId: string;
+  readonly receiverName: string;
+  readonly monostatic: boolean;
+  /** Angle at the scene between the transmitter and the receiver. */
+  readonly bistaticAngleRad: number;
+  readonly transmitterIncidenceRad: number;
+  readonly receiverIncidenceRad: number;
+  readonly transmitterRangeM: number;
+  readonly receiverRangeM: number;
+  readonly apertureTimeS: number;
+  /** Spacing of iso-range lines on the ground. */
+  readonly rangeResolutionM: number;
+  /** Spacing of iso-Doppler lines on the ground. */
+  readonly dopplerResolutionM: number;
+  /** Angle between the range and Doppler gradients on the ground (90° is a square cell). */
+  readonly gradientAngleRad: number;
+  readonly resolutionCellAreaM2: number;
+  /** Ground direction of increasing bistatic range (unit east, north). */
+  readonly rangeDirection: readonly [number, number];
+  /** Ground direction of the Doppler gradient (unit east, north). */
+  readonly dopplerDirection: readonly [number, number];
+  /** Ground displacement of a point per metre of height above the focus surface (east, north). */
+  readonly layoverPerMetre: readonly [number, number];
+  readonly neszDb: number;
+  readonly dopplerCentroidHz: number;
+  /** Corners of the ground-plane k-space support (rad/m, east, north), in order around the patch. */
+  readonly kSupport: readonly (readonly [number, number])[];
+  /**
+   * Nearer platform range over the scene diagonal. The model treats the directions to both
+   * platforms as the same across the scene; below about 20 they are not, and resolution,
+   * layover and phase drift across the image.
+   */
+  readonly farFieldRatio: number;
+}
+
+export interface SarImage {
+  readonly width: number;
+  readonly height: number;
+  /** Row 0 is the north edge, column 0 the west edge. */
+  readonly pixelM: number;
+  /** Combined image as sigma-nought (linear). */
+  readonly sigma0: Float32Array;
+  /** Each pair's sigma-nought image, in the order of `pairs`. */
+  readonly pairImages: readonly Float32Array[];
+  readonly pairs: readonly SarPairGeometry[];
+  readonly combine: SarCombine;
+  readonly wavelengthM: number;
+  readonly scatterers: number;
+}
+
+interface PairModel {
+  readonly geometry: SarPairGeometry;
+  readonly uT: Vector3;
+  readonly uR: Vector3;
+  /** Carrier wavenumber vector (3D, rad/m). */
+  readonly kc: Vector3;
+  /** Response axes: a1 (range), a2 (Doppler), 2D, rad/m. */
+  readonly a1: readonly [number, number];
+  readonly a2: readonly [number, number];
+  readonly layover: readonly [number, number];
+  readonly neszLinear: number;
+  readonly responseArea: number;
+}
+
+function dot3(a: Vector3, b: Vector3): number { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+function unitTo(from: Vector3, to: Vector3): Vector3 {
+  return normalize3([to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
+}
+
+function sinc(x: number): number {
+  if (Math.abs(x) < 1e-9) return 1;
+  const px = Math.PI * x;
+  return Math.sin(px) / px;
+}
+
+const KERNEL_HALF_WIDTH = 3;
+const KERNEL_SAMPLES_PER_UNIT = 256;
+
+function kernelTable(weighting: "uniform" | "hann"): { table: Float32Array; energy: number } {
+  const size = 2 * KERNEL_HALF_WIDTH * KERNEL_SAMPLES_PER_UNIT + 1;
+  const table = new Float32Array(size);
+  let energy = 0;
+  for (let index = 0; index < size; index += 1) {
+    const s = index / KERNEL_SAMPLES_PER_UNIT - KERNEL_HALF_WIDTH;
+    const value = weighting === "hann" ? sinc(s) + 0.5 * (sinc(s - 1) + sinc(s + 1)) : sinc(s);
+    table[index] = value;
+    energy += value * value / KERNEL_SAMPLES_PER_UNIT;
+  }
+  return { table, energy };
+}
+
+function solve2(a: number, b: number, c: number, d: number, e: number, f: number): [number, number] {
+  // [a b; c d] x = [e; f]
+  const det = a * d - b * c;
+  if (Math.abs(det) < 1e-18) return [0, 0];
+  return [(e * d - b * f) / det, (a * f - e * c) / det];
+}
+
+/** Geometry, resolution and NESZ of one transmitter–receiver pair. */
+function pairModel(scene: SyntheticScene, options: SarCollectionOptions, receiver: SarCollectionOptions["receivers"][number], tx: SarTransmitter): PairModel {
+  const frame = localFrame(scene.center);
+  const t0 = options.timeUnixS, dt = 0.5;
+  const local = (track: PlatformTrack, t: number) => ecefToLocal(frame, track.positionEcefM(t));
+  const monostatic = receiver.track.id === options.transmitter.id;
+  const T = local(options.transmitter, t0), R = monostatic ? T : local(receiver.track, t0);
+  const origin: Vector3 = [0, 0, 0];
+  const uT = unitTo(origin, T), uR = unitTo(origin, R);
+  if (uT[2] < Math.sin(10 * DEG)) throw new RangeError(`${options.transmitter.name} is ${(Math.asin(uT[2]) / DEG).toFixed(1)}° above the scene's horizon; a SAR transmitter needs at least 10°`);
+  if (uR[2] < Math.sin(1 * DEG)) throw new RangeError(`${receiver.track.name} cannot see the scene (${(Math.asin(uR[2]) / DEG).toFixed(1)}° elevation)`);
+  const sumAt = (t: number): Vector3 => {
+    const a = unitTo(origin, local(options.transmitter, t));
+    const b = monostatic ? a : unitTo(origin, local(receiver.track, t));
+    return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  };
+  const u: Vector3 = [uT[0] + uR[0], uT[1] + uR[1], uT[2] + uR[2]];
+  const plus = sumAt(t0 + dt), minus = sumAt(t0 - dt);
+  const w: Vector3 = [(plus[0] - minus[0]) / (2 * dt), (plus[1] - minus[1]) / (2 * dt), (plus[2] - minus[2]) / (2 * dt)];
+  const lambda = SPEED_OF_LIGHT_M_S / tx.centerFrequencyHz;
+  const kappa0 = 2 * Math.PI / lambda;
+  const deltaKappa = 2 * Math.PI * tx.bandwidthHz / SPEED_OF_LIGHT_M_S;
+  const uGround = Math.hypot(u[0], u[1]);
+  const wGround = Math.hypot(w[0], w[1]);
+  if (uGround < 1e-6) throw new RangeError(`${receiver.track.name}: transmitter and receiver straddle the zenith symmetrically; the pair has no ground range resolution`);
+  if (wGround < 1e-9) throw new RangeError(`${receiver.track.name}: the pair's geometry does not turn during the aperture, so it has no Doppler resolution`);
+  const requested = options.crossRangeResolutionM ?? 1;
+  const maxAperture = options.maxApertureS ?? 60;
+  const apertureTimeS = Math.min(maxAperture, Math.max(0.01, lambda / (requested * wGround)));
+  const a1: [number, number] = [deltaKappa * u[0], deltaKappa * u[1]];
+  const a2: [number, number] = [kappa0 * apertureTimeS * w[0], kappa0 * apertureTimeS * w[1]];
+  const det = Math.abs(a1[0] * a2[1] - a1[1] * a2[0]);
+  if (det < 1e-12) throw new RangeError(`${receiver.track.name}: range and Doppler gradients are parallel; the pair cannot resolve the ground`);
+  const cellArea = 4 * Math.PI * Math.PI / det;
+  const rangeRes = 2 * Math.PI / Math.hypot(...a1), dopplerRes = 2 * Math.PI / Math.hypot(...a2);
+  // A geostationary radar, say, hardly moves against the ground: each echo would smear over all of the scene.
+  const coarsest = Math.max(rangeRes, dopplerRes);
+  if (coarsest > scene.sizeM / 4) throw new RangeError(`${receiver.track.name} resolves only ${coarsest < 10_000 ? `${Math.round(coarsest)} m` : `${Math.round(coarsest / 1000)} km`} from here: too coarse for a scene of ${Math.round(scene.sizeM)} m`);
+  const cosGradient = (a1[0] * a2[0] + a1[1] * a2[1]) / (Math.hypot(...a1) * Math.hypot(...a2));
+  // Layover: u·d = u_z and w·d = w_z, with d the ground shift per metre of height.
+  const layover = solve2(u[0], u[1], w[0], w[1], u[2], w[2]);
+  const rx: SarReceiver = { ...DEFAULT_SAR_RECEIVER, ...receiver.system };
+  const gainT = 4 * Math.PI * tx.antennaEfficiency * tx.antennaAreaM2 / (lambda * lambda);
+  const gainR = 4 * Math.PI * rx.antennaEfficiency * rx.antennaAreaM2 / (lambda * lambda);
+  const rangeT = Math.hypot(...T), rangeR = Math.hypot(...R);
+  const noise = BOLTZMANN * T0_K * 10 ** (rx.noiseFigureDb / 10) * 10 ** (tx.lossesDb / 10);
+  const nesz = (4 * Math.PI) ** 3 * rangeT ** 2 * rangeR ** 2 * noise / (tx.averagePowerW * apertureTimeS * gainT * gainR * lambda * lambda * cellArea);
+  // Doppler centroid from the bistatic range rate.
+  const rangeSum = (t: number) => Math.hypot(...local(options.transmitter, t)) + (monostatic ? Math.hypot(...local(options.transmitter, t)) : Math.hypot(...local(receiver.track, t)));
+  const rangeRate = (rangeSum(t0 + dt) - rangeSum(t0 - dt)) / (2 * dt);
+  const k0: [number, number] = [kappa0 * u[0], kappa0 * u[1]];
+  const corner = (sa: number, sb: number): [number, number] => [k0[0] + sa * a1[0] / 2 + sb * a2[0] / 2, k0[1] + sa * a1[1] / 2 + sb * a2[1] / 2];
+  const incidence = (v: Vector3) => Math.acos(Math.max(-1, Math.min(1, v[2])));
+  const a1n = Math.hypot(...a1), a2n = Math.hypot(...a2);
+  return {
+    uT, uR, kc: [kappa0 * u[0], kappa0 * u[1], kappa0 * u[2]], a1, a2, layover,
+    neszLinear: nesz, responseArea: 0,
+    geometry: {
+      receiverId: receiver.track.id, receiverName: receiver.track.name, monostatic,
+      bistaticAngleRad: Math.acos(Math.max(-1, Math.min(1, dot3(uT, uR)))),
+      transmitterIncidenceRad: incidence(uT), receiverIncidenceRad: incidence(uR),
+      transmitterRangeM: rangeT, receiverRangeM: rangeR, apertureTimeS,
+      rangeResolutionM: rangeRes, dopplerResolutionM: dopplerRes,
+      gradientAngleRad: Math.acos(Math.max(-1, Math.min(1, cosGradient))),
+      resolutionCellAreaM2: cellArea,
+      rangeDirection: [-a1[0] / a1n, -a1[1] / a1n],
+      dopplerDirection: [a2[0] / a2n, a2[1] / a2n],
+      layoverPerMetre: layover,
+      neszDb: 10 * Math.log10(nesz),
+      dopplerCentroidHz: -rangeRate / lambda,
+      kSupport: [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)],
+      farFieldRatio: Math.min(rangeT, rangeR) / (scene.sizeM * Math.SQRT2),
+    },
+  };
+}
+
+interface Scatterer {
+  readonly e: number;
+  readonly n: number;
+  /** Height above the focus surface. */
+  readonly h: number;
+  /** Absolute height for line-of-sight tests and phase. */
+  readonly z: number;
+  readonly normal: Vector3;
+  readonly material: number;
+  readonly areaM2: number;
+  /** Texture: strength relative to the material's mean. */
+  readonly strength: number;
+  /** Complex reflectivity with unit mean power. */
+  readonly re: number;
+  readonly im: number;
+  readonly kind: "surface" | "facade" | "dihedral";
+  /** Wall height for dihedrals, m. */
+  readonly wallM: number;
+}
+
+/** Diffuse strength of water against wind speed, relative to the table's 3.5 m/s: −35, −28 and −20 dB at 40° for calm, light and fresh winds. */
+export function windClutterDb(windSpeedMS: number): number {
+  const points = [[1.5, -35], [3.5, -28], [8.5, -20], [15, -16]] as const;
+  if (windSpeedMS <= points[0][0]) return points[0][1] + 28;
+  for (let k = 1; k < points.length; k += 1) {
+    const [u1, d1] = points[k]!, [u0, d0] = points[k - 1]!;
+    if (windSpeedMS <= u1) return d0 + (d1 - d0) * Math.log(windSpeedMS / u0) / Math.log(u1 / u0) + 28;
+  }
+  return points[3][1] + 28;
+}
+
+/**
+ * Strength of each cell relative to its material's mean, averaging one: patches a few tens of
+ * metres across, and gamma-distributed texture from cell to cell, so clutter times speckle is
+ * K-distributed. The scheme and figures follow Truth Tracks' rfecho (MIT; docs/third-party-notices.md).
+ */
+function clutterTexture(scene: SyntheticScene, seed: number): Float32Array {
+  const n = scene.cells, texture = new Float32Array(n * n), gaussian = gaussianSource(seed), random = seededRandom(seed + 1);
+  const properties = MATERIAL_NAMES.map(name => MATERIAL_PROPERTIES[name].radarTexture);
+  for (let iy = 0; iy < n; iy += 1) {
+    for (let ix = 0; ix < n; ix += 1) {
+      const index = iy * n + ix, material = scene.material[index]!, { patchDb, patchM, shape } = properties[material]!;
+      // Value noise is roughly uniform with a spread of 0.21; scale it to the patch spread in nepers of power.
+      const spread = patchDb * Math.LN10 / 10;
+      const patch = (valueNoise(ix * scene.cellM / patchM, iy * scene.cellM / patchM, seed + material * 13) - 0.5) / 0.21 * spread - spread * spread / 2;
+      // Wilson–Hilferty for a gamma variate of shape + 1, brought down to `shape` by U^(1/shape).
+      const a = shape + 1, c = 1 / (9 * a);
+      const gamma = a * Math.max(1e-3, 1 - c + gaussian() * Math.sqrt(c)) ** 3 * Math.max(1e-12, random()) ** (1 / shape) / shape;
+      texture[index] = Math.exp(patch) * gamma;
+    }
+  }
+  return texture;
+}
+
+function buildScatterers(scene: SyntheticScene, focus: "datum" | "terrain", seed: number, perCell: number, water: WaterField | null, texture: Float32Array | null): Scatterer[] {
+  const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2;
+  const normals = surfaceNormals(scene);
+  const random = seededRandom(seed);
+  const gaussian = gaussianSource(seed + 1);
+  const scatterers: Scatterer[] = [];
+  const reference = (index: number) => focus === "terrain" ? scene.terrainM[index]! : 0;
+  const unitComplex = () => { const re = gaussian(), im = gaussian(); return { re: re / Math.SQRT2, im: im / Math.SQRT2 }; };
+  const sub = Math.max(1, Math.round(Math.sqrt(perCell)));
+  for (let iy = 0; iy < n; iy += 1) {
+    for (let ix = 0; ix < n; ix += 1) {
+      const index = iy * n + ix;
+      let normal: Vector3 = [normals[index * 3]!, normals[index * 3 + 1]!, normals[index * 3 + 2]!];
+      let strength = texture ? texture[index]! : 1;
+      if (water && scene.material[index] === MATERIAL.water) {
+        // Waves tilt the surface toward and away from the radar; a ship's track is smoother, its foam rougher.
+        const sE = water.slopeE[index]!, sN = water.slopeN[index]!, length = Math.hypot(sE, sN, 1);
+        normal = [-sE / length, -sN / length, 1 / length];
+        strength *= water.roughness[index]! ** 2 + 6 * water.foam[index]!;
+      }
+      for (let sy = 0; sy < sub; sy += 1) {
+        for (let sx = 0; sx < sub; sx += 1) {
+          const e = (ix + (sx + random()) / sub) * cell - half, nn = (iy + (sy + random()) / sub) * cell - half;
+          const z = scene.surfaceM[index]!;
+          scatterers.push({ e, n: nn, z, h: z - reference(index), normal, material: scene.material[index]!, areaM2: cell * cell / (sub * sub), strength, ...unitComplex(), kind: "surface", wallM: 0 });
+        }
+      }
+    }
+  }
+  // Facades: scatterers up each wall (they lay over toward the radar), and a dihedral at each foot.
+  for (const wall of wallFacets(scene)) {
+    const normal: Vector3 = [wall.normalEast, wall.normalNorth, 0];
+    const heightM = wall.topM - wall.baseM;
+    const levels = Math.max(1, Math.round(heightM / cell));
+    const footIndex = Math.min(n * n - 1, Math.max(0, wall.highIndex + wall.normalEast + wall.normalNorth * n));
+    for (let level = 0; level < levels; level += 1) {
+      const z = wall.baseM + (level + random()) * heightM / levels;
+      const along = (random() - 0.5) * cell;
+      const e = wall.eastM + (wall.normalNorth !== 0 ? along : 0), nn = wall.northM + (wall.normalEast !== 0 ? along : 0);
+      scatterers.push({ e, n: nn, z, h: z - reference(footIndex), normal, material: scene.material[wall.highIndex]!, areaM2: cell * heightM / levels, strength: 1, ...unitComplex(), kind: "facade", wallM: 0 });
+    }
+    scatterers.push({
+      e: wall.eastM + wall.normalEast * 0.05, n: wall.northM + wall.normalNorth * 0.05, z: wall.baseM, h: wall.baseM - reference(footIndex),
+      normal, material: scene.material[footIndex]!, areaM2: cell, strength: 1, ...unitComplex(), kind: "dihedral", wallM: heightM,
+    });
+  }
+  return scatterers;
+}
+
+/** Bistatic sigma-nought of a facet (diffuse cosine law plus geometric-optics specular lobe). */
+export function bistaticSigma0(material: number, normal: Vector3, uT: Vector3, uR: Vector3, diffuseScale = 1): number {
+  const cosI = dot3(normal, uT), cosS = dot3(normal, uR);
+  if (cosI <= 0 || cosS <= 0) return 0;
+  const radar = MATERIAL_PROPERTIES[MATERIAL_NAMES[material]!].radar;
+  let sigma = radar.gamma * diffuseScale * Math.sqrt(cosI * cosS);
+  if (radar.slopeVariance > 0) {
+    const half = normalize3([uT[0] + uR[0], uT[1] + uR[1], uT[2] + uR[2]]);
+    const cosB = dot3(normal, half);
+    if (cosB > 0) {
+      const tan2 = (1 - cosB * cosB) / (cosB * cosB);
+      sigma += radar.fresnel * Math.exp(-tan2 / (2 * radar.slopeVariance)) / (2 * radar.slopeVariance * cosB ** 4);
+    }
+  }
+  return sigma;
+}
+
+/** Bragg scattering from water falls steeply with incidence (about cos⁶), so wave slopes modulate it far more than land. */
+function waterTilt(normal: Vector3, uT: Vector3, uR: Vector3): number {
+  const cosine = (dot3(normal, uT) + dot3(normal, uR)) / (uT[2] + uR[2]);
+  return Math.min(6, Math.max(0, cosine) ** 5);
+}
+
+/** Radar cross-section of a wall–ground dihedral per metre of wall, for a pair. */
+function dihedralRcs(scatterer: Scatterer, uT: Vector3, uR: Vector3, lambda: number): number {
+  const hT = Math.hypot(uT[0], uT[1]), hR = Math.hypot(uR[0], uR[1]);
+  if (hT < 1e-6 || hR < 1e-6) return 0;
+  // Both ends must be on the wall's open side, and the horizontal bisector near the wall normal.
+  const facingT = (uT[0] * scatterer.normal[0] + uT[1] * scatterer.normal[1]) / hT;
+  const facingR = (uR[0] * scatterer.normal[0] + uR[1] * scatterer.normal[1]) / hR;
+  if (facingT <= 0 || facingR <= 0) return 0;
+  const bisector = [uT[0] / hT + uR[0] / hR, uT[1] / hT + uR[1] / hR];
+  const length = Math.hypot(bisector[0]!, bisector[1]!);
+  if (length < 1e-6) return 0;
+  const cosOff = (bisector[0]! * scatterer.normal[0] + bisector[1]! * scatterer.normal[1]) / length;
+  const offRad = Math.acos(Math.max(-1, Math.min(1, cosOff)));
+  const radar = MATERIAL_PROPERTIES[MATERIAL_NAMES[scatterer.material]!].radar;
+  // Peak per-metre RCS of a dihedral ~ 2π h² / λ · Fresnel, with an azimuth lobe a few degrees wide (rough walls).
+  const lobe = Math.exp(-((offRad / (4 * DEG)) ** 2));
+  return Math.min(1e4, 2 * Math.PI * scatterer.wallM ** 2 / lambda * radar.fresnel * 0.05) * lobe * scatterer.areaM2;
+}
+
+/** Adds one scatterer's point response, with carrier, over a pixel window. Kept small so the engine optimises it early. */
+function splat(image: Float32Array, side: number, table: Float32Array, colRe: Float64Array, colIm: Float64Array, rowRe: Float64Array, rowIm: Float64Array,
+  row0: number, row1: number, col0: number, col1: number, s1Start: number, s2Start: number, s1x: number, s1y: number, s2x: number, s2y: number, baseRe: number, baseIm: number): void {
+  const w = KERNEL_HALF_WIDTH, perUnit = KERNEL_SAMPLES_PER_UNIT;
+  for (let row = row0; row <= row1; row += 1) {
+    let s1 = s1Start + (row - row0) * s1y, s2 = s2Start + (row - row0) * s2y;
+    const rRe = rowRe[row]!, rIm = rowIm[row]!;
+    for (let col = col0; col <= col1; col += 1, s1 += s1x, s2 += s2x) {
+      if (s1 <= -w || s1 >= w || s2 <= -w || s2 >= w) continue;
+      const response = table[Math.round((s1 + w) * perUnit)]! * table[Math.round((s2 + w) * perUnit)]!;
+      const cRe = colRe[col]! * rRe - colIm[col]! * rIm, cIm = colRe[col]! * rIm + colIm[col]! * rRe;
+      const index = (row * side + col) * 2;
+      image[index]! += response * (baseRe * cRe - baseIm * cIm);
+      image[index + 1]! += response * (baseRe * cIm + baseIm * cRe);
+    }
+  }
+}
+
+/** Simulates a (multi)static SAR collection of a scene. */
+export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions): SarImage {
+  finite(options.timeUnixS, "timeUnixS");
+  const tx: SarTransmitter = { ...DEFAULT_SAR_TRANSMITTER, ...options.transmitterSystem };
+  inRange(tx.centerFrequencyHz, 1e8, 1e11, "centerFrequencyHz");
+  inRange(tx.bandwidthHz, 1e6, 3e9, "bandwidthHz");
+  positive(tx.averagePowerW, "averagePowerW");
+  positive(tx.antennaAreaM2, "antennaAreaM2");
+  inRange(tx.antennaEfficiency, 0.01, 1, "antennaEfficiency");
+  if (options.receivers.length === 0) throw new RangeError("A SAR collection needs at least one receiver");
+  if (options.receivers.length > 8) throw new RangeError("At most 8 receivers");
+  if (options.crossRangeResolutionM !== undefined) inRange(options.crossRangeResolutionM, 0.1, 100, "crossRangeResolutionM");
+  const weighting = options.weighting ?? "hann";
+  const focus = options.focus ?? "datum";
+  const combine = options.combine ?? "incoherent";
+  const seed = options.seed ?? scene.seed;
+  const lambda = SPEED_OF_LIGHT_M_S / tx.centerFrequencyHz;
+  const { table, energy } = kernelTable(weighting);
+  const models = options.receivers.map(receiver => pairModel(scene, options, receiver, tx));
+  const finest = Math.min(...models.map(model => Math.min(model.geometry.rangeResolutionM, model.geometry.dopplerResolutionM)));
+  const maxPixels = options.maxPixels ?? 768;
+  const pixelM = Math.max(options.pixelM ?? finest / 2, scene.cellM / 2, scene.sizeM / maxPixels);
+  const side = Math.round(scene.sizeM / pixelM);
+  const half = scene.sizeM / 2;
+  const perCell = Math.min(4, Math.max(1, Math.round((scene.cellM / finest) ** 2 * 2)));
+  const windSpeedMS = options.windSpeedMS ?? 3.5;
+  inRange(windSpeedMS, 0, 60, "windSpeedMS");
+  const waterScale = 10 ** (windClutterDb(windSpeedMS) / 10);
+  const water = waterField(scene, { windSpeedMS, windFromRad: options.windFromRad, timeS: ((options.timeUnixS % 86400) + 86400) % 86400 });
+  const scatterers = buildScatterers(scene, focus, seed + 11, perCell, water, options.texture ?? true ? clutterTexture(scene, seed + 31) : null);
+  const gaussian = gaussianSource(seed + 23);
+  const pairImages: Float32Array[] = [];
+  const complexImages: Float32Array[] = [];
+
+  for (const model of models) {
+    const { a1, a2, kc, uT, uR, layover } = model;
+    // Integrated |response|² over the ground: converts image power to sigma-nought.
+    const responseArea = 4 * Math.PI * Math.PI / Math.abs(a1[0] * a2[1] - a1[1] * a2[0]) * energy * energy;
+    const image = new Float32Array(side * side * 2);
+    // Separable carrier tables: e^{j k·p} = e^{j kx x} · e^{j ky y}.
+    const colRe = new Float64Array(side), colIm = new Float64Array(side), rowRe = new Float64Array(side), rowIm = new Float64Array(side);
+    for (let k = 0; k < side; k += 1) {
+      const x = (k + 0.5) * pixelM - half, y = half - (k + 0.5) * pixelM;
+      colRe[k] = Math.cos(kc[0] * x); colIm[k] = Math.sin(kc[0] * x);
+      rowRe[k] = Math.cos(kc[1] * y); rowIm[k] = Math.sin(kc[1] * y);
+    }
+    // Dual basis b_j (a_i · b_j = 2π δij): the response's extent on the ground.
+    const det = a1[0] * a2[1] - a1[1] * a2[0];
+    const b1 = [2 * Math.PI * a2[1] / det, -2 * Math.PI * a2[0] / det], b2 = [-2 * Math.PI * a1[1] / det, 2 * Math.PI * a1[0] / det];
+    const reachE = KERNEL_HALF_WIDTH * (Math.abs(b1[0]!) + Math.abs(b2[0]!)), reachN = KERNEL_HALF_WIDTH * (Math.abs(b1[1]!) + Math.abs(b2[1]!));
+    const s1x = a1[0] * pixelM / (2 * Math.PI), s1y = -a1[1] * pixelM / (2 * Math.PI);
+    const s2x = a2[0] * pixelM / (2 * Math.PI), s2y = -a2[1] * pixelM / (2 * Math.PI);
+    const visibleCache = new Map<number, boolean>();
+    for (const s of scatterers) {
+      let sigma: number;
+      if (s.kind === "dihedral") sigma = dihedralRcs(s, uT, uR, lambda);
+      else if (s.material === MATERIAL.water) sigma = bistaticSigma0(s.material, s.normal, uT, uR, waterScale * waterTilt(s.normal, uT, uR)) * s.areaM2 * s.strength;
+      else sigma = bistaticSigma0(s.material, s.normal, uT, uR) * s.areaM2 * s.strength;
+      if (!(sigma > 0)) continue;
+      // Shadow: both the transmitter and the receiver must see the point.
+      const key = Math.round((s.e + half) / scene.cellM) * 100003 + Math.round((s.n + half) / scene.cellM) * 7 + Math.round(s.z);
+      let visible = visibleCache.get(key);
+      if (visible === undefined) {
+        const offE = s.e + s.normal[0] * 0.4, offN = s.n + s.normal[1] * 0.4;
+        visible = !rayBlocked(scene, offE, offN, s.z, uT, 0.4) && (model.geometry.monostatic || !rayBlocked(scene, offE, offN, s.z, uR, 0.4));
+        visibleCache.set(key, visible);
+      }
+      if (!visible) continue;
+      const amplitude = Math.sqrt(sigma);
+      const pe = s.e + s.h * layover[0], pn = s.n + s.h * layover[1];
+      // Phase of the scatterer: its own random phase, less the carrier at its true 3D position.
+      const phase = -(kc[0] * s.e + kc[1] * s.n + kc[2] * s.z);
+      const cp = Math.cos(phase), sp = Math.sin(phase);
+      const baseRe = amplitude * (s.re * cp - s.im * sp), baseIm = amplitude * (s.re * sp + s.im * cp);
+      const col0 = Math.max(0, Math.floor((pe - reachE + half) / pixelM)), col1 = Math.min(side - 1, Math.ceil((pe + reachE + half) / pixelM));
+      const row0 = Math.max(0, Math.floor((half - pn - reachN) / pixelM)), row1 = Math.min(side - 1, Math.ceil((half - pn + reachN) / pixelM));
+      if (col0 > col1 || row0 > row1) continue;
+      const dx0 = (col0 + 0.5) * pixelM - half - pe, dy0 = half - (row0 + 0.5) * pixelM - pn;
+      splat(image, side, table, colRe, colIm, rowRe, rowIm, row0, row1, col0, col1,
+        (a1[0] * dx0 + a1[1] * dy0) / (2 * Math.PI), (a2[0] * dx0 + a2[1] * dy0) / (2 * Math.PI), s1x, s1y, s2x, s2y, baseRe, baseIm);
+    }
+    // Receiver noise at the pair's NESZ (in image power units: NESZ × response area).
+    if (options.thermalNoise ?? true) {
+      const noiseSigma = Math.sqrt(model.neszLinear * responseArea / 2);
+      for (let index = 0; index < image.length; index += 1) image[index]! += noiseSigma * gaussian();
+    }
+    const intensity = new Float32Array(side * side);
+    for (let index = 0; index < side * side; index += 1) intensity[index] = (image[index * 2]! ** 2 + image[index * 2 + 1]! ** 2) / responseArea;
+    pairImages.push(intensity);
+    // Scale the complex image so its power is also in sigma-nought units, for the coherent sum.
+    const scale = 1 / Math.sqrt(responseArea);
+    for (let index = 0; index < image.length; index += 1) image[index]! *= scale;
+    complexImages.push(image);
+  }
+
+  const sigma0 = new Float32Array(side * side);
+  if (combine === "incoherent" || models.length === 1) {
+    for (const image of pairImages) for (let index = 0; index < sigma0.length; index += 1) sigma0[index]! += image[index]! / pairImages.length;
+  } else {
+    for (let index = 0; index < sigma0.length; index += 1) {
+      let re = 0, im = 0;
+      for (const image of complexImages) { re += image[index * 2]!; im += image[index * 2 + 1]!; }
+      sigma0[index] = (re * re + im * im) / complexImages.length;
+    }
+  }
+  return { width: side, height: side, pixelM, sigma0, pairImages, pairs: models.map(model => model.geometry), combine, wavelengthM: lambda, scatterers: scatterers.length };
+}
+
+/** Grey display bytes for a sigma-nought image over a dB window. */
+export function sarToRgba(sigma0: Float32Array, width: number, height: number, minDb = -25, maxDb = 5): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(width * height * 4);
+  for (let index = 0; index < width * height; index += 1) {
+    const db = 10 * Math.log10(Math.max(1e-12, sigma0[index]!));
+    const value = Math.round(255 * Math.max(0, Math.min(1, (db - minDb) / (maxDb - minDb))));
+    out[index * 4] = value; out[index * 4 + 1] = value; out[index * 4 + 2] = value; out[index * 4 + 3] = 255;
+  }
+  return out;
+}
+
+/** A SAR collection from a mission: the transmitter and receivers by satellite or station id. */
+export function sarCollectionFromMission(mission: Mission, transmitterId: string, receiverIds: readonly string[], timeUnixS: number, systems: { transmitter?: Partial<SarTransmitter>; receiver?: Partial<SarReceiver> } = {}): Pick<SarCollectionOptions, "timeUnixS" | "transmitter" | "transmitterSystem" | "receivers"> {
+  const transmitter = missionPlatform(mission, transmitterId);
+  if (transmitter.kind !== "satellite") throw new RangeError("The SAR transmitter must be a satellite");
+  const ids = receiverIds.length > 0 ? receiverIds : [transmitterId];
+  return {
+    timeUnixS, transmitter, transmitterSystem: systems.transmitter ?? {},
+    receivers: ids.map(id => id === transmitterId
+      ? { track: transmitter, system: { antennaAreaM2: systems.transmitter?.antennaAreaM2 ?? DEFAULT_SAR_TRANSMITTER.antennaAreaM2, antennaEfficiency: systems.transmitter?.antennaEfficiency ?? DEFAULT_SAR_TRANSMITTER.antennaEfficiency, ...systems.receiver } }
+      : { track: missionPlatform(mission, id), system: systems.receiver ?? {} }),
+  };
+}

@@ -313,8 +313,8 @@ In the app:
   same shape of orbit, restarting at the current time. If its constellation orbits the other body,
   it leaves that constellation.
 - **Constellation:** set **Central body** in its properties to move it and every member. The
-  **Walker Generator** then builds around that body.
-- **Drag and drop** in the Scenario Objects tree:
+  **Walker** generator then builds around that body.
+- **Drag and drop** in the Objects tree:
   - Drag a constellation onto **Earth** (or the **Constellations** folder) or onto **Moon** to move it.
   - Drag a satellite onto a constellation to join it, taking that constellation's body.
   - Drag a satellite onto Earth, the Moon or **Ungrouped Satellites** to leave its constellation
@@ -349,7 +349,7 @@ the positions on the GPU, so a million points animate as smoothly as one satelli
 - Points are not satellites. They have no ids, sensors, links, trails or labels, they cannot be
   selected, and analyses do not see them. To study a few members in detail, add them as ordinary
   satellites in another constellation.
-- In the app, select a constellation and use its **Walker Generator**. For a constellation drawn
+- In the app, select a constellation and use its **Walker** generator. For a constellation drawn
   as points, the fields show its current pattern; change them and press **Generate Walker**. As
   **T** grows past 10,000, a note under it explains the limits, and generating offers to make the
   members as points. Past 50,000 (the most full satellites a constellation can hold), points are

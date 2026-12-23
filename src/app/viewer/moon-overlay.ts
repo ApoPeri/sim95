@@ -1,7 +1,8 @@
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, DataTexture, Group, NoColorSpace, RepeatWrapping, type Texture, TextureLoader, LineBasicMaterial, LineSegments, Matrix4, Mesh, type PerspectiveCamera,
-  Points, PointsMaterial, Quaternion, ShaderMaterial, SphereGeometry, SRGBColorSpace, Vector3 as ThreeVector3,
+  Points, PointsMaterial, Quaternion, ShaderMaterial, SphereGeometry, SRGBColorSpace, Vector2, Vector3 as ThreeVector3,
 } from "three";
+import { earthShadowRadiiM } from "../../core/environment/eclipse.ts";
 import { earthMoonFrame, LAGRANGE_POINT_NAMES, lagrangePointsEci } from "../../core/environment/cr3bp.ts";
 import { MOON_RADIUS_M, moonPositionEciM } from "../../core/environment/moon.ts";
 import { sunPositionEciM } from "../../core/environment/sun.ts";
@@ -24,8 +25,10 @@ import { toRenderCoordinates } from "./render-frame.ts";
 const RENDER_SCALE_M = 6378137;
 const moonVertexShader = /* glsl */ `
 varying vec3 vNormalLocal;
+varying vec3 vPositionLocal;
 varying vec2 vUv;
 void main() {
+  vPositionLocal = position;
   vNormalLocal = normalize(position);
   vUv = uv;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -35,6 +38,10 @@ uniform sampler2D map;
 uniform sampler2D normalMap;
 uniform float normalStrength;
 uniform vec3 sunLocal;
+// The Earth's centre from the Moon's, and the size of its shadow at the Moon (umbra, penumbra), in mesh units.
+uniform vec3 earthLocal;
+uniform vec2 shadow;
+varying vec3 vPositionLocal;
 varying vec3 vNormalLocal;
 varying vec2 vUv;
 void main() {
@@ -48,7 +55,13 @@ void main() {
   // No atmosphere: a hard terminator from the geometric normal, crater walls lit by the relief normal.
   float facing = dot(up, sunLocal);
   float light = max(dot(shading, sunLocal), 0.0) * smoothstep(-0.02, 0.04, facing);
-  gl_FragColor = vec4(base * (0.02 + 1.05 * light), 1.0);
+  // In the Earth's shadow only light bent through our air arrives: every sunset at once.
+  vec3 fromEarth = vPositionLocal - earthLocal;
+  float offAxis = length(fromEarth - sunLocal * dot(fromEarth, sunLocal));
+  float sunShown = dot(fromEarth, sunLocal) < 0.0 ? smoothstep(shadow.x, shadow.y, offAxis) : 1.0;
+  float depth = clamp(1.0 - offAxis / shadow.x, 0.0, 1.0);
+  vec3 copper = mix(vec3(0.42, 0.20, 0.13), vec3(0.24, 0.062, 0.026), sqrt(depth));
+  gl_FragColor = vec4(base * (0.02 + 1.05 * light * mix(copper, vec3(1.0), sunShown)), 1.0);
   #include <colorspace_fragment>
 }`;
 
@@ -203,7 +216,7 @@ export class MoonOverlay {
    * Moon-fixed metres. Overlays drawn on the lunar surface (sensor fields, coverage) go here.
    */
   readonly surface = new Group();
-  readonly rotatingTrail = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.65 }));
+  readonly rotatingTrail = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.65, depthWrite: false }));
   readonly rotatingTrailEnds = new LineSegments(new BufferGeometry(), this.rotatingTrail.material);
   readonly moonRadiusRender = MOON_RADIUS_M / RENDER_SCALE_M;
   private readonly moon: Mesh<SphereGeometry, ShaderMaterial>;
@@ -228,11 +241,12 @@ export class MoonOverlay {
   private patchHeight = 0;
   private readonly cameraLocal = new ThreeVector3();
   private detailRequested = false;
+  private mapsLoaded = false;
 
   constructor(container: HTMLElement) {
     const texture = createMoonTexture();
     this.moon = new Mesh(new SphereGeometry(this.moonRadiusRender, 96, 48), new ShaderMaterial({
-      uniforms: { map: { value: texture }, normalMap: { value: flatNormalTexture() }, normalStrength: { value: 0 }, sunLocal: { value: new ThreeVector3(1, 0, 0) } },
+      uniforms: { map: { value: texture }, normalMap: { value: flatNormalTexture() }, normalStrength: { value: 0 }, sunLocal: { value: new ThreeVector3(1, 0, 0) }, earthLocal: { value: new ThreeVector3(1, 0, 0) }, shadow: { value: new Vector2(1, 2) } },
       vertexShader: moonVertexShader,
       fragmentShader: moonFragmentShader,
     }));
@@ -260,6 +274,11 @@ export class MoonOverlay {
       this.labels.set(name, element);
     }
   }
+
+  /** The Moon's picture and slope maps, once they have loaded. */
+  get maps(): { readonly color: Texture; readonly normal: Texture } | null { return this.mapsLoaded ? { color: this.moon.material.uniforms.map!.value as Texture, normal: this.moon.material.uniforms.normalMap!.value as Texture } : null; }
+  /** What the Moon and the ground under a low camera are drawn with. */
+  get material(): ShaderMaterial { return this.moon.material; }
 
   /**
    * Under a camera within PATCH_MAX_HEIGHT_M of the Moon, a fine cap of the true sphere: the
@@ -318,6 +337,9 @@ export class MoonOverlay {
     this.sun.set(...toRenderCoordinates([sunM[0] - moonM[0], sunM[1] - moonM[1], sunM[2] - moonM[2]])).normalize();
     this.inverse.copy(this.moon.quaternion).invert();
     (this.moon.material.uniforms.sunLocal!.value as ThreeVector3).copy(this.sun).applyQuaternion(this.inverse);
+    (this.moon.material.uniforms.earthLocal!.value as ThreeVector3).copy(this.moon.position).negate().applyQuaternion(this.inverse);
+    const { umbraM, penumbraM } = earthShadowRadiiM(Math.hypot(...moonM), Math.hypot(...sunM));
+    (this.moon.material.uniforms.shadow!.value as Vector2).set(umbraM / RENDER_SCALE_M, penumbraM / RENDER_SCALE_M);
     const points = lagrangePointsEci(timeUnixS);
     const positions = this.lagrange.geometry.getAttribute("position") as BufferAttribute;
     LAGRANGE_POINT_NAMES.forEach((name, index) => positions.setXYZ(index, ...toRenderCoordinates(points[name])));
@@ -368,6 +390,7 @@ export class MoonOverlay {
     (uniforms.normalMap!.value as Texture).dispose();
     uniforms.map!.value = color;
     uniforms.normalMap!.value = normal;
+    this.mapsLoaded = true;
     // True slopes at ~2.7 km per texel are gentle; exaggerate so relief reads at globe scale.
     uniforms.normalStrength!.value = 3;
   }

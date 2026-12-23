@@ -118,7 +118,7 @@ export function qLawGuidance(chaser: OrbitalElements, target: QLawTarget, maxDur
   const duty = qLawDuty(chaser.semiMajorAxisM);
   const days = thrust > 0 ? dv / (thrust / mass * duty * 86400) : Infinity;
   const needThrust = days > QLAW_TIME_MARGIN * maxDays ? roundUp2(dv * mass / (duty * QLAW_TIME_MARGIN * Math.max(1, maxDays) * 86400) * 1000) / 1000 : undefined;
-  const head = `Est. ~${km(dv)}${Number.isFinite(days) ? ` over ~${Math.max(1, Math.ceil(days))} d` : ""}; tank holds ${km(holds)}`;
+  const head = `Est. ~${km(dv)}${Number.isFinite(days) ? ` over ~${Math.max(1, Math.ceil(days))} d` : ""}; ~${needKg.toFixed(1)} kg propellant with margin (${left.toFixed(1)} kg left); tank holds ${km(holds)}`;
   if (extra !== undefined || needThrust !== undefined) {
     return {
       level: "warn",
@@ -142,15 +142,17 @@ export function lunarTransferGuidance(chaser: OrbitalElements, target: QLawTarge
   const extra = holds < 1.3 * typical ? roundUp2(needKg - left) : undefined;
   const depMass = vehicle.massKg + (extra ?? 0);
   const newAccel = vehicle.propulsion.electricThrustN / depMass;
+  const burnSeconds = vehicle.massKg * -Math.expm1(-typical / c) * c / vehicle.propulsion.electricThrustN;
+  const sizing = `Allow ~${needKg.toFixed(1)} kg propellant with margin (${left.toFixed(1)} kg left).${Number.isFinite(burnSeconds) ? ` Typical thrust time at current mass and thrust: ~${Math.ceil(burnSeconds / 86400)} d, plus coasts.` : ""}`;
   // 1 mm/s² is the middle of the window: thrust in mN equals the departure mass in kg.
   const needThrust = newAccel < min || newAccel > max ? roundUp2(depMass) / 1000 : undefined;
   const window = `${(min * 1000).toFixed(1)}–${(max * 1000).toFixed(1)} mm/s²`;
   if (extra !== undefined || needThrust !== undefined) {
     return {
       level: "warn",
-      message: `Needs ~${km(typical)} (up to ${km(1.3 * typical)}); tank holds ${km(holds)}, thrust/mass ${mmps2(accel)} (works at ${window}).`,
+      message: `Needs ~${km(typical)} (up to ${km(1.3 * typical)}); tank holds ${km(holds)}, thrust/mass ${mmps2(accel)} (works at ${window}). ${sizing}`,
       fix: fix({ ...(extra !== undefined ? { extraPropellantKg: extra } : {}), ...(needThrust !== undefined ? { electricThrustN: needThrust } : {}) }),
     };
   }
-  return { level: "ok", message: `Ready: thrust/mass ${mmps2(accel)} (in the ${window} window), tank holds ${km(holds)} vs ~${km(typical)} typical. The encounter is sensitive: if it misses, the fix offered nudges thrust.` };
+  return { level: "ok", message: `Ready: thrust/mass ${mmps2(accel)} (in the ${window} window), tank holds ${km(holds)} vs ~${km(typical)} typical. ${sizing} The encounter is sensitive: if it misses, the fix offered nudges thrust.` };
 }

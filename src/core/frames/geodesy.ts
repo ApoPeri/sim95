@@ -53,21 +53,9 @@ export function ecefToGeodetic(positionM: Vector3): GeodeticPosition {
   if (absoluteZM === 0) {
     return { latitudeRad: 0, longitudeRad, heightM: horizontalM - WGS84_SEMI_MAJOR_AXIS_M };
   }
-  let lowerLatitude = 0;
-  let upperLatitude = Math.PI / 2;
-  let latitude = Math.atan2(absoluteZM, horizontalM * (1 - WGS84_ECCENTRICITY_SQUARED));
-  for (let iteration = 0; iteration < 64; iteration += 1) {
-    const sine = Math.sin(latitude);
-    const cosine = Math.cos(latitude);
-    const normalRadiusM = WGS84_SEMI_MAJOR_AXIS_M / Math.sqrt(1 - WGS84_ECCENTRICITY_SQUARED * sine * sine);
-    const residualM = horizontalM * sine - absoluteZM * cosine - WGS84_ECCENTRICITY_SQUARED * normalRadiusM * sine * cosine;
-    if (residualM === 0) break;
-    if (residualM > 0) upperLatitude = latitude;
-    else lowerLatitude = latitude;
-    const nextLatitude = (lowerLatitude + upperLatitude) / 2;
-    if (nextLatitude === lowerLatitude || nextLatitude === upperLatitude) break;
-    latitude = nextLatitude;
-  }
+  const latitude = Math.hypot(horizontalM, absoluteZM) > 0.5 * WGS84_SEMI_MAJOR_AXIS_M
+    ? fixedPointLatitude(horizontalM, absoluteZM)
+    : bisectedLatitude(horizontalM, absoluteZM);
   const sineLatitude = Math.sin(latitude);
   const heightM = horizontalM * Math.cos(latitude) + absoluteZM * sineLatitude
     - WGS84_SEMI_MAJOR_AXIS_M * Math.sqrt(1 - WGS84_ECCENTRICITY_SQUARED * sineLatitude * sineLatitude);
@@ -94,4 +82,41 @@ export function liftAboveEllipsoid(positionM: Vector3, minimumAltitudeM: number)
   if (scaledRadius === 0) return [0, 0, WGS84_SEMI_MINOR_AXIS_M + minimumAltitudeM];
   const factor = clearance / scaledRadius;
   return [positionM[0] * factor, positionM[1] * factor, positionM[2] * factor];
+}
+
+// Fixed-point iteration on tan φ = (|z| + e²·N(φ)·sin φ) / p, the condition the residual
+// p·sin φ − |z|·cos φ − e²·N·sin φ·cos φ = 0 expresses. Each step shrinks the error by about e²
+// (0.0067), so it reaches double precision in a handful of steps where bisection takes ~50: it
+// runs for every satellite every frame. It is used outside half the Earth's radius, where the
+// root is unique.
+function fixedPointLatitude(horizontalM: number, absoluteZM: number): number {
+  let latitude = Math.atan2(absoluteZM, horizontalM * (1 - WGS84_ECCENTRICITY_SQUARED));
+  for (let iteration = 0; iteration < 32; iteration += 1) {
+    const sine = Math.sin(latitude);
+    const normalRadiusM = WGS84_SEMI_MAJOR_AXIS_M / Math.sqrt(1 - WGS84_ECCENTRICITY_SQUARED * sine * sine);
+    const nextLatitude = Math.atan2(absoluteZM + WGS84_ECCENTRICITY_SQUARED * normalRadiusM * sine, horizontalM);
+    if (Math.abs(nextLatitude - latitude) <= 1e-16) return nextLatitude;
+    latitude = nextLatitude;
+  }
+  return latitude;
+}
+
+// Bracketed bisection on the same residual, for the deep interior near the centre.
+function bisectedLatitude(horizontalM: number, absoluteZM: number): number {
+  let lowerLatitude = 0;
+  let upperLatitude = Math.PI / 2;
+  let latitude = Math.atan2(absoluteZM, horizontalM * (1 - WGS84_ECCENTRICITY_SQUARED));
+  for (let iteration = 0; iteration < 64; iteration += 1) {
+    const sine = Math.sin(latitude);
+    const cosine = Math.cos(latitude);
+    const normalRadiusM = WGS84_SEMI_MAJOR_AXIS_M / Math.sqrt(1 - WGS84_ECCENTRICITY_SQUARED * sine * sine);
+    const residualM = horizontalM * sine - absoluteZM * cosine - WGS84_ECCENTRICITY_SQUARED * normalRadiusM * sine * cosine;
+    if (residualM === 0) break;
+    if (residualM > 0) upperLatitude = latitude;
+    else lowerLatitude = latitude;
+    const nextLatitude = (lowerLatitude + upperLatitude) / 2;
+    if (nextLatitude === lowerLatitude || nextLatitude === upperLatitude) break;
+    latitude = nextLatitude;
+  }
+  return latitude;
 }

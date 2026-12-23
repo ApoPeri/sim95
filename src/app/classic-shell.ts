@@ -1,3 +1,4 @@
+import { isSimple } from "./detail-level.ts";
 import { download, element, errorText, text } from "./dom.ts";
 
 export function createClassicShell(signal: AbortSignal) {
@@ -12,11 +13,26 @@ export function createClassicShell(signal: AbortSignal) {
   const model = document.createElement("div");
   model.id = "frames-status";
   model.className = "statusbar-item";
+  model.dataset.advanced = "";
   model.textContent = "Two-body/J2/SGP4/Numerical · WGS84 · simplified ECI/ECEF";
-  model.title = "Uniform fixed-pole Earth rotation; not GCRF/ITRF. No drag, precession, nutation or terrain; J2 is secular only.";
+  model.title = "Uniform Earth rotation: no precession, nutation or terrain; J2 is secular only";
   footer.append(status, model);
   element("main-window").append(footer);
-  const report = (message: string): void => { status.textContent = message; status.title = message; };
+  const hint = document.createElement("div");
+  hint.className = "statusbar-item status-hint";
+  hint.hidden = true;
+  status.after(hint);
+  const report = (message: string): void => { hint.hidden = true; status.textContent = message; status.title = message; };
+  // Keep transient help separate from the live region and the last operation's result.
+  const showHint = (event: Event): void => {
+    const target = event.target instanceof Element ? event.target.closest<HTMLElement>(".tree-item, .toolbar [title], .form-group [title], .panel-tab") : null;
+    const help = target?.matches(".tree-item") ? "Right-click for actions" : target?.title;
+    hint.hidden = !help;
+    hint.textContent = help ?? "";
+  };
+  document.addEventListener("pointerover", showHint, eventOptions);
+  document.addEventListener("focusin", showHint, eventOptions);
+  document.addEventListener("pointerout", event => { if (!event.relatedTarget) hint.hidden = true; }, eventOptions);
   const attempt = (action: () => void): void => {
     try { action(); } catch (error) { report(errorText(error)); }
   };
@@ -52,7 +68,47 @@ export function createClassicShell(signal: AbortSignal) {
     if (action) attempt(action);
     else report(`Unknown command: ${name}`);
   };
+  const setPane = (id: string, open: boolean): void => {
+    const toggle = element(id);
+    element(toggle.getAttribute("aria-controls")!).hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+  };
+  for (const id of ["btn-toggle-tree", "btn-toggle-properties"]) {
+    bind(id, () => setPane(id, element(id).getAttribute("aria-expanded") !== "true"));
+  }
+  const focusMode = (on: boolean): void => {
+    document.body.classList.toggle("focus-mode", on);
+    const button = element("btn-focus");
+    button.setAttribute("aria-pressed", String(on));
+    button.textContent = on ? "Exit Focus" : "Focus";
+    button.title = on ? "Show panels (Esc)" : "Hide panels (F)";
+    if (on) button.focus();
+  };
+  registerAction("view-focus", () => focusMode(!document.body.classList.contains("focus-mode")));
+  // The title-bar buttons: minimize clears the workbench away, maximize drops the desktop margin.
+  const MAXIMIZED_KEY = "sim95.maximized";
+  const maximize = (on: boolean): void => {
+    document.body.classList.toggle("maximized", on);
+    const button = element("btn-window-maximize");
+    button.setAttribute("aria-label", on ? "Restore" : "Maximize");
+    button.title = on ? "Restore" : "Maximize";
+  };
+  let startMaximized = false;
+  try { startMaximized = localStorage.getItem(MAXIMIZED_KEY) === "1"; } catch { /* default size */ }
+  maximize(startMaximized);
+  const toggleMaximized = (): void => {
+    const on = !document.body.classList.contains("maximized");
+    maximize(on);
+    try { localStorage.setItem(MAXIMIZED_KEY, on ? "1" : "0"); } catch { /* this session only */ }
+  };
+  bind("btn-window-minimize", () => runAction("view-focus"));
+  bind("btn-window-maximize", toggleMaximized);
+  bind("btn-window-close", () => runAction("exit"));
+  document.querySelector("#main-window > .window-titlebar")?.addEventListener("dblclick", event => {
+    if (event.target instanceof Element && !event.target.closest(".window-btn")) toggleMaximized();
+  }, eventOptions);
   const showTab = (tab: string): void => {
+    if (!document.body.classList.contains("focus-mode")) setPane("btn-toggle-properties", true);
     for (const node of document.querySelectorAll<HTMLElement>(".panel-tab")) {
       const active = node.dataset.tab === tab;
       node.classList.toggle("active", active);
@@ -79,6 +135,13 @@ export function createClassicShell(signal: AbortSignal) {
   for (const node of document.querySelectorAll<HTMLElement>(".menu-item")) {
     node.setAttribute("aria-haspopup", "true");
     node.setAttribute("aria-expanded", "false");
+    // With one menu open, sliding along the bar opens its neighbours.
+    node.addEventListener("pointerenter", event => {
+      if (event.pointerType !== "mouse" || node.classList.contains("open") || !document.querySelector(".menu-item.open")) return;
+      closeMenus();
+      node.classList.add("open");
+      node.setAttribute("aria-expanded", "true");
+    }, eventOptions);
   }
   for (const tab of document.querySelectorAll<HTMLElement>(".panel-tab")) {
     tab.dataset.parity = "ready";
@@ -91,8 +154,7 @@ export function createClassicShell(signal: AbortSignal) {
     if (actionNode) {
       event.preventDefault();
       const name = actionNode.dataset.action ?? actionNode.textContent!.trim();
-      const contextName = `context-${name}`;
-      if (actionNode.getAttribute("aria-disabled") !== "true") runAction(actionNode.matches(".context-menu-item") && actions.has(contextName) ? contextName : name);
+      if (actionNode.getAttribute("aria-disabled") !== "true") runAction(name);
       closeMenus();
       return;
     }
@@ -106,9 +168,10 @@ export function createClassicShell(signal: AbortSignal) {
     }
     closeMenus();
   }, eventOptions);
-  const shortcuts: Record<string, string> = { n: "new", o: "open", s: "save", d: "duplicate", z: "undo", y: "redo", a: "selectall" };
+  const shortcuts: Record<string, string> = { o: "open", s: "save", d: "duplicate", z: "undo", y: "redo", a: "selectall" };
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") {
+      if (document.body.classList.contains("focus-mode")) focusMode(false);
       closeMenus();
       for (const modal of document.querySelectorAll<HTMLElement>('[aria-modal="true"]')) modal.style.display = "none";
       hideTour();
@@ -116,9 +179,14 @@ export function createClassicShell(signal: AbortSignal) {
     }
     const editing = event.target instanceof Element && Boolean(event.target.closest("input, textarea, select, [contenteditable=true]"));
     if (editing) return;
+    if (event.code === "Space" && event.target instanceof HTMLButtonElement) return;
     const command = event.ctrlKey || event.metaKey;
+    if (!command && !event.altKey && event.key.toLowerCase() === "f" && !document.fullscreenElement && !document.body.classList.contains("embed")) {
+      if (!event.repeat) runAction("view-focus");
+      return;
+    }
     const action = command ? event.shiftKey && event.key.toLowerCase() === "z" ? "redo" : shortcuts[event.key.toLowerCase()]
-      : event.key === "Delete" ? "delete" : event.key === "Home" ? "view-reset" : event.key.toLowerCase() === "g" && !event.altKey ? "view-ground" : event.key === "F1" ? "help-contents" : event.code === "Space" ? "toggle-play" : undefined;
+      : event.key === "Delete" || event.key === "Backspace" ? "delete" : event.key === "Home" ? "view-reset" : event.key.toLowerCase() === "g" && !event.altKey ? "view-ground" : event.key === "F1" ? "help-shortcuts" : event.code === "Space" ? "toggle-play" : undefined;
     // An embedded view is for watching: only Space (play/pause) works there.
     if (action && document.body.classList.contains("embed") && action !== "toggle-play") return;
     if (action) { event.preventDefault(); runAction(action); }
@@ -130,37 +198,39 @@ export function createClassicShell(signal: AbortSignal) {
     // Earth and the Moon rows have no type, only their key; clicking them would move the view.
     const body = item?.dataset.key === "earth" || item?.dataset.key === "moon" ? item.dataset.key : null;
     if (!body) item?.click();
-    openContextMenu(body ?? item?.dataset.type ?? "", item?.dataset.id ?? "", event.clientX, event.clientY);
+    const type = body ?? (item?.dataset.type === "root" ? item.dataset.key : item?.dataset.type) ?? "blank";
+    openContextMenu(type, item?.dataset.id ?? "", event.clientX, event.clientY);
   }, eventOptions);
   for (const [id, targets] of [
     ["results-modal", ["results-modal-close", "results-modal-close-btn"]],
     ["csv-modal", ["csv-modal-close", "csv-modal-close-btn"]],
     ["about-modal", ["about-modal-close", "about-modal-ok"]],
-    ["tutorial-modal", ["tutorial-modal-close"]],
+    ["shortcuts-modal", ["shortcuts-modal-close"]],
     ["tle-import-modal", ["tle-import-modal-close", "tle-import-cancel"]],
     ["slew-modal", ["slew-modal-close", "slew-modal-done"]],
     ["custom-vars-modal", ["custom-vars-modal-close"]],
+    ["imaging-modal", ["imaging-modal-close"]],
+    ["sweep-modal", ["sweep-modal-close"]],
   ] as const) {
     for (const close of targets) bind(close, () => { element(id).style.display = "none"; });
     element(id).addEventListener("click", event => { if (event.target === element(id)) element(id).style.display = "none"; }, eventOptions);
   }
   bind("results-expand-btn", () => { text("results-modal-output", element("analysis-output").textContent ?? ""); openModal("results-modal"); });
-  bind("results-toggle", () => {
-    const collapsed = element("results-content").style.display === "none";
-    element("results-content").style.display = collapsed ? "block" : "none";
-    text("results-toggle", collapsed ? "[−]" : "[+]");
-  });
   // Every boxed group (fieldset) in the side-panel tabs folds from its title. The state is
   // remembered per box (tab, then legend text) so a tidy layout survives reloads.
   const FOLD_KEY = "sim95.foldedBoxes";
   let folded = new Set<string>();
-  try { folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) ?? "[]") as string[]); } catch { /* fresh layout */ }
+  let freshLayout = true;
+  try {
+    const saved = localStorage.getItem(FOLD_KEY);
+    if (saved !== null) { folded = new Set(JSON.parse(saved) as string[]); freshLayout = false; }
+  } catch { /* fresh layout */ }
   const saveFolded = (): void => { try { localStorage.setItem(FOLD_KEY, JSON.stringify([...folded])); } catch { /* not persisted */ } };
   for (const legend of document.querySelectorAll<HTMLLegendElement>(".tab-page fieldset > legend")) {
     const box = legend.parentElement as HTMLFieldSetElement;
-    if (legend.querySelector("#results-toggle")) continue; // has its own collapse control
     const title = legend.textContent?.trim().replace(/\s+/g, " ") ?? "";
     const key = `${legend.closest(".tab-page")?.id ?? ""}/${title}`;
+    if (freshLayout && box.hasAttribute("data-fold-default")) folded.add(key);
     const marker = document.createElement("span");
     marker.className = "fold-marker";
     marker.setAttribute("aria-hidden", "true");
@@ -172,7 +242,7 @@ export function createClassicShell(signal: AbortSignal) {
       box.classList.toggle("folded", collapsed);
       legend.setAttribute("aria-expanded", String(!collapsed));
       legend.title = collapsed ? `Show ${title}` : `Hide ${title}`;
-      marker.textContent = collapsed ? "[+]" : "[−]";
+      marker.textContent = collapsed ? "+" : "−";
     };
     apply(folded.has(key));
     const toggle = (): void => {
@@ -192,20 +262,43 @@ export function createClassicShell(signal: AbortSignal) {
       toggle();
     }, eventOptions);
   }
-  bind("results-modal-clear", () => { text("analysis-output", "Ready."); text("results-modal-output", "Ready."); });
+  bind("results-modal-clear", () => { text("analysis-output", "No results yet."); text("results-modal-output", "No results yet."); });
   const copy = (id: string): void => {
-    const failed = (error: unknown): void => report(`Could not copy: the browser blocked clipboard access (${errorText(error)}). Select the text in the box and copy it by hand.`);
+    const failed = (error: unknown): void => report(`Could not copy (${errorText(error)}). Select the text and copy it by hand.`);
     if (!navigator.clipboard?.writeText) { failed("clipboard unavailable"); return; }
-    void navigator.clipboard.writeText(element(id).textContent ?? "").then(() => report("Copied to clipboard"), failed);
+    void navigator.clipboard.writeText(element(id).textContent ?? "").then(() => report("Copied"), failed);
   };
   bind("results-modal-copy", () => copy("results-modal-output"));
   bind("csv-modal-copy", () => copy("csv-modal-output"));
   bind("csv-modal-download", () => download("analysis.csv", element("csv-modal-output").textContent ?? "", "text/csv;charset=utf-8"));
   registerAction("show-results", () => showTab("analysis"));
   registerAction("help-about", () => openModal("about-modal"));
-  registerAction("help-shortcuts", () => alert("Keyboard Shortcuts:\n\nSpace - Play/Pause\nHome - Reset View\nDel - Delete selected\nCtrl+N - New scenario\nCtrl+S - Save scenario\nCtrl+O - Open scenario\nCtrl+D - Duplicate selected\nCtrl+Z / Ctrl+Y - Undo / Redo"));
-  registerAction("help-contents", () => alert("oldreliable Help\n\n• Add constellations and satellites using Insert menu\n• Add ground targets to analyze coverage\n• Use Analysis menu to run contact analysis\n• Drag to rotate view, scroll to zoom\n• Use View menu to toggle axes and trails"));
-  bind("btn-tutorial", () => openModal("tutorial-modal"));
+  // Shortcuts are written for the reader's own keyboard, in the menus and in the list.
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const keyText = (keys: string): string => mac ? keys.replace(/Ctrl\+/g, "⌘").replace(/\bDel\b/, "⌫") : keys;
+  for (const node of document.querySelectorAll<HTMLElement>(".menu-dropdown-item .shortcut")) node.textContent = keyText(node.textContent ?? "");
+  element<HTMLTableElement>("shortcuts-table").append(...([
+    ["Space", "Play / pause"], ["Home", "Reset view"], ["F", "Hide panels"], ["G", "Ground view"], ["Del", "Delete"],
+    ["Ctrl+D", "Duplicate"], ["Ctrl+A", "Select all"], ["Ctrl+Z", "Undo"], ["Ctrl+Y", "Redo"], ["Ctrl+O", "Open"], ["Ctrl+S", "Save"], ["Esc", "Close"],
+  ] as const).map(([keys, label]) => {
+    const row = document.createElement("tr");
+    const key = document.createElement("th");
+    key.scope = "row";
+    key.textContent = keyText(keys);
+    row.append(key);
+    row.insertCell().textContent = label;
+    return row;
+  }));
+  registerAction("help-shortcuts", () => openModal("shortcuts-modal"));
+  const welcome = element("getting-started");
+  registerAction("getting-started", () => { setPane("btn-toggle-tree", true); welcome.hidden = false; });
+  bind("close-start", () => {
+    welcome.hidden = true;
+    try { localStorage.setItem("sim95.welcomeDismissed", "1"); } catch { /* session only */ }
+  });
+  welcome.addEventListener("click", event => {
+    if (event.target instanceof Element && event.target.closest('[data-action^="scenario:"]')) welcome.hidden = true;
+  }, eventOptions);
   const layersButton = document.getElementById("btn-layers");
   const layersPanel = document.getElementById("layers-panel");
   if (layersButton && layersPanel) {
@@ -222,14 +315,15 @@ export function createClassicShell(signal: AbortSignal) {
     }, eventOptions);
   }
   bind("prop-sensor-adv-custom-vars", () => openModal("custom-vars-modal"));
-  const tourSteps = [
-    { selector: ".toolbar", title: "Toolbar", body: "Use the toolbar for quick actions like adding a constellation, stepping time, opening analysis, and launching helpers like this tutorial.", placement: "bottom" },
-    { selector: "#sidebar-pane", title: "Scenario Object Tree", body: "This tree is your main navigator. Expand a constellation to inspect its satellites, then expand a satellite to inspect its sensors.", placement: "right" },
-    { selector: "#viewport-pane", title: "3D Viewport", body: "The center view is where you inspect geometry, footprints, and motion. Drag to rotate, scroll to zoom, and use the time controls to animate the scenario.", placement: "top" },
-    { selector: ".panel-tabs", title: "Right-Side Tabs", body: "These tabs switch the active workspace on the right side. The Properties tab changes with your selection, while Network, Coverage, and Trails expose related tools.", placement: "left" },
-    { selector: "#props-pane", title: "Active Properties Panel", body: "The right panel follows whatever you click in the object tree. Click a constellation for constellation settings, a satellite for orbit settings, or a sensor for payload settings.", placement: "left" },
-    { selector: "#object-tree", title: "Suggested Workflow", body: "Try this flow: add a constellation, click it in the tree, inspect one satellite, then inspect its sensor. That sequence shows how the object tree drives the active menu.", placement: "right" },
+  const allTourSteps = [
+    { selector: ".toolbar", title: "Toolbar", body: "Add objects, run the clock, open analysis.", placement: "bottom" },
+    { selector: "#sidebar-pane", title: "Objects", body: "Click to select, right-click for actions.", placement: "right" },
+    { selector: "#viewport-pane", title: "3D view", body: "Drag to rotate, scroll to zoom. Right-click the globe to add something there.", placement: "top" },
+    { selector: "#props-pane", title: "Properties", body: "Edits to the selected object apply as you make them.", placement: "left" },
+    { selector: ".panel-tabs", title: "Tabs", body: "Links, analysis, trails and reports.", placement: "left", advanced: true },
+    { selector: "#btn-focus", title: "Focus", body: "Hides the panels (F). Esc brings them back.", placement: "bottom" },
   ] as const;
+  let tourSteps: readonly (typeof allTourSteps)[number][] = allTourSteps;
   let tourStep = -1;
   const hideTour = (): void => { element("tour-overlay").classList.remove("active"); tourStep = -1; };
   const renderTour = (): void => {
@@ -237,11 +331,12 @@ export function createClassicShell(signal: AbortSignal) {
     const target = step ? document.querySelector(step.selector) : null;
     if (!step || !target) { hideTour(); return; }
     element("tour-overlay").classList.add("active");
+    if (window.matchMedia("(max-width: 980px)").matches) target.scrollIntoView({ block: "center" });
     text("tour-callout-title", step.title);
     text("tour-callout-body", step.body);
-    text("tour-progress", `Step ${tourStep + 1} of ${tourSteps.length}`);
+    text("tour-progress", `${tourStep + 1} / ${tourSteps.length}`);
     (element("tour-prev-btn") as HTMLButtonElement).disabled = tourStep === 0;
-    text("tour-next-btn", tourStep === tourSteps.length - 1 ? "Finish" : "Next");
+    text("tour-next-btn", tourStep === tourSteps.length - 1 ? "Done" : "Next");
     const rect = target.getBoundingClientRect();
     const padding = 8;
     const highlight = element("tour-highlight");
@@ -267,12 +362,21 @@ export function createClassicShell(signal: AbortSignal) {
     tourStep += direction;
     if (tourStep >= tourSteps.length) hideTour(); else renderTour();
   };
-  bind("tutorial-modal-ok", () => { element("tutorial-modal").style.display = "none"; element("about-modal").style.display = "none"; tourStep = 0; renderTour(); });
+  const startTour = (): void => {
+    setPane("btn-toggle-tree", true);
+    setPane("btn-toggle-properties", true);
+    tourSteps = allTourSteps.filter(step => !("advanced" in step) || !isSimple());
+    tourStep = 0;
+    renderTour();
+    element("tour-next-btn").focus();
+  };
+  registerAction("tour", startTour);
+  bind("btn-tutorial", startTour);
+  bind("start-tour", startTour);
   bind("tour-prev-btn", () => moveTour(-1));
   bind("tour-next-btn", () => moveTour(1));
   bind("tour-close-btn", hideTour);
   window.addEventListener("resize", () => { if (tourStep >= 0) renderTour(); }, eventOptions);
-  bind("about-modal-tour", () => { element("about-modal").style.display = "none"; openModal("tutorial-modal"); });
   for (const [resizerId, panelId, minimum, maximum, direction] of [
     ["left-resizer", "sidebar-pane", 140, 320, 1], ["right-resizer", "props-pane", 200, 800, -1],
   ] as const) {
@@ -295,8 +399,8 @@ export function createClassicShell(signal: AbortSignal) {
   report("Ready");
   /**
    * Opens the shared context menu for a kind of item ("satellite", "constellation", "earth",
-   * "moon", …). Entries marked data-for show only for those kinds and data-hide-for hide for
-   * them; the menu remembers the item, and for a body a point on it when one was clicked.
+   * "moon", a tree folder's key, "blank", …). Each entry's data-for lists the kinds it shows for;
+   * the menu remembers the item, and for a body a point on it when one was clicked.
    */
   function openContextMenu(type: string, id: string, clientX: number, clientY: number, place: { readonly latitudeRad: number; readonly longitudeRad: number } | null = null): void {
     closeMenus();
@@ -305,9 +409,12 @@ export function createClassicShell(signal: AbortSignal) {
     menu.dataset.targetType = type;
     if (place) { menu.dataset.latitudeRad = String(place.latitudeRad); menu.dataset.longitudeRad = String(place.longitudeRad); }
     else { delete menu.dataset.latitudeRad; delete menu.dataset.longitudeRad; }
-    for (const entry of menu.querySelectorAll<HTMLElement>("[data-for], [data-hide-for]")) {
-      entry.hidden = entry.dataset.for !== undefined ? !entry.dataset.for.split(" ").includes(type) : entry.dataset.hideFor!.split(" ").includes(type);
+    let any = false;
+    for (const entry of menu.querySelectorAll<HTMLElement>("[data-for]")) {
+      entry.hidden = !entry.dataset.for!.split(" ").includes(type);
+      any ||= !entry.hidden;
     }
+    if (!any) return;
     menu.style.display = "block";
     menu.style.left = `${Math.max(0, Math.min(clientX, window.innerWidth - menu.offsetWidth - 4))}px`;
     menu.style.top = `${Math.max(0, Math.min(clientY, window.innerHeight - menu.offsetHeight - 4))}px`;

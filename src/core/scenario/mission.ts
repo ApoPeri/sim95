@@ -382,8 +382,15 @@ export function serializeMission(mission: Mission): string {
   return JSON.stringify(compactGenerated(cloneMission(mission)), null, 2);
 }
 
+// Missions are immutable values (edits produce a new object), so each one is validated once
+// rather than on every snapshot: with 10,000 satellites validation was a fifth of a frame.
+const validatedMissions = new WeakSet<Mission>();
+
 export function simulateMission(mission: Mission, timeUnixS: number): MissionSnapshot {
-  validateMission(mission);
+  if (!validatedMissions.has(mission)) {
+    validateMission(mission);
+    validatedMissions.add(mission);
+  }
   finite(timeUnixS, "timeUnixS");
   return {
     timeUnixS, earthAngleRad: earthRotationAngle(timeUnixS),

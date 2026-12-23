@@ -106,8 +106,10 @@ A keyframe changes only the channels it names. Every channel keeps its last valu
 | `transitionS` | number | `0` | Blend from the previous shot over this many seconds. `0` cuts. |
 | `ease` | `"linear"`, `"easeIn"`, `"easeOut"`, `"easeInOut"` | `"easeInOut"` | Transition curve. |
 | `select` | object id | none | Select a satellite, ground station, or mover (shows its footprint and properties). |
-| `layers` | object | none | Any of `names`, `sensors`, `satellites`, `trails`, `links`, `folds`: `true` or `false`. |
+| `layers` | object | none | Any of `names`, `sensors`, `satellites`, `trails`, `links`, `folds`, `filmLight`, `lunarTerrain`, `music`: `true` or `false`. The last three are the options under **Cinematic Look** in the Camera Editor. They are off unless switched on, and `lunarTerrain` needs `filmLight`. |
 | `caption` | string, `{ "text", "durationS" }`, or `null` | none | On-screen caption. A string lasts 4 seconds. `null` clears the caption. |
+
+To save a script as a video, start it, then press **Record** in the Camera Editor: it goes back to the start and is recorded whole. See **Record Video** there for the size, frame rate and motion blur.
 
 If no keyframe sets `simTime`, playback starts at the scenario epoch (or the current simulation time when the script has no `scenario`).
 

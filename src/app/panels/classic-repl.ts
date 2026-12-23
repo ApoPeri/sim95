@@ -48,7 +48,7 @@ export function initClassicRepl(context: ClassicContext): void {
   }
   function run(): void {
     const command = input.value.trim();
-    if (!command) { print("Enter a command such as summary()"); return; }
+    if (!command) { print("Try summary()"); return; }
     history.push(command);
     if (history.length > 50) history.shift();
     historyIndex = history.length;
@@ -65,7 +65,7 @@ export function initClassicRepl(context: ClassicContext): void {
     if (result.type !== "error" && result.title) context.report(`REPL: ${result.title}`);
   }
   function downloadLast(): void {
-    if (!lastResult?.headers || !lastResult.rows) { context.report("Run a table-producing command before downloading CSV."); return; }
+    if (!lastResult?.headers || !lastResult.rows) { context.report("Run a command that makes a table first"); return; }
     const rows = lastResult.rows.map(row => row.map(cell => typeof cell === "boolean" ? Number(cell) : cell as string | number | null));
     download("repl-export.csv", toCsv(lastResult.headers, rows), "text/csv;charset=utf-8");
   }

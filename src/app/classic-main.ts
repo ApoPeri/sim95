@@ -1,4 +1,5 @@
 import "./classic.css";
+import "./classic-chrome.css";
 import { SimulationClock, startOfCurrentDayUnixS } from "../core/frames/clock.ts";
 import { DEG_TO_RAD } from "../core/constants.ts";
 import { earthOrientationVersion } from "../core/frames/frames.ts";
@@ -16,12 +17,17 @@ import { initClassicManeuvers } from "./panels/classic-maneuvers.ts";
 import { initManeuverTimeline } from "./panels/maneuver-timeline-view.ts";
 import type { ClassicContext } from "./classic-context.ts";
 import { initClassicCinematic } from "./panels/classic-cinematic.ts";
+import { initCinematicLook } from "./panels/classic-cinematic-look.ts";
 import { CINEMATIC_FORMAT } from "../core/view/cinematic-script.ts";
-import { initClassicFrames } from "./panels/classic-frames.ts";
+import { initDesktop } from "./desktop.ts";
+import { initDetailLevel } from "./detail-level.ts";
+import { FRAMES_PREFERENCE_KEY, initClassicFrames } from "./panels/classic-frames.ts";
 import { initClassicPasses } from "./panels/classic-passes.ts";
+import { initClassicImaging } from "./panels/classic-imaging.ts";
 import { initClassicDesign } from "./panels/classic-design.ts";
 import { createClassicShell } from "./classic-shell.ts";
 import { initClassicRepl } from "./panels/classic-repl.ts";
+import { initClassicSweep } from "./panels/classic-sweep.ts";
 import { initClassicReport } from "./panels/classic-report.ts";
 import { initClassicTle } from "./panels/classic-tle.ts";
 import { TLE_CONSTELLATIONS } from "./tle-catalog.ts";
@@ -31,6 +37,7 @@ import { parseEmbedOptions, type EmbedOptions } from "./embed/embed-options.ts";
 import { checkSchema } from "../core/scenario/schema-check.ts";
 import scenarioSchemaText from "../../schema/scenario.schema.json?raw";
 import { enterEmbedLayout, initEmbed, postEmbedError, showEmbedError } from "./embed/embed.ts";
+import { shareScene } from "./panels/classic-share.ts";
 import { decodeInlineScenario, inlineScenarioFromHash } from "./embed/embed-link.ts";
 import { initClassicEmbed } from "./panels/classic-embed.ts";
 import type { CoverageMetric, CoverageScaleStop, Selection, WorkbenchEvent } from "./context.ts";
@@ -39,9 +46,11 @@ import { MissionStore } from "./mission-store.ts";
 import { orbitEditSink } from "./orbit-edits.ts";
 import { viewEditSink } from "./view-edits.ts";
 import type { OrbitViewer } from "./viewer/viewer.ts";
+import { SENSOR_DISPLAY_LIMIT } from "./viewer/render-limits.ts";
 
 const events = new AbortController();
 const shell = createClassicShell(events.signal);
+initDetailLevel(shell.registerAction, message => shell.report(message));
 const store = new MissionStore(createDefaultMission());
 const clock = new SimulationClock(store.mission.epochUnixS);
 const listeners = new Set<(event: WorkbenchEvent) => void>();
@@ -58,6 +67,9 @@ let studyParameters: Readonly<Record<string, unknown>> = {};
 const studyParameterSets = new WeakMap<Mission, Readonly<Record<string, unknown>>>();
 let view: ReturnType<typeof initClassicView> | undefined;
 let cinematic: ReturnType<typeof initClassicCinematic> | undefined;
+let cinematicLook: ReturnType<typeof initCinematicLook> | undefined;
+/** A video is being recorded: it, not the screen, says when frames are drawn and what time they show. */
+let recording = false;
 let cached: MissionSnapshot | undefined;
 let cachedRevision = -1;
 let cachedFrames = -1;
@@ -114,7 +126,7 @@ function normalizeSelection(): void {
   };
 }
 function updateTitle(): void {
-  const dirty = serializeMission(store.mission) !== savedMission;
+  const dirty = unsaved();
   const title = `Old Reliable - [${store.mission.name}${dirty ? " *" : ""}]`;
   document.title = title;
   document.querySelector<HTMLElement>("#main-window > .window-titlebar .title")!.textContent = title;
@@ -127,6 +139,7 @@ function updateTitle(): void {
   }
 }
 function updatePlayback(): void {
+  element("playback-state").textContent = !clock.running ? "Paused" : rate < 0 ? "Reverse" : "Playing";
   element("btn-pause").classList.toggle("paused", !clock.running);
   for (const id of ["btn-play", "btn-reverse", "btn-pause"]) {
     const active = id === "btn-pause" ? !clock.running : clock.running && (id === "btn-reverse" ? rate < 0 : rate > 0);
@@ -139,11 +152,12 @@ function updatePlayback(): void {
 function failViewer(error: unknown): void {
   viewer?.dispose();
   viewer = undefined;
-  viewerError.textContent = `3D view unavailable: ${errorText(error)} Telemetry, editing and analysis remain available.`;
+  viewerError.textContent = `3D view unavailable: ${errorText(error)} Telemetry, editing and analysis still work.`;
   viewerError.hidden = false;
 }
 function changed(message: string, resetTime = false): void {
   clock.pause();
+  if (demoLayers && (resetTime || store.mission.satellites.length > SENSOR_DISPLAY_LIMIT)) setDemoLayers(false);
   if (resetTime) {
     clock.reset(store.mission.epochUnixS);
     viewer?.frameNextScenario();
@@ -226,9 +240,13 @@ const context: ClassicContext = {
     forceTelemetry = true;
   },
   setSimulationTime(timeUnixS) {
+    const ran = clock.running;
     clock.step(timeUnixS - clock.timeUnixS);
+    if (ran) updatePlayback();
     forceTelemetry = true;
   },
+  clockRunning: () => clock.running,
+  resumeClock() { clock.play(); updatePlayback(); },
   getStudyBase: () => studyBase(store.mission, studyBaseline),
   selectStudyCase(caseId) {
     showStudy(caseId, studyParameters);
@@ -294,6 +312,10 @@ const context: ClassicContext = {
   },
   setNetworkEdges(edges, timeUnixS, chain = null) { networkEdges = edges; networkTime = timeUnixS; networkChain = chain; forceTelemetry = true; },
   getRfFootprintStats() { return viewer?.rfFootprintStats() ?? null; },
+  viewCentre() {
+    const bounds = element("canvas-container").getBoundingClientRect();
+    return viewer?.pickBodyAt(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2) ?? null;
+  },
   getFieldFootprintStats(kind) { return viewer?.fieldFootprintStats(kind) ?? null; },
 };
 
@@ -329,6 +351,7 @@ function draw(wallMs: number): void {
       showOrbits: false, showGroundTrack: false,
       showFootprints: input("show-sensors").checked, showLinks: true, showLinkLengths: input("links-show-lengths").checked,
       ...view?.renderOptions(),
+      ...cinematicLook?.renderOptions(),
       networkEdges: networkTime === null ? [] : networkEdges,
       networkChain: networkTime === null ? null : networkChain,
     });
@@ -341,7 +364,7 @@ function failSimulation(error: unknown): void {
   clock.pause();
   previousWallMs = null;
   updatePlayback();
-  shell.report(`Simulation paused: ${errorText(error)}. Reset or apply valid inputs to recover.`);
+  shell.report(`Paused: ${errorText(error)}`);
 }
 function clockAction(action: () => void): void {
   try {
@@ -350,7 +373,7 @@ function clockAction(action: () => void): void {
     previousWallMs = null;
     forceTelemetry = true;
     updatePlayback();
-    draw(performance.now());
+    if (!recording) draw(performance.now());
   } catch (error) { failSimulation(error); }
 }
 function play(direction = Math.sign(rate) || 1): void {
@@ -358,25 +381,28 @@ function play(direction = Math.sign(rate) || 1): void {
   clock.rate = Math.abs(rate);
   clock.play();
 }
+function advance(wallMs: number): void {
+  if (previousWallMs !== null && clock.running) {
+    const deltaS = Math.max(0, (wallMs - previousWallMs) / 1000);
+    if (rate < 0) { clock.step(-deltaS * clock.rate); clock.play(); }
+    else clock.advance(deltaS);
+  }
+  previousWallMs = wallMs;
+  draw(wallMs);
+}
 function animate(wallMs: number): void {
   if (disposed) return;
   try {
-    if (!document.hidden && !failed) {
-      if (previousWallMs !== null && clock.running) {
-        const deltaS = Math.max(0, (wallMs - previousWallMs) / 1000);
-        if (rate < 0) { clock.step(-deltaS * clock.rate); clock.play(); }
-        else clock.advance(deltaS);
-      }
-      previousWallMs = wallMs;
-      draw(wallMs);
-    } else previousWallMs = null;
+    if (recording) { /* the recorder draws */ }
+    else if (!document.hidden && !failed) advance(wallMs);
+    else previousWallMs = null;
   } catch (error) { failSimulation(error); }
   animationId = requestAnimationFrame(animate);
 }
 
 // URL options (?scenario=, ?embed=1, ...): read before anything draws so the layout is right.
 const { options: urlOptions, problems: urlProblems } = parseEmbedOptions(location.search);
-// A scenario packed into the link itself (#scenario=..., from File > Embed Current View) wins
+// A scenario packed into the link itself (#scenario=..., from File > Embed) wins
 // over a scenario= file URL.
 const inlineScenario = inlineScenarioFromHash(location.hash);
 // Fetch the linked scenario while the 3D view loads; it opens once the view is ready.
@@ -396,6 +422,22 @@ async function unpackScenario(packed: string): Promise<{ readonly label: string;
   try { const mission = parseMission(text); return { label: mission.name, text, mission }; } catch (error) { throw new Error(`Scenario in the link not loaded: ${errorText(error)}`); }
 }
 if (urlOptions.embed) enterEmbedLayout(urlOptions);
+initDesktop(shell, events.signal);
+// The close-up and its trails are for the built-in demo, not linked studies or imports.
+let demoLayers = false;
+function setDemoLayers(on: boolean): void {
+  demoLayers = on;
+  input("show-sensors").checked = !on;
+  input("coord-show-eci-trail").checked = on;
+  input("coord-trail-scope").value = on ? "all" : "selected";
+}
+const startDemo = !urlScenario && !urlOptions.embed && !urlOptions.cinematic && !urlOptions.follow && !urlOptions.selectedId;
+if (startDemo) {
+  setDemoLayers(true);
+  try {
+    if (!localStorage.getItem("sim95.welcomeDismissed") && !localStorage.getItem(FRAMES_PREFERENCE_KEY)) shell.runAction("getting-started");
+  } catch { /* Help > Getting Started remains available. */ }
+}
 const tleImporter = initClassicTle(context, shell.openModal);
 initClassicDesign(context);
 initClassicBus(context);
@@ -409,13 +451,13 @@ shell.registerAction("waypoint-delete", () => { try { viewer?.deleteWaypoint(way
 shell.registerAction("waypoint-insert", () => { try { viewer?.insertWaypoint(waypointIndex()); } catch (error) { shell.report(errorText(error)); } });
 // "Draw on globe" by the coverage region: the next drag on the Earth or the Moon sets a custom region.
 shell.registerAction("coverage-draw-region", () => {
-  if (!viewer) { shell.report("The 3D view is not available to draw on."); return; }
+  if (!viewer) { shell.report("The 3D view is unavailable"); return; }
   const body = (element("coverage-body") as HTMLSelectElement).value === "moon" ? "moon" : "earth";
   viewer.armRegionDraw(body);
   shell.report(`Drawing a coverage region on the ${body === "moon" ? "Moon" : "Earth"}`);
 });
 shell.registerAction("coverage-draw-polygon", () => {
-  if (!viewer) { shell.report("The 3D view is not available to draw on."); return; }
+  if (!viewer) { shell.report("The 3D view is unavailable"); return; }
   const body = (element("coverage-body") as HTMLSelectElement).value === "moon" ? "moon" : "earth";
   viewer.armRegionDraw(body, "polygon");
   shell.report(`Drawing a coverage polygon on the ${body === "moon" ? "Moon" : "Earth"}`);
@@ -445,7 +487,8 @@ initSatelliteMenu(context, () => viewer);
   let rightDown: { x: number; y: number } | null = null;
   element("canvas-container").addEventListener("pointerdown", event => { if (event.button === 2) rightDown = { x: event.clientX, y: event.clientY }; });
   element("canvas-container").addEventListener("contextmenu", event => {
-    if (event.defaultPrevented || document.body.classList.contains("embed")) return;
+    // Not event.defaultPrevented: the camera controls prevent the browser's menu everywhere on the canvas.
+    if (document.body.classList.contains("embed") || viewer?.pickSatelliteAt(event.clientX, event.clientY)) return;
     const dragged = rightDown !== null && Math.hypot(event.clientX - rightDown.x, event.clientY - rightDown.y) > 5;
     rightDown = null;
     if (dragged) { event.preventDefault(); return; }
@@ -466,13 +509,22 @@ cinematic = initClassicCinematic(context, () => viewer, async path => {
   const { label, text, mission } = await fetchScenario(new URL(path, location.href));
   if (!disposed) openScenario(mission, `${label} opened`, store.revision, text);
 });
+cinematicLook = initCinematicLook(context, {
+  viewer: () => viewer,
+  rewindScript: () => cinematic?.rewind() ?? null,
+  trailsPending: () => view?.trailsPending() ?? false,
+  frame: wallMs => { if (failed) throw new Error("the simulation stopped with an error"); advance(wallMs); },
+  setRecording(on) { recording = on; previousWallMs = null; forceTelemetry = true; },
+});
 initClassicPasses(context);
+initClassicImaging(context, shell.openModal);
+initClassicSweep(context, shell.openModal);
 initClassicFrames(context, message => {
   // Every Earth-fixed result depends on the frames: rebuild the snapshot, trails and overlays.
   cached = undefined;
   try { viewer?.setMission(store.mission); } catch (error) { failViewer(error); }
   emit("mission");
-  view?.refresh();
+  view?.refresh(true);
   forceTelemetry = true;
   shell.report(message);
 });
@@ -504,19 +556,24 @@ function fileMission(mission: Mission): Mission {
   const base = studyBase(mission, studyBaseline);
   return mission.activeCase ? { ...base, activeCase: mission.activeCase } : base;
 }
-function save(filename: string): void {
-  const content = serializeMission(fileMission(store.mission));
-  download(filename, content, "application/json");
+const unsaved = (): boolean => serializeMission(store.mission) !== savedMission;
+/** Downloads the scenario in a file named after it. */
+function save(): void {
+  const filename = `${store.mission.name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "scenario"}.json`;
+  download(filename, serializeMission(fileMission(store.mission)), "application/json");
   savedMission = serializeMission(store.mission);
   updateTitle();
-  shell.report(filename === "scenario.json" ? "Scenario saved" : `Saved as: ${filename}`);
+  shell.report(`Saved ${filename}`);
 }
 shell.registerAction("exit", () => {
-  if (confirm("Exit application?")) window.close();
+  if (unsaved() && !confirm("Discard unsaved changes?")) return;
+  window.close();
+  // Browsers only close a window a script opened.
+  shell.report("You can close this tab");
 });
 shell.registerAction("export", () => {
   const satellites = store.mission.satellites;
-  if (satellites.length === 0) { alert("No satellites to export."); return; }
+  if (satellites.length === 0) { shell.report("No satellites to export"); return; }
   const text = satellites.map((satellite, index) => {
     const tle = satellite.tle ?? formatTle(satellite.orbit, 10000 + index);
     return `${satellite.name || `SAT-${index}`}\n${tle.line1}\n${tle.line2}\n`;
@@ -524,7 +581,6 @@ shell.registerAction("export", () => {
   download("satellites.tle", text, "text/plain");
   shell.report(`Exported ${satellites.length} satellites to TLE`);
 });
-shell.registerAction("import", () => tleImporter.open("catalog"));
 shell.registerAction("import-catalog", () => tleImporter.open("catalog"));
 shell.registerAction("import-file", () => tleImporter.open("file"));
 shell.registerAction("import-paste", () => tleImporter.open("paste"));
@@ -549,8 +605,8 @@ shell.registerAction("import-paste", () => tleImporter.open("paste"));
     }
   }
 }
-shell.registerAction("save", () => save("scenario.json"));
-// File > Embed Current View…: an <iframe> snippet that carries the scenario and the view as seen now.
+shell.registerAction("save", () => save());
+// File > Embed…: an <iframe> snippet that carries the scenario and the view as seen now.
 {
   const embedDialog = initClassicEmbed({
     scenarioText: playing => serializeMission({ ...fileMission(store.mission), view: { ...context.captureStudyView(), playing } }),
@@ -561,20 +617,27 @@ shell.registerAction("save", () => save("scenario.json"));
     report: shell.report,
   }, events.signal);
   shell.registerAction("embed-view", () => embedDialog.open());
+  shell.registerAction("share", () => void shareScene({
+    scenarioText: () => serializeMission({ ...fileMission(store.mission), view: context.captureStudyView() }),
+    parameters: () => studyParameters,
+    report: shell.report,
+  }));
+  // A share link pasted over this page's own address changes only the fragment, which loads nothing by itself.
+  window.addEventListener("hashchange", () => { if (inlineScenarioFromHash(location.hash) !== null) location.reload(); }, { signal: events.signal });
   if (document.getElementById("btn-embed-view")) shell.bind("btn-embed-view", () => embedDialog.open());
 }
 shell.registerAction("saveas", () => {
-  const filename = prompt("Save scenario as:", "my_scenario.json")?.trim();
-  if (filename) save(filename.endsWith(".json") ? filename : `${filename}.json`);
+  const name = prompt("Scenario name:", store.mission.name)?.trim();
+  if (!name) return;
+  if (name !== store.mission.name) context.commitMission({ ...store.mission, name }, `Renamed to ${name}`);
+  save();
 });
 shell.registerAction("open", () => fileInput.click());
 shell.registerAction("new", () => {
-  if (!confirm("Create new scenario? Current scenario will be lost.")) return;
-  context.commitMission({ version: 1, name: "New Scenario", epochUnixS: startOfCurrentDayUnixS(), groups: [], satellites: [], stations: [], movers: [] }, "New scenario created", { resetTime: true });
-});
-shell.bind("btn-clear-all", () => {
-  if (!confirm("Clear all scenario objects? This can be undone.")) return;
-  context.commitMission({ ...store.mission, groups: [], satellites: [], stations: [] }, "All objects cleared");
+  if (unsaved() && !confirm("Discard unsaved changes?")) return;
+  context.commitMission({ version: 1, name: "New Scenario", epochUnixS: startOfCurrentDayUnixS(), groups: [], satellites: [], stations: [], movers: [] }, "New scenario", { resetTime: true });
+  savedMission = serializeMission(store.mission);
+  updateTitle();
 });
 /** Fields in a scenario file that the simulator does not know (it drops them), for the status bar. */
 function ignoredFields(text: string): string | null {
@@ -585,8 +648,8 @@ function ignoredFields(text: string): string | null {
   } catch { return null; }
 }
 /** Opens a scenario (File → Open or the Scenarios menu); unsaved edits stay reachable through Undo. */
-function openScenario(next: Mission, message: string, revision = store.revision, text?: string): void {
-  if ((store.revision !== revision || serializeMission(store.mission) !== savedMission) && !confirm("Open this scenario? Unsaved changes remain available through Undo.")) return;
+function openScenario(next: Mission, message: string, revision = store.revision, text?: string): boolean {
+  if ((store.revision !== revision || unsaved()) && !confirm("Discard unsaved changes?")) return false;
   // A file names its active case; its own values are the base, so apply the case here.
   const active = next.activeCase ? resolveStudyCases(next.cases, next.parameters).find(item => item.id === next.activeCase) : undefined;
   const previous = { studyBaseline, studyParameters };
@@ -600,11 +663,12 @@ function openScenario(next: Mission, message: string, revision = store.revision,
   }
   const ignored = text === undefined ? null : ignoredFields(text);
   if (ignored) { shell.report(ignored); console.warn(`${next.name}: ${ignored}`); }
+  return true;
 }
 const DISPLAY_CONTROLS: Record<StudyDisplayKey, { checkbox: string } | { menu: string }> = {
   trails: { checkbox: "show-trails" }, names: { checkbox: "show-names" }, sensors: { checkbox: "show-sensors" },
   satellites: { checkbox: "show-satellites" }, model: { checkbox: "show-model" }, rings: { checkbox: "show-rings" },
-  clouds: { checkbox: "show-clouds" }, grid: { checkbox: "show-grid" }, haze: { checkbox: "show-haze" },
+  clouds: { checkbox: "show-clouds" }, grid: { checkbox: "show-grid" }, haze: { checkbox: "show-haze" }, glow: { checkbox: "show-glow" },
   eciAxes: { menu: "view-eci" }, ecefAxes: { menu: "view-ecef" }, moon: { menu: "view-moon" },
   lagrangePoints: { menu: "view-lagrange" }, earthMoonRotating: { menu: "view-em-rotating" },
   isl: { checkbox: "links-show-isl" }, downlinks: { checkbox: "links-show-downlinks" }, moverLinks: { checkbox: "links-show-mover" },
@@ -659,7 +723,12 @@ fileInput.addEventListener("change", async () => {
   finally { fileInput.value = ""; }
 }, { signal: events.signal });
 // Scenarios menu: the default demo plus every scenario file in examples/.
-shell.registerAction("scenario-default", () => openScenario(createDefaultMission(), "Default demo opened"));
+shell.registerAction("scenario-default", () => {
+  if (!openScenario(createDefaultMission(), "Default demo opened")) return;
+  setDemoLayers(true);
+  viewer?.focusEarth();
+  view?.refresh();
+});
 {
   const menu = document.getElementById("scenarios-menu")!;
   for (const scenario of SCENARIO_LIBRARY) {
@@ -683,6 +752,7 @@ shell.registerAction("scenario-default", () => openScenario(createDefaultMission
   }
 }
 document.addEventListener("visibilitychange", () => {
+  if (recording) return; // a recording goes on without being watched
   clock.pause();
   previousWallMs = null;
   updatePlayback();
@@ -714,7 +784,11 @@ animationId = requestAnimationFrame(animate);
 try {
   const { OrbitViewer } = await import("./viewer/viewer.ts");
   if (!disposed) {
-    viewer = new OrbitViewer(element("canvas-container"), failViewer, id => { context.selectAsset("satellite", id); context.focusAsset("satellite", id); }, (id, offset) => {
+    viewer = new OrbitViewer(element("canvas-container"), failViewer, id => {
+      context.selectAsset("satellite", id);
+      context.focusAsset("satellite", id);
+      shell.showTab("properties");
+    }, (id, offset) => {
       try {
         const mission = store.mission;
         const satellites = mission.satellites.map(asset => asset.id === id && asset.bus ? { ...asset, bus: { ...asset.bus, attitudeOffset: offset } } : asset);
@@ -723,6 +797,7 @@ try {
     }, edit => orbitEdits.push(edit), edit => viewEdits.push(edit));
     (window as unknown as { __viewer?: OrbitViewer }).__viewer = viewer;
     viewer.setMission(store.mission);
+    if (startDemo && !store.revision) viewer.focusEarth();
     viewer.setCoverage(coverage, coverageMetric, coverageScale);
     view.refresh();
     forceTelemetry = true;

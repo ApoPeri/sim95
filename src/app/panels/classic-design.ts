@@ -1,8 +1,9 @@
 import { ephemerisSpan } from "../../core/propagation/ephemeris.ts";
 import { createDefaultBus } from "../../core/spacecraft/bus.ts";
 import { startOfDayUnixS } from "../../core/frames/clock.ts";
-import { DEG_TO_RAD } from "../../core/constants.ts";
+import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "../../core/constants.ts";
 import { generateWalker } from "../../core/propagation/constellations.ts";
+import { walkerMembers } from "../../core/scenario/generators.ts";
 import { DEFAULT_NUMERICAL_FORCE_MODEL } from "../../core/propagation/numerical-propagator.ts";
 import { cr3bpToEci, lagrangePoints, type LagrangePointName } from "../../core/environment/cr3bp.ts";
 import { elementsFromState } from "../../core/propagation/orbit.ts";
@@ -18,7 +19,7 @@ import { walkerHint, walkerPoints, walkerSize } from "./constellation-points.ts"
 import { BODY_NAME, checkConstellationBody, groupBody, moveConstellationToBody, moveSatellite, moveSatelliteToBody, satelliteBody } from "../../core/scenario/central-body.ts";
 import { megaconstellationCount, megaconstellationTotal } from "../../core/propagation/megaconstellation.ts";
 import { sitePosition } from "../../core/scenario/ground-sites.ts";
-import { moonPositionEciM } from "../../core/environment/moon.ts";
+import { MOON_RADIUS_M, moonPositionEciM } from "../../core/environment/moon.ts";
 import { compileSensorExpression, SENSOR_EXPRESSION_EXAMPLES, SENSOR_EXPRESSION_VARIABLES } from "../../core/sensors/sensor-expression.ts";
 
 type TreeSelection = { type: "satellite" | "target" | "sensor" | "constellation" | "mover"; id: string; parentId?: string } | null;
@@ -33,6 +34,9 @@ function copySensor(value: Sensor): Sensor {
 function copyName(name: string): string { return `${name.slice(0, 115)}-copy`; }
 function set(id: string, value: string | number): void { input(id).value = typeof value === "number" ? String(Number(value.toPrecision(12))) : value; }
 function visible(id: string, show: boolean): void { element(id).style.display = show ? "block" : "none"; }
+/** Constellations with more members than this start collapsed in the scenario tree. */
+const LARGE_CONSTELLATION_ROWS = 500;
+
 const FORCE_MODEL_FIELDS = ["prop-fm-degree", "prop-fm-order", "prop-fm-sun", "prop-fm-moon", "prop-fm-drag", "prop-fm-srp", "prop-fm-mass", "prop-fm-dragarea", "prop-fm-cd", "prop-fm-srparea", "prop-fm-cr"] as const;
 function showForceModel(model: NumericalForceModel, show: boolean): void {
   set("prop-fm-degree", model.gravityDegree);
@@ -57,12 +61,16 @@ function readForceModel(): NumericalForceModel {
     srpAreaM2: readNumber("prop-fm-srparea"), reflectivityCoefficient: readNumber("prop-fm-cr"),
   };
 }
-function promptNumber(message: string, initial: string): number | null {
-  const answer = window.prompt(message, initial);
-  if (answer === null) return null;
-  if (!answer.trim() || !Number.isFinite(Number(answer))) throw new RangeError(`${message} Enter a finite number`);
-  return Number(answer);
+/** The first unused "Sat-9" style name, counting from the number of objects there are. */
+function nextName(prefix: string, items: readonly { readonly name: string }[]): string {
+  const taken = new Set(items.map(item => item.name));
+  let number = items.length + 1;
+  while (taken.has(`${prefix}-${number}`)) number += 1;
+  return `${prefix}-${number}`;
 }
+/** How far on a new waypoint starts, in degrees for ten minutes: about cruise speed for each kind. */
+const WAYPOINT_STEP_DEG: Record<MoverAsset["type"], number> = { aircraft: 1, uav: 0.25, vehicle: 0.1, ship: 0.05 };
+const AIRCRAFT_HEIGHT_M = 10_000;
 function geometry(shape: string, along: number, cross: number, bladeDeg = 120, cutoutDeg = 40): SensorGeometry {
   if (shape === "cone") return { shape: "cone", halfAngleRad: along * DEG_TO_RAD };
   if (shape === "rect") return { shape: "rectangular", alongTrackHalfAngleRad: along * DEG_TO_RAD, crossTrackHalfAngleRad: cross * DEG_TO_RAD };
@@ -335,6 +343,8 @@ export function initClassicDesign(context: ClassicContext): void {
   if (context.signal.aborted) return;
   const events = { signal: context.signal };
   const tree = element("object-tree");
+  const search = input("object-search");
+  const searchStatus = element("search-status");
   const expanded = new Map<string, boolean>();
   let selected: TreeSelection = null;
   let selecting = false;
@@ -359,7 +369,7 @@ export function initClassicDesign(context: ClassicContext): void {
   const satellite = (): SatelliteAsset => {
     const satelliteId = selected?.type === "sensor" ? selected.parentId : selected?.type === "satellite" ? selected.id : null;
     const result = context.getMission().satellites.find(asset => asset.id === satelliteId);
-    if (!result) throw new RangeError("Select a satellite first. Sensors can only be added to satellites.");
+    if (!result) throw new RangeError("Select a satellite first");
     return result;
   };
   const group = () => {
@@ -401,23 +411,6 @@ export function initClassicDesign(context: ClassicContext): void {
     const mission = context.getMission();
     commit({ ...mission, movers: (mission.movers ?? []).map(item => item.id === asset.id ? asset : item) }, message);
   };
-  const parseWaypoints = (text: string): MoverWaypoint[] => {
-    let value: unknown;
-    try { value = JSON.parse(text); } catch { throw new RangeError("Waypoints must be valid JSON"); }
-    if (!Array.isArray(value)) throw new RangeError("Waypoints must be a JSON array");
-    return value.map((entry, index) => {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new RangeError(`Waypoint ${index + 1} must be an object`);
-      const record = entry as Record<string, unknown>;
-      const timeS = Number(record.t ?? record.timeS);
-      const latitudeRad = Number(record.lat ?? record.latitudeDeg) * DEG_TO_RAD;
-      const longitudeRad = Number(record.lon ?? record.longitudeDeg) * DEG_TO_RAD;
-      const heightM = Number(record.alt ?? record.altitudeKm ?? 0) * 1000;
-      if (!Number.isFinite(timeS)) throw new RangeError(`Waypoint ${index + 1} needs a numeric t (seconds)`);
-      if (!Number.isFinite(latitudeRad) || !Number.isFinite(longitudeRad)) throw new RangeError(`Waypoint ${index + 1} needs numeric lat/lon (degrees)`);
-      if (!Number.isFinite(heightM)) throw new RangeError(`Waypoint ${index + 1} needs a numeric alt (km)`);
-      return { timeS, latitudeRad, longitudeRad, heightM };
-    });
-  };
   function choose(value: TreeSelection): void {
     selecting = true;
     try {
@@ -436,6 +429,41 @@ export function initClassicDesign(context: ClassicContext): void {
     render();
     context.showTab("properties");
   }
+  /** The object selected, whatever its kind. */
+  function selectedAsset(): { readonly id: string; readonly name: string } | undefined {
+    const mission = context.getMission();
+    const find = <T extends { readonly id: string }>(items: readonly T[] | undefined): T | undefined => items?.find(item => item.id === selected?.id);
+    return selected?.type === "constellation" ? find(mission.groups) : selected?.type === "target" ? find(mission.stations) : selected?.type === "mover" ? find(mission.movers)
+      : selected?.type === "sensor" ? find(mission.satellites.find(item => item.id === selected?.parentId)?.sensors) : find(mission.satellites);
+  }
+  const nameField = input("prop-name");
+  function editName(): void {
+    if (document.body.classList.contains("focus-mode")) context.runAction("view-focus");
+    context.showTab("properties");
+    nameField.focus();
+    nameField.select();
+  }
+  /** Shows something just added, ready to be named. */
+  function chooseAdded(value: NonNullable<TreeSelection>): void { choose(value); editName(); }
+  const applyName = (): void => {
+    const asset = selectedAsset();
+    if (!asset) return;
+    const name = nameField.value.trim();
+    // Every object has a name: clearing the field puts the old one back.
+    if (!name || name === asset.name) { nameField.value = asset.name; return; }
+    const renamed = <T extends { readonly id: string }>(item: T): T => item.id === asset.id ? { ...item, name } : item;
+    const mission = context.getMission();
+    commit({ ...mission, groups: mission.groups.map(renamed), stations: mission.stations.map(renamed), movers: (mission.movers ?? []).map(renamed),
+      satellites: mission.satellites.map(item => item.id === asset.id ? renamed(item) : item.sensors.some(payload => payload.id === asset.id) ? { ...item, sensors: item.sensors.map(renamed) } : item) }, `Renamed to ${name}`);
+  };
+  nameField.addEventListener("change", () => attempt(applyName), events);
+  nameField.addEventListener("keydown", event => {
+    if (event.key !== "Enter" && event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") nameField.value = selectedAsset()?.name ?? "";
+    nameField.blur();
+  }, events);
   function syncSelection(): void {
     const current = context.getSelection();
     if (current.kind === "station" && current.stationId) selected = { type: "target", id: current.stationId };
@@ -446,9 +474,28 @@ export function initClassicDesign(context: ClassicContext): void {
     else selected = null;
     allSelected = false;
   }
+  function revealSelection(): void {
+    if (!selected) return;
+    const mission = context.getMission();
+    const { id, type, parentId } = selected;
+    search.value = "";
+    if (type === "target" || type === "mover") expanded.set(type === "target" ? "root-targets" : "root-movers", true);
+    if (type === "satellite" || type === "sensor") {
+      const asset = mission.satellites.find(item => item.id === (parentId ?? id));
+      if (!asset) return;
+      if (type === "sensor") expanded.set(asset.id, true);
+      expanded.set(satelliteBody(asset) === "moon" ? "moon" : "root-const", true);
+      const group = asset.groupId ?? "root-ungrouped";
+      // Don't expand thousands of DOM rows just to reveal a picked satellite.
+      if (asset.groupId && !expanded.get(group) && mission.satellites.filter(item => item.groupId === group).length > LARGE_CONSTELLATION_ROWS) search.value = id;
+      else expanded.set(group, true);
+    }
+  }
   function renderTree(): void {
     const mission = context.getMission();
     const fragment = document.createDocumentFragment();
+    const query = search.value.trim().toLowerCase();
+    searchStatus.hidden = !query;
     function row(parent: Node, label: string, key: string, value: TreeSelection, branch = false, open = true, symbol?: string, tint?: string): HTMLElement {
       const wrapper = document.createElement("div");
       const item = document.createElement("div");
@@ -486,17 +533,40 @@ export function initClassicDesign(context: ClassicContext): void {
       parent.appendChild(wrapper);
       return children;
     }
+    if (query) {
+      // Search the mission, not just the expanded DOM. Cap the result list for large catalogs.
+      let count = 0;
+      const match = (asset: { name: string; id: string }, type: NonNullable<TreeSelection>["type"], parent?: SatelliteAsset): void => {
+        if (!asset.name.toLowerCase().includes(query) && !asset.id.toLowerCase().includes(query)) return;
+        if (++count > 100) return;
+        const label = parent ? `${parent.name} / ${asset.name}` : asset.name;
+        row(fragment, label, asset.id, { type, id: asset.id, ...(parent ? { parentId: parent.id } : {}) });
+      };
+      for (const group of mission.groups) match(group, "constellation");
+      for (const asset of mission.satellites) {
+        match(asset, "satellite");
+        for (const sensor of asset.sensors) match(sensor, "sensor", asset);
+      }
+      for (const station of mission.stations) match(station, "target");
+      for (const mover of mission.movers ?? []) match(mover, "mover");
+      searchStatus.textContent = count > 100 ? `First 100 of ${count}` : count ? `${count} found` : "No matches";
+      tree.replaceChildren(fragment);
+      return;
+    }
     function satelliteRow(parent: Node, asset: SatelliteAsset): void {
       const children = row(parent, asset.name, asset.id, { type: "satellite", id: asset.id }, asset.sensors.length > 0, false);
       for (const payload of asset.sensors) row(children, payload.name, payload.id, { type: "sensor", id: payload.id, parentId: asset.id });
     }
-    row(fragment, "Earth (View Reset)", "earth", null);
+    row(fragment, "Earth", "earth", null);
     function constellationRow(parent: Node, asset: ConstellationGroup): void {
       const members = mission.satellites.filter(item => item.groupId === asset.id);
       const points = asset.megaconstellation;
       const label = points ? `${asset.name} (${megaconstellationCount(points).toLocaleString("en-US")} points)` : asset.name;
-      const children = row(parent, label, asset.id, { type: "constellation", id: asset.id }, members.length > 0, true, undefined, asset.color);
-      for (const member of members) satelliteRow(children, member);
+      // A large catalog import starts collapsed, and a collapsed constellation builds no member
+      // rows (expanding re-renders the tree): 10,000 rows took most of a second to build.
+      const open = expanded.get(asset.id) ?? members.length <= LARGE_CONSTELLATION_ROWS;
+      const children = row(parent, label, asset.id, { type: "constellation", id: asset.id }, members.length > 0, open, undefined, asset.color);
+      if (open) for (const member of members) satelliteRow(children, member);
     }
     // The Moon is a central body too: lunar constellations and lone lunar satellites hang under it.
     const lunarGroups = mission.groups.filter(asset => groupBody(asset) === "moon");
@@ -526,27 +596,27 @@ export function initClassicDesign(context: ClassicContext): void {
     visible("sensor-custom-angles", anglesMode === "custom" || anglesMode === "limb");
     const elevationLabel = element("prop-sensor-el-label");
     elevationLabel.textContent = anglesMode === "limb" ? "Above limb (deg):" : "Elevation (deg):";
-    elevationLabel.title = anglesMode === "limb" ? "Angle above the Earth's limb seen from the satellite; negative dips below it" : "Angle above the local horizontal; −90 is nadir";
+    elevationLabel.title = anglesMode === "limb" ? "Above the Earth's limb; negative dips below it" : "Above the local horizontal; −90 is nadir";
     visible("sensor-sweep-control", ["circularSweep", "radar"].includes(select("prop-sensor-pointing").value));
     visible("sensor-raster-control", ["rasterSpace", "rasterGround", "raster"].includes(select("prop-sensor-pointing").value));
     visible("const-sensor-rect-group", select("prop-const-sensor-shape").value === "rect");
   }
   function renderProperties(): void {
     const mission = context.getMission();
-    const value = selected?.type === "constellation" ? mission.groups.find(asset => asset.id === selected?.id)
-      : selected?.type === "target" ? mission.stations.find(asset => asset.id === selected?.id)
-      : selected?.type === "mover" ? (mission.movers ?? []).find(asset => asset.id === selected?.id)
-      : selected?.type === "sensor" ? mission.satellites.find(asset => asset.id === selected?.parentId)?.sensors.find(asset => asset.id === selected?.id)
-      : mission.satellites.find(asset => asset.id === selected?.id);
+    const value = selectedAsset();
     if (!value && selected) selected = null;
     const count = selected?.type === "constellation" ? mission.satellites.filter(asset => asset.groupId === selected?.id).length : 0;
     const key = JSON.stringify([selected, value, count, allSelected]);
     if (key === propertyKey) return;
     propertyKey = key;
+    clearOrbitFeedback();
     for (const type of ["none", "satellite", "target", "sensor", "constellation", "mover"]) visible(`props-${type}`, !allSelected && (value ? type === selected?.type : type === "none"));
     visible("network-constellation-panel", !allSelected && selected?.type === "constellation");
-    visible("prop-common-header", Boolean(value) && !allSelected);
+    element("prop-common-header").style.display = value && !allSelected ? "grid" : "none";
     text("prop-id-display", value?.id ?? "");
+    text("props-none-text", allSelected ? "Everything selected" : "Nothing selected");
+    if (allSelected) visible("props-none", true);
+    nameField.value = value?.name ?? "";
     if (!value || allSelected) return;
     if (selected?.type === "satellite") {
       const asset = satellite();
@@ -567,7 +637,7 @@ export function initClassicDesign(context: ClassicContext): void {
       for (const id of ["prop-propagator", "prop-central-body"]) select(id).disabled = Boolean(ephemeris);
       if (ephemeris) {
         const span = ephemerisSpan(ephemeris);
-        note.textContent = `Flown from an ephemeris table: ${ephemeris.points.length} rows, ${ephemeris.frame ?? "ECI"} frame, ${utc(span.startUnixS).slice(0, 19)} to ${utc(span.endUnixS).slice(0, 19)} UTC. The elements below are the osculating orbit at its first row, for reference; edit the table in the scenario file.`;
+        note.textContent = `Ephemeris table: ${ephemeris.points.length} rows, ${ephemeris.frame ?? "ECI"} frame, ${utc(span.startUnixS).slice(0, 19)} to ${utc(span.endUnixS).slice(0, 19)} UTC. Elements below are from its first row; edit the table in the scenario file.`;
       }
     } else if (selected?.type === "target") {
       const asset = mission.stations.find(asset => asset.id === selected?.id)!;
@@ -602,7 +672,7 @@ export function initClassicDesign(context: ClassicContext): void {
       populateSensorAdvanced(payload.advanced ?? createDefaultSensorAdvanced());
       populateExtendedConstraints(constraints);
       input("prop-sensor-adv-rf-gp-file").value = "";
-      text("prop-sensor-adv-rf-gp-status", payload.advanced?.rf.gainPattern ? `Loaded ${payload.advanced.rf.gainPattern.rowCount} rows` : "Using constant gain (no pattern)");
+      text("prop-sensor-adv-rf-gp-status", payload.advanced?.rf.gainPattern ? `Loaded ${payload.advanced.rf.gainPattern.rowCount} rows` : "Constant gain");
       updateLegends();
       sensorFields();
       element("sensor-slew-control").style.display = "block";
@@ -610,19 +680,12 @@ export function initClassicDesign(context: ClassicContext): void {
       text("prop-sensor-slew-summary", slewCount ? `${slewCount} step${slewCount > 1 ? "s" : ""}` : "No sequence");
     } else if (selected?.type === "mover") {
       const asset = (mission.movers ?? []).find(asset => asset.id === selected?.id)!;
-      set("prop-mover-name", asset.name);
       select("prop-mover-type").value = asset.type;
       input("prop-mover-loop").checked = asset.loop;
       select("prop-mover-body").value = asset.body === "moon" ? "moon" : "earth";
-      const list = element("prop-mover-waypoints");
-      list.replaceChildren(...asset.waypoints.map((waypoint, index) => {
-        const line = document.createElement("div");
-        line.textContent = `${index + 1}. t=${waypoint.timeS}s lat=${(waypoint.latitudeRad / DEG_TO_RAD).toFixed(3)}° lon=${(waypoint.longitudeRad / DEG_TO_RAD).toFixed(3)}° alt=${(waypoint.heightM / 1000).toFixed(1)}km`;
-        return line;
-      }));
+      renderWaypoints(asset);
     } else if (selected?.type === "constellation") {
       const asset = group();
-      set("prop-const-name", asset.name);
       set("prop-const-sat-color", asset.color);
       set("prop-const-sensor-color", asset.sensorColor ?? asset.color);
       set("prop-const-trail-color", asset.trailColor ?? asset.color);
@@ -640,11 +703,53 @@ export function initClassicDesign(context: ClassicContext): void {
       updateWalkerHint();
       const note = element("prop-const-points-note");
       note.hidden = !points;
-      note.textContent = points ? "Drawn as points on circular J2 orbits: no sensors, links, labels, selection or analyses. Generate 10,000 or fewer to get full satellites back." : "";
+      note.textContent = points ? "Points only: no sensors, links or analyses. Generate 10,000 or fewer for full satellites." : "";
       input("prop-const-bus-model").checked = asset.busModel === true;
       populateConstellationNetwork(asset.network ?? createDefaultConstellationNetwork());
       renderInterLinks(asset);
     }
+  }
+  const WAYPOINT_FIELDS = [
+    { key: "timeS", label: "time (s)", unit: 1 }, { key: "latitudeRad", label: "latitude (deg)", unit: DEG_TO_RAD, limit: 90 },
+    { key: "longitudeRad", label: "longitude (deg)", unit: DEG_TO_RAD }, { key: "heightM", label: "altitude (km)", unit: 1000 },
+  ] as const;
+  const commitWaypoints = (waypoints: readonly MoverWaypoint[], message: string): void => {
+    const asset = mover();
+    replaceMover({ ...asset, waypoints: [...waypoints].sort((a, b) => a.timeS - b.timeS) }, `${asset.name}: ${message}`);
+  };
+  function renderWaypoints(asset: MoverAsset): void {
+    const body = element<HTMLTableSectionElement>("prop-mover-waypoints");
+    // Rows are reused when only values changed, so tabbing from cell to cell keeps its place.
+    if (body.rows.length !== asset.waypoints.length) body.replaceChildren(...asset.waypoints.map((_, index) => {
+      const row = document.createElement("tr");
+      for (const field of WAYPOINT_FIELDS) {
+        const cell = document.createElement("input");
+        cell.type = "number";
+        cell.step = "any";
+        cell.setAttribute("aria-label", `Waypoint ${index + 1} ${field.label}`);
+        cell.addEventListener("change", () => attempt(() => {
+          let value = cell.valueAsNumber;
+          if (!Number.isFinite(value)) throw new RangeError(`Waypoint ${index + 1}: enter a ${field.label}`);
+          if ("limit" in field) value = Math.max(-field.limit, Math.min(field.limit, value));
+          commitWaypoints(mover().waypoints.map((item, at) => at === index ? { ...item, [field.key]: (field.key === "longitudeRad" ? wrapLongitudeDeg(value) : value) * field.unit } : item), "waypoint updated");
+        }), events);
+        row.insertCell().append(cell);
+      }
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn";
+      remove.textContent = "×";
+      remove.title = "Delete waypoint";
+      remove.setAttribute("aria-label", `Delete waypoint ${index + 1}`);
+      remove.addEventListener("click", () => attempt(() => commitWaypoints(mover().waypoints.filter((_, at) => at !== index), "waypoint deleted")), events);
+      row.insertCell().append(remove);
+      return row;
+    }));
+    asset.waypoints.forEach((waypoint, index) => {
+      const cells = body.rows[index]!.querySelectorAll("input");
+      WAYPOINT_FIELDS.forEach((field, column) => { cells[column]!.value = String(+(waypoint[field.key] / field.unit).toFixed(6)); });
+      body.rows[index]!.querySelector("button")!.disabled = asset.waypoints.length === 1;
+    });
   }
   function renderInterLinks(asset: ConstellationGroup): void {
     const mission = context.getMission();
@@ -667,12 +772,12 @@ export function initClassicDesign(context: ClassicContext): void {
         const current = group();
         const network = current.network ?? createDefaultConstellationNetwork();
         const updated = { ...current, network: { ...network, interConstellationLinks: network.interConstellationLinks.filter((_, i) => i !== index) } };
-        commit({ ...context.getMission(), groups: context.getMission().groups.map(item => item.id === current.id ? updated : item) }, "Inter-constellation link removed.");
+        commit({ ...context.getMission(), groups: context.getMission().groups.map(item => item.id === current.id ? updated : item) }, "Link removed");
       }), events);
       row.append(label, remove);
       return row;
     }));
-    if (links.length === 0) list.innerHTML = '<div style="color:#808080;text-align:center;padding:6px;">No inter-constellation links.</div>';
+    if (links.length === 0) list.innerHTML = '<div style="color:#808080;text-align:center;padding:6px;">None</div>';
   }
   function updateWalkerHint(): void {
     const current = selected?.type === "constellation" ? context.getMission().groups.find(item => item.id === selected?.id) : undefined;
@@ -702,6 +807,18 @@ export function initClassicDesign(context: ClassicContext): void {
     }
   }
   tree.setAttribute("role", "tree");
+  search.addEventListener("input", () => { renderTree(); tree.scrollTop = 0; }, events);
+  search.addEventListener("keydown", event => {
+    if (event.key === "Escape" && search.value) {
+      event.preventDefault();
+      event.stopPropagation();
+      search.value = "";
+      renderTree();
+    } else if (event.key === "Enter" && search.value.trim()) {
+      event.preventDefault();
+      tree.querySelector<HTMLElement>(".tree-item")?.click();
+    }
+  }, events);
   tree.addEventListener("click", treeClick, events);
   // Drag and drop between bodies: a constellation onto Earth (or Constellations) or the Moon
   // moves it and its members there; a satellite onto a constellation joins it, and onto a body
@@ -776,16 +893,52 @@ export function initClassicDesign(context: ClassicContext): void {
     else if (mode === "custom" && previousPointingMode === "limb") set("prop-sensor-el", -90);
     previousPointingMode = mode;
   }, events);
-  input("prop-sensor-el").title = "Elevation from the orbital horizontal: −90° is nadir, +90° is zenith";
-  input("prop-sensor-az").title = "Azimuth from along-track toward the validated nadir-frame cross-track axis";
-  input("prop-sensor-minrange").title = "Minimum slant range in km; 0 disables";
-  input("prop-sensor-maxrange").title = "Maximum slant range in km; 0 disables";
-  input("prop-sensor-minelev").title = "Minimum satellite elevation above the target horizon in degrees; 0 disables";
-  input("prop-sensor-inner-cutout").title = "Excluded half-angle around the boresight in degrees (a SAR near-range cutoff); 0 disables. Drawn as a hole in the footprint and excluded from coverage.";
+  input("prop-sensor-el").title = "−90° is nadir, +90° is zenith";
+  input("prop-sensor-az").title = "From along-track toward cross-track";
+  input("prop-sensor-minrange").title = "Slant range; 0 is off";
+  input("prop-sensor-maxrange").title = "Slant range; 0 is off";
+  input("prop-sensor-minelev").title = "Satellite elevation above the target's horizon; 0 is off";
+  input("prop-sensor-inner-cutout").title = "Half-angle left out around the boresight (SAR near range); 0 is off";
 
+  const orbitFields = [...document.querySelectorAll<HTMLInputElement>(".orbit-pairs input, #prop-epoch")];
+  for (const field of orbitFields) {
+    const title = field.labels?.[0]?.title;
+    if (title) field.title = title;
+    field.setAttribute("aria-describedby", "orbit-feedback");
+    field.addEventListener("input", checkOrbit, events);
+  }
+  function clearOrbitFeedback(): void {
+    element("orbit-feedback").hidden = true;
+    for (const field of orbitFields) field.removeAttribute("aria-invalid");
+  }
+  function checkOrbit(): string | null {
+    clearOrbitFeedback();
+    const issue = (message: string, ...fields: HTMLInputElement[]): string => {
+      for (const field of fields) field.setAttribute("aria-invalid", "true");
+      text("orbit-feedback", message);
+      element("orbit-feedback").hidden = false;
+      return message;
+    };
+    for (const field of orbitFields) {
+      if (!Number.isFinite(field.valueAsNumber)) return issue(`Enter a value for ${field.labels?.[0]?.textContent?.replace(/:$/, "")}.`, field);
+    }
+    const a = input("prop-sma");
+    const e = input("prop-ecc");
+    const i = input("prop-inc");
+    if (a.valueAsNumber <= 0) return issue("Enter a positive semi-major axis in km.", a);
+    if (e.valueAsNumber < 0 || e.valueAsNumber >= 1) return issue("Use an eccentricity from 0 up to, but not including, 1.", e);
+    if (i.valueAsNumber < 0 || i.valueAsNumber > 180) return issue("Inclination must be between 0 and 180 degrees.", i);
+    const lunar = select("prop-central-body").value === "moon";
+    const radiusKm = (lunar ? MOON_RADIUS_M : WGS84_SEMI_MAJOR_AXIS_M) / 1000;
+    const minSma = radiusKm / (1 - e.valueAsNumber);
+    if (a.valueAsNumber <= minSma) {
+      return issue(`Orbit periapsis intersects ${lunar ? "the Moon" : "Earth"}. Raise SMA to at least ${Math.floor(minSma) + 1} km or reduce eccentricity.`, a, e);
+    }
+    return null;
+  }
   const applySatellite = (): void => {
     if (selected?.type !== "satellite") throw new RangeError("Select a satellite first");
-    if (satellite().ephemeris) throw new RangeError("This satellite flies from its ephemeris table; edit the table in the scenario file");
+    if (satellite().ephemeris) throw new RangeError("Set by its ephemeris table; edit the scenario file");
     const centralBody = select("prop-central-body").value as CentralBody;
     if (centralBody !== satelliteBody(satellite())) {
       // Same height and shape of orbit around the new body. A constellation orbits one body, so
@@ -793,6 +946,8 @@ export function initClassicDesign(context: ClassicContext): void {
       moveSatelliteTo(satellite().id, { body: centralBody });
       return;
     }
+    const problem = checkOrbit();
+    if (problem) throw new RangeError(problem);
     const { tle: _tle, ...asset } = satellite();
     if (centralBody === "moon") {
       select("prop-propagator").value = "numerical";
@@ -801,9 +956,8 @@ export function initClassicDesign(context: ClassicContext): void {
     const propagator = select("prop-propagator").value as OrbitPropagator;
     const forceModel = propagator === "numerical" ? readForceModel() : asset.forceModel;
     visible("prop-force-model", propagator === "numerical");
-    replaceSatellite({ ...asset, propagator, ...(forceModel ? { forceModel } : {}), orbit: { semiMajorAxisM: readNumber("prop-sma") * 1000, eccentricity: readNumber("prop-ecc"), inclinationRad: readNumber("prop-inc") * DEG_TO_RAD, raanRad: readNumber("prop-raan") * DEG_TO_RAD, argumentOfPeriapsisRad: readNumber("prop-argp") * DEG_TO_RAD, meanAnomalyRad: readNumber("prop-ma") * DEG_TO_RAD, epochUnixS: readUtc("prop-epoch") } }, "Satellite orbital elements updated (UTC epoch)");
+    replaceSatellite({ ...asset, propagator, ...(forceModel ? { forceModel } : {}), orbit: { semiMajorAxisM: readNumber("prop-sma") * 1000, eccentricity: readNumber("prop-ecc"), inclinationRad: readNumber("prop-inc") * DEG_TO_RAD, raanRad: readNumber("prop-raan") * DEG_TO_RAD, argumentOfPeriapsisRad: readNumber("prop-argp") * DEG_TO_RAD, meanAnomalyRad: readNumber("prop-ma") * DEG_TO_RAD, epochUnixS: readUtc("prop-epoch") } }, "Orbit updated");
   };
-  bind("btn-apply-sat", applySatellite);
   // Earth-centred elements of a point at rest in the Earth–Moon rotating frame. The
   // numerical propagator then flies it with the full Earth, Moon and Sun forces.
   bind("btn-place-lagrange", () => {
@@ -814,7 +968,7 @@ export function initClassicDesign(context: ClassicContext): void {
     const point = lagrangePoints()[name];
     const orbit = elementsFromState(cr3bpToEci([point[0], point[1], point[2], 0, 0, 0], epochUnixS));
     const forceModel = { ...(asset.forceModel ?? DEFAULT_NUMERICAL_FORCE_MODEL), moonGravity: true };
-    replaceSatellite({ ...asset, propagator: "numerical", forceModel, orbit }, `${asset.name} placed at Earth–Moon ${name} (numerical propagator; collinear points are unstable and drift within weeks)`);
+    replaceSatellite({ ...asset, propagator: "numerical", forceModel, orbit }, `${asset.name} placed at Earth–Moon ${name}${["L1", "L2", "L3"].includes(name) ? "; unstable, drifts within weeks" : ""}`);
   });
   live(applySatellite, ["prop-central-body", "prop-sma", "prop-ecc", "prop-inc", "prop-raan", "prop-argp", "prop-ma", "prop-epoch", "prop-propagator", ...FORCE_MODEL_FIELDS]);
   const applyTarget = (): void => {
@@ -824,9 +978,8 @@ export function initClassicDesign(context: ClassicContext): void {
     const lunar = select("prop-target-body").value === "moon";
     const { body: _body, ...rest } = asset;
     const updated = { ...rest, ...(lunar ? { body: "moon" as const } : {}), position: { ...asset.position, latitudeRad: readNumber("prop-lat") * DEG_TO_RAD, longitudeRad: wrapLongitudeDeg(readNumber("prop-lon")) * DEG_TO_RAD } };
-    commit({ ...mission, stations: mission.stations.map(item => item.id === asset.id ? updated : item) }, lunar ? "Ground target position updated (selenographic, on the Moon)" : "Ground target position updated (WGS84)");
+    commit({ ...mission, stations: mission.stations.map(item => item.id === asset.id ? updated : item) }, "Position updated");
   };
-  bind("btn-apply-target", applyTarget);
   live(applyTarget, ["prop-target-body", "prop-lat", "prop-lon"]);
   const applySensor = (): void => {
     const asset = satellite();
@@ -842,9 +995,8 @@ export function initClassicDesign(context: ClassicContext): void {
       ...readExtendedConstraints(),
     };
     const updated: Sensor = { ...payload, geometry: geometry(shape, readNumber("prop-sensor-halfangle"), shape === "rect" ? readNumber("prop-sensor-crossangle") : 0, shape === "axeBlade" ? readNumber("prop-sensor-blade") : 120, shape === "axeBlade" ? readNumber("prop-sensor-cutout") : 40), pointing: mode === "target" && payload.pointing.mode === "track" ? payload.pointing : pointing(mode, mode === "custom" || mode === "limb" ? readNumber("prop-sensor-el") : -90, mode === "custom" || mode === "limb" ? readNumber("prop-sensor-az") : 0, context.getMission().epochUnixS), constraints, advanced: withGainPattern(readSensorAdvanced(), payload.advanced?.rf.gainPattern) };
-    replaceSatellite({ ...asset, sensors: asset.sensors.map(item => item.id === payload.id ? updated : item) }, "Sensor updated (angles are half-FOV degrees; ranges in km; 0 disables a constraint). Constraints affect coverage checks, not the drawn footprint outline.");
+    replaceSatellite({ ...asset, sensors: asset.sensors.map(item => item.id === payload.id ? updated : item) }, "Sensor updated");
   };
-  bind("btn-apply-sensor", applySensor);
   live(applySensor, ["prop-sensor-shape", "prop-sensor-pointing", "prop-sensor-halfangle", "prop-sensor-crossangle", "prop-sensor-blade", "prop-sensor-cutout", "prop-sensor-az", "prop-sensor-el", "prop-sensor-sweeprate", "prop-sensor-sweepradius", "prop-sensor-sweepdirection", "prop-sensor-sweepphase", "prop-sensor-raster-az-step", "prop-sensor-raster-el-step", "prop-sensor-raster-az-count", "prop-sensor-raster-el-count", "prop-sensor-raster-dwell", "prop-sensor-minrange", "prop-sensor-minelev", "prop-sensor-maxrange", "prop-sensor-inner-cutout", ...EXTENDED_CONSTRAINT_FIELDS,
     "prop-sensor-adv-mask-pointing", "prop-sensor-adv-render",
     "prop-sensor-adv-gsd-enabled", "prop-sensor-adv-gsd-use-pixels", "prop-sensor-adv-gsd-wavelength", "prop-sensor-adv-gsd-focal", "prop-sensor-adv-gsd-mirror", "prop-sensor-adv-gsd-width", "prop-sensor-adv-gsd-pixels", "prop-sensor-adv-gsd-res", "prop-sensor-adv-gsd-scale", "prop-sensor-adv-gsd-min", "prop-sensor-adv-gsd-max", "prop-sensor-adv-gsd-steps",
@@ -899,7 +1051,7 @@ export function initClassicDesign(context: ClassicContext): void {
   const updateLegends = (): void => { for (const kind of ["gsd", "rf", "custom"] as const) updateLegend(kind); };
   bind("prop-sensor-adv-rf-fit", () => {
     const stats = context.getRfFootprintStats();
-    if (!stats) throw new RangeError("No RF footprint computed yet — enable RF on a selected satellite's sensor first.");
+    if (!stats) throw new RangeError("No RF footprint yet: enable RF on this sensor");
     set("prop-sensor-adv-rf-min-dbm", Math.floor(stats.minEirpDbm));
     set("prop-sensor-adv-rf-max-dbm", Math.ceil(stats.maxEirpDbm));
     applySensor();
@@ -907,7 +1059,7 @@ export function initClassicDesign(context: ClassicContext): void {
   });
   bind("prop-sensor-adv-gsd-fit", () => {
     const stats = context.getFieldFootprintStats("gsd");
-    if (!stats) throw new RangeError("No GSD footprint computed yet — enable GSD on a selected satellite's sensor first.");
+    if (!stats) throw new RangeError("No GSD footprint yet: enable GSD on this sensor");
     set("prop-sensor-adv-gsd-min", Number(Math.max(0.01, stats.minValue * 0.95).toPrecision(3)));
     set("prop-sensor-adv-gsd-max", Number((stats.maxValue * 1.05).toPrecision(3)));
     applySensor();
@@ -915,7 +1067,7 @@ export function initClassicDesign(context: ClassicContext): void {
   });
   bind("prop-sensor-adv-custom-fit", () => {
     const stats = context.getFieldFootprintStats("custom");
-    if (!stats) throw new RangeError("No custom contour computed yet — enable a valid expression on a selected satellite's sensor first.");
+    if (!stats) throw new RangeError("No contour yet: enable a valid expression on this sensor");
     set("prop-sensor-adv-custom-min", Math.floor(stats.minValue));
     set("prop-sensor-adv-custom-max", Math.ceil(stats.maxValue));
     applySensor();
@@ -926,14 +1078,14 @@ export function initClassicDesign(context: ClassicContext): void {
     select(spec.scale).addEventListener("change", () => updateLegend(kind), events);
   }
   const gainPatternStatus = (pattern: GainPattern | null | undefined): void => {
-    text("prop-sensor-adv-rf-gp-status", pattern ? `Loaded ${pattern.rowCount} rows — az [${pattern.azimuthDeg[0]}..${pattern.azimuthDeg.at(-1)}] off-boresight [${pattern.offBoresightDeg[0]}..${pattern.offBoresightDeg.at(-1)}]°` : "Using constant gain (no pattern)");
+    text("prop-sensor-adv-rf-gp-status", pattern ? `Loaded ${pattern.rowCount} rows — az [${pattern.azimuthDeg[0]}..${pattern.azimuthDeg.at(-1)}] off-boresight [${pattern.offBoresightDeg[0]}..${pattern.offBoresightDeg.at(-1)}]°` : "Constant gain");
   };
   const setGainPattern = (pattern: GainPattern | null): void => {
     const asset = satellite();
     const payload = asset.sensors.find(item => selected?.type === "sensor" && item.id === selected.id);
     if (!payload) throw new RangeError("Select a sensor first");
     const advanced = payload.advanced ?? readSensorAdvanced();
-    replaceSatellite({ ...asset, sensors: asset.sensors.map(item => item.id === payload.id ? { ...item, advanced: { ...advanced, rf: { ...advanced.rf, gainPattern: pattern } } } : item) }, pattern ? "Receive gain pattern loaded; required EIRP now uses the pattern gain at each point's off-nadir angle." : "Gain pattern cleared; using constant receive gain.");
+    replaceSatellite({ ...asset, sensors: asset.sensors.map(item => item.id === payload.id ? { ...item, advanced: { ...advanced, rf: { ...advanced.rf, gainPattern: pattern } } } : item) }, pattern ? "Gain pattern loaded" : "Gain pattern cleared");
     gainPatternStatus(pattern);
   };
   bind("prop-sensor-adv-rf-gp-template", () => download("gain_pattern_template.csv", gainPatternCsvTemplate(), "text/csv;charset=utf-8"));
@@ -954,7 +1106,7 @@ export function initClassicDesign(context: ClassicContext): void {
   const commitSlew = (slew: readonly SlewStep[]): void => {
     const asset = satellite();
     const sensor = slewSensor();
-    replaceSatellite({ ...asset, sensors: asset.sensors.map(item => item.id === sensor.id ? { ...item, slew } : item) }, "Slew sequence updated.");
+    replaceSatellite({ ...asset, sensors: asset.sensors.map(item => item.id === sensor.id ? { ...item, slew } : item) }, "Slew sequence updated");
   };
   const slewStepLabel = (step: SlewStep): string => {
     const p = step.pointing;
@@ -1018,14 +1170,13 @@ export function initClassicDesign(context: ClassicContext): void {
     // following the satellite colour when that changes.
     const { sensorColor: _sensor, trailColor: _trail, ...rest } = asset;
     const updated = {
-      ...rest, name: input("prop-const-name").value.trim(), color,
+      ...rest, color,
       ...(sensorColor.toLowerCase() !== color.toLowerCase() ? { sensorColor } : {}),
       ...(trailColor.toLowerCase() !== color.toLowerCase() ? { trailColor } : {}),
       network: readConstellationNetwork(asset.network?.interConstellationLinks ?? []),
     };
     commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? updated : item), satellites: mission.satellites.map(item => item.groupId === asset.id ? { ...item, color } : item) }, "Constellation updated");
   };
-  bind("btn-apply-constellation", applyConstellation);
   select("prop-const-body").addEventListener("change", () => attempt(() => {
     const asset = group();
     try { moveConstellationTo(asset.id, select("prop-const-body").value as CentralBody); } catch (error) { select("prop-const-body").value = groupBody(asset); throw error; }
@@ -1044,7 +1195,7 @@ export function initClassicDesign(context: ClassicContext): void {
       const { bus: _bus, ...plain } = item;
       return plain;
     });
-    commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? updated : item), satellites }, enabled ? `Bus model enabled for ${asset.name}: default bus on each satellite.` : `Bus model disabled for ${asset.name}.`);
+    commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? updated : item), satellites }, enabled ? `${asset.name}: bus on every satellite` : `${asset.name}: buses removed`);
   }), events);
   bind("btn-add-inter-link", () => {
     const asset = group();
@@ -1055,9 +1206,9 @@ export function initClassicDesign(context: ClassicContext): void {
     if (network.interConstellationLinks.some(link => link.targetGroupId === targetGroupId)) throw new RangeError("A link to that constellation already exists");
     const link = { targetGroupId, maxLinks: Math.max(1, Math.floor(readNumber("prop-const-inter-max-links")) || 2), capacityGbps: readNumber("prop-const-inter-capacity") || 10, maximumRangeM: (readNumber("prop-const-inter-range") || 3000) * 1000 };
     const updated = { ...asset, network: { ...network, interConstellationLinks: [...network.interConstellationLinks, link] } };
-    commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? updated : item) }, `Added inter-constellation link to ${mission.groups.find(item => item.id === targetGroupId)?.name ?? targetGroupId}.`);
+    commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? updated : item) }, `Linked to ${mission.groups.find(item => item.id === targetGroupId)?.name ?? targetGroupId}`);
   });
-  live(applyConstellation, ["prop-const-name", "prop-const-sat-color", "prop-const-sensor-color", "prop-const-trail-color", "prop-const-links-enabled", "prop-const-link-color", "prop-const-link-min", "prop-const-link-max", "prop-const-downlink-color", "prop-const-downlink-min-elev", "prop-const-topology", "prop-const-max-isl", "prop-const-link-capacity", "prop-const-link-type", "prop-const-update-rate", "prop-const-role", "prop-const-store-forward-enabled", "prop-const-store-forward-window", "prop-const-store-forward-step", "prop-const-store-forward-objective", "prop-const-max-cross-links", "prop-const-max-downlinks", "prop-const-downlinks-enabled"]);
+  live(applyConstellation, ["prop-const-sat-color", "prop-const-sensor-color", "prop-const-trail-color", "prop-const-links-enabled", "prop-const-link-color", "prop-const-link-min", "prop-const-link-max", "prop-const-downlink-color", "prop-const-downlink-min-elev", "prop-const-topology", "prop-const-max-isl", "prop-const-link-capacity", "prop-const-link-type", "prop-const-update-rate", "prop-const-role", "prop-const-store-forward-enabled", "prop-const-store-forward-window", "prop-const-store-forward-step", "prop-const-store-forward-objective", "prop-const-max-cross-links", "prop-const-max-downlinks", "prop-const-downlinks-enabled"]);
   const applyConstSensors = (): void => {
     const asset = group();
     const mission = context.getMission();
@@ -1076,39 +1227,29 @@ export function initClassicDesign(context: ClassicContext): void {
       const constraints = minimumRangeM === null ? payload.constraints : { minimumRangeM, maximumRangeM: payload.constraints?.maximumRangeM ?? 0, minimumElevationRad: payload.constraints?.minimumElevationRad ?? 0, innerCutoutHalfAngleRad: payload.constraints?.innerCutoutHalfAngleRad ?? 0 };
       return { ...payload, geometry: geometry(shape || (payload.geometry.shape === "rectangular" ? "rect" : payload.geometry.shape), along ?? previousAlong, cross ?? previousCross, previousBlade, previousCutout), pointing: mode ? pointing(mode) : payload.pointing, ...(constraints ? { constraints } : {}) };
     }) });
-    commit({ ...mission, satellites }, "Constellation sensors updated atomically (half-FOV degrees)");
+    commit({ ...mission, satellites }, "Sensors updated on every satellite");
   };
-  bind("btn-apply-const-sensors", applyConstSensors);
   live(applyConstSensors, ["prop-const-sensor-shape", "prop-const-sensor-pointing", "prop-const-sensor-minrange", "prop-const-sensor-halfangle", "prop-const-sensor-crossangle"]);
   const applyMover = (): void => {
     const asset = mover();
     const type = select("prop-mover-type").value;
     const lunar = select("prop-mover-body").value === "moon";
     const { body: _body, ...rest } = asset;
-    replaceMover({ ...rest, ...(lunar ? { body: "moon" as const } : {}), name: input("prop-mover-name").value.trim(), type: type as MoverAsset["type"], loop: input("prop-mover-loop").checked },
-      lunar ? "Mover updated (on the Moon: selenographic waypoints, altitudes above the mean radius)" : "Mover updated (waypoint altitudes are km above the WGS84 ellipsoid)");
+    // A ship or a car made from an aircraft comes down from its cruise height.
+    const grounded = (type === "ship" || type === "vehicle") && asset.type !== type && asset.waypoints.every(item => item.heightM === AIRCRAFT_HEIGHT_M);
+    replaceMover({ ...rest, ...(lunar ? { body: "moon" as const } : {}), type: type as MoverAsset["type"], loop: input("prop-mover-loop").checked,
+      ...(grounded ? { waypoints: asset.waypoints.map(item => ({ ...item, heightM: 0 })) } : {}) }, "Mover updated");
   };
-  bind("btn-apply-mover", applyMover);
-  live(applyMover, ["prop-mover-name", "prop-mover-type", "prop-mover-loop", "prop-mover-body"]);
+  live(applyMover, ["prop-mover-type", "prop-mover-loop", "prop-mover-body"]);
   bind("btn-add-waypoint", () => {
-    const asset = mover();
-    const last = asset.waypoints[asset.waypoints.length - 1];
-    const timeS = promptNumber("Waypoint time (s after start):", String((last?.timeS ?? 0) + 600));
-    if (timeS === null) return;
-    const latitude = promptNumber("Waypoint latitude (deg):", String((last?.latitudeRad ?? 0) / DEG_TO_RAD));
-    if (latitude === null) return;
-    const longitude = promptNumber("Waypoint longitude (deg):", String((last?.longitudeRad ?? 0) / DEG_TO_RAD));
-    if (longitude === null) return;
-    const altitude = promptNumber("Waypoint altitude (km):", String((last?.heightM ?? 0) / 1000));
-    if (altitude === null) return;
-    replaceMover({ ...asset, waypoints: [...asset.waypoints, { timeS, latitudeRad: latitude * DEG_TO_RAD, longitudeRad: longitude * DEG_TO_RAD, heightM: altitude * 1000 }] }, "Waypoint appended; times must strictly increase");
-  });
-  bind("btn-edit-waypoints", () => {
-    const asset = mover();
-    const current = JSON.stringify(asset.waypoints.map(waypoint => ({ t: waypoint.timeS, lat: waypoint.latitudeRad / DEG_TO_RAD, lon: waypoint.longitudeRad / DEG_TO_RAD, alt: waypoint.heightM / 1000 })), null, 2);
-    const answer = window.prompt("Edit waypoints JSON ([{t, lat, lon, alt}] — seconds, degrees, km):", current);
-    if (answer === null) return;
-    replaceMover({ ...asset, waypoints: parseWaypoints(answer) }, "Waypoints replaced");
+    const { waypoints, type } = mover();
+    const last = waypoints.at(-1)!;
+    const before = waypoints.at(-2);
+    // Carries on the last leg, or heads east at about cruise speed.
+    const next: MoverWaypoint = before
+      ? { timeS: 2 * last.timeS - before.timeS, latitudeRad: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, 2 * last.latitudeRad - before.latitudeRad)), longitudeRad: 2 * last.longitudeRad - before.longitudeRad, heightM: last.heightM }
+      : { ...last, timeS: last.timeS + 600, longitudeRad: last.longitudeRad + WAYPOINT_STEP_DEG[type] * DEG_TO_RAD };
+    commitWaypoints([...waypoints, { ...next, longitudeRad: wrapLongitudeDeg(next.longitudeRad / DEG_TO_RAD) * DEG_TO_RAD }], "waypoint added");
   });
   input("walker-t").addEventListener("input", updateWalkerHint, events);
   bind("btn-generate-walker", () => {
@@ -1116,7 +1257,6 @@ export function initClassicDesign(context: ClassicContext): void {
     const mission = context.getMission();
     const request = { total: readNumber("walker-t"), planes: readNumber("walker-p"), phasing: readNumber("walker-f"), altitudeM: readNumber("walker-alt") * 1000, inclinationRad: readNumber("walker-inc") * DEG_TO_RAD, epochUnixS: startOfDayUnixS(context.getTimeUnixS()) };
     const pattern = `Walker ${request.total.toLocaleString("en-US")}/${request.planes}/${request.phasing}`;
-    const hasMembers = mission.satellites.some(item => item.groupId === asset.id) || asset.megaconstellation !== undefined;
     const body = groupBody(asset);
     // Around the Moon members fly numerically, so the limit is small and points are not offered.
     if (body === "moon") {
@@ -1131,20 +1271,20 @@ export function initClassicDesign(context: ClassicContext): void {
     if (asPoints) {
       const { walker: _walker, ...plain } = asset;
       const updated: Mission = { ...mission, groups: mission.groups.map(item => item.id === asset.id ? { ...plain, megaconstellation: walkerPoints(request) } : item), satellites: mission.satellites.filter(item => item.groupId !== asset.id) };
-      validateMission(updated);
-      if (hasMembers && !window.confirm(`Replace every member of ${asset.name} with ${pattern} as points?`)) return;
-      commit(updated, `${asset.name}: ${pattern} generated as points (circular J2 orbits). Points have no sensors, links, labels or analyses.`);
+      commit(updated, `${asset.name}: ${pattern} as points`);
       return;
     }
+    // A constellation the file defines by a rule keeps one, for the new pattern, with its own payloads: its members must match it, and cases may set its fields.
+    const { stagger: _stagger, ...spec } = asset.walker ?? {};
+    const rule = asset.walker && body === "earth" ? { ...spec, pattern: "delta" as const, ...request, raanRad: 0 } : undefined;
     const generated = generateWalker({ ...asset, pattern: "delta", ...request, raanRad: 0 });
     // Altitude is above the constellation's body: generated around Earth, then moved there.
-    const satellites = generated.satellites.map(item => moveSatelliteToBody({ ...item, orbit: { ...item.orbit, eccentricity: 0.001 }, sensors: [sensor()] }, body, request.epochUnixS));
-    const { megaconstellation: _points, ...full } = asset;
+    const satellites = rule ? walkerMembers({ ...asset, walker: rule }, mission.epochUnixS) : generated.satellites.map(item => moveSatelliteToBody({ ...item, orbit: { ...item.orbit, eccentricity: 0.001 }, sensors: [sensor()] }, body, request.epochUnixS));
+    const { megaconstellation: _points, walker: _walker, ...plain } = asset;
+    const full = rule ? { ...plain, walker: rule } : plain;
     const updated: Mission = { ...mission, groups: mission.groups.map(item => item.id === asset.id ? full : item), satellites: [...mission.satellites.filter(item => item.groupId !== asset.id), ...satellites] };
-    validateMission(updated);
-    if (hasMembers && !window.confirm(`Replace all satellites and sensors in ${asset.name} with Walker ${satellites.length}/${readNumber("walker-p")}/${readNumber("walker-f")}?`)) return;
     const large = updated.satellites.length > SENSOR_DISPLAY_LIMIT;
-    commit(updated, `Generated ${satellites.length} Walker Delta satellites with 60° half-angle nadir sensors; ${body === "moon" ? "around the Moon, numerical propagation with Moon gravity" : "two-body propagation"}, e=0.001${large ? ". Sensor display is off for speed; tick Sensors to show them." : ""}`);
+    commit(updated, `${asset.name}: ${pattern} generated${large ? ". Sensors hidden for speed" : ""}`);
   });
 
   /** The body the context menu was opened on, and the point on it when one was clicked. */
@@ -1154,86 +1294,59 @@ export function initClassicDesign(context: ClassicContext): void {
     const latitudeRad = Number(data.latitudeRad), longitudeRad = Number(data.longitudeRad);
     return { body, place: data.latitudeRad !== undefined && Number.isFinite(latitudeRad) && Number.isFinite(longitudeRad) ? { latitudeRad, longitudeRad } : null };
   };
-  const promptPlace = (): { readonly latitudeRad: number; readonly longitudeRad: number } | null => {
-    const latitude = promptNumber("Latitude (deg):", "0");
-    if (latitude === null) return null;
-    const longitude = promptNumber("Longitude (deg):", "0");
-    if (longitude === null) return null;
-    return { latitudeRad: Math.max(-90, Math.min(90, latitude)) * DEG_TO_RAD, longitudeRad: longitude * DEG_TO_RAD };
+  /** Where a new ground object goes when no place was clicked: the middle of the view. */
+  const viewPlace = (): { readonly body: CentralBody; readonly latitudeRad: number; readonly longitudeRad: number } => context.viewCentre() ?? { body: "earth", latitudeRad: 0, longitudeRad: 0 };
+  const menuPlace = (): { readonly body: CentralBody; readonly latitudeRad: number; readonly longitudeRad: number } => {
+    const { body, place } = bodyMenuTarget();
+    if (place) return { body, ...place };
+    const centre = viewPlace();
+    return centre.body === body ? centre : { body, latitudeRad: 0, longitudeRad: 0 };
   };
-  const placeText = (at: { readonly latitudeRad: number; readonly longitudeRad: number }): string => `${(at.latitudeRad / DEG_TO_RAD).toFixed(2)}°, ${(at.longitudeRad / DEG_TO_RAD).toFixed(2)}°`;
+  const placeText = (at: { readonly body: CentralBody; readonly latitudeRad: number; readonly longitudeRad: number }): string => `${(at.latitudeRad / DEG_TO_RAD).toFixed(2)}°, ${(at.longitudeRad / DEG_TO_RAD).toFixed(2)}°${at.body === "moon" ? " on the Moon" : ""}`;
+  const newSensor = (name: string): Sensor => ({ ...sensor(name, 60), constraints: { minimumRangeM: 0, maximumRangeM: 0, minimumElevationRad: 5 * DEG_TO_RAD, innerCutoutHalfAngleRad: 0 } });
+  const addTarget = ({ body, latitudeRad, longitudeRad }: ReturnType<typeof viewPlace>): void => {
+    const mission = context.getMission();
+    const asset = { id: id("site"), name: nextName("Target", mission.stations), ...(body === "moon" ? { body } : {}), position: { latitudeRad, longitudeRad, heightM: 0, minimumElevationRad: 10 * DEG_TO_RAD } };
+    commit({ ...mission, stations: [...mission.stations, asset] }, `Added ${asset.name} at ${placeText({ body, latitudeRad, longitudeRad })}`);
+    expanded.set("root-targets", true);
+    chooseAdded({ type: "target", id: asset.id });
+  };
+  const addMover = ({ body, latitudeRad, longitudeRad }: ReturnType<typeof viewPlace>): void => {
+    const mission = context.getMission();
+    // No air on the Moon: a rover there.
+    const type = body === "moon" ? "vehicle" : "aircraft";
+    const asset: MoverAsset = {
+      id: id("mover"), name: nextName("Mover", mission.movers ?? []), type, color: "#ffa500", loop: true, startUnixS: context.getTimeUnixS(),
+      ...(body === "moon" ? { body } : {}),
+      waypoints: [{ timeS: 0, latitudeRad, longitudeRad, heightM: type === "aircraft" ? AIRCRAFT_HEIGHT_M : 0 }],
+    };
+    commit({ ...mission, movers: [...(mission.movers ?? []), asset] }, `Added ${asset.name} at ${placeText({ body, latitudeRad, longitudeRad })}`);
+    expanded.set("root-movers", true);
+    chooseAdded({ type: "mover", id: asset.id });
+  };
 
   const actions: Record<string, () => void> = {
     "add-constellation": () => {
       const mission = context.getMission();
-      const name = window.prompt("Constellation name:", `Constel-${mission.groups.length + 1}`);
-      if (name === null) return;
-      const asset = { id: id("group"), name: name.trim(), color: "#00ffff" };
-      commit({ ...mission, groups: [...mission.groups, asset] }, "Constellation added. Use Walker Generator or Add Satellite to populate it.");
-      choose({ type: "constellation", id: asset.id });
+      const asset = { id: id("group"), name: nextName("Constel", mission.groups), color: "#00ffff" };
+      commit({ ...mission, groups: [...mission.groups, asset] }, `Added ${asset.name}`);
+      chooseAdded({ type: "constellation", id: asset.id });
     },
+    // Joins the selected constellation, else the only one, else flies on its own.
     "add-satellite": () => {
       const mission = context.getMission();
-      if (mission.groups.length === 0) { window.alert("Create a constellation first."); return; }
-      const selectedGroupId = selected?.type === "constellation" ? selected.id : selected?.type === "satellite" || selected?.type === "sensor" ? satellite().groupId : null;
-      let group = mission.groups.find(item => item.id === selectedGroupId);
-      if (!group) {
-        const name = mission.groups.length === 1 ? mission.groups[0]!.name : window.prompt("Add to constellation:", mission.groups[0]!.name);
-        group = mission.groups.find(item => item.name === name);
-      }
-      if (!group) return;
-      const groupId = group.id;
-      const count = mission.satellites.filter(item => item.groupId === groupId).length;
-      const payload: Sensor = { ...sensor("Sensor", 60), constraints: { minimumRangeM: 0, maximumRangeM: 0, minimumElevationRad: 5 * DEG_TO_RAD, innerCutoutHalfAngleRad: 0 } };
-      checkConstellationBody(group, count + 1, groupBody(group));
-      const asset: SatelliteAsset = moveSatelliteToBody({ id: id("sat"), name: `Sat-${count + 1}`, groupId, color: group.color, orbit: { semiMajorAxisM: 6878137, eccentricity: 0, inclinationRad: 45 * DEG_TO_RAD, raanRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: Math.random() * 2 * Math.PI, epochUnixS: context.getTimeUnixS() }, sensors: [payload], ...(group.busModel ? { bus: createDefaultBus() } : {}) }, groupBody(group), context.getTimeUnixS());
-      commit({ ...mission, satellites: [...mission.satellites, asset] }, `Added satellite to ${group.name}`);
-      expanded.set(groupId, true);
-      choose({ type: "satellite", id: asset.id });
-    },
-    "context-add-satellite": () => {
-      const mission = context.getMission();
-      const groupId = selected?.type === "constellation" ? selected.id : selected?.type === "satellite" || selected?.type === "sensor" ? satellite().groupId : null;
+      const groupId = selected?.type === "constellation" ? selected.id : selected?.type === "satellite" || selected?.type === "sensor" ? satellite().groupId : mission.groups.length === 1 ? mission.groups[0]!.id : null;
       const group = mission.groups.find(item => item.id === groupId);
-      if (!group) throw new RangeError("Right-click a constellation to add a satellite");
-      const name = window.prompt("Satellite name:", `Sat-${mission.satellites.filter(item => item.groupId === group.id).length + 1}`);
-      if (!name) return;
-      checkConstellationBody(group, mission.satellites.filter(item => item.groupId === group.id).length + 1, groupBody(group));
-      const asset: SatelliteAsset = moveSatelliteToBody({ id: id("sat"), name: name.trim(), groupId: group.id, color: group.color, orbit: { semiMajorAxisM: 7000000, eccentricity: 0.001, inclinationRad: 45 * DEG_TO_RAD, raanRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: 0, epochUnixS: context.getTimeUnixS() }, sensors: [sensor()], ...(group.busModel ? { bus: createDefaultBus() } : {}) }, groupBody(group), context.getTimeUnixS());
-      commit({ ...mission, satellites: [...mission.satellites, asset] }, `Added satellite to ${group.name}`);
-      expanded.set(group.id, true);
-      choose({ type: "satellite", id: asset.id });
+      const members = mission.satellites.filter(item => item.groupId === (group?.id ?? null));
+      const time = context.getTimeUnixS();
+      if (group) checkConstellationBody(group, members.length + 1, groupBody(group));
+      const asset: SatelliteAsset = moveSatelliteToBody({ id: id("sat"), name: nextName("Sat", members), groupId: group?.id ?? null, color: group?.color ?? "#ffffff", orbit: { semiMajorAxisM: 6878137, eccentricity: 0, inclinationRad: 45 * DEG_TO_RAD, raanRad: 0, argumentOfPeriapsisRad: 0, meanAnomalyRad: Math.random() * 2 * Math.PI, epochUnixS: time }, sensors: [newSensor("Sensor")], ...(group?.busModel ? { bus: createDefaultBus() } : {}) }, group ? groupBody(group) : "earth", time);
+      commit({ ...mission, satellites: [...mission.satellites, asset] }, `Added ${asset.name}${group ? ` to ${group.name}` : ""}`);
+      expanded.set(group?.id ?? "root-ungrouped", true);
+      chooseAdded({ type: "satellite", id: asset.id });
     },
-    "add-target": () => {
-      const mission = context.getMission();
-      const name = window.prompt("Target name:", `Target-${mission.stations.length + 1}`);
-      if (name === null) return;
-      const latitude = promptNumber("Latitude (deg):", "0");
-      if (latitude === null) return;
-      const longitude = promptNumber("Longitude (deg):", "0");
-      if (longitude === null) return;
-      const asset = { id: id("site"), name: name.trim(), position: { latitudeRad: latitude * DEG_TO_RAD, longitudeRad: longitude * DEG_TO_RAD, heightM: 0, minimumElevationRad: 10 * DEG_TO_RAD } };
-      commit({ ...mission, stations: [...mission.stations, asset] }, "Ground target added at WGS84 height 0 m with a 10° minimum elevation");
-      expanded.set("root-targets", true);
-      choose({ type: "target", id: asset.id });
-    },
-    "add-mover": () => {
-      const mission = context.getMission();
-      const name = window.prompt("Mover name:", `Mover-${(mission.movers ?? []).length + 1}`);
-      if (!name) return;
-      const typeAnswer = (window.prompt("Type (aircraft/ship/vehicle/uav):", "aircraft") || "aircraft").trim().toLowerCase();
-      const type = (["aircraft", "ship", "vehicle", "uav"].includes(typeAnswer) ? typeAnswer : "aircraft") as MoverAsset["type"];
-      const latitude = Number(window.prompt("Start Latitude (deg):", "0")) || 0;
-      const longitude = Number(window.prompt("Start Longitude (deg):", "0")) || 0;
-      const altitudeKm = Math.max(0, Number(window.prompt("Start Altitude (km):", type === "aircraft" ? "10" : "0")) || 0);
-      const asset: MoverAsset = {
-        id: id("mover"), name: name.trim(), type, color: "#ffa500", loop: true, startUnixS: context.getTimeUnixS(),
-        waypoints: [{ timeS: 0, latitudeRad: Math.max(-90, Math.min(90, latitude)) * DEG_TO_RAD, longitudeRad: longitude * DEG_TO_RAD, heightM: altitudeKm * 1000 }],
-      };
-      commit({ ...mission, movers: [...(mission.movers ?? []), asset] }, `Added mover ${asset.name}; add waypoints in the properties panel`);
-      expanded.set("root-movers", true);
-      choose({ type: "mover", id: asset.id });
-    },
+    "add-target": () => addTarget(viewPlace()),
+    "add-mover": () => addMover(viewPlace()),
     // Right-click Earth or the Moon (in the tree or the 3D view) to add something there. From the
     // view, the menu carries the point clicked: stations and movers go there, and a satellite's
     // orbit is laid to pass over it now.
@@ -1241,8 +1354,6 @@ export function initClassicDesign(context: ClassicContext): void {
       const { body, place } = bodyMenuTarget();
       const mission = context.getMission();
       const time = context.getTimeUnixS();
-      const name = window.prompt(`Satellite name (orbiting ${BODY_NAME[body]}):`, `Sat-${mission.satellites.length + 1}`);
-      if (!name) return;
       let inclinationRad = 45 * DEG_TO_RAD, raanRad = 0, meanAnomalyRad = 0;
       if (place) {
         // Circular, so mean anomaly is the argument of latitude u: sin δ = sin i sin u, and the
@@ -1261,78 +1372,30 @@ export function initClassicDesign(context: ClassicContext): void {
       // 500 km up around Earth, 100 km around the Moon (moveSatelliteToBody keeps the height).
       const altitudeM = body === "moon" ? 100_000 : 500_000;
       const asset: SatelliteAsset = moveSatelliteToBody({
-        id: id("sat"), name: name.trim(), groupId: null, color: "#ffffff",
+        id: id("sat"), name: nextName("Sat", mission.satellites), groupId: null, color: "#ffffff",
         orbit: { semiMajorAxisM: 6378137 + altitudeM, eccentricity: 0, inclinationRad, raanRad, argumentOfPeriapsisRad: 0, meanAnomalyRad, epochUnixS: time },
-        sensors: [sensor()],
+        sensors: [newSensor("Sensor")],
       }, body, time);
-      commit({ ...mission, satellites: [...mission.satellites, asset] }, `Added ${asset.name}: circular, ${altitudeM / 1000} km above ${BODY_NAME[body]}, i ${(inclinationRad / DEG_TO_RAD).toFixed(1)}°${place ? ", passing over the point clicked" : ""}`);
+      commit({ ...mission, satellites: [...mission.satellites, asset] }, `Added ${asset.name}: ${altitudeM / 1000} km above ${BODY_NAME[body]}, i ${(inclinationRad / DEG_TO_RAD).toFixed(1)}°`);
       expanded.set(body === "moon" ? "moon" : "root-ungrouped", true);
-      choose({ type: "satellite", id: asset.id });
+      chooseAdded({ type: "satellite", id: asset.id });
     },
-    "body-add-target": () => {
-      const { body, place } = bodyMenuTarget();
-      const mission = context.getMission();
-      const name = window.prompt(`Ground station name (on ${BODY_NAME[body]}):`, `Target-${mission.stations.length + 1}`);
-      if (!name) return;
-      const at = place ?? promptPlace();
-      if (!at) return;
-      const asset = { id: id("site"), name: name.trim(), ...(body === "moon" ? { body } : {}), position: { ...at, heightM: 0, minimumElevationRad: 10 * DEG_TO_RAD } };
-      commit({ ...mission, stations: [...mission.stations, asset] }, `Ground station added on ${BODY_NAME[body]} at ${placeText(at)}, ${body === "moon" ? "on the mean lunar radius" : "WGS84 height 0 m"}, 10° minimum elevation`);
-      expanded.set("root-targets", true);
-      choose({ type: "target", id: asset.id });
-    },
-    "body-add-mover": () => {
-      const { body, place } = bodyMenuTarget();
-      const mission = context.getMission();
-      const name = window.prompt(`Mover name (on ${BODY_NAME[body]}):`, `Mover-${(mission.movers ?? []).length + 1}`);
-      if (!name) return;
-      // No air on the Moon: a rover by default, and no aircraft.
-      const choices = body === "moon" ? ["vehicle"] : ["aircraft", "ship", "vehicle", "uav"];
-      const typeAnswer = body === "moon" ? "vehicle" : (window.prompt("Type (aircraft/ship/vehicle/uav):", "aircraft") || "aircraft").trim().toLowerCase();
-      const type = (choices.includes(typeAnswer) ? typeAnswer : choices[0]) as MoverAsset["type"];
-      const at = place ?? promptPlace();
-      if (!at) return;
-      const asset: MoverAsset = {
-        id: id("mover"), name: name.trim(), type, color: "#ffa500", loop: true, startUnixS: context.getTimeUnixS(),
-        ...(body === "moon" ? { body } : {}),
-        waypoints: [{ timeS: 0, ...at, heightM: type === "aircraft" ? 10_000 : 0 }],
-      };
-      commit({ ...mission, movers: [...(mission.movers ?? []), asset] }, `Added ${type} ${asset.name} on ${BODY_NAME[body]} at ${placeText(at)}; add waypoints in the properties panel`);
-      expanded.set("root-movers", true);
-      choose({ type: "mover", id: asset.id });
-    },
+    "body-add-target": () => addTarget(menuPlace()),
+    "body-add-mover": () => addMover(menuPlace()),
     "add-sensor": () => {
-      if (selected?.type !== "satellite" && selected?.type !== "sensor") { window.alert("Select a satellite, target, or mover first."); return; }
       const asset = satellite();
-      const payload: Sensor = { ...sensor(`Sensor-${asset.sensors.length + 1}`, 60), constraints: { minimumRangeM: 0, maximumRangeM: 0, minimumElevationRad: 5 * DEG_TO_RAD, innerCutoutHalfAngleRad: 0 } };
-      replaceSatellite({ ...asset, sensors: [...asset.sensors, payload] }, `Added sensor to ${asset.name}`);
+      const payload = newSensor(nextName("Sensor", asset.sensors));
+      replaceSatellite({ ...asset, sensors: [...asset.sensors, payload] }, `Added ${payload.name} to ${asset.name}`);
       expanded.set(asset.id, true);
-    },
-    "context-add-sensor": () => {
-      const asset = satellite();
-      const name = window.prompt("Sensor name:", `Sensor-${asset.sensors.length + 1}`);
-      if (name === null) return;
-      const halfAngle = promptNumber("Half-angle FOV (deg):", "30");
-      if (halfAngle === null) return;
-      const payload = sensor(name.trim(), halfAngle);
-      replaceSatellite({ ...asset, sensors: [...asset.sensors, payload] }, "Sensor added (half-FOV degrees)");
-      expanded.set(asset.id, true);
-      choose({ type: "sensor", id: payload.id, parentId: asset.id });
+      chooseAdded({ type: "sensor", id: payload.id, parentId: asset.id });
     },
     rename: () => {
-      if (allSelected) throw new RangeError("Select a single object to rename");
-      const mission = context.getMission();
-      const asset = selected?.type === "constellation" ? group() : selected?.type === "target" ? mission.stations.find(item => item.id === selected?.id) : selected?.type === "mover" ? (mission.movers ?? []).find(item => item.id === selected?.id) : selected?.type === "sensor" ? satellite().sensors.find(item => item.id === selected?.id) : selected?.type === "satellite" ? satellite() : null;
-      if (!asset) throw new RangeError("Select an object to rename");
-      const answer = window.prompt("Rename object:", asset.name);
-      if (answer === null) return;
-      const name = answer.trim();
-      commit({ ...mission, groups: mission.groups.map(item => item.id === asset.id ? { ...item, name } : item), stations: mission.stations.map(item => item.id === asset.id ? { ...item, name } : item), movers: (mission.movers ?? []).map(item => item.id === asset.id ? { ...item, name } : item), satellites: mission.satellites.map(item => item.id === asset.id ? { ...item, name } : { ...item, sensors: item.sensors.map(payload => payload.id === asset.id ? { ...payload, name } : payload) }) }, "Object renamed");
+      if (allSelected || !selectedAsset()) throw new RangeError("Select one object to rename");
+      editName();
     },
     delete: () => {
       const mission = context.getMission();
       if (!selected && !allSelected) throw new RangeError("Select an object to delete");
-      if (allSelected && !window.confirm("Delete all objects?")) return;
       const target = selected;
       const updated: Mission = allSelected ? { ...mission, groups: [], satellites: [], stations: [], movers: [] } : { ...mission,
         groups: mission.groups.filter(item => !(target?.type === "constellation" && item.id === target.id)),
@@ -1355,7 +1418,7 @@ export function initClassicDesign(context: ClassicContext): void {
         const satellites = mission.satellites.filter(item => allSelected || item.groupId === selected?.id).map(item => cloneSatellite(item, item.groupId === null ? null : mapping.get(item.groupId)!));
         const stations = allSelected ? mission.stations.map(item => ({ ...item, id: id("site"), name: copyName(item.name), position: { ...item.position } })) : [];
         const movers = allSelected ? (mission.movers ?? []).map(item => ({ ...item, id: id("mover"), name: copyName(item.name), waypoints: item.waypoints.map(waypoint => ({ ...waypoint })) })) : [];
-        commit({ ...mission, groups: [...mission.groups, ...groups], satellites: [...mission.satellites, ...satellites], stations: [...mission.stations, ...stations], movers: [...(mission.movers ?? []), ...movers] }, "Objects duplicated with independent IDs");
+        commit({ ...mission, groups: [...mission.groups, ...groups], satellites: [...mission.satellites, ...satellites], stations: [...mission.stations, ...stations], movers: [...(mission.movers ?? []), ...movers] }, groups[0] && !allSelected ? `Duplicated: ${groups[0].name}` : "Everything duplicated");
         if (groups[0]) choose({ type: "constellation", id: groups[0].id });
       } else if (selected?.type === "target") {
         const source = mission.stations.find(item => item.id === selected?.id)!;
@@ -1365,7 +1428,7 @@ export function initClassicDesign(context: ClassicContext): void {
       } else if (selected?.type === "mover") {
         const source = mover();
         const asset = { ...source, id: id("mover"), name: copyName(source.name), waypoints: source.waypoints.map(waypoint => ({ ...waypoint })) };
-        commit({ ...mission, movers: [...(mission.movers ?? []), asset] }, "Mover duplicated");
+        commit({ ...mission, movers: [...(mission.movers ?? []), asset] }, `Duplicated: ${asset.name}`);
         choose({ type: "mover", id: asset.id });
       } else if (selected?.type === "satellite") {
         const asset = cloneSatellite(satellite(), undefined, 0.1);
@@ -1375,25 +1438,25 @@ export function initClassicDesign(context: ClassicContext): void {
         const asset = satellite();
         const source = asset.sensors.find(item => item.id === selected?.id)!;
         const payload = { ...copySensor(source), name: copyName(source.name) };
-        replaceSatellite({ ...asset, sensors: [...asset.sensors, payload] }, "Sensor duplicated");
+        replaceSatellite({ ...asset, sensors: [...asset.sensors, payload] }, `Duplicated: ${payload.name}`);
         choose({ type: "sensor", id: payload.id, parentId: asset.id });
       }
     },
-    selectall: () => { allSelected = true; render(); context.report("All objects selected. Delete and Duplicate apply to the complete mission."); },
+    selectall: () => { allSelected = true; render(); context.report("Everything selected"); },
   };
   for (const [name, action] of Object.entries(actions)) context.registerAction(name, () => attempt(action));
   bind("btn-add-constellation", actions["add-constellation"]!);
   bind("btn-add-ground-target", actions["add-target"]!);
   bind("btn-add-mover", actions["add-mover"]!);
   bind("btn-clear-all", () => {
-    if (!window.confirm("Clear all objects?")) return;
-    commit({ ...context.getMission(), groups: [], satellites: [], stations: [], movers: [] }, "All objects cleared");
+    commit({ ...context.getMission(), groups: [], satellites: [], stations: [], movers: [] }, "Cleared. Undo brings it back.");
     choose(null);
   });
   const unsubscribe = context.subscribe(event => {
     if (selecting || event === "time") return;
-    if (event === "selection") syncSelection();
+    if (event === "selection") { syncSelection(); revealSelection(); }
     render();
+    if (event === "selection") tree.querySelector(".tree-item.selected")?.scrollIntoView({ block: "nearest" });
   });
   context.signal.addEventListener("abort", unsubscribe, { once: true });
   syncSelection();

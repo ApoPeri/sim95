@@ -121,6 +121,10 @@ export interface LayerSpec {
   readonly trails?: boolean;
   readonly links?: boolean;
   readonly folds?: boolean;
+  /** The slower film renderer, the Moon's mountains under it, and music. */
+  readonly filmLight?: boolean;
+  readonly lunarTerrain?: boolean;
+  readonly music?: boolean;
 }
 
 export interface Keyframe {
@@ -398,7 +402,7 @@ function parseKeyframe(value: unknown, path: string, durationS: number): Keyfram
   if (json.simTime !== undefined && json.advanceSimS !== undefined) fail(path, 'use either "simTime" or "advanceSimS", not both');
   let layers: LayerSpec | undefined;
   if (json.layers !== undefined) {
-    const spec = record(json.layers, `${path}.layers`, ["names", "sensors", "satellites", "trails", "links", "folds"]);
+    const spec = record(json.layers, `${path}.layers`, ["names", "sensors", "satellites", "trails", "links", "folds", "filmLight", "lunarTerrain", "music"]);
     layers = Object.fromEntries(Object.entries(spec).map(([key, flag]) => [key, boolean(flag, `${path}.layers.${key}`, false)]));
   }
   let caption: Keyframe["caption"];

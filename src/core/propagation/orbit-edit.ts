@@ -39,8 +39,11 @@ const wrapPositive = (rad: number): number => ((rad % TAU) + TAU) % TAU;
 const wrapSigned = (rad: number): number => Math.atan2(Math.sin(rad), Math.cos(rad));
 const clamp = (value: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, value));
 
-/** The osculating shape of a state relative to the central body. */
-export function orbitShapeFromState(state: CartesianState<"ECI">, mu: number): OrbitShape {
+/**
+ * The osculating shape of a state relative to the central body. `wasCircular`: how the same
+ * orbit was last shown, when it is drawn frame after frame (see showsAsCircular).
+ */
+export function orbitShapeFromState(state: CartesianState<"ECI">, mu: number, wasCircular?: boolean): OrbitShape {
   const elements = elementsFromState(state, mu);
   const e = elements.eccentricity;
   const E = solveKeplerSimple(elements.meanAnomalyRad, e);
@@ -52,13 +55,21 @@ export function orbitShapeFromState(state: CartesianState<"ECI">, mu: number): O
   // A circular orbit has no periapsis: its argument is a convention (0, on the node). Put
   // the apse handles where they don't cover the node or the inclination knob; the
   // satellite keeps its place (argument of latitude).
-  if (e >= CIRCULAR_ECCENTRICITY) return shape;
+  if (!showsAsCircular(e, wasCircular)) return shape;
   const u = shape.argumentOfPeriapsisRad + shape.trueAnomalyRad;
   return { ...shape, argumentOfPeriapsisRad: CIRCULAR_DISPLAY_ARGP_RAD, trueAnomalyRad: wrapPositive(u - CIRCULAR_DISPLAY_ARGP_RAD) };
 }
 
 /** Below this an orbit counts as circular, with periapsis placed for display. */
 export const CIRCULAR_ECCENTRICITY = 1e-4;
+/**
+ * Whether to place periapsis for display. A numerically flown near-circular orbit's eccentricity
+ * wanders across any one threshold, and its apse handles would jump each time; so an orbit
+ * already shown one way keeps it until it is well past the threshold.
+ */
+export function showsAsCircular(eccentricity: number, was?: boolean): boolean {
+  return eccentricity < (was === undefined ? CIRCULAR_ECCENTRICITY : was ? 1.5 * CIRCULAR_ECCENTRICITY : 0.2 * CIRCULAR_ECCENTRICITY);
+}
 const CIRCULAR_DISPLAY_ARGP_RAD = 225 * Math.PI / 180;
 
 function solveKeplerSimple(mean: number, e: number): number {

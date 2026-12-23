@@ -92,7 +92,14 @@ export interface TleImporterController {
 export function initClassicTle(context: ClassicContext, openModal: (id: string) => void): TleImporterController {
   if (context.signal.aborted) return { open: () => {} };
   const events = { signal: context.signal };
-  const attempt = (action: () => void): void => { try { action(); } catch (error) { context.report(errorText(error)); } };
+  // Problems show in the dialog, which covers the status bar.
+  const fail = (error: unknown): void => {
+    const hint = element("tle-footer-hint");
+    hint.textContent = errorText(error);
+    hint.classList.add("error");
+    context.report(errorText(error));
+  };
+  const attempt = (action: () => void): void => { try { action(); } catch (error) { fail(error); } };
   const on = (name: string, event: string, action: (event: Event) => void): void => element(name).addEventListener(event, e => attempt(() => action(e)), events);
 
   let masterEntries: TleCatalogEntry[] = [];
@@ -167,27 +174,18 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
     const confirmBtn = element("tle-import-confirm") as HTMLButtonElement;
     const hint = element("tle-footer-hint");
     const chosen = selectedVisibleEntries();
+    const label = (count: number): string => count > 0 ? `Import (${count.toLocaleString()})` : "Import";
+    hint.classList.remove("error");
+    hint.textContent = "";
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "Import";
     if (mode === "catalog") {
       confirmBtn.disabled = chosen.length === 0;
-      confirmBtn.textContent = chosen.length > 0 ? `Create Collection (${chosen.length})` : "Create Collection";
-      if (chosen.length > SENSOR_DISPLAY_LIMIT) {
-        hint.textContent = `Large collection (${chosen.length.toLocaleString()} sats): enable Layers → Sensors to draw wireframes above ${SENSOR_DISPLAY_LIMIT}.`;
-      } else if (chosen.length > 0) {
-        const med = medianEpochUnixS(chosen);
-        hint.textContent = med !== null ? `Median TLE epoch: ${new Date(med * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
-      } else {
-        hint.textContent = allEntries.length > 0 ? "Select one or more satellites to create a collection." : "Choose a constellation on the left to browse satellites.";
-      }
-    } else if (mode === "paste") {
-      const hasText = input("tle-import-textarea").value.trim().length > 0;
-      confirmBtn.disabled = !hasText;
-      confirmBtn.textContent = "Import Pasted TLEs";
-      hint.textContent = "Tip: click 'Load into Filter Table' to search, filter, and pick individual satellites.";
-    } else {
-      confirmBtn.disabled = true;
-      confirmBtn.textContent = "Create Collection";
-      hint.textContent = "Drop or browse a .tle/.txt file to load it into the filterable table.";
-    }
+      confirmBtn.textContent = label(chosen.length);
+      const epoch = chosen.length > 0 ? medianEpochUnixS(chosen) : null;
+      if (chosen.length > SENSOR_DISPLAY_LIMIT) hint.textContent = `Sensors hidden above ${SENSOR_DISPLAY_LIMIT} satellites; turn on in Layers`;
+      else if (epoch !== null) hint.textContent = `Median epoch ${new Date(epoch * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    } else if (mode === "paste") confirmBtn.disabled = input("tle-import-textarea").value.trim().length === 0;
   };
 
   const updateSortHeaders = (): void => {
@@ -204,9 +202,9 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
     if (allEntries.length === 0) {
       summary.textContent = "No satellites loaded";
     } else if (visibleEntries.length < matchedCount) {
-      summary.textContent = `${selectedCount.toLocaleString()} selected · ${visibleEntries.length.toLocaleString()} sampled from ${matchedCount.toLocaleString()} matches (${allEntries.length.toLocaleString()} total)`;
+      summary.textContent = `${selectedCount.toLocaleString()} selected · ${visibleEntries.length.toLocaleString()} sampled of ${matchedCount.toLocaleString()} matches`;
     } else if (matchedCount < allEntries.length) {
-      summary.textContent = `${selectedCount.toLocaleString()} / ${matchedCount.toLocaleString()} matching selected (${allEntries.length.toLocaleString()} total)`;
+      summary.textContent = `${selectedCount.toLocaleString()} / ${matchedCount.toLocaleString()} matches selected`;
     } else {
       summary.textContent = `${selectedCount.toLocaleString()} / ${allEntries.length.toLocaleString()} selected`;
     }
@@ -235,7 +233,7 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
       cell.style.textAlign = "center";
       cell.style.color = "#666";
       cell.style.padding = "16px";
-      cell.textContent = allEntries.length === 0 ? "Loading satellite catalog..." : "No satellites match the current filters.";
+      cell.textContent = allEntries.length === 0 ? "Loading..." : "No matches";
       row.append(cell);
       tbody.append(row);
       notice.hidden = true;
@@ -304,7 +302,7 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
       notice.hidden = false;
       notice.replaceChildren();
       const textSpan = document.createElement("span");
-      textSpan.textContent = `Showing first ${renderCount.toLocaleString()} of ${visibleEntries.length.toLocaleString()} rows (Select All & Create Collection apply to all ${visibleEntries.length.toLocaleString()}).`;
+      textSpan.textContent = `First ${renderCount.toLocaleString()} of ${visibleEntries.length.toLocaleString()} rows`;
       const showBtn = document.createElement("button");
       showBtn.type = "button";
       showBtn.className = "btn tle-btn-sm";
@@ -389,7 +387,7 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
     if (!forceRefresh && masterEntries.length > 0 && (masterSource === preferredSource || liveFresh)) return;
 
     const generation = ++loadGeneration;
-    setLoadStatus(preferredSource === "live" ? "Fetching live CelesTrak active catalog..." : "Loading local active catalog...");
+    setLoadStatus(preferredSource === "live" ? "Fetching from CelesTrak..." : "Loading...");
 
     let text = "";
     let origin = "";
@@ -405,7 +403,7 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
         const fallback = await fetch(localActiveUrl());
         if (!fallback.ok) throw liveError;
         text = await fallback.text();
-        origin = "Local fallback (live unavailable)";
+        origin = "Local (CelesTrak unavailable)";
       }
     } else {
       const response = await fetch(localActiveUrl());
@@ -450,7 +448,7 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
   };
 
   const commitEntries = (entries: readonly TleCatalogEntry[]): void => {
-    if (entries.length === 0) throw new RangeError("Select at least one satellite to import.");
+    if (entries.length === 0) throw new RangeError("Select a satellite first");
     const sensorTemplate = readTleSensor();
     const collectionName = input("tle-collection-name").value.trim() || "TLE Import";
     const collectionColor = input("tle-collection-color").value || "#ffaa00";
@@ -478,7 +476,7 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
         skipped++;
       }
     }
-    if (satellites.length === 0) throw new RangeError("No valid TLE satellites could be propagated at this epoch.");
+    if (satellites.length === 0) throw new RangeError("None of these TLEs can be propagated to this time");
 
     const mission: Mission = context.getMission();
     const nextMission: Mission = {
@@ -489,7 +487,7 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
     };
     const skipNote = skipped > 0 ? ` (${skipped} decayed/invalid skipped)` : "";
     const largeSensorNote = sensorTemplate && nextMission.satellites.length > SENSOR_DISPLAY_LIMIT
-      ? " · enable Layers → Sensors to draw wireframes"
+      ? " · sensors hidden for speed"
       : "";
     context.commitMission(
       nextMission,
@@ -511,7 +509,7 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
 
   const loadCustomTextIntoTable = (text: string, label: string): void => {
     const entries = parseTleCatalog(text);
-    if (entries.length === 0) throw new RangeError("No valid TLE data found.");
+    if (entries.length === 0) throw new RangeError("No TLEs found");
     activeConstellationId = null;
     renderConstellationList();
     setMode("catalog");
@@ -625,23 +623,17 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
   // File & Paste handlers
   on("tle-import-file-input", "change", () => {
     const file = input("tle-import-file-input").files?.[0];
-    if (file) void importFile(file).catch(error => context.report(errorText(error)));
+    if (file) void importFile(file).catch(fail);
     input("tle-import-file-input").value = "";
   });
   on("tle-import-textarea", "input", updateImportButton);
   on("tle-import-paste-clear", "click", () => { input("tle-import-textarea").value = ""; updateImportButton(); });
   on("tle-import-paste-preview", "click", () => loadCustomTextIntoTable(input("tle-import-textarea").value, "Pasted TLEs"));
-  on("tle-import-paste-import", "click", () => {
-    const entries = parseTleCatalog(input("tle-import-textarea").value);
-    if (entries.length === 0) throw new RangeError("No valid TLE data found.");
-    commitEntries(entries);
-  });
-
   // Primary confirm button
   on("tle-import-confirm", "click", () => {
     if (mode === "paste") {
       const entries = parseTleCatalog(input("tle-import-textarea").value);
-      if (entries.length === 0) throw new RangeError("No valid TLE data found.");
+      if (entries.length === 0) throw new RangeError("No TLEs found");
       commitEntries(entries);
       return;
     }
@@ -660,7 +652,7 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
   dropZone.addEventListener("drop", e => {
     e.preventDefault();
     const file = e.dataTransfer?.files?.[0];
-    if (file) attempt(() => void importFile(file).catch(error => context.report(errorText(error))));
+    if (file) attempt(() => void importFile(file).catch(fail));
   }, events);
 
   syncTleSensorFields();

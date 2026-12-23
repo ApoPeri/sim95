@@ -38,7 +38,7 @@ test("the globe starts on the light Earth maps and leaves clouds and 8K maps for
   }
   expect(maps.normalStrength).toBeGreaterThan(0);
   expect([...responses.entries()].sort()).toEqual([
-    ["earth-day-4k.jpg", 200], ["earth-night-4k.jpg", 200], ["earth-normal-2k.jpg", 200],
+    ["earth-day-4k.webp", 200], ["earth-night-4k.webp", 200], ["earth-normal-2k.webp", 200],
   ]);
   expect(errors).toEqual([]);
 });
@@ -58,7 +58,7 @@ test("the Clouds toggle owns the only cloud shell in the scene", async ({ page }
     viewer.scene.traverse(object => { if (object.material?.uniforms?.["cloudTexture"] !== undefined) found.push(object); });
     return { total: found.length, visible: found.filter(object => object.visible).length, controlled: found.filter(object => object === viewer.cloudsMesh).length };
   });
-  // The 11 MB cloud map loads the first time clouds are turned on.
+  // The 5.6 MB cloud map loads the first time clouds are turned on.
   expect(await shells()).toEqual({ total: 0, visible: 0, controlled: 0 });
   await openLayers(page);
   await page.locator("#show-clouds").check();
@@ -85,4 +85,16 @@ test("the surface grid is off by default and follows the Grid toggle", async ({ 
   await expect.poll(visibleGridLines).toBe(3);
   await page.locator("#show-grid").uncheck();
   await expect.poll(visibleGridLines).toBe(0);
+});
+
+test("glow is off until asked for and draws without a shader error", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("pageerror", error => problems.push(error.message));
+  page.on("console", message => { if (/THREE|WebGL|shader/i.test(message.text()) && ["error", "warning"].includes(message.type()) && !/ReadPixels|GPU stall/i.test(message.text())) problems.push(message.text()); });
+  await page.goto("/");
+  await expect(page.locator("canvas.orbit-canvas")).toBeVisible();
+  await expect(page.locator("#show-glow")).not.toBeChecked();
+  await page.locator("#show-glow").evaluate((box: HTMLInputElement) => { box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true })); });
+  await page.waitForTimeout(1500);
+  expect(problems).toEqual([]);
 });

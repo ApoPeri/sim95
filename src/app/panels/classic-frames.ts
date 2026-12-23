@@ -123,7 +123,7 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
         </details>
         <div id="frames-modal-warning" class="frames-warning" role="note"></div>
         <div id="frames-modal-status" role="status" class="frames-status"></div>
-        <label style="display: flex; align-items: center; gap: 4px; margin-bottom: 8px"><input type="checkbox" id="frames-modal-remember" />Don't ask on launch</label>
+        <label style="display: flex; align-items: center; gap: 4px; margin-bottom: 8px"><input type="checkbox" id="frames-modal-remember" />Remember frame selection on launch</label>
         <div id="frames-modal-actions" style="display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap"></div>
       </div>
     </div>`;
@@ -192,7 +192,7 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
         ...satellite, propagator: choice,
         ...(choice === "numerical" ? { forceModel: satellite.forceModel ?? DEFAULT_NUMERICAL_FORCE_MODEL } : {}),
       }),
-    }, `Propagator set to ${propagatorSelect.selectedOptions[0]?.textContent?.split(" · ")[0] ?? choice} for all Earth-centred, non-TLE satellites.`);
+    }, `Propagator set to ${propagatorSelect.selectedOptions[0]?.textContent?.split(" · ")[0] ?? choice}`);
     return true;
   };
   propagatorSelect.addEventListener("change", updateWarning, { signal: context.signal });
@@ -216,7 +216,7 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
     statusBar.textContent = model.eop ? baseStatusText.replace("simplified ECI/ECEF", "GCRF/ITRF (IAU-76/FK5)") : baseStatusText;
     statusBar.title = model.eop
       ? `IAU-76/FK5 reduction with IAU-1980 nutation, IERS corrections, UT1, polar motion and leap seconds. ${describeTable(model.eop)}; downloaded ${new Date(loadedAt).toISOString().slice(0, 16).replace("T", " ")} UTC${stale ? " (offline: using cached copy)" : ""}.`
-      : "Uniform fixed-pole Earth rotation; not GCRF/ITRF. View → Frames & Propagator… to switch.";
+      : "Uniform Earth rotation. Change in View > Frames & Propagator";
   };
 
   const rememberChoice = (choice: "advanced" | "simplified"): void => writePreference(remember.checked ? choice : null);
@@ -275,7 +275,7 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
       }
     });
     const cancel = button("Cancel", "frames-dismiss");
-    cancel.addEventListener("click", () => { busy?.abort(); if (!on) rememberChoice("simplified"); close(); });
+    cancel.addEventListener("click", () => { busy?.abort(); close(); });
     if (on) {
       const refresh = button("Refresh tables", "frames-refresh");
       refresh.disabled = busy !== null;
@@ -303,10 +303,7 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
     overlay.querySelector<HTMLButtonElement>("#frames-modal-actions button")?.focus();
   }
 
-  overlay.querySelector("#frames-modal-close")!.addEventListener("click", () => {
-    if (isSimplifiedFrames() && !busy) rememberChoice("simplified");
-    close();
-  }, { signal: context.signal });
+  overlay.querySelector("#frames-modal-close")!.addEventListener("click", close, { signal: context.signal });
   overlay.addEventListener("keydown", event => { if (event.key === "Escape") close(); }, { signal: context.signal });
   context.signal.addEventListener("abort", () => { busy?.abort(); overlay.remove(); });
   context.registerAction("frames-settings", open);
@@ -314,6 +311,4 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
 
   const preference = readPreference();
   if (preference === "advanced") void enable(false, true);
-  // An embedded view never asks: it runs on the simplified frames unless this browser chose otherwise.
-  else if (preference === null && !document.body.classList.contains("embed")) open();
 }

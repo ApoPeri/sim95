@@ -1,0 +1,96 @@
+// Renders synthetic imagery off the main thread. Several of these run at once for an optical
+// image, each on its own band of rows (see imaging-client.ts).
+import { createIau76Fk5Model, type EopTable } from "../../core/frames/earth-orientation.ts";
+import { getEarthOrientationModel, setEarthOrientationModel } from "../../core/frames/frames.ts";
+import { renderNei } from "../../core/imaging/nei.ts";
+import { finishOptical, renderOptical, renderOpticalRows } from "../../core/imaging/optical.ts";
+import { sarCollectionFromMission, type SarImage, simulateSar } from "../../core/imaging/sar.ts";
+import { type GroundMap, groundMapFromTiles, type GroundTiles } from "../../core/imaging/ground-map.ts";
+import { type EarthMap, renderSpaceView } from "../../core/imaging/space-view.ts";
+import { generateMapScene, generateScene, type SyntheticScene } from "../../core/imaging/scene.ts";
+import { NO_MAP_DATA } from "./imaging-protocol.ts";
+import type { ImagingJob, ImagingRequest, ImagingResults, SarJob, SceneSource } from "./imaging-protocol.ts";
+
+/** The latest scene; re-renders in new light reuse it, with the sky view and waves cached on it. */
+let current: { key: string; scene: SyntheticScene } | null = null;
+
+/** The last few of something by key. */
+class Recent<T> {
+  private readonly items = new Map<string, T>();
+  private readonly most: number;
+  constructor(most: number) { this.most = most; }
+  get(key: string): T | undefined { const item = this.items.get(key); if (item !== undefined) { this.items.delete(key); this.items.set(key, item); } return item; }
+  set(key: string, item: T): T { this.items.delete(key); this.items.set(key, item); if (this.items.size > this.most) this.items.delete(this.items.keys().next().value!); return item; }
+}
+const tiles = new Recent<GroundTiles>(8), maps = new Recent<GroundMap>(4), liveScenes = new Recent<SyntheticScene>(4);
+
+function build(source: SceneSource): SyntheticScene {
+  const { sizeM, cells, seed, center } = source;
+  if (source.kind !== "map") return generateScene({ kind: source.kind, center, sizeM, cells, seed });
+  const key = source.groundKey ?? "", ground = source.ground ? tiles.set(key, source.ground) : tiles.get(key);
+  if (!ground) throw new Error(NO_MAP_DATA);
+  // A clip or a live view of one place builds its scene again for every frame, on the same map.
+  const mapKey = [key, center.latitudeRad, center.longitudeRad, sizeM].join("|"), map = maps.get(mapKey) ?? maps.set(mapKey, groundMapFromTiles(ground, center, sizeM));
+  return generateMapScene(map, { sizeM, cells, seed, timeS: source.timeS ?? 0, anchorM: source.anchorM ?? [0, 0] });
+}
+
+function liveScene(source: SceneSource): SyntheticScene {
+  return liveScenes.get(source.key) ?? (source.timeS === undefined || source.kind !== "map" ? liveScenes.set(source.key, build(source)) : build(source));
+}
+
+function scene(key: string): SyntheticScene {
+  if (current?.key !== key) throw new Error("The scene is no longer loaded. Press Render again.");
+  return current.scene;
+}
+
+function radar(over: SyntheticScene, { mission, transmitterId, receiverIds, timeUnixS, systems, options }: SarJob): SarImage {
+  return simulateSar(over, { ...sarCollectionFromMission(mission, transmitterId, receiverIds, timeUnixS, systems), ...options });
+}
+
+let globe: Promise<{ day: EarthMap; night: EarthMap }> | null = null;
+/** The globe's day and night maps, loaded once. */
+function earthMaps(textures: string): Promise<{ day: EarthMap; night: EarthMap }> {
+  const load = async (name: string): Promise<EarthMap> => {
+    const response = await fetch(new URL(name, textures));
+    if (!response.ok) throw new Error(`The Earth map did not load (HTTP ${response.status}).`);
+    const bitmap = await createImageBitmap(await response.blob()), { width, height } = bitmap;
+    const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("The Earth map could not be read.");
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return { data: context.getImageData(0, 0, width, height).data, width, height };
+  };
+  globe ??= Promise.all([load("earth-day-4k.webp"), load("earth-night-4k.webp")]).then(([day, night]) => ({ day, night }), error => { globe = null; throw error; });
+  return globe;
+}
+
+type Done = { result: ImagingResults[keyof ImagingResults]; transfer: ArrayBufferLike[] };
+function run(job: ImagingJob): Done | Promise<Done> {
+  switch (job.kind) {
+    case "scene": if (current?.key !== job.source.key) { current = null; current = { key: job.source.key, scene: build(job.source) }; } return { result: null, transfer: [] };
+    case "opticalRows": { const rows = renderOpticalRows(scene(job.sceneKey), job.options, job.rowStart, job.rowEnd); return { result: rows, transfer: [rows.buffer] }; }
+    case "opticalFinish": { const image = finishOptical(job.patch, job.options, job.radiance); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
+    case "opticalFrame": { const image = renderOptical(scene(job.sceneKey), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
+    case "liveOptical": { const image = renderOptical(liveScene(job.source), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
+    case "liveSar": return { result: radar(liveScene(job.source), job.job), transfer: [] };
+    case "sar": return { result: radar(scene(job.sceneKey), job.job), transfer: [] };
+    case "space": return earthMaps(job.textures).then(maps => { const rgba = renderSpaceView(job.look, maps, job.sizePx); return { result: rgba, transfer: [rgba.buffer] }; });
+    case "nei": return { result: renderNei(job.options), transfer: [] };
+  }
+}
+
+function applyFrames(eop: EopTable | null): void {
+  if (eop === null) { if (getEarthOrientationModel().eop) setEarthOrientationModel(null); }
+  else if (getEarthOrientationModel().eop?.id !== eop.id) setEarthOrientationModel(createIau76Fk5Model(eop));
+}
+
+globalThis.addEventListener("message", async (event: MessageEvent<ImagingRequest>) => {
+  const { id, eop, job } = event.data;
+  try {
+    applyFrames(eop);
+    const { result, transfer } = await run(job);
+    globalThis.postMessage({ id, result }, { transfer: transfer as ArrayBuffer[] });
+  } catch (error) {
+    globalThis.postMessage({ id, error: error instanceof Error ? error.message : String(error) });
+  }
+});

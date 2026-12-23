@@ -1,13 +1,11 @@
 import { compareControlLoop } from "../../core/maneuvers/control-loop.ts";
 import { predictContacts } from "../../core/access/contacts.ts";
 import { analyzeCoverage, type AnalysisProgress } from "../../core/access/coverage.ts";
-import type { CoverageVisibilityKernel } from "../../core/access/coverage-kernel.ts";
 import { createIau76Fk5Model } from "../../core/frames/earth-orientation.ts";
 import { getEarthOrientationModel, setEarthOrientationModel } from "../../core/frames/frames.ts";
 import { findSensorContacts } from "../../core/access/sensor-contacts.ts";
 import { runStudy } from "../../core/study/study-runner.ts";
-import { instantiateCoverageVisibilityKernel } from "../../wasm/coverage-visibility-kernel.ts";
-import coverageKernelUrl from "../../wasm/build/coverage-visibility.wasm?url";
+import { loadCoverageKernel } from "./load-coverage-kernel.ts";
 import type { AnalysisRequest, AnalysisResponse } from "./analysis-protocol.ts";
 
 function send(response: AnalysisResponse): void {
@@ -25,19 +23,6 @@ function drain<T>(analysis: Generator<AnalysisProgress, T, void>, request: Analy
       lastPosted = completed;
     }
   }
-}
-
-let coverageKernel: Promise<CoverageVisibilityKernel | undefined> | undefined;
-
-function loadCoverageKernel(): Promise<CoverageVisibilityKernel | undefined> {
-  coverageKernel ??= fetch(coverageKernelUrl)
-    .then(response => {
-      if (!response.ok) throw new Error(`coverage kernel request failed with HTTP ${response.status}`);
-      return response.arrayBuffer();
-    })
-    .then(instantiateCoverageVisibilityKernel)
-    .catch(() => undefined);
-  return coverageKernel;
 }
 
 // Match the main thread's frames; the table is re-sent with each job but only

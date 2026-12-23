@@ -31,7 +31,7 @@ export function initSatelliteMenu(context: ClassicContext, getViewer: () => Orbi
   let satelliteId: string | null = null;
   const satellite = (): SatelliteAsset => {
     const asset = context.getMission().satellites.find(item => item.id === satelliteId);
-    if (!asset) throw new RangeError("That satellite is no longer in the scenario");
+    if (!asset) throw new RangeError("That satellite is gone");
     return asset;
   };
   const replace = (asset: SatelliteAsset, message: string): void => {
@@ -96,21 +96,22 @@ export function initSatelliteMenu(context: ClassicContext, getViewer: () => Orbi
       { kind: "title", label: asset.name },
       { kind: "action", label: "Focus Camera", action: "satmenu-focus" },
       { kind: "action", label: "Properties", action: "satmenu-properties" },
+      ...(asset.centralBody === "moon" ? [] : [{ kind: "action", label: "Live View", action: "satellite-live-view" } as const]),
       { kind: "separator" },
       asset.bus
         ? { kind: "action", label: "3D Model", action: "satmenu-model", checked: modelOn }
-        : { kind: "action", label: "Add Spacecraft Bus (3D Model)", action: "satmenu-model", title: "Gives this satellite the default bus so its 3D model and attitude rings can be shown" },
+        : { kind: "action", label: "Add Bus (3D Model)", action: "satmenu-model" },
       { kind: "action", label: "Attitude Rings", action: "satmenu-rings", checked: modelOn && isChecked("show-rings") },
       ...(asset.ephemeris ? [] : [{ kind: "action", label: "Orbit Handles", action: "satmenu-orbit-handles", checked: isChecked("show-orbit-handles") } as const]),
       ...(offset && (offset.azimuthRad !== 0 || offset.elevationRad !== 0) ? [{ kind: "action", label: "Reset Attitude Offset", action: "satmenu-reset-attitude" } as const] : []),
       { kind: "separator" },
-      { kind: "action", label: "Sensors", action: "satmenu-sensors", checked: isChecked("show-sensors"), title: "Shows sensor footprints for all satellites" },
-      { kind: "action", label: "Orbit Trails", action: "satmenu-trails", checked: isChecked("show-trails"), title: "Shows orbit trails for all satellites" },
-      { kind: "action", label: "Names", action: "satmenu-names", checked: isChecked("show-names"), title: "Shows name labels for all satellites" },
+      { kind: "action", label: "Sensors", action: "satmenu-sensors", checked: isChecked("show-sensors"), title: "All satellites" },
+      { kind: "action", label: "Orbit Trails", action: "satmenu-trails", checked: isChecked("show-trails"), title: "All satellites" },
+      { kind: "action", label: "Names", action: "satmenu-names", checked: isChecked("show-names"), title: "All satellites" },
       { kind: "separator" },
-      { kind: "action", label: "Add Sensor...", action: "add-sensor" },
-      { kind: "action", label: "Rename...", action: "rename" },
-      { kind: "action", label: "Change Colour...", action: "satmenu-color" },
+      { kind: "action", label: "Add Sensor", action: "add-sensor" },
+      { kind: "action", label: "Rename", action: "rename" },
+      { kind: "action", label: "Color...", action: "satmenu-color" },
       { kind: "action", label: "Duplicate", action: "duplicate" },
       { kind: "separator" },
       { kind: "action", label: "Delete", action: "delete" },

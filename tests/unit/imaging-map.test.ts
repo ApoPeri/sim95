@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { decodeVectorTile, groundElevation, groundFeatures, tilePosition, tilesAround, type GroundMap } from "../../src/core/imaging/ground-map.ts";
+import { generateMapScene, MATERIAL } from "../../src/core/imaging/scene.ts";
+import { encodeVectorTile } from "./vector-tile-fixture.ts";
+
+const DEG = Math.PI / 180;
+const center = { latitudeRad: 51.5 * DEG, longitudeRad: -0.12 * DEG, heightM: 0 };
+const at = tilePosition(center.latitudeRad, center.longitudeRad, 14), tile = { z: 14, x: Math.floor(at.x), y: Math.floor(at.y) };
+const metresPerUnit = 40_075_017 * Math.cos(center.latitudeRad) / 2 ** 14 / 4096;
+/** Local east, north metres to tile units. */
+const unit = (e: number, n: number): [number, number] => [Math.round((at.x - tile.x) * 4096 + e / metresPerUnit), Math.round((at.y - tile.y) * 4096 - n / metresPerUnit)];
+/** Clockwise on the tile (y down): an outer ring; reversed, a hole. */
+const box = (e: number, n: number, half: number): [number, number][] => [unit(e - half, n + half), unit(e + half, n + half), unit(e + half, n - half), unit(e - half, n - half)];
+const level = (part: Pick<GroundMap, "areas" | "buildings" | "lines">): GroundMap => ({ center, ...part, elevation: null, regionRgb: null });
+
+test("vector tiles decode to the features that went in, and damaged ones are refused", () => {
+  const bytes = encodeVectorTile([
+    { layer: "building", type: 3, tags: { render_height: 300, name: "tower" }, paths: [[[0, 0], [2048, 0], [2048, 4096]]] },
+    { layer: "place", type: 2, tags: {}, paths: [[[1, 1], [2, 2]]] },
+  ]);
+  const features = decodeVectorTile(bytes, new Set(["building"]));
+  assert.equal(features.length, 1);
+  assert.deepEqual({ ...features[0]!.tags }, { render_height: 300, name: "tower" });
+  assert.deepEqual([...features[0]!.paths[0]!], [0, 0, 0.5, 0, 0.5, 1, 0, 0], "the ring is closed");
+  assert.throws(() => decodeVectorTile(bytes.slice(0, bytes.length - 20), new Set(["building"])), /cut short|malformed/);
+  assert.equal(decodeVectorTile(new Uint8Array(0), new Set(["building"])).length, 0);
+});
+
+test("tiles about a point cover the square, wrap at the antimeridian and stop near the poles", () => {
+  assert.ok(tilesAround(center, 800, 14).some(item => item.x === tile.x && item.y === tile.y));
+  const fiji = tilesAround({ latitudeRad: -17 * DEG, longitudeRad: Math.PI }, 800, 14);
+  assert.deepEqual([...new Set(fiji.map(item => item.x))].sort((a, b) => a - b), [0, 2 ** 14 - 1]);
+  assert.ok(tilesAround({ latitudeRad: 80 * DEG, longitudeRad: 0 }, 20_000, 14).length <= 16);
+  assert.throws(() => tilesAround({ latitudeRad: 88 * DEG, longitudeRad: 0 }, 800, 14), /85/);
+});
+
+test("map features land where they are, at their own height", () => {
+  const features = groundFeatures(encodeVectorTile([
+    // Two buildings in one feature, the first with a courtyard.
+    { layer: "building", type: 3, tags: { render_height: 40 }, paths: [box(100, 50, 30), box(100, 50, 10).reverse(), box(-100, 50, 15)] },
+    { layer: "water", type: 3, tags: { class: "river" }, paths: [box(0, -150, 40)] },
+    { layer: "landcover", type: 3, tags: { class: "wood" }, paths: [box(-120, -120, 40)] },
+    { layer: "transportation", type: 2, tags: { class: "primary" }, paths: [[unit(-190, 0), unit(190, 0)]] },
+    { layer: "transportation", type: 2, tags: { class: "primary", brunnel: "tunnel" }, paths: [[unit(0, 190), unit(0, 100)]] },
+  ]), tile, center, 400);
+  assert.equal(features.buildings.length, 2);
+  assert.equal(features.buildings[0]!.rings.length, 2);
+  assert.equal(features.lines.length, 1, "tunnels are left out");
+  const scene = generateMapScene(level(features), { sizeM: 400, cells: 200, seed: 3 });
+  const cell = (e: number, n: number) => Math.floor((n + 200) / 2) * 200 + Math.floor((e + 200) / 2);
+  assert.ok(Math.abs(scene.surfaceM[cell(80, 50)]! - 40) < 4, "roof height");
+  assert.ok(scene.surfaceM[cell(100, 50)]! < 20, "the courtyard is open");
+  assert.ok(Math.abs(scene.surfaceM[cell(-100, 50)]! - 40) < 5, "the second building stands apart");
+  assert.equal(scene.material[cell(0, -150)], MATERIAL.water);
+  assert.equal(scene.material[cell(0, 2)], MATERIAL.asphalt);
+  let wood = 0;
+  for (let e = -150; e < -90; e += 2) for (let n = -150; n < -90; n += 2) if (scene.material[cell(e, n)] === MATERIAL.forest) wood += 1;
+  assert.ok(wood > 300, `trees in the wood: ${wood} of 900 cells`);
+  for (let index = 0; index < scene.surfaceM.length; index += 1) assert.ok(scene.surfaceM[index]! >= scene.terrainM[index]! - 1e-3 && Number.isFinite(scene.surfaceM[index]!));
+  assert.deepEqual(generateMapScene(level(features), { sizeM: 400, cells: 200, seed: 3 }).albedo, scene.albedo, "same map, same seed, same scene");
+});
+
+test("elevation tiles decode, interpolate across tile edges and shape the ground", () => {
+  // 100 m at the west of the world rising 0.5 m per pixel to the east.
+  const span = tilesAround(center, 3000, 14), tiles = span.map(item => {
+    const rgba = new Uint8Array(256 * 256 * 4);
+    for (let y = 0; y < 256; y += 1) for (let x = 0; x < 256; x += 1) {
+      const value = 32768 + 100 + 0.5 * ((item.x - span[0]!.x) * 256 + x);
+      rgba.set([Math.floor(value / 256), Math.floor(value) % 256, (value % 1) * 256, 255], (y * 256 + x) * 4);
+    }
+    return { tile: item, rgba, side: 256 };
+  });
+  const elevation = groundElevation(tiles, center, 2000)!;
+  const { heightsM, side, spanM } = elevation, slope = 0.5 / (metresPerUnit * 16);
+  for (let col = 1; col < side; col += 1) assert.ok(Math.abs((heightsM[col]! - heightsM[col - 1]!) / (spanM / (side - 1)) - slope) < slope * 0.05);
+  const scene = generateMapScene({ ...level({ areas: [], buildings: [], lines: [] }), elevation }, { sizeM: 2000, cells: 200 });
+  assert.ok(Math.abs(scene.terrainM[100 * 200 + 199]! - scene.terrainM[100 * 200]! - slope * 1990) < 1);
+  assert.ok(Math.abs(scene.terrainM[100 * 200 + 100]!) < 1, "heights count from the scene's centre");
+  assert.equal(groundElevation([], center, 800), null);
+});
+
+test("a clip's ground holds still as the view moves over it, and its traffic drives", () => {
+  const lines = (shiftE: number) => groundFeatures(encodeVectorTile([
+    { layer: "landcover", type: 3, tags: { class: "wood" }, paths: [box(-60, 90, 60)] },
+    { layer: "building", type: 3, tags: { render_height: 20 }, paths: [box(60, -90, 20)] },
+    { layer: "transportation", type: 2, tags: { class: "primary" }, paths: [[unit(-300, 0), unit(300, 0)]] },
+  ]), tile, { ...center, longitudeRad: center.longitudeRad + shiftE / (6_378_137 * 1.00206 * Math.cos(center.latitudeRad)) }, 400);
+  const options = { sizeM: 400, cells: 200, seed: 3 };
+  const still = generateMapScene(level(lines(0)), options), moved = generateMapScene(level(lines(40)), { ...options, anchorM: [40, 0] });
+  // 40 m is 20 cells: the same ground lies 20 columns further west.
+  let same = 0, all = 0;
+  for (let iy = 10; iy < 190; iy += 1) for (let ix = 30; ix < 190; ix += 1) {
+    all += 1;
+    if (Math.abs(still.albedo[(iy * 200 + ix) * 3 + 1]! - moved.albedo[(iy * 200 + ix - 20) * 3 + 1]!) < 0.01) same += 1;
+  }
+  assert.ok(same / all > 0.97, `${(100 * same / all).toFixed(1)} % of the ground is the same`);
+  const later = generateMapScene(level(lines(0)), { ...options, timeS: 1 });
+  assert.notDeepEqual([...later.surfaceM], [...still.surfaceM], "vehicles have moved");
+  assert.deepEqual([...generateMapScene(level(lines(0)), { ...options, timeS: 1 }).albedo], [...later.albedo], "the same time gives the same scene");
+});
+
+test("water cut at a tile's edge lies at one level, whatever the terrain under each piece", () => {
+  const side = 41, spanM = 440, heightsM = Float32Array.from({ length: side * side }, (_, k) => (k % side) / side * 12);
+  const ring = (e0: number, e1: number) => new Float32Array([e0, -150, e1, -150, e1, 150, e0, 150, e0, -150]);
+  const area = (e0: number, e1: number) => ({ layer: "water", kind: "ocean", rings: [ring(e0, e1)] }) as GroundMap["areas"][number];
+  const scene = generateMapScene({ center, areas: [area(-150, 0), area(0, 150)], buildings: [], lines: [], elevation: { heightsM, side, spanM }, regionRgb: null }, { sizeM: 400, cells: 200, seed: 3 });
+  const levels = new Set<number>();
+  for (let index = 0; index < scene.material.length; index += 1) if (scene.material[index] === MATERIAL.water) levels.add(scene.surfaceM[index]!);
+  assert.equal(levels.size, 1);
+});

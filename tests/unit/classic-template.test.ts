@@ -9,7 +9,7 @@ test("classic shell retains the original stylesheet, control IDs and labels", ()
   const result = classicTemplate(original);
   assert.equal(result.match(/<style>[\s\S]*?<\/style>/)?.[0], original.match(/<style>[\s\S]*?<\/style>/)?.[0]);
   assert.deepEqual([...result.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]), [...original.split('<script type="importmap">')[0]!.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]));
-  for (const label of ["Old Reliable", "Scenario Objects", ">Props<", ">Network<", ">Covg<", ">Trails<", "Camera Cinematic Editor"]) assert.ok(result.includes(label));
+  for (const label of ["Old Reliable", ">Objects<", ">Properties<", ">Network<", ">Analysis<", ">Trails<", "Camera Editor"]) assert.ok(result.includes(label));
 });
 
 test("classic shell loads only the modular controller, without legacy runtime or inline event execution", () => {

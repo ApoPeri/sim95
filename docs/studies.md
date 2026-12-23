@@ -207,10 +207,10 @@ of equal revisit form a patchwork. `wholeCell` gives the revisit of an area inst
 spacing sets the size of that area. Choose the spacing to match the area you care about, for
 example a 1° cell for a city-sized region.
 
-The Analysis tab's coverage panel joins the two into one option, **Small Sensor**, which turns
+The Analysis tab's coverage panel joins the two into one option, **Small sensor**, which turns
 both on (it is off by default). When the scenario has a sensor small enough for either problem (a
 footprint shorter than the ground covered in one step, or a swath narrower than the grid spacing),
-the panel asks "Are you using a small sensor?" and offers to turn it on. The **?** beside the
+the panel says coverage may look patchy and offers to turn it on. The **?** beside the
 option names that sensor and explains what the option does in plain terms.
 
 The `network` analysis uses the live network as drawn: each constellation's `network` settings,
@@ -220,6 +220,26 @@ The Report tab shows each analysis's headline figures side by side across cases,
 case highlighted, and each case's full table folded underneath. **Export CSV** writes every
 figure and row tagged with analysis and case. **Export Report** writes the plain-text report the
 command line prints.
+
+## Parameter sweeps
+
+**Analysis > Parameter Sweep** (Advanced) varies up to six settings together and runs every
+combination, up to 2,000. Nothing needs declaring in the file: it offers the study's `parameters`,
+each constellation's size, planes, phasing, altitude and inclination, and each satellite's elements,
+sensor half-angles and site positions and masks. The runs start from the scenario as shown, with the
+active case applied. Choose from the analyses the file declares, plus ground contacts, coverage,
+sensor coverage and sensor contacts. **Duration** applies to those four; declared analyses keep their
+own.
+
+Results appear in a parallel coordinates plot, one line per run and one axis per variable or result:
+
+- Drag along an axis to keep only the runs that pass through that range. Click the axis to clear it.
+- Click an axis title to colour the runs by it, or drag the title to move the axis.
+- Click a line or a table row to pick a run. **Load Run** applies it to the scenario (Undo reverts it).
+
+Combinations that are not a valid scenario, such as 10 satellites in 4 planes, are counted and left
+out of the plot. **Export CSV** lists them with the reason. A sweep's settings and results are not
+saved in the file.
 
 ## Saved view: `view`
 
@@ -235,13 +255,13 @@ command line prints.
 - `follow`: an asset id, `"earth"` or `"moon"`.
 - `camera`: `{ "position", "target", "up" }`, used when nothing is followed. These are scene
   coordinates in Earth radii, best captured rather than written by hand.
-- `display`: any of `trails`, `names`, `sensors`, `satellites`, `model`, `rings`, `clouds`, `grid`,
+- `display`: any of `trails`, `names`, `sensors`, `satellites`, `model`, `rings`, `clouds`, `grid`, `haze`, `glow`,
   `eciAxes`, `ecefAxes`, `moon`, `lagrangePoints`, `earthMoonRotating`, `isl`, `downlinks`,
   `moverLinks`, `route`, `linkLengths`. Settings left out keep their current state.
 - `tab`: `properties`, `links`, `analysis`, `coord` or `report`.
 
-**Save View to Scenario** on the Report tab captures all of this from the current screen.
-**Restore Saved View** puts it back.
+**Save View** on the Report tab captures all of this from the current screen.
+**Restore View** puts it back.
 
 ## Radios and link budgets
 

@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "name": "NEI: imaging a spaceplane from orbit",
+  "epochUnixS": 1796505000,
+  "groups": [],
+  "satellites": [
+    {
+      "id": "imager",
+      "name": "Imager-1",
+      "color": "#ffd24e",
+      "groupId": null,
+      "orbit": {
+        "semiMajorAxisM": 6970560.340703962,
+        "eccentricity": 0.0001,
+        "inclinationRad": 0.9005898940290741,
+        "raanRad": 4.149462961067034,
+        "argumentOfPeriapsisRad": 0,
+        "meanAnomalyRad": 5.243171715208572,
+        "epochUnixS": 1796505000
+      },
+      "propagator": "j2",
+      "sensors": [],
+      "role": "NEI imager (high-resolution optical)",
+      "notes": "High-resolution optical imager used for non-Earth imaging: 1.1 m aperture, 13.3 m focal length, 8 µm pixels (0.6 µrad IFOV, about 12 cm per pixel at 196 km)."
+    },
+    {
+      "id": "spaceplane",
+      "name": "Spaceplane",
+      "color": "#e8e8e8",
+      "groupId": null,
+      "orbit": {
+        "semiMajorAxisM": 6778137,
+        "eccentricity": 0.0001,
+        "inclinationRad": 0.9005898940290741,
+        "raanRad": 4.142132578208656,
+        "argumentOfPeriapsisRad": 0,
+        "meanAnomalyRad": 5.187344710645509,
+        "epochUnixS": 1796505000
+      },
+      "propagator": "j2",
+      "sensors": [],
+      "role": "NEI target: spaceplane",
+      "notes": "A small uncrewed winged orbital vehicle, about 8.9 m long with a 4.5 m span, flying bay-up with its doors open and one 2.8 m square solar array deployed on a boom. The NEI window draws it from the procedural spaceplane model."
+    }
+  ],
+  "stations": [],
+  "movers": [],
+  "study": {
+    "summary": "Non-Earth imaging: a high-resolution imaging satellite photographs a spaceplane from about 196 km. Open Analysis → Synthetic Imagery, choose NEI, press Next Opportunity, then Render.",
+    "objective": "Show what a commercial-class optical imager resolves of a small spacecraft, and how range, lighting and background change the picture.",
+    "questions": [
+      "What does the imager resolve of the vehicle at closest approach (about 12 cm per pixel)?",
+      "How do the Sun angle and the ocean or cloud behind the target change the image over the pass?",
+      "How much do diffraction, jitter, background smear and compression soften the product?"
+    ],
+    "assumptions": [
+      "J2 propagation.",
+      "The spaceplane flies nose along its velocity, bay toward zenith; its array tracks the Sun about the boom.",
+      "The spaceplane is a generic procedural model, not a model of any particular vehicle."
+    ],
+    "limitations": [
+      "Single-scattering atmosphere behind the target, no light reflected between the vehicle's own surfaces, no sensor smear of the target itself."
+    ],
+    "tags": [
+      "imaging",
+      "NEI",
+      "optical",
+      "RPO",
+      "example"
+    ],
+    "durationS": 86400
+  }
+}

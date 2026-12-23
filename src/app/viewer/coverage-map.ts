@@ -57,7 +57,7 @@ export function openCoverageMap(result: CoverageResult, metric: CoverageMetric, 
   };
   // The basemap is the body the grid lies on; both maps are equirectangular, longitude 0 at the centre.
   const lunar = options.body === "moon";
-  const basemapUrl = new URL(lunar ? "textures/moon-color-2k.jpg" : "textures/earth-day.jpg", window.location.href).href;
+  const basemapUrl = new URL(lunar ? "textures/moon-color-2k.jpg" : "textures/earth-day.webp", window.location.href).href;
   const payloadJson = JSON.stringify(payload).replaceAll("<", "\\u003c");
   const metricsJson = JSON.stringify(METRICS);
   const popup = window.open("", "coverage-gap-map", "width=1100,height=760,resizable=yes,scrollbars=yes");

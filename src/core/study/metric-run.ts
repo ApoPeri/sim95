@@ -17,6 +17,7 @@ import type { CentralBody, GeodeticPosition, Mission, Vector3 } from "../types.t
 export interface MetricSpan { readonly startUnixS: number; readonly durationS: number; readonly stepS: number }
 export interface MetricResult {
   readonly summary: readonly (readonly [string, string])[];
+  readonly figures: readonly { readonly label: string; readonly value: number | null; readonly unit: string }[];
   readonly table: { readonly headers: readonly string[]; readonly rows: readonly (readonly (string | number | boolean | null)[])[] };
 }
 
@@ -182,10 +183,14 @@ export function runMetric(mission: Mission, metric: MetricFields, span: MetricSp
     ["Maximum", count ? `${format(max, metric.unit)} at ${clock(maxAt)}` : "—"],
     ["Mean", count ? format(sum / count, metric.unit) : "—"],
   ];
+  const unit = metric.unit ?? "", some = (value: number): number | null => count ? value : null;
+  const figures: { label: string; value: number | null; unit: string }[] = [
+    { label: "Minimum", value: some(min), unit }, { label: "Maximum", value: some(max), unit }, { label: "Mean", value: some(sum / count), unit },
+  ];
   if (!compiled.condition) {
     const every = Math.max(1, Math.ceil(series.length / MAX_SERIES_ROWS));
     return {
-      summary,
+      summary, figures,
       table: { headers: ["Time", "Offset (s)", metric.unit ? `Value (${metric.unit})` : "Value"], rows: series.filter((_, index) => index % every === 0 || index === series.length - 1).map(([offset, value]) => [clock(offset), Math.round(offset), Number.isFinite(value) ? Number(value.toPrecision(6)) : null]) },
     };
   }
@@ -202,8 +207,12 @@ export function runMetric(mission: Mission, metric: MetricFields, span: MetricSp
     ["Longest gap", hours(longestGap)],
     ["First holds", intervals.length ? clock(intervals[0]!.start) : "never"],
   );
+  figures.push(
+    { label: "Condition holds", value: 100 * trueTime / span.durationS, unit: "%" }, { label: "Intervals", value: intervals.length, unit: "" },
+    { label: "Longest interval", value: longestTrue / 3600, unit: "h" }, { label: "Longest gap", value: longestGap / 3600, unit: "h" },
+  );
   return {
-    summary,
+    summary, figures,
     table: {
       headers: ["Start", "End", "Duration (min)", metric.unit ? `Low (${metric.unit})` : "Low", metric.unit ? `High (${metric.unit})` : "High"],
       rows: intervals.slice(0, MAX_INTERVAL_ROWS).map(interval => [clock(interval.start), clock(interval.end), Number(((interval.end - interval.start) / 60).toFixed(2)), Number.isFinite(interval.low) ? Number(interval.low.toPrecision(5)) : null, Number.isFinite(interval.high) ? Number(interval.high.toPrecision(5)) : null]),
