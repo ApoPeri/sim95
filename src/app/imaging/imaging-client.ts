@@ -5,7 +5,8 @@ import { type OpticalImage, opticalRaster, type OpticalRenderOptions } from "../
 import type { SpaceLook } from "../../core/imaging/space-view.ts";
 import type { SarImage } from "../../core/imaging/sar.ts";
 import { NO_MAP_DATA } from "./imaging-protocol.ts";
-import type { ImagingJob, ImagingRequest, ImagingResponse, ImagingResults, SarJob, SceneSource } from "./imaging-protocol.ts";
+import type { GroundTile } from "../../core/imaging/ground-tile.ts";
+import type { GroundTileSource, ImagingJob, ImagingRequest, ImagingResponse, ImagingResults, SarJob, SceneSource } from "./imaging-protocol.ts";
 
 /** Rows go out in more bands than workers, so one slow band does not hold up the rest. */
 const BANDS_PER_WORKER = 3;
@@ -129,6 +130,25 @@ export class ImagingClient {
   liveSar(lane: number, source: SceneSource, job: SarJob): Promise<SarImage> {
     return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveSar", source: sent, job })));
   }
+
+  private readonly building: number[] = [];
+  /** Builds a piece of ground on the least busy worker. One that has its map already is not sent it again. */
+  async groundTile(source: GroundTileSource): Promise<GroundTile> {
+    const { ground, ...rest } = source, name = `${source.groundKey}|${source.tile.z}/${source.tile.x}/${source.tile.y}`;
+    const known = this.mapped.get(name), index = known !== undefined && (this.building[known] ?? 0) < 2 ? known : Array.from({ length: this.size }, (_, k) => k).reduce((a, b) => (this.building[b] ?? 0) < (this.building[a] ?? 0) ? b : a);
+    this.building[index] = (this.building[index] ?? 0) + 1;
+    try {
+      return await this.live(index, async slot => {
+        if (known === index) { try { return await this.post(slot, { kind: "groundTile", source: rest }); } catch (error) { if (!(error instanceof Error && error.message === NO_MAP_DATA)) throw error; } }
+        const tile = await this.post(slot, { kind: "groundTile", source });
+        this.mapped.set(name, index);
+        if (this.mapped.size > 200) this.mapped.delete(this.mapped.keys().next().value!);
+        return tile;
+      });
+    } finally { this.building[index]! -= 1; }
+  }
+  /** The worker that has a piece's map. */
+  private readonly mapped = new Map<string, number>();
 
   // The maps take tens of megabytes, so one worker does all of these. They render in a few milliseconds.
   liveSpace(look: SpaceLook, sizePx: number): Promise<Uint8ClampedArray> { return this.live(0, () => this.space(look, sizePx)); }

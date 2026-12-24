@@ -190,7 +190,94 @@ async function fakeMap(page: Page): Promise<void> {
     ? route.fulfill({ json: { tiles: ["https://tiles.openfreemap.org/planet/test/{z}/{x}/{y}.pbf"] } })
     : route.fulfill({ body: tile, contentType: "application/x-protobuf" }));
   await page.route("https://s3.amazonaws.com/**", route => route.fulfill({ status: 404 }));
+  await page.route("https://tiles.maps.eox.at/**", route => route.fulfill({ status: 404 }));
 }
+
+test("the trial switch draws an overhead daytime view on the graphics chip, and settles", async ({ page }) => {
+  test.slow();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "warning" && /WebGL|live view/i.test(message.text())) errors.push(message.text()); });
+  await fakeMap(page);
+  await page.goto("/?gpu-imagery=1");
+  await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  await page.getByRole("button", { name: "London", exact: true }).click();
+  await expect(page.locator("#img-status")).toContainText(/scene/, { timeout: 60_000 });
+  // The pass may be a low one: a north-up map with the Sun overhead is what the chip takes on.
+  await page.locator("#img-opt-sun-override").evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
+  await page.locator("#img-opt-north").evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
+  await page.locator("#imaging-modal-minimize, #btn-img-live").first().click();
+  const canvas = page.locator(".live-view canvas");
+  await expect(canvas).toHaveAttribute("data-drawn", "chip", { timeout: 60_000 });
+  const spread = await canvas.evaluate((node: HTMLCanvasElement) => {
+    const { data } = node.getContext("2d")!.getImageData(0, 0, node.width, node.height), levels = [];
+    for (let k = 1; k < data.length; k += 4) levels.push(data[k]!);
+    levels.sort((a, b) => a - b);
+    return levels[Math.floor(levels.length * 0.95)]! - levels[Math.floor(levels.length * 0.05)]!;
+  });
+  expect(spread, "roofs, roads and shadows, not a flat colour").toBeGreaterThan(40);
+  expect(errors).toEqual([]);
+});
+
+test("until its ground is built the chip's view is a satellite photo, and says so with its credit", async ({ page }) => {
+  test.slow();
+  await fakeMap(page);
+  await page.goto("/?gpu-imagery=1");
+  // Half meadow, half sand.
+  const photo = await page.evaluate(() => {
+    const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;
+    canvas.width = canvas.height = 256;
+    for (let x = 0; x < 256; x += 8) { context.fillStyle = x % 16 ? "#3c5028" : "#c8b48c"; context.fillRect(x, 0, 8, 256); }
+    return canvas.toDataURL("image/jpeg", 0.95).split(",")[1]!;
+  });
+  const asked: string[] = [];
+  await page.route("https://tiles.maps.eox.at/**", route => { asked.push(route.request().url()); return route.fulfill({ body: Buffer.from(photo, "base64"), contentType: "image/jpeg", headers: { "access-control-allow-origin": "*" } }); });
+  await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  await page.getByRole("button", { name: "London", exact: true }).click();
+  await expect(page.locator("#img-status")).toContainText(/scene/, { timeout: 60_000 });
+  for (const id of ["img-opt-sun-override", "img-opt-north"]) await page.locator(`#${id}`).evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
+  // Wide enough that the photo is the finished picture.
+  await page.locator("#img-size").evaluate((node: HTMLInputElement) => { node.value = "6000"; node.dispatchEvent(new Event("change", { bubbles: true })); });
+  await page.locator("#btn-img-live").click();
+  const view = page.locator(".live-view"), canvas = view.locator("canvas");
+  await expect(view.locator(".live-view-caption")).toHaveText("Satellite photo", { timeout: 60_000 });
+  await expect(canvas).toHaveAttribute("data-drawn", "chip");
+  await expect(view.locator(".live-view-photo")).toContainText("modified Copernicus Sentinel data 2016");
+  await expect(view.locator(".live-view-photo a").first()).toHaveAttribute("href", "https://cloudless.eox.at");
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.length, "a handful of files, not a flood").toBeLessThan(20);
+});
+
+test("the picture can match the sensor's field of view, which sets the width until the picture is zoomed", async ({ page }) => {
+  test.slow();
+  await fakeMap(page);
+  await page.goto("/");
+  const status = page.locator("#img-status"), box = page.locator("#img-sensor-fov"), size = page.locator("#img-size"), target = page.locator("#img-target");
+  await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  const own = await page.evaluate(() => {
+    for (const satellite of document.querySelectorAll<HTMLOptionElement>("#img-opt-sat option")) {
+      const list = satellite.parentElement as HTMLSelectElement;
+      list.value = satellite.value; list.dispatchEvent(new Event("change", { bubbles: true }));
+      const option = [...document.querySelectorAll<HTMLOptionElement>("#img-target option")].find(item => /^imaging:boresight:./.test(item.value));
+      if (option) return option.value;
+    }
+    return null;
+  });
+  expect(own, "the demo has a satellite with a sensor").not.toBeNull();
+  await page.locator("#img-opt-sun-override").evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
+  await target.selectOption(own!);
+  await expect(size).toBeEnabled();
+  await box.check();
+  await expect(size).toBeDisabled();
+  await expect(status).toContainText("Sensor sees", { timeout: 60_000 });
+  await page.locator("#img-canvas").hover();
+  await page.mouse.wheel(0, -200);
+  await expect(box).not.toBeChecked();
+  await expect(size).toBeEnabled();
+  // A place has no field of view to match.
+  await page.getByRole("button", { name: "London", exact: true }).click();
+  await expect(box).toBeDisabled();
+});
 
 test("a place button sets everything up; dragging, scrolling and light change the picture", async ({ page }) => {
   test.slow();

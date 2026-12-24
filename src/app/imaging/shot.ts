@@ -38,6 +38,8 @@ export interface Aim {
   readonly targetName: string;
   readonly place: string;
   readonly sizeM: number;
+  /** The picture takes in what the sensor sees, whatever sizeM says. */
+  readonly sensorFov?: boolean;
 }
 export interface Ground { readonly kind: SceneKind | "map"; readonly seed: number }
 export interface OpticalShot {
@@ -58,14 +60,17 @@ export interface Shot extends Aim {
   readonly nei: NeiShot | null;
 }
 
-export interface Place { readonly id: string; readonly position: GeodeticPosition; /** A sensor's footprint. */ readonly widthM?: number | null }
+export interface Place { readonly id: string; readonly position: GeodeticPosition; /** A sensor's footprint. */ readonly widthM?: number | null; /** What it sees, square to its line of sight. */ readonly viewM?: ViewM | null }
+export interface ViewM { readonly widthM: number; readonly heightM: number }
+/** Widest ground that can be built, and widest that is shown at all, as a satellite photo, m. */
+export const WIDEST_BUILT_M = 20_000, WIDEST_PHOTO_M = 2_000_000;
 
 export function placeOf(mission: Mission, aim: Aim, timeUnixS: number): Place {
   if (aim.targetId.startsWith(BORESIGHT)) {
     if (!aim.satelliteId) throw new Error("Add a satellite first.");
     const view = sensorGroundView(mission, aim.satelliteId, aim.targetId.slice(BORESIGHT.length) || null, timeUnixS);
     if (!view) throw new NoPicture("The sensor points off the Earth at this time.", "Off Earth");
-    return { id: aim.targetId, position: view.center, widthM: view.widthM };
+    return { id: aim.targetId, position: view.center, widthM: view.widthM, viewM: view.viewM };
   }
   if (aim.targetId === ANY_PLACE) return { id: ANY_PLACE, position: parsePlace(aim.place) };
   const station: GroundAsset | undefined = mission.stations.find(item => item.id === aim.targetId && item.body !== "moon");
@@ -88,8 +93,8 @@ export function cameraAt({ settings, fit }: OpticalShot, sensorLocalM: readonly 
   return growth === 1 || !sensor ? settings : { ...settings, sensor: { ...sensor, ...(sensor.ifovRad ? { ifovRad: sensor.ifovRad / growth } : {}), ...(sensor.apertureDiameterM ? { apertureDiameterM: sensor.apertureDiameterM * growth } : {}) } };
 }
 
-/** Side of the square to image: the Size field, or a sensor's footprint if that is smaller. */
-export const sceneSizeM = (aim: Aim, place: Place): number => place.widthM ? Math.min(aim.sizeM, Math.max(200, Math.round(place.widthM / 100) * 100)) : aim.sizeM;
+/** Side of the square to image: a sensor's whole footprint if it is to be matched, or else the Size field, or the footprint if that is smaller. */
+export const sceneSizeM = (aim: Aim, place: Place, mostM = WIDEST_BUILT_M): number => aim.sensorFov && place.widthM ? Math.min(mostM, Math.max(200, place.widthM)) : place.widthM ? Math.min(aim.sizeM, Math.max(200, Math.round(place.widthM / 100) * 100)) : aim.sizeM;
 
 /** Below this elevation a picture is what the camera sees; above it, a north-up map. */
 const FRAMED_BELOW_RAD = 60 * DEG_TO_RAD;
@@ -97,15 +102,30 @@ const FRAMED_BELOW_RAD = 60 * DEG_TO_RAD;
 const DEPTH_WIDTHS = 1.6, MOST_DEPTH_M = 14_000;
 
 /** The camera's frame for a picture this wide, or for a whole clip of them; undefined for a north-up map. Low pictures are wide rather than square, so the ground behind them stays sharp. */
-export function frameOf({ northUp }: OpticalShot, looks: readonly OpticalView[], widthM: number): { frame: OpticalFrame; sideM: number } | undefined {
+export function frameOf({ northUp }: OpticalShot, looks: readonly OpticalView[], widthM: number, own?: ViewM | null): { frame: OpticalFrame; sideM: number } | undefined {
   const lowest = Math.min(...looks.map(({ sensorLocalM }) => sensorLocalM[2] / Math.hypot(...sensorLocalM)));
   if (northUp || lowest >= Math.sin(FRAMED_BELOW_RAD)) return undefined;
+  if (own) {
+    // The sensor's own shape, made smaller if it takes in more ground than can be built.
+    const side = (share: number) => Math.max(...looks.map(({ sensorLocalM }) => sceneSideFor(sensorLocalM, { widthM: own.widthM * share, heightM: own.heightM * share })));
+    const share = Math.min(1, 0.999 * WIDEST_BUILT_M / side(1), MOST_DEPTH_M * lowest / own.heightM), frame = { widthM: own.widthM * share, heightM: own.heightM * share };
+    return { frame, sideM: Math.max(100, side(share)) };
+  }
   const heightM = Math.min(widthM, Math.max(0.4 * widthM, DEPTH_WIDTHS * widthM * lowest), MOST_DEPTH_M * lowest), frame = { widthM, heightM };
   return { frame, sideM: Math.max(...looks.map(({ sensorLocalM }) => sceneSideFor(sensorLocalM, frame))) };
 }
 
+/** Pixels across a framed picture: one much taller than it is wide keeps to twice `most` upright. */
+export const framedAcross = (most: number, { widthM, heightM }: OpticalFrame): number => Math.max(32, Math.round(Math.min(most, 2 * most * widthM / heightM)));
+
 /** Cells a side for a scene seen in a frame: as fine as the same picture laid flat, as far as the grid goes. */
 export const framedCells = (cells: number, sideM: number, widthM: number): number => Math.min(MAX_SCENE_CELLS, Math.round(cells * sideM / widthM));
+
+/** What the picture is to match, for frameOf: the widest of a clip's places. */
+export function ownView(aim: Aim, places: readonly Place[]): ViewM | null {
+  const views = aim.sensorFov ? places.flatMap(({ viewM }) => viewM ? [viewM] : []) : [];
+  return views.length > 0 ? { widthM: Math.max(...views.map(view => view.widthM)), heightM: Math.max(...views.map(view => view.heightM)) } : null;
+}
 
 export type OpticalView = ReturnType<typeof opticalViewFromMission>;
 

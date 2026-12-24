@@ -125,6 +125,8 @@ A place button, or **Satellite Image Here...** in the globe's right-click menu, 
 
 The target list also has the satellite's own sensors. The boresight is followed to the ellipsoid at the clock time, with the sensor's pointing, slews, target tracking and bus attitude, and the scene about that point is the Size field's width, or the footprint's if that is smaller. A satellite with no sensor has Nadir, at the Size field's width.
 
+**Match sensor's field of view** (optical) takes in all the sensor sees and sets the Size field aside. Looking steeply down that is a north-up square round the whole footprint. Below 60° elevation, where the picture is the camera's own, it has the sensor's width and height at the boresight's range, so a rectangular sensor gives a rectangular picture. Ground is built up to 20 km across. On a real map with the Sun 5° up or more, a wider footprint is shown as a satellite photo, north up whatever the elevation, up to 2000 km across, laid out over the Earth's curve; the graphics chip draws it with or without the trial switch below. Otherwise the middle of the view is shown, and the caption says how much. Scrolling to zoom turns the setting off.
+
 When the boresight misses the Earth, a camera shows the sky along it, as wide as the field of view (`space-view.ts`): the Sun, the Moon in its phase, the Earth's limb if it reaches in, and stars. The stars are invented, though fixed in inertial space.
 
 Scale with altitude (on by default) lengthens the lens and widens the mirror in proportion beyond a range of 1000 km, so a geostationary camera sees as finely as a low one. Turn it off to use the camera exactly as set.
@@ -132,6 +134,16 @@ Scale with altitude (on by default) lengthens the lens and widens the mirror in 
 ### Live views
 
 The window's minimize button, Live View, or Live View in a satellite's menu turns the picture into a small one over the 3D view that is imaged again as the clock runs, up to six at once. Drag it by the picture and size it by the corner; Restore opens the window again with its settings. Pictures are 128 to 288 pixels across, one to three workers render them, and they wait while the window itself renders. A live view that sweeps over a real map fetches at most three new tiles a second (sixty at first), shared by all views, and none after ten minutes without anyone at the controls.
+
+#### On the graphics chip (on trial)
+
+`?gpu-imagery=1` in the address, or `sim95.gpuImagery` set to `on` in the browser's local storage, draws some live views with WebGL 2 instead (`gpu-live.ts`, `gpu-shaders.ts`): optical, on a real map, as a north-up map (60° elevation or more, or North up set), with the Sun at least 5° high. All others, the imaging window and videos stay on the processor, and so does everything where the chip cannot do it.
+
+The ground is built once, in pieces a map tile wide with heights, colours, materials and waves (`ground-tile.ts`, the same `generateMapScene`), and stays on the chip, about 64 pieces of it. Moving the boresight or the clock only lights and draws it again. The same tile allowance holds.
+
+Where no ground is built yet the chip shows a real satellite photo, captioned *Satellite photo*: EOX's cloudless Sentinel-2 mosaic of 2016, 10 m, loaded by the browser from `tiles.maps.eox.at` (which so sees roughly where the view looks) with an allowance of its own, sixty files at first and then three a second. None are stored with the app. A sweep shows only photos, as sharp as would last a second in view, and leaves the map's tiles for where it ends. Pictures coarser than 10 m a pixel are the photo and no more, since the map's tiles leave out buildings at that size. Our Sun, haze, clouds and camera are applied to a photo, but the shadows, the season and the relief are those of the day it was taken: do not measure from it. If photos cannot be had, the ground is waited for, or built coarsely.
+
+The shaders follow `renderOpticalRows` and `finishOptical` step for step, with these differences: walls have one average tone instead of windows and piers; samples are 2 × 2 a pixel; ground beyond the picture's edge casts its shadows into it; traffic and waves move twice a second; exposure follows a sample of 96 × 96 pixels; and invented detail (fields, trees, roof tones) is placed from a regional origin, so it is laid out differently than in the window's picture of the same place.
 
 ### Video
 

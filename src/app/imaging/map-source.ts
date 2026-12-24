@@ -32,6 +32,23 @@ async function get(url: string, signal: AbortSignal): Promise<Response> {
   finally { const next = queue.shift(); if (next) next(); else open -= 1; }
 }
 
+// Real satellite photos for live views on the move: EOX's cloudless Sentinel-2 mosaic of 2016 (10 m), CC BY 4.0. Later
+// years have holes or may not be used commercially. EOX asks for the credit below, with its links, wherever they show.
+const PHOTO_TILES = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g";
+export const PHOTO_LEAST_ZOOM = 4, PHOTO_MOST_ZOOM = 14;
+export const PHOTO_CREDIT: readonly { readonly text: string; readonly href?: string }[] = [
+  { text: "Photo: " }, { text: "EOxCloudless", href: "https://cloudless.eox.at" }, { text: " by EOX (modified Copernicus Sentinel data 2016), " }, { text: "CC BY 4.0", href: "https://creativecommons.org/licenses/by/4.0/" },
+];
+/** One photo tile, 256 pixels a side, rows from the south. */
+export async function fetchPhoto({ z, x, y }: TileId, signal: AbortSignal): Promise<ImageBitmap> {
+  const response = await fetch(`${PHOTO_TILES}/${z}/${y}/${x}.jpg`, { signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]), credentials: "omit" });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none", imageOrientation: "flipY" });
+  if (bitmap.width === 256 && bitmap.height === 256) return bitmap;
+  bitmap.close();
+  throw new Error("unexpected photo size");
+}
+
 let tileUrl: Promise<string> | null = null;
 function featureTiles(signal: AbortSignal): Promise<string> {
   tileUrl ??= get(FEATURES_INDEX, signal).then(async response => {

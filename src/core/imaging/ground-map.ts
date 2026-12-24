@@ -49,7 +49,7 @@ export function tilePosition(latitudeRad: number, longitudeRad: number, z: numbe
   return { x: (longitudeRad / (2 * Math.PI) + 0.5) * n, y: (0.5 - Math.asinh(Math.tan(latitudeRad)) / (2 * Math.PI)) * n };
 }
 
-function tileToGeodetic(x: number, y: number, z: number): { latitudeRad: number; longitudeRad: number } {
+export function tileToGeodetic(x: number, y: number, z: number): { latitudeRad: number; longitudeRad: number } {
   const n = 2 ** z;
   return { latitudeRad: Math.atan(Math.sinh((0.5 - y / n) * 2 * Math.PI)), longitudeRad: (x / n - 0.5) * 2 * Math.PI };
 }

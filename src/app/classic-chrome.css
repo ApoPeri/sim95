@@ -202,6 +202,7 @@ body.simple [data-advanced]:not(.panel-tab.active), .fewer-options [data-more] {
 .live-view-words div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-view-words .live-view-caption { white-space: normal; color: #ddd; }
 .live-view-credit { left: 5px; bottom: 2px; font-size: 8px; }
+.live-view-credit a { color: inherit; pointer-events: auto; }
 .live-view-buttons { position: absolute; top: 2px; right: 2px; display: flex; opacity: 0; }
 .live-view:hover .live-view-buttons, .live-view:focus-within .live-view-buttons { opacity: 1; }
 .live-view-buttons button { width: 20px; height: 20px; padding: 0; border: 0; background: rgba(0, 0, 0, .6); color: #fff; font: 13px/20px sans-serif; cursor: pointer; }

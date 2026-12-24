@@ -216,7 +216,7 @@ function henyeyGreenstein(cosTheta: number, g: number): number {
   return (1 - g * g) / (1 + g * g - 2 * g * cosTheta) ** 1.5;
 }
 
-interface Atmospherics {
+export interface Atmospherics {
   /** Beam irradiance normal to the Sun at the ground, per band. */
   readonly sunBeam: number[];
   /** Diffuse sky irradiance on level ground, per band. */
@@ -351,7 +351,7 @@ function windowLight(alongM: number, heightM: number, face: number, share: numbe
   for (let band = 0; band < 3; band += 1) room[band] = strength * colour[band]!;
 }
 
-function cloudThreshold(cover: number, seed: number): number {
+export function cloudThreshold(cover: number, seed: number): number {
   if (cover <= 0) return Infinity;
   if (cover >= 1) return -Infinity;
   const random = seededRandom(seed);
@@ -490,6 +490,12 @@ function facade(object: SceneObject, alongM: number, upM: number, alongStepM: nu
   for (let band = 0; band < 3; band += 1) face.rgb[band] = colour[band]! * stain * (1 - glass) + GLASS[band]! * glass;
 }
 
+/** A building's wall as seen from far off, its windows and piers run together: reflectance in three bands, and the share that is glass. */
+export function wallTone(object: SceneObject, seed: number): readonly [number, number, number, number] {
+  facade(object, 0, object.heightM * 0.5, 400, Math.max(1, object.heightM), seed);
+  return [face.rgb[0]!, face.rgb[1]!, face.rgb[2]!, face.glass];
+}
+
 const outward = { east: 0, north: 0, side: 0 };
 /** Which way the wall at a cell faces: across the edge of what stands higher than `z` about it, squared to its building. */
 function wallFacing(scene: SyntheticScene, index: number, z: number, headingRad: number | null, view: Vector3): boolean {
@@ -516,7 +522,8 @@ function wallFacing(scene: SyntheticScene, index: number, z: number, headingRad:
   return true;
 }
 
-function prepare(patch: OpticalPatch, options: OpticalRenderOptions) {
+/** The light, the air and the sensor of a render, before any ground. */
+export function prepare(patch: OpticalPatch, options: OpticalRenderOptions) {
   const sensor: OpticalSensor = { ...DEFAULT_OPTICAL_SENSOR, ...options.sensor };
   const atmosphere: OpticalAtmosphere = { ...DEFAULT_ATMOSPHERE, ...options.atmosphere };
   validateSensor(sensor);
@@ -743,6 +750,17 @@ function addAureole(radiance: Float32Array, side: number, high: number): void {
   }
 }
 
+/** Electrons per unit of radiance: a daytime setting, or for automatic exposure one that suits these samples of green (which it sorts). */
+export function detectorGain(greens: Float32Array, sensor: OpticalSensor, dark: boolean): { gain: number; fixedGain: number } {
+  const referenceRadiance = 0.3 / Math.PI * SOLAR_E0[1] * 0.75;
+  const fixedGain = 0.5 * sensor.fullWellElectrons / referenceRadiance;
+  if (sensor.exposure !== "auto") return { gain: fixedGain, fixedGain };
+  greens.sort();
+  // Lamps are few and far brighter than the rest: leave room for them.
+  const p99 = greens[Math.floor((dark ? 0.997 : 0.99) * (greens.length - 1))]!;
+  return { gain: Math.min(fixedGain * sensor.maxExposureGain, Math.max(fixedGain * 0.25, 0.8 * sensor.fullWellElectrons / Math.max(p99, 1e-12))), fixedGain };
+}
+
 /** Renders a synthetic optical image of a scene seen from a sensor position. */
 export function renderOptical(scene: SyntheticScene, options: OpticalRenderOptions): OpticalImage {
   return finishOptical(scene, options, renderOpticalRows(scene, options));
@@ -792,17 +810,9 @@ export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions
   if (dark) addAureole(radiance, side, high);
 
   // Electrons, noise and quantisation.
-  const referenceRadiance = 0.3 / Math.PI * SOLAR_E0[1] * 0.75;
-  const fixedGain = 0.5 * sensor.fullWellElectrons / referenceRadiance;
-  let gain = fixedGain;
-  if (sensor.exposure === "auto") {
-    const greens = new Float32Array(Math.ceil(side * high / 3));
-    for (let index = 0; index < greens.length; index += 1) greens[index] = radiance[index * 9 + 1]!;
-    greens.sort();
-    // Lamps are few and far brighter than the rest: leave room for them.
-    const p99 = greens[Math.floor((dark ? 0.997 : 0.99) * (greens.length - 1))]!;
-    gain = Math.min(fixedGain * sensor.maxExposureGain, Math.max(fixedGain * 0.25, 0.8 * sensor.fullWellElectrons / Math.max(p99, 1e-12)));
-  }
+  const greens = new Float32Array(Math.ceil(side * high / 3));
+  for (let index = 0; index < greens.length; index += 1) greens[index] = radiance[index * 9 + 1]!;
+  const { gain, fixedGain } = detectorGain(greens, sensor, dark);
   const maxDn = 2 ** sensor.bits - 1;
   const gaussian = gaussianTable(), random = seededRandom((options.noiseSeed ?? seed) + 99);
   const dn = new Uint16Array(side * high * 3);

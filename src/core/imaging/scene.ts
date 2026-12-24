@@ -91,6 +91,8 @@ export interface SyntheticScene {
   readonly objects: readonly SceneObject[];
   readonly maxSurfaceM: number;
   readonly meanTerrainM: number;
+  /** Real ground: what the heights count from, m above the map's own zero. */
+  readonly datumM?: number;
   /** East and north of the scene's centre from its clip's own origin, m: patterns are fixed to that ground, so they hold still as the view moves over it. */
   readonly anchorM?: readonly [number, number];
 }
@@ -926,8 +928,10 @@ const RAIL = new Set(["rail", "transit"]);
 const PAVED_USE = new Set(["commercial", "industrial", "retail", "railway", "garages", "bus_station", "military"]);
 const LAWN_USE = new Set(["cemetery", "pitch", "playground", "stadium", "school", "university", "college", "hospital", "kindergarten", "library", "zoo", "theme_park"]);
 
-function buildMap(b: Builder, map: GroundMap, timeS: number): void {
+/** Returns the map's height at the centre, which the terrain counts from. */
+function buildMap(b: Builder, map: GroundMap, timeS: number): number {
   const { n } = b;
+  let datum = 0;
   // Reflectance from the region's colour seen from orbit: linear, less the haze that lifts it.
   const linear = map.regionRgb?.map(value => Math.max(0.01, (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4) * 0.8)) as [number, number, number] | undefined;
   // A coast's average can be mostly sea, which says nothing about its land.
@@ -948,7 +952,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number): void {
       const row = (dy: number) => cubic(at(x - 1, y + dy), at(x, y + dy), at(x + 1, y + dy), at(x + 2, y + dy), tx);
       return cubic(row(-1), row(0), row(1), row(2), ty);
     };
-    const datum = sample(0, 0);
+    datum = sample(0, 0);
     for (let iy = 0; iy < n; iy += 1) for (let ix = 0; ix < n; ix += 1) b.terrain[iy * n + ix] = sample(eastOf(b, ix), northOf(b, iy)) - datum;
   }
   b.surface.set(b.terrain);
@@ -1160,6 +1164,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number): void {
     if (place < ROAD_RANK.indexOf("minor") || way.bridge) continue;
     drive(b, way.path, way.key, { spacingM: busy ? 45 : 90, laneM: Math.min(2.2, ROAD_WIDTH_M[way.kind]! / 4), speedMS: ROAD_SPEED_MS[way.kind] ?? 8, truckShare: busy ? 0.12 : 0 }, timeS);
   }
+  return datum;
 }
 
 /** Typical speeds by road class, m/s. */
@@ -1235,8 +1240,9 @@ export function generateMapScene(map: GroundMap, options: MapSceneOptions = {}):
   const b = newBuilder(sizeM, cells, seed);
   const [east, north] = options.anchorM ?? [0, 0];
   anchorE = east; anchorN = north;
-  try { buildMap(b, map, options.timeS ?? 0); } finally { anchorE = 0; anchorN = 0; }
-  return { ...finishScene(b, "map", map.center), anchorM: [east, north] };
+  let datumM = 0;
+  try { datumM = buildMap(b, map, options.timeS ?? 0); } finally { anchorE = 0; anchorN = 0; }
+  return { ...finishScene(b, "map", map.center), anchorM: [east, north], datumM };
 }
 
 /** Builds a seeded synthetic scene centred on a ground target. */

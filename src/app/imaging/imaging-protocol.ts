@@ -1,5 +1,6 @@
 import type { EopTable } from "../../core/frames/earth-orientation.ts";
-import type { GroundTiles } from "../../core/imaging/ground-map.ts";
+import type { GroundTiles, TileId } from "../../core/imaging/ground-map.ts";
+import type { GroundTile, GroundTileOptions } from "../../core/imaging/ground-tile.ts";
 import type { NeiImage, NeiRenderOptions } from "../../core/imaging/nei.ts";
 import type { OpticalImage, OpticalPatch, OpticalRenderOptions } from "../../core/imaging/optical.ts";
 import type { SarCollectionOptions, SarImage, SarReceiver, SarTransmitter } from "../../core/imaging/sar.ts";
@@ -24,6 +25,13 @@ export interface SceneSource {
   readonly anchorM?: readonly [number, number];
 }
 
+/** A piece of real ground for the graphics chip. */
+export interface GroundTileSource extends GroundTileOptions {
+  readonly tile: TileId;
+  readonly ground?: GroundTiles;
+  readonly groundKey: string;
+}
+
 /** Platform tracks are functions and cannot be posted: the worker makes them from the mission. */
 export interface SarJob {
   readonly mission: Mission;
@@ -43,6 +51,7 @@ export type ImagingJob =
   | { readonly kind: "opticalFrame"; readonly sceneKey: string; readonly options: OpticalRenderOptions }
   /** Live views: the scene comes along, and is kept only if it can serve again. */
   | { readonly kind: "liveOptical"; readonly source: SceneSource; readonly options: OpticalRenderOptions }
+  | { readonly kind: "groundTile"; readonly source: GroundTileSource }
   | { readonly kind: "liveSar"; readonly source: SceneSource; readonly job: SarJob }
   | { readonly kind: "sar"; readonly sceneKey: string; readonly job: SarJob }
   /** A sensor that points off the Earth. `textures` is where the globe's maps are. */
@@ -55,6 +64,7 @@ export interface ImagingResults {
   opticalFinish: OpticalImage;
   opticalFrame: OpticalImage;
   liveOptical: OpticalImage;
+  groundTile: GroundTile;
   liveSar: SarImage;
   sar: SarImage;
   space: Uint8ClampedArray;

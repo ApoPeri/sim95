@@ -12,8 +12,9 @@ import { ecefToLocal, localFrame } from "../../core/imaging/geometry.ts";
 import { geodeticToEcef } from "../../core/frames/geodesy.ts";
 import { type LiveView, LiveViews } from "../imaging/live-views.ts";
 import { LIGHTS, PLACES, WEATHERS } from "../imaging/presets.ts";
-import { tileCount } from "../imaging/map-source.ts";
-import { type Aim, ANY_PLACE, BORESIGHT, cameraAt, framedCells, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, type Place, placeOf, type SarShot, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf } from "../imaging/shot.ts";
+import { PHOTO_CREDIT, tileCount } from "../imaging/map-source.ts";
+import { GPU_LEAST_SUN_RAD, GPU_MOST_PX } from "../imaging/gpu-live.ts";
+import { type Aim, ANY_PLACE, BORESIGHT, cameraAt, framedCells, framedAcross, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, ownView, type Place, placeOf, type SarShot, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "../imaging/shot.ts";
 import { DETAIL_LEVEL_EVENT, isSimple } from "../detail-level.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { download, element, errorText, format, input, options, readNumber, select, text, utc } from "../dom.ts";
@@ -99,12 +100,22 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     showPlaceRow();
   };
 
+  /** Only a camera aimed by a sensor of the satellite's has a field of view to match. */
+  const matchable = (): boolean => mode === "optical" && select("img-target").value.length > BORESIGHT.length && select("img-target").value.startsWith(BORESIGHT);
+  /** The sensor sets the width while the picture matches it. */
+  const showFov = (): void => {
+    const box = input("img-sensor-fov");
+    box.disabled = !matchable();
+    input("img-size").disabled = matchable() && box.checked;
+  };
+
   const markPlaces = (): void => {
     const now = select("img-target").value === ANY_PLACE ? input("img-place").value.trim() : "";
     for (const button of element("img-places").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.place === now));
   };
 
   const showPlaceRow = (): void => {
+    showFov();
     const boresight = select("img-target").value.startsWith(BORESIGHT);
     element<HTMLButtonElement>("btn-img-pass").disabled = mode !== "nei" && boresight;
     markPlaces();
@@ -117,7 +128,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   const aim = (): Aim => ({
     mode, satelliteId: select(satelliteField()).value, satelliteName: nameIn(satelliteField()),
     targetId: select(targetField()).value, targetName: select(targetField()).value === ANY_PLACE ? PLACES.find(item => item.place === input("img-place").value.trim())?.name ?? input("img-place").value.trim() : nameIn(targetField()),
-    place: input("img-place").value, sizeM: readNumber("img-size"),
+    place: input("img-place").value, sizeM: readNumber("img-size"), sensorFov: matchable() && input("img-sensor-fov").checked,
   });
   const ground = (): Ground => ({ kind: select("img-scene").value as Ground["kind"], seed: Math.round(readNumber("img-seed")) });
 
@@ -285,7 +296,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       }
       const places = times.map(time => placeOf(flown, at, time)), views = places.map((place, index) => viewOf(flown, at, place, times[index]!, sun));
       // One size for the whole clip, and every frame placed on the ground of the first.
-      const widthM = Math.max(...places.map(place => sceneSizeM(at, place))), framed = frameOf(lens, views, widthM), sizeM = framed?.sideM ?? widthM, origin = localFrame(places[0]!.position);
+      const widthM = Math.max(...places.map(place => sceneSizeM(at, place))), framed = frameOf(lens, views, widthM, ownView(at, places)), sizeM = framed?.sideM ?? widthM, origin = localFrame(places[0]!.position);
       const fixed = places.every(place => place.position === places[0]!.position || (place.position.latitudeRad === places[0]!.position.latitudeRad && place.position.longitudeRad === places[0]!.position.longitudeRad));
       const tiles = under.kind === "map" ? tileCount(places.map(place => place.position), sizeM) : 0;
       if (tiles > MAX_CLIP_TILES) throw new Error(`This clip crosses ${tiles} map tiles: at most ${MAX_CLIP_TILES}. Shorten the span.`);
@@ -301,7 +312,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
         const place = places[index]!, [east, north] = ecefToLocal(origin, geodeticToEcef(place.position));
         const built = await sceneOf(under, place, { sizeM, cellM: 0.8, mostCells: framed ? framedCells(512, sizeM, widthM) : 512, signal, motion: { timeS: times[index]!, anchorM: [east, north] } });
         note = built.note;
-        return { source: built.source, options: { ...views[index]!, ...cameraAt(lens, views[index]!.sensorLocalM), seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: 512, ...(framed ? { frame: framed.frame } : {}) } };
+        return { source: built.source, options: { ...views[index]!, ...cameraAt(lens, views[index]!.sensorLocalM), seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: framed ? framedAcross(512, framed.frame) : 512, ...(framed ? { frame: framed.frame } : {}) } };
       }, (index, image) => {
         waiting.set(index, { width: image.width, height: image.height, bits: image.bits, dn: image.dn, whiteBalance: image.whiteBalance, geometry: image.geometry });
         if (linear) { develop(index, "linear"); return; }
@@ -378,13 +389,16 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       return;
     }
     const place = placeOf(mission(), at, time), view = viewOf(mission(), at, place, time, sun);
-    const framed = frameOf(lens, [view], sceneSizeM(at, place));
+    if (at.sensorFov && ground().kind === "map" && place.widthM && place.widthM > WIDEST_BUILT_M && await renderWide(at, place, view, lens, time)) return;
+    const own = ownView(at, [place]), framed = frameOf(lens, [view], sceneSizeM(at, place), own);
     const { source, note } = await still(at, place, 0.8, framed ? MAX_SCENE_CELLS : 1024, framed?.sideM), settings = cameraAt(lens, view.sensorLocalM);
-    const image = await client.optical(source, { ...view, ...settings, maxPixels: 1024, ...(framed ? { frame: framed.frame } : {}) });
+    const image = await client.optical(source, { ...view, ...settings, maxPixels: framed ? framedAcross(1024, framed.frame) : 1024, ...(framed ? { frame: framed.frame } : {}) });
     lastOptical = image;
+    wideShown = false;
     opticalLook = framed ? view.sensorLocalM : null;
     drawOptical();
-    const g = image.geometry, r = image.radiometry;
+    const g = image.geometry, r = image.radiometry, whole = own && (framed ? own.widthM : place.widthM!), shownM = framed?.frame.widthM ?? sceneSizeM(at, place);
+    const sees = whole ? `Sensor sees ${format(whole / 1000, 1)}${framed ? ` × ${format(own.heightM / 1000, 1)}` : ""} km${whole > shownM * 1.02 ? `: the middle ${format(shownM / 1000, 1)} km shown` : ""}` : "";
     status([
       `${utc(time).slice(0, 19)}Z  ${image.lighting.toUpperCase()}${sun ? "  (Sun overridden)" : ""}`,
       `Sun   el ${deg(g.sunElevationRad)}°  az ${deg(g.sunAzimuthRad, 0)}°   shadow of 10 m: ${Number.isFinite(g.shadowLengthPer10mM) ? `${format(g.shadowLengthPer10mM, 1)} m` : "none (Sun down)"}`,
@@ -393,12 +407,32 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       g.moonElevationRad !== null ? `Moon  el ${deg(g.moonElevationRad)}°  ${format((g.moonIlluminatedFraction ?? 0) * 100, 0)}% lit` : "",
       `Irradiance (green) beam ${format(r.beamIrradiance, 1)}  sky ${format(r.diffuseIrradiance, 2)} W/m²/µm   haze ${format(r.pathRadianceFraction * 100, 0)}% of signal`,
       `Gain ×${format(r.exposureGain, 1)}  signal ${format(r.meanSignalElectrons, 0)} e⁻  SNR ${format(r.snr, 1)}  saturated ${format(r.saturatedFraction * 100, 1)}%`,
+      sees,
       note,
-    ].filter(Boolean).join("\n"), [`${utc(time).slice(0, 16)}Z  ${image.lighting.toUpperCase()}  range ${km(g.rangeM)} km  pixel ${format(image.pixelM, 2)} m`, note].filter(Boolean).join("\n"));
+    ].filter(Boolean).join("\n"), [`${utc(time).slice(0, 16)}Z  ${image.lighting.toUpperCase()}  range ${km(g.rangeM)} km  pixel ${format(image.pixelM, 2)} m`, sees, note].filter(Boolean).join("\n"));
+  };
+
+  let wideShown = false;
+  /** All that a wide sensor sees: more ground than can be built, so a satellite photo under our Sun, air and camera. False if it cannot be had. */
+  const renderWide = async (at: Aim, place: Place, view: ReturnType<typeof viewOf>, lens: OpticalShot, time: number): Promise<boolean> => {
+    const chip = views.chip(), sizeM = sceneSizeM(at, place, WIDEST_PHOTO_M);
+    if (!chip || view.illumination.sunLocal[2] < Math.sin(GPU_LEAST_SUN_RAD)) return false;
+    status("Fetching the satellite photo…");
+    const picture = await chip.still({ shot: lens, settings: cameraAt(lens, view.sensorLocalM), seed: ground().seed, center: place.position, looking: view, sizeM, mostPx: GPU_MOST_PX, timeS: time, anchorM: [0, 0] });
+    if (!picture) return false;
+    lastOptical = null;
+    wideShown = true;
+    draw(picture.data, picture.width, picture.height);
+    status([
+      `${utc(time).slice(0, 19)}Z  Satellite photo, north up  pixel ${format(sizeM / picture.width, 0)} m`,
+      `Sensor sees ${format(place.widthM! / 1000, 0)} km${place.widthM! > sizeM * 1.02 ? `: the middle ${format(sizeM / 1000, 0)} km shown` : ""}`,
+      PHOTO_CREDIT.map(({ text, href }) => href ? `${text} (${href})` : text).join(""),
+    ].join("\n"));
+    return true;
   };
 
   const drawOptical = (): void => {
-    if (!lastOptical) return;
+    if (!lastOptical) { if (wideShown) schedule(); return; }
     draw(opticalToRgba(lastOptical, input("img-opt-stretch").checked ? "auto" : "linear"), lastOptical.width, lastOptical.height);
     lastLook = opticalLook;
   };
@@ -806,6 +840,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     for (const box of element("img-sar-receivers").querySelectorAll<HTMLInputElement>("input")) if (shot.sar) box.checked = shot.sar.receiverIds.includes(box.value);
     showSun();
     showObjRow();
+    showFov();
     show();
   };
   // The clock runs on, if it ran, once the window makes way for the 3D view and its live views.
@@ -882,13 +917,14 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     if (weather) AIR_FIELDS.forEach((id, index) => { input(id).value = String(weather[index]); });
   });
   for (const id of SUN_FIELDS) on(id, "change", () => { select("img-light").value = "custom"; showSun(); });
+  on("img-sensor-fov", "change", showFov);
   for (const id of AIR_FIELDS) on(id, "change", () => { select("img-weather").value = "custom"; });
 
   // The picture itself: drag to move over the ground, scroll to zoom.
   const picture = element<HTMLCanvasElement>("img-canvas");
   const movable = (): boolean => mode !== "nei" && select("img-scene").value === "map" && !clip && !clipping;
   /** The ground now shown: its middle, and its width. */
-  const shownGround = () => { const at = aim(), place = placeOf(mission(), at, context.getTimeUnixS()); return { position: place.position, sizeM: sceneSizeM(at, place) }; };
+  const shownGround = () => { const at = aim(), place = placeOf(mission(), at, context.getTimeUnixS()); return { position: place.position, sizeM: sceneSizeM(at, place, WIDEST_PHOTO_M) }; };
   let grip: { x: number; y: number; dx: number; dy: number } | null = null;
   picture.addEventListener("pointermove", event => {
     picture.classList.toggle("movable", movable());
@@ -919,10 +955,12 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   picture.addEventListener("wheel", event => {
     if (!movable()) return;
     event.preventDefault();
-    const field = input("img-size"), before = Number(field.value) || 800;
+    const field = input("img-size"), matched = aim().sensorFov, before = matched ? shownGround().sizeM : Number(field.value) || 800;
+    // Zooming is choosing another width than the sensor's.
+    if (matched) { input("img-sensor-fov").checked = false; showFov(); }
     const next = Math.min(Number(field.max), Math.max(Number(field.min), before * Math.exp(Math.max(-60, Math.min(60, event.deltaY)) * 0.004)));
     field.value = String(Math.round(next / 10) * 10);
-    picture.style.transform = `scale(${(Number(picture.dataset.sizeM) || before) / next})`;
+    picture.style.transform = `scale(${(matched ? before : Number(picture.dataset.sizeM) || before) / next})`;
     schedule();
   }, { signal: context.signal, passive: false });
 

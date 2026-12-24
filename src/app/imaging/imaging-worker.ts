@@ -8,8 +8,9 @@ import { sarCollectionFromMission, type SarImage, simulateSar } from "../../core
 import { type GroundMap, groundMapFromTiles, type GroundTiles } from "../../core/imaging/ground-map.ts";
 import { type EarthMap, renderSpaceView } from "../../core/imaging/space-view.ts";
 import { generateMapScene, generateScene, type SyntheticScene } from "../../core/imaging/scene.ts";
+import { buildGroundTile, squareMap, tileFrame, tileSceneSideM } from "../../core/imaging/ground-tile.ts";
 import { NO_MAP_DATA } from "./imaging-protocol.ts";
-import type { ImagingJob, ImagingRequest, ImagingResults, SarJob, SceneSource } from "./imaging-protocol.ts";
+import type { GroundTileSource, ImagingJob, ImagingRequest, ImagingResults, SarJob, SceneSource } from "./imaging-protocol.ts";
 
 /** The latest scene; re-renders in new light reuse it, with the sky view and waves cached on it. */
 let current: { key: string; scene: SyntheticScene } | null = null;
@@ -22,7 +23,7 @@ class Recent<T> {
   get(key: string): T | undefined { const item = this.items.get(key); if (item !== undefined) { this.items.delete(key); this.items.set(key, item); } return item; }
   set(key: string, item: T): T { this.items.delete(key); this.items.set(key, item); if (this.items.size > this.most) this.items.delete(this.items.keys().next().value!); return item; }
 }
-const tiles = new Recent<GroundTiles>(8), maps = new Recent<GroundMap>(4), liveScenes = new Recent<SyntheticScene>(4);
+const tiles = new Recent<GroundTiles>(8), maps = new Recent<GroundMap>(4), liveScenes = new Recent<SyntheticScene>(4), pieces = new Recent<GroundMap>(24);
 
 function build(source: SceneSource): SyntheticScene {
   const { sizeM, cells, seed, center } = source;
@@ -32,6 +33,17 @@ function build(source: SceneSource): SyntheticScene {
   // A clip or a live view of one place builds its scene again for every frame, on the same map.
   const mapKey = [key, center.latitudeRad, center.longitudeRad, sizeM].join("|"), map = maps.get(mapKey) ?? maps.set(mapKey, groundMapFromTiles(ground, center, sizeM));
   return generateMapScene(map, { sizeM, cells, seed, timeS: source.timeS ?? 0, anchorM: source.anchorM ?? [0, 0] });
+}
+
+/** Built again as the traffic moves on, on the same map. */
+function groundTile({ tile, ground, groundKey, ...options }: GroundTileSource): ReturnType<typeof buildGroundTile> {
+  const frame = tileFrame(tile), key = `${groundKey}|${tile.z}/${tile.x}/${tile.y}`;
+  let map = pieces.get(key);
+  if (!map) {
+    if (!ground) throw new Error(NO_MAP_DATA);
+    map = pieces.set(key, squareMap(groundMapFromTiles(ground, frame.center, tileSceneSideM(frame)), frame.northScale));
+  }
+  return buildGroundTile(map, frame, options);
 }
 
 function liveScene(source: SceneSource): SyntheticScene {
@@ -72,6 +84,7 @@ function run(job: ImagingJob): Done | Promise<Done> {
     case "opticalFinish": { const image = finishOptical(job.patch, job.options, job.radiance); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "opticalFrame": { const image = renderOptical(scene(job.sceneKey), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "liveOptical": { const image = renderOptical(liveScene(job.source), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
+    case "groundTile": { const tile = groundTile(job.source); return { result: tile, transfer: [tile.colour.buffer, tile.heightM.buffer, tile.shape.buffer, tile.walls.buffer, tile.blockMaxM.buffer] }; }
     case "liveSar": return { result: radar(liveScene(job.source), job.job), transfer: [] };
     case "sar": return { result: radar(scene(job.sceneKey), job.job), transfer: [] };
     case "space": return earthMaps(job.textures).then(maps => { const rgba = renderSpaceView(job.look, maps, job.sizePx); return { result: rgba, transfer: [rgba.buffer] }; });
