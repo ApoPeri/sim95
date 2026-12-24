@@ -35,7 +35,7 @@ SOFTWARE.
 The imagery window's **Real map** scenes fetch these when one is rendered. Nothing is bundled.
 
 - **Buildings, roads, water and land cover**: [OpenFreeMap](https://openfreemap.org) © [OpenMapTiles](https://www.openmaptiles.org/), data from [OpenStreetMap](https://www.openstreetmap.org/copyright) (Open Database License). OpenFreeMap requires this attribution; the window prints it under every image made this way.
-- **Satellite photos** (live views on the graphics chip, on trial): [EOxCloudless](https://cloudless.eox.at) by [EOX IT Services GmbH](https://eox.at) (contains modified Copernicus Sentinel data 2016), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from [EOX::Maps](https://maps.eox.at). Brightness and colour are changed. The view prints the credit, with links, while a photo shows.
+- **Satellite photos** (live views on the graphics chip): [EOxCloudless](https://cloudless.eox.at) by [EOX IT Services GmbH](https://eox.at) (contains modified Copernicus Sentinel data 2016), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from [EOX::Maps](https://maps.eox.at). Brightness and colour are changed. The view prints the credit, with links, while a photo shows.
 - **Terrain**: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen, in the AWS open data programme), made from SRTM, 3DEP and GMTED2010 courtesy of the U.S. Geological Survey, ETOPO1 from NOAA, EU-DEM produced using Copernicus data, and regional sources listed in [the full attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
 
 If you publish an image of a real place, keep the attribution with it.

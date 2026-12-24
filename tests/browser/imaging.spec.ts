@@ -193,13 +193,24 @@ async function fakeMap(page: Page): Promise<void> {
   await page.route("https://tiles.maps.eox.at/**", route => route.fulfill({ status: 404 }));
 }
 
-test("the trial switch draws an overhead daytime view on the graphics chip, and settles", async ({ page }) => {
+/** Macs run the tests on their own graphics chip and need no asking; elsewhere the browser's is software, which has to be asked for. */
+const CHIP = process.platform === "darwin" ? "/" : "/?gpu-imagery=1";
+
+test("an overhead daytime view is drawn on the graphics chip, and comes back to it when the chip was lost", async ({ page }) => {
   test.slow();
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => { if (message.type() === "warning" && /WebGL|live view/i.test(message.text())) errors.push(message.text()); });
   await fakeMap(page);
-  await page.goto("/?gpu-imagery=1");
+  await page.addInitScript(() => {
+    const get = OffscreenCanvas.prototype.getContext as (this: OffscreenCanvas, kind: string, options?: unknown) => unknown;
+    (OffscreenCanvas.prototype as { getContext: unknown }).getContext = function (this: OffscreenCanvas, kind: string, options?: unknown) {
+      const made = get.call(this, kind, options);
+      if (kind === "webgl2") (window as unknown as { chip: unknown }).chip = made;
+      return made;
+    };
+  });
+  await page.goto(CHIP);
   await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
   await page.getByRole("button", { name: "London", exact: true }).click();
   await expect(page.locator("#img-status")).toContainText(/scene/, { timeout: 60_000 });
@@ -217,12 +228,32 @@ test("the trial switch draws an overhead daytime view on the graphics chip, and 
   });
   expect(spread, "roofs, roads and shadows, not a flat colour").toBeGreaterThan(40);
   expect(errors).toEqual([]);
+  // As after sleep or a driver's reset.
+  await page.evaluate(() => (window as unknown as { chip: WebGL2RenderingContext }).chip.getExtension("WEBGL_lose_context")!.loseContext());
+  await expect(canvas).toHaveAttribute("data-drawn", "processor", { timeout: 30_000 });
+  await expect(canvas).toHaveAttribute("data-drawn", "chip", { timeout: 30_000 });
+});
+
+test("without a graphics chip live views are drawn by the processor", async ({ page }) => {
+  test.slow();
+  await fakeMap(page);
+  await page.addInitScript(() => {
+    const get = OffscreenCanvas.prototype.getContext as (this: OffscreenCanvas, kind: string, options?: unknown) => unknown;
+    (OffscreenCanvas.prototype as { getContext: unknown }).getContext = function (this: OffscreenCanvas, kind: string, options?: unknown) { return kind === "webgl2" ? null : get.call(this, kind, options); };
+  });
+  await page.goto("/");
+  await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  await page.getByRole("button", { name: "London", exact: true }).click();
+  await expect(page.locator("#img-status")).toContainText(/scene/, { timeout: 60_000 });
+  for (const id of ["img-opt-sun-override", "img-opt-north"]) await page.locator(`#${id}`).evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
+  await page.locator("#btn-img-live").click();
+  await expect(page.locator(".live-view canvas")).toHaveAttribute("data-drawn", "processor", { timeout: 60_000 });
 });
 
 test("until its ground is built the chip's view is a satellite photo, and says so with its credit", async ({ page }) => {
   test.slow();
   await fakeMap(page);
-  await page.goto("/?gpu-imagery=1");
+  await page.goto(CHIP);
   // Half meadow, half sand.
   const photo = await page.evaluate(() => {
     const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;

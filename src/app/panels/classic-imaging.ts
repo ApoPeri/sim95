@@ -415,8 +415,10 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   let wideShown = false;
   /** All that a wide sensor sees: more ground than can be built, so a satellite photo under our Sun, air and camera. False if it cannot be had. */
   const renderWide = async (at: Aim, place: Place, view: ReturnType<typeof viewOf>, lens: OpticalShot, time: number): Promise<boolean> => {
-    const chip = views.chip(), sizeM = sceneSizeM(at, place, WIDEST_PHOTO_M);
-    if (!chip || view.illumination.sunLocal[2] < Math.sin(GPU_LEAST_SUN_RAD)) return false;
+    const sizeM = sceneSizeM(at, place, WIDEST_PHOTO_M);
+    if (view.illumination.sunLocal[2] < Math.sin(GPU_LEAST_SUN_RAD)) return false;
+    const chip = await views.chipSoon();
+    if (!chip) return false;
     status("Fetching the satellite photo…");
     const picture = await chip.still({ shot: lens, settings: cameraAt(lens, view.sensorLocalM), seed: ground().seed, center: place.position, looking: view, sizeM, mostPx: GPU_MOST_PX, timeS: time, anchorM: [0, 0] });
     if (!picture) return false;

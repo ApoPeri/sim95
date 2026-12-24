@@ -8,6 +8,7 @@ import { cloudThreshold, detectorGain, gaussianSource, meanStretch, OPTICAL_BAND
 import type { GeodeticPosition } from "../../core/types.ts";
 import type { ImagingClient } from "./imaging-client.ts";
 import { fetchGround, fetchPhoto, missingTiles, PHOTO_LEAST_ZOOM, PHOTO_MOST_ZOOM } from "./map-source.ts";
+import { Pace } from "./gpu-pace.ts";
 import { BLUR, DETECT, DISPLAY, GROUND, SAMPLE, SKY, SUPERSAMPLE, VERTEX, WINDOW } from "./gpu-shaders.ts";
 import type { OpticalShot, OpticalView } from "./shot.ts";
 
@@ -36,6 +37,10 @@ const STALE_CLOCK_S = 0.4, STALE_WALL_MS = 500;
 const PIECE_TILES = 4;
 /** Side of the thin sample the exposure is set from, how often it is taken, and how many are averaged. */
 const SAMPLE_PX = 96, SAMPLE_MS = 120, SAMPLES = 6;
+/** Rounds of pictures the chip may have before it, and the longest wait between two looks at it that still says how long they took, ms. */
+const MOST_ROUNDS = 2, LOOK_MS = 40;
+/** Browsers without a chip to draw on that make do with the processor: ours does better. */
+const SOFTWARE = /swiftshader|llvmpipe|softpipe|basic render|software/i;
 
 /** What a view keeps between its pictures. */
 export interface GpuViewState {
@@ -80,6 +85,10 @@ export class GpuLive {
   revision = 0;
   /** Milliseconds of the chip's time the latest pictures took, where it can be measured. */
   chipMs: number | null = null;
+  readonly pace = new Pace();
+  private rounds: { readonly sync: WebGLSync; readonly sentMs: number }[] = [];
+  private lookedMs = 0;
+  private built = false;
   private readonly canvas = new OffscreenCanvas(GPU_MOST_PX, GPU_MOST_PX);
   private readonly gl: WebGL2RenderingContext;
   private readonly programs: Record<"ground" | "sky" | "blur" | "sample" | "detect" | "display", Program>;
@@ -103,17 +112,19 @@ export class GpuLive {
   private readonly draws = gaussianSource(7);
   private clouds = { key: "", value: 0 };
 
-  /** Null where the browser or the chip cannot do it. */
-  static create(client: ImagingClient, spend: Spend, signal: AbortSignal): GpuLive | null {
-    try { return new GpuLive(client, spend, signal); } catch (error) { console.warn("Live views stay on the processor:", error); return null; }
+  /** Null where the browser or the chip cannot do it. It takes a moment to be `ready`. `anyChip`: even one that is only software. */
+  static create(client: ImagingClient, spend: Spend, signal: AbortSignal, anyChip = false): GpuLive | null {
+    try { return new GpuLive(client, spend, signal, anyChip); } catch (error) { console.warn("Live views stay on the processor:", error); return null; }
   }
 
-  private constructor(client: ImagingClient, spend: Spend, signal: AbortSignal) {
+  private constructor(client: ImagingClient, spend: Spend, signal: AbortSignal, anyChip: boolean) {
     this.client = client;
     this.spend = spend;
     this.signal = signal;
-    const gl = this.canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance" });
-    if (!gl) throw new Error("WebGL 2 is not available.");
+    const gl = this.canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: !anyChip });
+    if (!gl) throw new Error("WebGL 2 is not available on a graphics chip.");
+    const named = gl.getExtension("WEBGL_debug_renderer_info"), name = String(gl.getParameter(named ? named.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    if (!anyChip && SOFTWARE.test(name)) { gl.getExtension("WEBGL_lose_context")?.loseContext(); throw new Error(`No graphics chip: ${name}.`); }
     if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("Pictures in floating point are not available.");
     this.gl = gl;
     this.timer = gl.getExtension("EXT_disjoint_timer_query_webgl2") as typeof this.timer;
@@ -130,6 +141,41 @@ export class GpuLive {
     this.targets = { fine: target(), half: target(), radiance: target(), sample: target(), detected: target() };
     gl.bindVertexArray(gl.createVertexArray());
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    if (gl.getError() === gl.OUT_OF_MEMORY) { this.stop(); throw new Error("Not enough graphics memory."); }
+  }
+
+  /** False while the browser still builds the shaders, off the page's own thread where it can. Throws if they do not build. */
+  get ready(): boolean {
+    if (this.built) return true;
+    const { gl } = this, all = Object.values(this.programs), background = gl.getExtension("KHR_parallel_shader_compile") as { readonly COMPLETION_STATUS_KHR: number } | null;
+    if (background && all.some(({ program }) => gl.getProgramParameter(program, background.COMPLETION_STATUS_KHR) === false)) return false;
+    for (const { program } of all) {
+      if (gl.getProgramParameter(program, gl.LINK_STATUS) || gl.isContextLost()) continue;
+      const shader = gl.getAttachedShaders(program)?.find(item => !gl.getShaderParameter(item, gl.COMPILE_STATUS));
+      throw new Error((shader ? gl.getShaderInfoLog(shader) : gl.getProgramInfoLog(program)) || "A shader did not build.");
+    }
+    this.built = !gl.isContextLost();
+    return this.built;
+  }
+
+  /** How many pictures may be drawn now: none while the chip has not caught up. */
+  room(): number {
+    const { gl } = this, now = performance.now(), looked = now - this.lookedMs;
+    this.lookedMs = now;
+    this.rounds = this.rounds.filter(({ sync, sentMs }) => {
+      if (gl.clientWaitSync(sync, 0, 0) === gl.TIMEOUT_EXPIRED) return true;
+      gl.deleteSync(sync);
+      // After a pause of the page's own there is no telling how long the chip took.
+      if (looked < LOOK_MS) this.pace.took(now - sentMs);
+      return false;
+    });
+    return this.rounds.length < MOST_ROUNDS ? this.pace.atOnce : 0;
+  }
+  /** Marks the end of the pictures drawn together. */
+  sent(): void {
+    const sync = this.gl.fenceSync(this.gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (sync) this.rounds.push({ sync, sentMs: performance.now() });
+    this.gl.flush();
   }
 
   get lost(): boolean { return this.gl.isContextLost(); }
@@ -145,11 +191,9 @@ export class GpuLive {
     for (const [kind, text] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragment]] as const) {
       const shader = gl.createShader(kind)!;
       gl.shaderSource(shader, text); gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? "A shader did not compile.");
       gl.attachShader(program, shader);
     }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "A shader did not link.");
+    gl.linkProgram(program); // `ready` asks how that went: asking now would hold the page up.
     const known = new Map<string, WebGLUniformLocation | null>();
     return { program, at: name => { if (!known.has(name)) known.set(name, gl.getUniformLocation(program, name)); return known.get(name)!; } };
   }
@@ -339,11 +383,14 @@ export class GpuLive {
         else if (!this.photosPending.has(key) && (this.failed.get(key) ?? 0) <= now && (!known || known.rank >= rank || now - known.atMs > 50)) this.photoWishes.set(key, { id, rank, atMs: now });
       }
     };
-    if (sweeping) {
+    if (sweeping || wide && !still) {
       // As sharp as lasts a second in view, and the ones it is heading for.
-      const lasting = Math.max(PHOTO_LEAST_ZOOM, Math.min(sharpest, Math.floor(Math.log2(mapM / (1000 * metresAMs))))), ahead = 700;
+      const lasting = Math.max(PHOTO_LEAST_ZOOM, Math.min(sharpest, Math.floor(Math.log2(mapM / (1000 * metresAMs))))), under = Math.max(PHOTO_LEAST_ZOOM, lasting - 2);
+      const then = (z: number, ms: number) => photoLevel(z, at.x + view.speed.x * ms, at.y + view.speed.y * ms).ids;
       askPhotos(photoLevel(lasting).ids, 0);
-      askPhotos(photoLevel(lasting, at.x + view.speed.x * ahead, at.y + view.speed.y * ahead).ids, 1);
+      // A coarser one, sixteen times as large, lies ready for when they come too late.
+      askPhotos(photoLevel(under).ids, 0); askPhotos(then(under, 1600), 1);
+      askPhotos(then(lasting, 800), 1); askPhotos(then(lasting, 1600), 2);
     } else if (!whole) {
       askPhotos(photoLevel(sharpest).ids, 0);
     } else if (!still) askPhotos(photoLevel(Math.max(PHOTO_LEAST_ZOOM, sharpest - 2), at.x + view.speed.x * FAST_MS, at.y + view.speed.y * FAST_MS).ids, 1);

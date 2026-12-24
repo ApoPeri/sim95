@@ -28,13 +28,31 @@ const TILE_BURST = 60, TILES_PER_S = 3, IDLE_MS = 10 * 60_000;
 const STRETCH_FRAMES = 6;
 /** A moving view's ground patterns are fixed to the ground about here until it is this far away. */
 const ORIGIN_REACH_M = 100_000;
-/** On trial: `?gpu-imagery=1` in the address, or this set to "on", draws overhead daytime views on the graphics chip. */
+/** For testing: `?gpu-imagery=0` in the address, or this set to "off", leaves everything to the processor; 1 or "on" takes even a chip that is only software. */
 const GPU_SETTING = "sim95.gpuImagery";
 /** A picture still waiting for finer ground is drawn again this often, and one with no ground at all is left to the processor after so long. */
 const GPU_WAIT_MS = 100, GPU_PATIENCE_MS = 4000;
 
-function gpuWanted(): boolean {
-  try { return (new URLSearchParams(location.search).get("gpu-imagery") ?? (localStorage.getItem(GPU_SETTING) === "on" ? "1" : "0")) === "1"; } catch { return false; }
+/** A lost chip is tried again after this long, then twice as long each time up to the most, which is also how long one that is too slow is left alone. */
+const GPU_RETRY_MS = 2000, GPU_LONGEST_RETRY_MS = 5 * 60_000;
+/** How long a view waits for the chip to get ready before the processor starts on it. */
+const GPU_START_MS = 1500;
+/** Shortest time between two rounds of the chip's pictures: 60 a second, also on a quicker screen. */
+const GPU_ROUND_MS = 13;
+/**
+ * A running clock can carry a boresight over the ground faster than anything is built, and then a
+ * photo is all the chip has: one map tile a second, 256 cells wide. Where such a cell would be more
+ * than this many pixels wide the processor's few sharp pictures are better than that blur.
+ */
+const GPU_BLUR_PX = 3, PHOTO_CELLS = 256;
+/** A view that changed this lately may be drawn smaller by a slow chip. */
+const LIVELY_MS = 500;
+
+function gpuSetting(): "off" | "auto" | "any" {
+  try {
+    const asked = new URLSearchParams(location.search).get("gpu-imagery") ?? localStorage.getItem(GPU_SETTING);
+    return asked === "0" || asked === "off" ? "off" : asked === "1" || asked === "on" ? "any" : "auto";
+  } catch { return "auto"; }
 }
 
 /** Says so when a picture is less than the sensor sees. */
@@ -67,7 +85,10 @@ interface Running extends LiveView {
   frames: number;
   stretches: OpticalStretch[];
   /** The graphics chip's side of the view, whether its latest picture can still get better, and since when it has had no ground. */
-  readonly gpu: GpuViewState;
+  gpu: GpuViewState;
+  /** The clock and scenario the chip last drew, and when they last changed. */
+  drew: string;
+  changedMs: number;
   settling: boolean;
   bareMs: number | null;
   origin: { readonly place: Place; readonly frame: ReturnType<typeof localFrame> } | null;
@@ -83,9 +104,18 @@ export class LiveViews {
   /** Two services, each with an allowance of its own. */
   private readonly tiles = { map: { left: TILE_BURST, atMs: performance.now() }, photos: { left: TILE_BURST, atMs: performance.now() } };
   private touchedMs = performance.now();
-  /** Undefined until it is first wanted, null where it cannot be had. */
-  private gpu: GpuLive | null | undefined;
-  private readonly gpuTrial = gpuWanted();
+  /** Null until it is first wanted, and while it cannot be had: not before `gpuFromMs`. */
+  private gpu: GpuLive | null = null;
+  private readonly gpuSetting = gpuSetting();
+  private gpuFromMs = 0;
+  private gpuStartedMs = 0;
+  private gpuRoundMs = 0;
+  private gpuLosses = 0;
+  /** The view whose turn it is, when the chip cannot draw all at once. */
+  private gpuTurn = 0;
+  /** Seconds of the clock in one of ours, and when that was last looked at. */
+  private clockRate = 0;
+  private clockSeen = { timeUnixS: 0, atMs: -Infinity };
   private gpuFrame = 0;
 
   constructor(context: ClassicContext, hooks: LiveViewHooks) {
@@ -125,7 +155,7 @@ export class LiveViews {
     };
     // Lanes share the workers: a new view takes the first one free.
     const lane = Array.from({ length: MAX_LIVE_VIEWS }, (_, k) => k).find(k => !this.views.some(other => other.lane === k))!;
-    const running: Running = { ...view, lane, node, canvas, caption, credit, working: false, seen: "", startedMs: 0, frames: 0, stretches: [], gpu: newGpuViewState(), settling: false, bareMs: null, origin: null };
+    const running: Running = { ...view, lane, node, canvas, caption, credit, working: false, seen: "", startedMs: 0, frames: 0, stretches: [], gpu: newGpuViewState(), drew: "", changedMs: 0, settling: false, bareMs: null, origin: null };
     button("Restore", "❐", "live-view-restore", () => { this.close(running); this.hooks.open(view); });
     button("Close", "×", "live-view-close", () => this.close(running));
     document.body.append(node);
@@ -137,7 +167,7 @@ export class LiveViews {
       node.animate([{ transformOrigin: "0 0", transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`, opacity: 0.4 }, { transformOrigin: "0 0", transform: "none", opacity: 1 }], { duration: 180, easing: "steps(6)" });
     }
     if (!this.timer) this.timer = window.setInterval(() => this.tick(), 30);
-    if (!this.gpuFrame && (this.gpuTrial || this.views.some(item => item.shot.sensorFov))) this.gpuFrame = requestAnimationFrame(() => this.gpuTick());
+    if (!this.gpuFrame && this.gpuSetting !== "off") this.gpuFrame = requestAnimationFrame(() => this.gpuTick());
   }
 
   /** The views stay above the clock's bar. */
@@ -202,9 +232,25 @@ export class LiveViews {
     }
   }
 
+  /** Follows how fast the clock runs, in steps long enough to tell. */
+  private watchClock(now: number, timeUnixS: number): void {
+    const { clockSeen } = this, passedMs = now - clockSeen.atMs;
+    if (passedMs < 200) return;
+    this.clockRate = passedMs < 1000 ? Math.abs(timeUnixS - clockSeen.timeUnixS) / passedMs * 1000 : 0;
+    this.clockSeen = { timeUnixS, atMs: now };
+  }
+  /** Whether the clock carries this view along too fast for a photo as sharp as its picture. */
+  private blurs({ shot, canvas }: Running, place: Place, sizeM: number, timeUnixS: number): boolean {
+    if (this.clockRate === 0 || !shot.targetId.startsWith(BORESIGHT)) return false;
+    const a = geodeticToEcef(place.position), b = geodeticToEcef(placeOf(this.context.getMission(), shot, timeUnixS + 1).position);
+    const cellM = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * this.clockRate / PHOTO_CELLS;
+    return cellM > GPU_BLUR_PX * sizeM / Math.max(LEAST_PX, Math.min(canvas.clientWidth, canvas.clientHeight));
+  }
+
   private tick(): void {
     if (document.hidden || this.hooks.busy()) return;
     const now = performance.now(), timeUnixS = this.context.getTimeUnixS();
+    this.watchClock(now, timeUnixS);
     for (const view of this.views) {
       if (view.working || now - view.startedMs < FRAME_MS || this.gpuTakes(view, timeUnixS)) continue;
       const cells = Math.round(Math.min(MOST_PX, Math.max(LEAST_PX, Math.min(view.canvas.clientWidth, view.canvas.clientHeight))) / 32) * 32;
@@ -261,23 +307,57 @@ export class LiveViews {
     return [0, 0];
   }
 
-  /** What the graphics chip would draw, or null for a view it does not take on. */
   /** The chip's renderer, made when first wanted. */
-  chip(): GpuLive | null {
-    if (this.gpu === undefined) this.gpu = GpuLive.create(this.client, (count, of) => this.spend(count, of), this.context.signal);
-    return this.gpu?.lost ? null : this.gpu;
+  private chip(): GpuLive | null {
+    const now = performance.now();
+    if (this.gpu && (this.gpu.lost || this.gpu.pace.hopeless)) {
+      // Asleep, reset, or too busy: the processor takes over, and the chip gets another chance.
+      this.dropChip(this.gpu.lost ? Math.min(GPU_LONGEST_RETRY_MS, GPU_RETRY_MS * 2 ** this.gpuLosses) : GPU_LONGEST_RETRY_MS);
+      this.gpuLosses += 1;
+    }
+    if (!this.gpu && now >= this.gpuFromMs && this.gpuSetting !== "off" && !this.context.signal.aborted) {
+      this.gpu = GpuLive.create(this.client, (count, of) => this.spend(count, of), this.context.signal, this.gpuSetting === "any");
+      this.gpuStartedMs = now;
+      if (!this.gpu) this.gpuFromMs = Infinity;
+    }
+    return this.gpu;
+  }
+  private dropChip(restMs: number): void {
+    this.gpu?.stop();
+    this.gpu = null;
+    this.gpuFromMs = performance.now() + restMs;
+    for (const view of this.views) { view.gpu = newGpuViewState(); view.settling = false; view.bareMs = null; }
+  }
+  /** Whether the chip can draw now. */
+  private chipReady(): boolean {
+    try { return this.chip()?.ready ?? false; } catch (error) {
+      console.warn("Live views stay on the processor:", error);
+      this.dropChip(Infinity);
+      return false;
+    }
+  }
+  /** The chip once it can draw, or null if it cannot. */
+  async chipSoon(): Promise<GpuLive | null> {
+    while (!this.chipReady()) {
+      if (!this.gpu || performance.now() - this.gpuStartedMs > 10 * GPU_START_MS) return null;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    return this.gpu;
   }
 
-  private gpuLook({ shot, bareMs }: Running, timeUnixS: number): { place: Place; sizeM: number; looking: ReturnType<typeof viewOf> } | null {
-    if (!shot.optical || shot.ground.kind !== "map" || !(this.gpuTrial || shot.sensorFov)) return null;
+  /** What the graphics chip would draw, or null for a view it does not take on. */
+
+  private gpuLook(view: Running, timeUnixS: number): { place: Place; sizeM: number; looking: ReturnType<typeof viewOf> } | null {
+    const { shot, bareMs } = view;
+    if (!shot.optical || shot.ground.kind !== "map") return null;
+    if (!this.chipReady() && !(this.gpu && performance.now() - this.gpuStartedMs < GPU_START_MS)) return null;
     if (bareMs !== null && performance.now() - bareMs > GPU_PATIENCE_MS) return null;
     const mission = this.context.getMission();
     try {
       if (spaceOf(mission, shot, timeUnixS)) return null;
       const place = placeOf(mission, shot, timeUnixS), sizeM = sceneSizeM(shot, place, WIDEST_PHOTO_M), looking = viewOf(mission, shot, place, timeUnixS, shot.optical.sun);
       // Wider ground than can be built is always the chip's: a photo, laid out as a map.
-      const wide = sizeM > WIDEST_BUILT_M;
-      return !wide && (!this.gpuTrial || frameOf(shot.optical, [looking], sizeM)) || !this.chip() || looking.illumination.sunLocal[2] < Math.sin(GPU_LEAST_SUN_RAD) ? null : { place, sizeM, looking };
+      return sizeM <= WIDEST_BUILT_M && frameOf(shot.optical, [looking], sizeM) || looking.illumination.sunLocal[2] < Math.sin(GPU_LEAST_SUN_RAD) || this.blurs(view, place, sizeM, timeUnixS) ? null : { place, sizeM, looking };
     } catch { return null; } // The other path says what is wrong.
   }
   private gpuTakes(view: Running, timeUnixS: number): boolean { return this.gpuLook(view, timeUnixS) !== null; }
@@ -285,20 +365,29 @@ export class LiveViews {
   private gpuTick(): void {
     this.gpuFrame = this.views.length > 0 ? requestAnimationFrame(() => this.gpuTick()) : 0;
     if (document.hidden || this.hooks.busy()) return;
-    const now = performance.now(), timeUnixS = this.context.getTimeUnixS();
-    for (const view of this.views) {
+    const now = performance.now();
+    if (now - this.gpuRoundMs < GPU_ROUND_MS || !this.chipReady()) return;
+    this.gpuRoundMs = now;
+    const gpu = this.gpu!, timeUnixS = this.context.getTimeUnixS(), room = gpu.room(), count = this.views.length;
+    let drawnNow = 0;
+    for (let k = 0, first = this.gpuTurn; k < count && drawnNow < room; k += 1) {
+      const view = this.views[(first + k) % count]!;
       if (view.working) continue;
-      const { canvas, shot } = view, mostPx = Math.min(GPU_MOST_PX, Math.max(LEAST_PX, Math.round(Math.min(canvas.clientWidth, canvas.clientHeight) * devicePixelRatio)));
-      const seen = `gpu|${timeUnixS}|${this.revision}|${mostPx}|${this.gpu?.revision}`;
+      const { canvas, shot } = view, drew = `${timeUnixS}|${this.revision}`;
+      if (view.drew !== drew) { view.drew = drew; view.changedMs = now; }
+      const scale = now - view.changedMs < LIVELY_MS ? gpu.pace.scale : 1;
+      const mostPx = Math.round(scale * Math.min(GPU_MOST_PX, Math.max(LEAST_PX, Math.round(Math.min(canvas.clientWidth, canvas.clientHeight) * devicePixelRatio))));
+      const seen = `gpu|${drew}|${mostPx}|${gpu.revision}`;
       if (seen === view.seen && !(view.settling && now - view.startedMs > GPU_WAIT_MS)) continue;
       const look = this.gpuLook(view, timeUnixS);
-      const { gpu } = this;
-      if (!look || !gpu) continue;
+      if (!look) continue;
       const { place, sizeM, looking } = look;
       const drawn = gpu.draw(view.gpu, { shot: shot.optical!, settings: cameraAt(shot.optical!, looking.sensorLocalM), seed: shot.ground.seed, center: place.position, looking, sizeM, mostPx, timeS: timeUnixS, anchorM: this.anchor(view, place) });
       view.seen = seen;
       view.startedMs = now;
       view.settling = !drawn?.complete;
+      drawnNow += 1;
+      this.gpuTurn = (first + k + 1) % count;
       if (!drawn) { view.bareMs ??= now; continue; }
       view.bareMs = null;
       view.frames += 1;
@@ -313,7 +402,8 @@ export class LiveViews {
       this.creditPhotos(view, drawn.photo);
       view.credit.hidden = false;
     }
-    this.gpu?.pump();
+    if (drawnNow > 0) gpu.sent();
+    gpu.pump();
   }
 
   /** Says so, and whose it is, while a real photo shows. */
