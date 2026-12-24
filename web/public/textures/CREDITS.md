@@ -16,13 +16,12 @@ resolution is invisible on screen and saves about 100 MB of texture memory.
 The Solar System Scope maps are licensed under [Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/):
 you may use, adapt and share them, including commercially, provided the credit above is kept.
 
-The normal map is published as TIFF, which browsers cannot decode; it is stored here as a
+The normal map is published as TIFF, which browsers cannot decode; its master is a
 high-quality JPEG conversion (`sips -s format jpeg`), resized to 4K. The night
 and cloud maps are the published JPEGs, unmodified, as is the Natural Earth III day map.
 
 The app loads WebP copies of these four Earth maps, which are about a third of the size. The JPEGs
-are the masters: the WebP files are encoded from them, and `tools/cinematic` reads them directly.
-They live in `tools/cinematic/textures/`, so that builds do not carry them.
+named above are the masters the WebP files are encoded from; they are not kept in this repository.
 All are made with `cwebp -m 6 -sharp_yuv -metadata icc -q <quality>`: 78 for the day and night maps,
 75 for the clouds and 90 for the normal map.
 
