@@ -1,5 +1,5 @@
 // Cuts the trade-study reel from every cinematic's footage, on the soundtrack's own beats.
-//   TRACK=song.mp3 node tools/trade-reel/edit.ts          -> trade-reel/trade-embed-1080p.mp4
+//   TRACK=song.mp3 node tools/trade-reel/edit.ts          -> trade-reel/trade-sensor-1080p.mp4
 //   DRAFT=1 for a quick small one, SOUND=1 for the sound alone, LIST=1 for the timings.
 import { spawnSync, execFile } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -36,7 +36,7 @@ async function part(c: typeof list[number]): Promise<void> {
 }
 const queue = [...list]; await Promise.all(Array.from({ length: 4 }, async () => { for (let c = queue.shift(); c; c = queue.shift()) await part(c); }));
 writeFileSync(join(PARTS, "list.txt"), list.map(c => `file '${c.file.split("/").pop()}'`).join("\n"));
-const out = join(OUT, DRAFT ? "draft.mp4" : "trade-embed-1080p.mp4"), wav = join(PARTS, "sound.wav"); if (track) sound(wav);
+const out = join(OUT, DRAFT ? "draft.mp4" : "trade-sensor-1080p.mp4"), wav = join(PARTS, "sound.wav"); if (track) sound(wav);
 const done = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", join(PARTS, "list.txt"), ...(track ? ["-i", wav, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "256k"] : []),
   "-vf", `fade=t=out:st=${LENGTH - 0.9}:d=0.9`, "-c:v", "libx264", "-preset", DRAFT ? "veryfast" : "slow", "-crf", DRAFT ? "24" : "17", "-maxrate", "18M", "-bufsize", "36M", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-t", String(LENGTH), "-movflags", "+faststart", out], { stdio: "inherit" });
 if (done.status) process.exit(done.status); rmSync(PARTS, { recursive: true, force: true }); console.log(out);

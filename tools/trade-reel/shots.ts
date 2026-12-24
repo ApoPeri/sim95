@@ -4,6 +4,8 @@
 // Filmed with tools/linkedin-reel/studio.ts; tools/linkedin-reel/compose.ts encodes it.
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ecefToEci } from "../../src/core/frames/frames.ts";
+import { canalWatch } from "../linkedin-reel/scenario.ts";
 import { above, type Shot } from "../linkedin-reel/shots.ts";
 import { launch, stage, type Stage } from "../linkedin-reel/studio.ts";
 
@@ -37,6 +39,31 @@ const LIVE = { at: 36820, views: [{ by: "11.3", of: "Suez Canal", scene: "canal"
 /** The design the study settles on, playing, as both embed shots show it. */
 const CHOSEN = { trade: true, walker: { total: 20, planes: 10, phasing: 0 }, view: { startOffsetS: 9000, timeRate: 60, playing: true, camera: above(18, 60, 3.2, 9000) } };
 const SIMULATOR = "https://sim.example.com"; // The address the Embed dialog is filmed with (studio.ts), answered by BASE.
+/** One satellite in the morning light over the Red Sea, its camera scored by a formula of its own: sharp near nadir, blind in the Sun's glint. */
+const SCORE = "100 * cosd(incidenceDeg)**4\n * smoothstep(4, 22,\n     glintAngleDeg)";
+function scored(): Record<string, any> {
+  const m = canalWatch({ empty: true, links: false }), RAD = Math.PI / 180, at = 28800, lat = 22 * RAD, lon = 40 * RAD, i = 98 * RAD, R = 6378137, a = R + 1_100_000;
+  const eci = (la: number, lo: number, r: number): number[] => ecefToEci({ frame: "ECEF", timeUnixS: m.epochUnixS + at, positionM: [r * Math.cos(la) * Math.cos(lo), r * Math.cos(la) * Math.sin(lo), r * Math.sin(la)], velocityMps: [0, 0, 0] } as any).positionM.map(v => v / R);
+  // Heading south, as a morning satellite does: past the top of its orbit.
+  const u = Math.PI - Math.asin(Math.sin(lat) / Math.sin(i)), over = eci(lat, lon, a), raan = Math.atan2(over[1]!, over[0]!) - Math.atan2(Math.cos(i) * Math.sin(u), Math.cos(u));
+  const scene = (p: number[]) => [p[0], p[2], -p[1]!], off = { enabled: false, resolutionDeg: 1, colorScale: "rdylgn", steps: 0 };
+  m.satellites = [{ id: "imager", name: "Imager", color: "#38ffb4", groupId: null, propagator: "j2", role: "", notes: "", orbit: { semiMajorAxisM: a, eccentricity: 0.0001, inclinationRad: i, raanRad: (raan + 4 * Math.PI) % (2 * Math.PI), argumentOfPeriapsisRad: 0, meanAnomalyRad: u, epochUnixS: m.epochUnixS + at },
+    sensors: [{ id: "camera", name: "Camera", geometry: { shape: "cone", halfAngleRad: 24 * RAD }, pointing: { mode: "nadir" }, constraints: { minimumRangeM: 0, maximumRangeM: 0, minimumElevationRad: 0, innerCutoutHalfAngleRad: 0 },
+      advanced: { maskByPointing: true, renderMode: "mesh", gsd: { ...off, usePixelParams: true, wavelengthNm: 550, focalLengthMm: 1000, mirrorDiameterMm: 250, sensorWidthMm: 56.4, pixelCountX: 12000, minGsd: 2, maxGsd: 4 }, rf: { ...off, frequencyMHz: 2200, targetSnrDb: 10, rxGainDbi: 30, noiseFigureDb: 2, bandwidthMHz: 10, dataRateMbps: 50, totalLossesDb: 2.5, atmospheric: true, rain: false, ionospheric: false, minEirpDbm: 0, maxEirpDbm: 60 },
+        custom: { enabled: true, expression: SCORE, example: "", resolutionDeg: 0.25, colorScale: "plasma", minValue: 0, maxValue: 100, steps: 10 } } }] }];
+  m.analyses = []; m.cases = []; m.stations = [];
+  m.view = { startOffsetS: at, timeRate: 1, playing: false, selectedId: "imager", camera: { position: scene(eci(-1 * RAD, 26 * RAD, 1.52 * R)), target: scene(eci(20 * RAD, 41 * RAD, 1.05 * R)), up: [0, 1, 0] }, display: { sensors: true, trails: false, names: false, isl: false, downlinks: false } };
+  return m;
+}
+/** Where a sensor's knob is on screen: the pointer over it brings up its label. */
+async function sensorKnob(s: Stage, says: RegExp, near: { x: number; y: number }, reach: number): Promise<{ x: number; y: number }> {
+  for (let r = 0; r <= reach; r += 7) for (let k = 0, n = Math.max(1, Math.round(2 * Math.PI * r / 7)); k < n; k += 1) {
+    await s.page.mouse.move(near.x + r * Math.cos(2 * Math.PI * k / n), near.y + r * Math.sin(2 * Math.PI * k / n));
+    const at = await held(s, says); if (at) return { x: at[0], y: at[1] };
+  }
+  throw new Error(`No knob: ${says}`);
+}
+const held = (s: Stage, says: RegExp) => s.page.evaluate(source => { const e = document.querySelector<HTMLElement>(".orbit-handle-label:not([hidden])"); if (!e || !new RegExp(source).test(e.textContent!)) return null; const r = e.getBoundingClientRect(); return [r.left - 14, r.top - 14] as [number, number]; }, says.source);
 /** A page's source beside the page itself, redrawn as the source changes. Stands in for any site editor. */
 function editor(): string {
   const page = readFileSync(new URL("../../web/public/canal-study/index.html", import.meta.url), "utf8"), style = /<style>[\s\S]*?<\/style>/.exec(page)![0], header = /  <header>[\s\S]*?<\/header>/.exec(page)![0].replace(/^  /gm, "");
@@ -105,6 +132,25 @@ const shots: Record<string, Shot> = {
       await page.waitForFunction(() => [...document.querySelectorAll<HTMLElement>(".live-view canvas")].every(c => Number(c.dataset.frames ?? 0) > 0), undefined, { timeout: 60_000 }); await sleep(2500);
     },
     async action(s) { await s.hold(0.2); await s.click("#btn-play"); s.mark("play"); await s.drag({ x: 690, y: 420 }, { x: 640, y: 412 }, 3); await s.hold(1.6); console.log(await s.page.locator(".live-view canvas").evaluateAll(n => n.map(c => (c as HTMLElement).dataset.frames))); } },
+  // A sensor scored by a formula: its boresight led over the ground, then its field drawn wider, the score following.
+  contour: { seed: 83,
+    async setup(s) {
+      const { page } = s; await page.route(u => u.pathname === "/scenarios/reel.json", r => r.fulfill({ json: scored() })); await page.goto(`${process.env.BASE}/?scenario=/scenarios/reel.json`); await page.waitForFunction(() => /Canal watch/.test(document.title)); await sleep(2500);
+      // Its properties, open at the formula. Choosing it in the tree also flies to it: come down beside it with the mouse.
+      await page.evaluate(() => { (document.querySelector('#object-tree [data-type="sensor"]') as HTMLElement).click(); const box = document.getElementById("prop-sensor-adv-custom-enabled")!; (box.closest("fieldset[data-fold-default]")!.querySelector("legend") as HTMLElement).click(); });
+      await s.layer("show-orbit-handles", true); await page.locator("#btn-toggle-tree").click(); await s.widen(50); await sleep(2500);
+      await page.mouse.move(200, 500); await page.mouse.down(); await page.mouse.move(236, 424, { steps: 12 }); await page.mouse.up(); for (let k = 0; k < 4; k += 1) { await page.mouse.wheel(0, -300); await sleep(100); }
+      await page.evaluate(() => document.getElementById("prop-sensor-adv-custom-enabled")!.closest("label")!.scrollIntoView({ block: "start" })); await sleep(2000);
+    },
+    async action(s) {
+      const c = await s.box("#canvas-container"), middle = { x: c.x + c.width * 0.46, y: c.y + c.height * 0.68 }, still = async (says: RegExp, near: { x: number; y: number }) => { const k = await sensorKnob(s, says, near, 260); await s.page.mouse.move(s.x, s.y); return k; };
+      const lead = async (k: { x: number; y: number }, says: RegExp, points: readonly (readonly [number, number, number])[]) => {
+        await s.move(k); await s.hold(0.12); s.grip = () => held(s, says); await s.page.mouse.down(); await s.hold(0.08);
+        for (const [x, y, seconds] of points) { await s.sweep(x, y, seconds, 0.03); await s.hold(0.05); } await s.page.mouse.up(); await s.hold(0.05); const at = await held(s, says); s.grip = null; (s as any).held = null; if (at) { s.x = at[0]; s.y = at[1]; } };
+      const aim = await still(/aim/, middle); console.log("aim", aim); if (process.env.STILL) return;
+      await s.camera(1.2, { x: 715, y: 420 }, 0.02); await s.hold(0.25); s.mark("aim"); await lead(aim, /aim/, [[aim.x - 58, aim.y - 16, 0.9], [aim.x + 30, aim.y + 16, 1]]);
+      const at = { x: s.x, y: s.y }, edge = await still(/field/, at), out = (f: number) => [at.x + (edge.x - at.x) * f, at.y + (edge.y - at.y) * f] as const; console.log("edge", edge);
+      s.mark("size"); await lead(edge, /field/, [[...out(1.45), 0.75], [...out(0.45), 0.85], [...out(1.3), 0.7]]); s.mark("end"); await s.hold(0.4); } },
   // The study as a web page: an altitude picked from the table, the footprints recoloured by resolution.
   "study-altitude": { seed: 31,
     async setup(s) { await study(s, ["#sim1", "#sim2"], -130); },
@@ -147,7 +193,7 @@ const shots: Record<string, Shot> = {
 const wanted = process.argv.slice(2), browser = await launch(); mkdirSync(join(WORK, "stills"), { recursive: true });
 await Promise.all(Object.entries(shots).filter(([n]) => !wanted.length || wanted.includes(n)).map(async ([name, shot]) => {
   const s = await stage(browser, shot.seed, shot.view), still = (tag = "") => s.page.screenshot({ path: join(WORK, "stills", `${name}${tag}.jpg`), type: "jpeg", quality: 85, timeout: 8000 });
-  try { await shot.setup(s); if (process.env.STILL) { await still(); console.log(`${name}: still`); } else { await s.roll(join(WORK, "takes", name), name === "login" ? { x: 1180, y: 660 } : { x: 820, y: 560 }); await shot.action(s); console.log(`${name}: ${((await s.cut()).frames / 60).toFixed(1)} s`); } }
+  try { await shot.setup(s); if (process.env.STILL) { if (name === "contour") await shot.action(s); await still(); console.log(`${name}: still`); } else { await s.roll(join(WORK, "takes", name), name === "login" ? { x: 1180, y: 660 } : { x: 820, y: 560 }); await shot.action(s); console.log(`${name}: ${((await s.cut()).frames / 60).toFixed(1)} s`); } }
   catch (error) { console.log(`${name} FAILED: ${String(error).slice(0, 700)}`); await still("-failed").catch(() => {}); process.exitCode = 1; }
   await s.page.context().close();
 }));
