@@ -168,15 +168,15 @@ const SOLAR_E0 = [1530, 1830, 1980] as const;
 export const OPTICAL_BAND_CENTRES_UM = BAND_UM;
 /** Mean exo-atmospheric solar irradiance in each band at 1 AU, W m⁻² µm⁻¹. */
 export const SOLAR_BAND_IRRADIANCE_1AU = SOLAR_E0;
-const AEROSOL_SINGLE_SCATTER_ALBEDO = 0.9;
-const AEROSOL_ASYMMETRY = 0.7;
+export const AEROSOL_SINGLE_SCATTER_ALBEDO = 0.9;
+export const AEROSOL_ASYMMETRY = 0.7;
 // Full-moon to Sun irradiance ratio at the top of the atmosphere (≈0.27 lx vs 1.3×10⁵ lx).
-const FULL_MOON_RATIO = 2.1e-6;
+export const FULL_MOON_RATIO = 2.1e-6;
 // Starlight and airglow on a moonless night (~1 mlx), as a fraction of sunlight.
-const NIGHT_SKY_RATIO = 8e-9;
+export const NIGHT_SKY_RATIO = 8e-9;
 // Sky brightness falls about 0.35 decades per degree of solar depression in twilight.
-const TWILIGHT_DECADES_PER_DEG = 0.35;
-const TWILIGHT_REFERENCE_DEG = 1;
+export const TWILIGHT_DECADES_PER_DEG = 0.35;
+export const TWILIGHT_REFERENCE_DEG = 1;
 const DEG = Math.PI / 180;
 
 /** Kasten–Young relative optical air mass for an elevation angle (finite at the horizon). */
@@ -207,7 +207,7 @@ export function lightingRegime(sunElevationRad: number): LightingRegime {
 }
 
 /** Krisciunas–Schaefer lunar phase law, relative to full moon. */
-function moonPhaseFactor(phaseAngleRad: number): number {
+export function moonPhaseFactor(phaseAngleRad: number): number {
   const alpha = Math.abs(phaseAngleRad) / DEG;
   return 10 ** (-0.4 * (0.026 * alpha + 4e-9 * alpha ** 4));
 }
@@ -255,8 +255,9 @@ function atmospherics(sun: Vector3, view: Vector3, moon: Vector3 | null, moonPha
     const downward = (0.5 * tauR + AEROSOL_SINGLE_SCATTER_ALBEDO * tauA * (1 + AEROSOL_ASYMMETRY) / 2) / scattering;
     const beam = sunElevation > 0 ? e0 * Math.exp(-tau * airMass(sunElevation)) : 0;
     // Scattered light reaching the ground is itself attenuated on a long slant path; the damping
-    // keeps a low Sun's sky from outshining its beam (no change with the Sun overhead).
-    const skyDay = e0 * mu * (1 - Math.exp(-scattering * sunMass)) * downward * Math.exp(-0.5 * tau * (sunMass - 1));
+    // keeps a low Sun's sky from outshining its beam (no change with the Sun overhead). Below some 9°
+    // light scattered more than once fills in, and it falls off more slowly: a sunset still lights the ground.
+    const slantPath = 0.5 * tau * (sunMass - 1), skyDay = e0 * mu * (1 - Math.exp(-scattering * sunMass)) * downward * Math.max(Math.exp(-slantPath), 0.6 / (1 + slantPath));
     const phaseAlbedo = (tauR * rayleighPhase + AEROSOL_SINGLE_SCATTER_ALBEDO * tauA * aerosolPhase) / tau;
     const pathDay = e0 * phaseAlbedo / (4 * Math.PI) * (1 / sunMass) / (1 / sunMass + 1 / viewMass) * (1 - Math.exp(-tau * (sunMass + viewMass)));
     const moonBeam = moonUp ? e0 * moonScale * Math.exp(-tau * moonMass) : 0;
@@ -332,9 +333,9 @@ function lampGlow(scene: SyntheticScene): LampGlow {
   return glow;
 }
 
-const FLOOR_M = 3.3, BAY_M = 3.2;
+export const FLOOR_M = 3.3, BAY_M = 3.2;
 /** Colours of lit rooms: warm homes, neutral and cool offices. */
-const ROOM_LIGHT: readonly (readonly [number, number, number])[] = [[1, 0.6, 0.27], [1, 0.72, 0.42], [1, 0.88, 0.68], [0.75, 0.9, 1]];
+export const ROOM_LIGHT: readonly (readonly [number, number, number])[] = [[1, 0.6, 0.27], [1, 0.72, 0.42], [1, 0.88, 0.68], [0.75, 0.9, 1]];
 const room = [0, 0, 0];
 
 /** Light from the windows at a point of a wall, into `room`: floors and bays, some of them lit. */
@@ -455,10 +456,10 @@ export function sceneSideFor(sensorLocalM: Vector3, { widthM, heightM }: Optical
 
 // --- Walls by day ------------------------------------------------------------------------------
 
-const WALL_COLOURS: readonly (readonly [number, number, number])[] = [
+export const WALL_COLOURS: readonly (readonly [number, number, number])[] = [
   [0.4, 0.37, 0.31], [0.31, 0.3, 0.285], [0.2, 0.115, 0.08], [0.33, 0.27, 0.2], [0.46, 0.45, 0.425], [0.15, 0.14, 0.13], [0.26, 0.19, 0.14], [0.36, 0.35, 0.34],
 ];
-const GLASS = [0.025, 0.034, 0.04] as const;
+export const GLASS = [0.025, 0.034, 0.04] as const;
 /** A wall point's reflectance and the share of it that is glass. */
 const face = { rgb: [0, 0, 0], glass: 0 };
 
@@ -468,9 +469,12 @@ function pulse(t: number, share: number, wide: number): number {
   return Math.max(0, Math.min(1, (sum(t + w / 2) - sum(t - w / 2)) / w));
 }
 
+/** What is made up about a building's walls goes by this number, 16 bits. */
+export const wallId = ({ key }: Pick<SceneObject, "key">): number => Math.floor((key ?? 0.5) * 65535);
+
 /** Windows, floors and piers of a building's wall, averaged over a sample `alongStepM` by `upStepM`. */
 function facade(object: SceneObject, alongM: number, upM: number, alongStepM: number, upStepM: number, seed: number): void {
-  const key = object.key ?? 0.5, pick = (salt: number) => lattice(Math.floor(key * 1e6), salt, seed + 95);
+  const id = wallId(object), pick = (salt: number) => lattice(id, salt, seed + 95);
   const { heightM } = object, tall = heightM > 45, home = heightM < 12, style = pick(1);
   const colour = WALL_COLOURS[Math.floor(pick(2) * WALL_COLOURS.length)]!;
   const storeyM = home ? 2.9 : 3.4 + 0.7 * pick(3), bayM = home ? 3.6 : 2.6 + 2.6 * pick(4);
@@ -490,29 +494,30 @@ function facade(object: SceneObject, alongM: number, upM: number, alongStepM: nu
   for (let band = 0; band < 3; band += 1) face.rgb[band] = colour[band]! * stain * (1 - glass) + GLASS[band]! * glass;
 }
 
-/** A building's wall as seen from far off, its windows and piers run together: reflectance in three bands, and the share that is glass. */
-export function wallTone(object: SceneObject, seed: number): readonly [number, number, number, number] {
-  facade(object, 0, object.heightM * 0.5, 400, Math.max(1, object.heightM), seed);
-  return [face.rgb[0]!, face.rgb[1]!, face.rgb[2]!, face.glass];
-}
-
 const outward = { east: 0, north: 0, side: 0 };
-/** Which way the wall at a cell faces: across the edge of what stands higher than `z` about it, squared to its building. */
-function wallFacing(scene: SyntheticScene, index: number, z: number, headingRad: number | null, view: Vector3): boolean {
-  const n = scene.cells, x = index % n, y = (index - x) / n, reach = 4;
+/** Which way the wall at a cell faces, clockwise from north: across the edge of what stands higher than `z` about it, squared to its building. Null where there is no clear edge. */
+export function wallHeading({ cells: n, surfaceM }: Pick<SyntheticScene, "cells" | "surfaceM">, index: number, z: number, headingRad: number | null): number | null {
+  const x = index % n, y = (index - x) / n, reach = 4;
   let e = 0, north = 0;
   for (let dy = -reach; dy <= reach; dy += 1) for (let dx = -reach; dx <= reach; dx += 1) {
     if (dx * dx + dy * dy > reach * reach + 1) continue;
     const px = x + dx, py = y + dy;
-    if (px >= 0 && py >= 0 && px < n && py < n && scene.surfaceM[py * n + px]! > z) { e -= dx; north -= dy; }
+    if (px >= 0 && py >= 0 && px < n && py < n && surfaceM[py * n + px]! > z) { e -= dx; north -= dy; }
   }
-  if (Math.hypot(e, north) < 2) return false;
+  if (Math.hypot(e, north) < 2) return null;
   const angle = Math.atan2(e, north), quarter = Math.PI / 2;
   let to = Math.round(angle / (Math.PI / 12)) * (Math.PI / 12);
   if (headingRad !== null) {
     const squared = headingRad + Math.round((angle - headingRad) / quarter) * quarter;
     if (Math.abs(angle - squared) < 0.56) to = squared;
   }
+  return to;
+}
+/** Sets `outward` for the wall at a cell as the sensor sees it; false if it cannot tell. */
+function wallFacing(scene: SyntheticScene, index: number, z: number, headingRad: number | null, view: Vector3): boolean {
+  const heading = wallHeading(scene, index, z, headingRad), quarter = Math.PI / 2;
+  if (heading === null) return false;
+  let to = heading;
   const seen = (heading: number) => Math.sin(heading) * view[0] + Math.cos(heading) * view[1];
   // A sample cannot see the back of a wall: at a corner it is the one round it.
   if (seen(to) <= 0.12) { const left = seen(to - quarter), right = seen(to + quarter); to += left > right ? -quarter : quarter; }
@@ -543,11 +548,15 @@ export function prepare(patch: OpticalPatch, options: OpticalRenderOptions) {
   };
 }
 
-const FOAM_REFLECTANCE = 0.42;
+/** Cox–Munk slope variance, less what the waves drawn already carry; the ripples on them keep more than half. */
+export const unresolvedSlopeVariance = (windSpeedMS: number, resolved: number): number => { const all = 0.003 + 0.00512 * windSpeedMS; return Math.max(0.002, 0.6 * all, all - resolved); };
+export const FOAM_REFLECTANCE = 0.42;
+/** How much brighter the sky is about the Sun than away from it, for what water mirrors. */
+export const SUNWARD_SKY = 2.5;
 /** Mean reflectance of streets, yards and the walls opposite. */
-const STREET_REFLECTANCE = [0.2, 0.19, 0.17] as const;
+export const STREET_REFLECTANCE = [0.2, 0.19, 0.17] as const;
 /** Share of a town's light that haze sends back down on it. */
-const SKYGLOW = 0.16;
+export const SKYGLOW = 0.16;
 
 /**
  * At-sensor radiance (r, g, b interleaved) on the picture's raster (opticalRaster) for rows
@@ -564,8 +573,7 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
   const threshold = cloudThreshold(atmosphere.cloudCover, seed + 50);
   const cloudSeed = seed + 50, [anchorE, anchorN] = scene.anchorM ?? [0, 0];
   const water = waterField(scene, { windSpeedMS: atmosphere.windSpeedMS, windFromRad: atmosphere.windFromRad, fetchM: atmosphere.fetchM, timeS: options.waterTimeS });
-  // Cox–Munk slope variance, less what the resolved waves already carry.
-  const waterSlopeVariance = Math.max(0.002, 0.003 + 0.00512 * atmosphere.windSpeedMS - (water?.resolvedSlopeVariance ?? 0));
+  const waterSlopeVariance = unresolvedSlopeVariance(atmosphere.windSpeedMS, water?.resolvedSlopeVariance ?? 0);
   const moonLit = moon !== null && moon[2] > 0 && air.moonBeam[1]! > 0.02 * air.sky[1]!;
 
   // Lamplight matters once the Sun is about down.
@@ -680,14 +688,16 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
         const cosHalf = nx * halfVector[0] + ny * halfVector[1] + nz * halfVector[2];
         if (cosHalf > 0 && sunLit > 0) {
           const cos2 = cosHalf * cosHalf;
-          const distribution = Math.exp(-(1 - cos2) / (cos2 * slopeVariance)) / (Math.PI * slopeVariance * cos2 * cos2);
+          const facets = (variance: number) => Math.exp(-(1 - cos2) / (cos2 * variance)) / (Math.PI * variance * cos2 * cos2);
+          // Ripples are oftener steep than a bell curve has them.
+          const distribution = isWater ? 0.75 * facets(slopeVariance) + 0.25 * facets(3 * slopeVariance) : facets(slopeVariance);
           glint = (specular.fresnel + (1 - specular.fresnel) * schlickSun) * distribution / (4 * cosView) * (1 - foam);
           // Cloud over the Sun dims the glint with the rest of the beam.
           glint *= Math.min(1, sunLit / cosIncidence);
         }
         skyReflect = (specular.fresnel + (1 - specular.fresnel) * (1 - cosView) ** 5) * (1 - foam);
-        // A clear sky is about twice as bright near the horizon as overhead, so wave faces differ.
-        if (isWater) { const up = Math.max(0, Math.min(1, 2 * cosView * nz - view[2])); skyReflect *= 0.75 + 1.1 * (1 - up); }
+        // A clear sky is about twice as bright near the horizon as overhead, and brighter still about the Sun, so wave faces differ.
+        if (isWater) { const up = Math.max(0, Math.min(1, 2 * cosView * nz - view[2])), toSun = Math.max(0, 2 * cosView * (nx * sun[0] + ny * sun[1] + nz * sun[2]) - (view[0] * sun[0] + view[1] * sun[1] + view[2] * sun[2])); skyReflect *= (0.75 + 1.1 * (1 - up)) * (1 + SUNWARD_SKY * toSun ** 6); }
       }
       if (glass > 0) {
         // Panes mirror the low sky opposite, and now and then the Sun.
@@ -750,6 +760,17 @@ function addAureole(radiance: Float32Array, side: number, high: number): void {
   }
 }
 
+/** The Sun this far down leaves the picture to the lamps. */
+export const isDark = (sun: Vector3): boolean => sun[2] < Math.sin(-6 * DEG);
+
+/** At-sensor radiance of a white surface in this light, per band: level ground, or the mix of ground and walls a frame sees. */
+export function whiteRadiance({ air, sun, view }: Pick<ReturnType<typeof prepare>, "air" | "sun" | "view">, framed: boolean): number[] {
+  // Walls fill much of a low picture: against the Sun they have only the sky's blue light, and the eye takes that for grey.
+  const walls = framed ? Math.hypot(view[0], view[1]) : 0, facing = Math.max(0, sun[0] * view[0] + sun[1] * view[1]) / Math.max(1e-6, walls);
+  const sunlit = (1 - walls) * Math.max(0, sun[2]) + (framed ? 0.6 * walls * facing : 0);
+  return [0, 1, 2].map(band => (air.sunBeam[band]! * sunlit + air.sky[band]!) * air.viewTransmittance[band]!);
+}
+
 /** Electrons per unit of radiance: a daytime setting, or for automatic exposure one that suits these samples of green (which it sorts). */
 export function detectorGain(greens: Float32Array, sensor: OpticalSensor, dark: boolean): { gain: number; fixedGain: number } {
   const referenceRadiance = 0.3 / Math.PI * SOLAR_E0[1] * 0.75;
@@ -806,7 +827,7 @@ export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions
     gaussianBlur(radiance, side, high, Math.hypot(diffractionM / pixelM, 0.35), band);
   }
 
-  const dark = sun[2] < Math.sin(-6 * DEG);
+  const dark = isDark(sun);
   if (dark) addAureole(radiance, side, high);
 
   // Electrons, noise and quantisation.
@@ -832,10 +853,7 @@ export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions
   const mirror: Vector3 = [-sun[0], -sun[1], sun[2]];
   const cosPhase = sun[0] * view[0] + sun[1] * view[1] + sun[2] * view[2];
   const moonAngles = moon ? elevationAzimuth(moon) : null;
-  // Walls fill much of a low picture: against the Sun they have only the sky's blue light, and the eye takes that for grey.
-  const walls = framed ? Math.hypot(view[0], view[1]) : 0, facing = Math.max(0, sun[0] * view[0] + sun[1] * view[1]) / Math.max(1e-6, walls);
-  const sunlit = (1 - walls) * Math.max(0, sun[2]) + (framed ? 0.6 * walls * facing : 0);
-  const white = [0, 1, 2].map(band => (air.sunBeam[band]! * sunlit + air.sky[band]!) * air.viewTransmittance[band]!);
+  const white = whiteRadiance({ air, sun, view }, framed);
   // With the Sun well down, lamps light the picture and there is nothing to balance.
   const whiteBalance: [number, number, number] = dark ? [1, 1, 1] : [white[0]! / white[1]!, 1, white[2]! / white[1]!];
   return {
@@ -876,17 +894,30 @@ export type OpticalPicture = Pick<OpticalImage, "width" | "height" | "bits" | "d
  */
 export interface OpticalStretch { readonly low: readonly number[]; readonly scale: readonly number[]; readonly exposure: number; readonly white: number; readonly gain?: number }
 
-export function opticalStretch(image: OpticalPicture): OpticalStretch {
+/** How far a picture's contrast stands out of the detector's noise: 0 for noise alone, as over open sea, 1 for a scene that shows clearly. */
+function contrastOverNoise({ dn, bits, width, height }: OpticalPicture): number {
+  const pixels = width * height, maxDn = 2 ** bits - 1, { fullWellElectrons, readNoiseElectrons } = DEFAULT_OPTICAL_SENSOR, greens = Float32Array.from({ length: pixels }, (_, index) => dn[index * 3 + 1]!).sort();
+  const at = (share: number) => greens[Math.floor(share * (pixels - 1))]!, electrons = at(0.5) / maxDn * fullWellElectrons, noise = Math.hypot(Math.sqrt(electrons + readNoiseElectrons ** 2) / fullWellElectrons * maxDn, 0.3);
+  // Noise alone spreads its middle four fifths over 2.56 deviations.
+  return Math.max(0, Math.min(1, ((at(0.9) - at(0.1)) / (2.56 * noise) - 1.05) / 0.15));
+}
+
+/** The display curve for a picture; `mostHaze`, digital numbers a band, where the haze is known and the scene may have nothing dark to tell it by. */
+export function opticalStretch(image: OpticalPicture & { readonly mostHaze?: readonly number[] | undefined }): OpticalStretch {
   const pixels = image.width * image.height, maxDn = 2 ** image.bits - 1, dn = image.dn, gain = image.radiometry?.exposureGain ?? 1;
   // Balancing a low Sun's red beam to white would turn all that the blue sky lights deep blue: let the evening be warm.
   const balanced = Math.max(0, Math.min(1, image.geometry.sunElevationRad * 180 / Math.PI / 25));
-  const slant = Math.max(0, Math.min(1, (image.geometry.viewZenithRad / DEG - 35) / 25));
+  const sunDeg = image.geometry.sunElevationRad / DEG, dusk = Math.max(0, Math.min(1, (12 - sunDeg) / 3)), lamplit = Math.max(0, Math.min(1, (-4 - sunDeg) / 4));
+  // About sunset nearly all the light is the air's own, and what the ground adds is a few percent: still a picture, if it stands out of the detector's noise.
+  const content = dusk > 0 ? contrastOverNoise(image) : 1;
+  const slant = Math.max(0, Math.min(1, (image.geometry.viewZenithRad / DEG - 35) / 25), dusk * content);
   const low = [0, 0, 0], scale = image.whiteBalance.map(balance => balance ** -balanced), kept = [0, 0, 0];
   for (let band = 0; band < 3; band += 1) {
     const counts = new Uint32Array(maxDn + 1);
     for (let index = 0; index < pixels; index += 1) counts[dn[index * 3 + band]!]! += 1;
     let seen = 0, level = 0;
-    while (level < maxDn && (seen += counts[level]!) < 0.003 * pixels) level += 1;
+    const most = Math.min(maxDn, Math.round(image.mostHaze?.[band] ?? maxDn));
+    while (level < most && (seen += counts[level]!) < 0.003 * pixels) level += 1;
     // Leave a little of the darkest tone, so shadows are dark and not black.
     // Less from a picture that is nearly even, such as open sea: taking all but its noise away would stretch that.
     let above = 0, top = maxDn;
@@ -895,7 +926,7 @@ export function opticalStretch(image: OpticalPicture): OpticalStretch {
     const spread = Math.max(0, Math.min(1, (top / Math.max(1, level) - 1.25 + 0.17 * slant) / (0.5 - 0.38 * slant)));
     // Through deep haze that is a share of the contrast, not of the haze.
     low[band] = level - 0.06 * Math.min(level, Math.max(0, top - level) + level * (1 - spread) * (1 - slant));
-    kept[band] = level * 0.22 * (1 - spread) * (1 - slant) * scale[band]!;
+    kept[band] = level * 0.22 * (1 - spread) * (1 - slant) * (1 - lamplit) * scale[band]!;
   }
   // What is kept of an even picture's haze is mostly grey: all of its blue would drown the sea's own colour.
   const grey = Math.min(...kept);
@@ -909,13 +940,14 @@ export function opticalStretch(image: OpticalPicture): OpticalStretch {
   luminance.sort();
   const middle = Math.max(1e-6, luminance[Math.floor(0.55 * (luminance.length - 1))]!), bright = Math.max(1, luminance[Math.floor(0.997 * (luminance.length - 1))]!);
   // Extended Reinhard: mid-tones near 0.3, `white` maps to full scale. A mostly dark scene is not lifted past 5x.
-  const lift = mostLift(image.geometry.sunElevationRad);
+  const lift = mostLift(image.geometry.sunElevationRad) * (1 + dusk * content);
+  const dim = 0.02 + 0.13 * Math.max(0, Math.min(1, (sunDeg + 12) / 21)), tone = (usual: number) => usual + (Math.min(usual, dim) - usual) * dusk * (1 - content);
   // A picture that recorded next to nothing stays dark: lifting it would only show the detector's noise.
-  // Nor is an even one, all haze at sunset, driven up to white.
-  const exposure = Math.max(Math.min(1 / Math.max(bright, maxDn / lift), 0.6 / middle), Math.min(0.31 / middle, 5 / bright, lift / maxDn)), white = Math.max(1, bright * exposure);
-  // By lamplight most of the picture should stay dark: set the exposure from the lamps, not from the middle.
-  if (image.geometry.sunElevationRad < -6 * DEG) { const lamps = Math.max(bright, maxDn / 20); return { low, scale, exposure: 1.9 / lamps, white: 1.9, gain }; }
-  return { low, scale, exposure, white, gain };
+  // Nor is an even one, all haze at sunset, driven up to white: open sea at dusk is dim.
+  const exposure = Math.max(Math.min(1 / Math.max(bright, maxDn / lift), tone(0.6) / middle), Math.min(tone(0.31) / middle, 5 / bright, lift / maxDn)), white = Math.max(1, bright * exposure);
+  // By lamplight most of the picture should stay dark: set the exposure from the lamps, not from the middle. They take over as twilight ends.
+  const byLamps = tone(1.9 * middle / Math.max(bright, maxDn / 20)) / middle, blend = (from: number, to: number) => from ** (1 - lamplit) * to ** lamplit;
+  return { low, scale, exposure: blend(exposure, byLamps), white: blend(white, 1.9), gain };
 }
 
 /**

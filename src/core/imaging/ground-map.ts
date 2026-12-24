@@ -33,6 +33,8 @@ export interface GroundMap {
   readonly lines: readonly GroundLine[];
   /** Null where no elevation could be had: the ground is then level. */
   readonly elevation: GroundElevation | null;
+  /** The bed of the sea in view, from a coarse tile: the fine ones are mostly level there. */
+  readonly seaBed?: GroundElevation | null;
   /** Average colour of the region's land from orbit (sRGB, 0–1), which bare ground is tinted by. */
   readonly regionRgb: readonly [number, number, number] | null;
 }
@@ -262,8 +264,11 @@ export function groundFeatures(bytes: Uint8Array, tile: TileId, center: Geodetic
 
 export interface ElevationTile { readonly tile: TileId; /** RGBA, 8-bit, row 0 north. */ readonly rgba: Uint8ClampedArray | Uint8Array; readonly side: number }
 
-/** Terrarium tiles (height = 256 R + G + B/256 − 32768 m) resampled to a grid about the scene centre; null when none covers it. */
-export function groundElevation(tiles: readonly ElevationTile[], center: GeodeticPosition, sizeM: number): GroundElevation | null {
+/** Cubic B-spline weights of the four pixels about a point. */
+const spline = (t: number): number[] => [(1 - t) ** 3 / 6, (3 * t ** 3 - 6 * t * t + 4) / 6, (-3 * t ** 3 + 3 * t * t + 3 * t + 1) / 6, t ** 3 / 6];
+
+/** Terrarium tiles (height = 256 R + G + B/256 − 32768 m) resampled to a grid about the scene centre; null when none covers it. `smooth` rounds the steps between pixels much larger than the ground's detail. */
+export function groundElevation(tiles: readonly ElevationTile[], center: GeodeticPosition, sizeM: number, smooth = false): GroundElevation | null {
   if (tiles.length === 0) return null;
   const byKey = new Map(tiles.map(item => [`${item.tile.x}/${item.tile.y}`, item]));
   const z = tiles[0]!.tile.z, n = 2 ** z, pixels = tiles[0]!.side;
@@ -282,7 +287,8 @@ export function groundElevation(tiles: readonly ElevationTile[], center: Geodeti
       const at = tilePosition(center.latitudeRad + north / metresPerRadian, center.longitudeRad + e / (metresPerRadian * Math.cos(center.latitudeRad)), z);
       const fx = at.x * pixels - 0.5, fy = at.y * pixels - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
       let sum = 0, weight = 0;
-      for (const [dx, dy, w] of [[0, 0, (1 - tx) * (1 - ty)], [1, 0, tx * (1 - ty)], [0, 1, (1 - tx) * ty], [1, 1, tx * ty]] as const) {
+      const near = smooth ? spline(tx).flatMap((wx, i) => spline(ty).map((wy, j) => [i - 1, j - 1, wx * wy] as const)) : [[0, 0, (1 - tx) * (1 - ty)], [1, 0, tx * (1 - ty)], [0, 1, (1 - tx) * ty], [1, 1, tx * ty]] as const;
+      for (const [dx, dy, w] of near) {
         const h = height(x0 + dx, y0 + dy);
         if (h !== null) { sum += h * w; weight += w; }
       }
@@ -297,6 +303,8 @@ export function groundElevation(tiles: readonly ElevationTile[], center: Geodeti
 export interface GroundTiles {
   readonly features: readonly { readonly tile: TileId; readonly bytes: Uint8Array }[];
   readonly elevation: readonly ElevationTile[];
+  /** Coarse ones, where there is sea. */
+  readonly seaBed?: readonly ElevationTile[];
   readonly regionRgb: GroundMap["regionRgb"];
 }
 
@@ -304,6 +312,6 @@ export function groundMapFromTiles(tiles: GroundTiles, center: GeodeticPosition,
   const parts = tiles.features.map(item => groundFeatures(item.bytes, item.tile, center, sizeM));
   return {
     center, areas: parts.flatMap(part => part.areas), buildings: parts.flatMap(part => part.buildings), lines: parts.flatMap(part => part.lines),
-    elevation: groundElevation(tiles.elevation, center, sizeM), regionRgb: tiles.regionRgb,
+    elevation: groundElevation(tiles.elevation, center, sizeM), ...(tiles.seaBed?.length ? { seaBed: groundElevation(tiles.seaBed, center, sizeM, true) } : {}), regionRgb: tiles.regionRgb,
   };
 }

@@ -151,9 +151,9 @@ export class ImagingClient {
   private readonly mapped = new Map<string, number>();
 
   // The maps take tens of megabytes, so one worker does all of these. They render in a few milliseconds.
-  liveSpace(look: SpaceLook, sizePx: number): Promise<Uint8ClampedArray> { return this.live(0, () => this.space(look, sizePx)); }
-  space(look: SpaceLook, sizePx: number): Promise<Uint8ClampedArray> {
-    return this.post(this.slot(0), { kind: "space", look, sizePx, textures: new URL("textures/", document.baseURI).href });
+  liveSpace(look: SpaceLook, sizePx: number, highPx = sizePx): Promise<Uint8ClampedArray> { return this.live(0, () => this.space(look, sizePx, highPx)); }
+  space(look: SpaceLook, sizePx: number, highPx = sizePx): Promise<Uint8ClampedArray> {
+    return this.post(this.slot(0), { kind: "space", look, sizePx, highPx, textures: new URL("textures/", document.baseURI).href });
   }
 
   liveNei(lane: number, options: NeiRenderOptions): Promise<NeiImage> { return this.live(lane, slot => this.post(slot, { kind: "nei", options })); }

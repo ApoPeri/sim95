@@ -55,7 +55,7 @@ export type ImagingJob =
   | { readonly kind: "liveSar"; readonly source: SceneSource; readonly job: SarJob }
   | { readonly kind: "sar"; readonly sceneKey: string; readonly job: SarJob }
   /** A sensor that points off the Earth. `textures` is where the globe's maps are. */
-  | { readonly kind: "space"; readonly look: SpaceLook; readonly sizePx: number; readonly textures: string }
+  | { readonly kind: "space"; readonly look: SpaceLook; readonly sizePx: number; readonly highPx: number; readonly textures: string }
   | { readonly kind: "nei"; readonly options: NeiRenderOptions };
 
 export interface ImagingResults {

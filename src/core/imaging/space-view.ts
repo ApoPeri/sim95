@@ -10,9 +10,12 @@ import { missionTargetResolver } from "../scenario/mission.ts";
 import { mountedSensors, sensorBasis } from "../sensors/sensors.ts";
 import type { Mission, SensorGeometry, Vector3 } from "../types.ts";
 import { lattice } from "./scene.ts";
+import type { SensorSight } from "./sensor-view.ts";
 import { cross, magnitude, scale } from "../vector.ts";
 
 export interface SpaceLook {
+  /** The sensor's own frame, in place of a square one with north up. */
+  readonly sight?: SensorSight;
   readonly positionEcefM: Vector3;
   readonly boresightEcef: Vector3;
   readonly geometry: SensorGeometry;
@@ -46,11 +49,11 @@ const SUN_RAD = 0.00465, MOON_M = 1_737_400;
 
 const smooth = (low: number, high: number, value: number): number => { const t = Math.max(0, Math.min(1, (value - low) / (high - low))); return t * t * (3 - 2 * t); };
 
-/** Renders `sizePx` square, north up. */
-export function renderSpaceView(look: SpaceLook, maps: { readonly day: EarthMap; readonly night: EarthMap }, sizePx: number): Uint8ClampedArray {
-  const { positionEcefM: from, geometry, sunEcef: sun } = look, out = new Uint8ClampedArray(sizePx * sizePx * 4);
+/** Renders `sizePx` square, north up, or `sizePx` across in the shape of its sight. */
+export function renderSpaceView(look: SpaceLook, maps: { readonly day: EarthMap; readonly night: EarthMap }, sizePx: number, highPx = sizePx): Uint8ClampedArray {
+  const { positionEcefM: from, geometry, sunEcef: sun } = look, out = new Uint8ClampedArray(sizePx * highPx * 4), { sight } = look;
   const ahead = normalize(look.boresightEcef), pole: Vector3 = Math.abs(ahead[2]) > 0.9999 ? [1, 0, 0] : [0, 0, 1];
-  const right = normalize(cross(ahead, pole)), up = cross(right, ahead), reach = Math.tan(spaceHalfAngleRad(geometry));
+  const right = sight?.right ?? normalize(cross(ahead, pole)), up = sight?.up ?? cross(right, ahead), reach = sight?.halfWide ?? Math.tan(spaceHalfAngleRad(geometry)), tall = sight?.halfTall ?? reach;
   // On axes stretched so the ellipsoid is the unit sphere.
   const ox = from[0] / A, oy = from[1] / A, oz = from[2] / B, over = ox * ox + oy * oy + oz * oz - 1;
   const texel = [0, 0, 0];
@@ -83,8 +86,8 @@ export function renderSpaceView(look: SpaceLook, maps: { readonly day: EarthMap;
     for (let band = 0; band < 3; band += 1) found[band] = found[band]! + 255 * glare;
     return found;
   };
-  for (let row = 0; row < sizePx; row += 1) for (let column = 0; column < sizePx; column += 1) {
-    const s = (2 * (column + 0.5) / sizePx - 1) * reach, t = (1 - 2 * (row + 0.5) / sizePx) * reach;
+  for (let row = 0; row < highPx; row += 1) for (let column = 0; column < sizePx; column += 1) {
+    const s = (2 * (column + 0.5) / sizePx - 1) * reach, t = (1 - 2 * (row + 0.5) / highPx) * tall;
     let dx = ahead[0] + s * right[0] + t * up[0], dy = ahead[1] + s * right[1] + t * up[1], dz = ahead[2] + s * right[2] + t * up[2];
     const norm = 1 / Math.hypot(dx, dy, dz);
     dx *= norm; dy *= norm; dz *= norm;

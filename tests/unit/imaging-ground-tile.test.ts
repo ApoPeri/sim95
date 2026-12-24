@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { type GroundMap, tilePosition } from "../../src/core/imaging/ground-map.ts";
-import { BUILT_FLAG, buildGroundTile, groundAnchor, squareMap, TILE_CELLS, TILE_RIM, TILE_SPAN, tileFrame, tileSceneSideM, tileSideM, tileZoomFor } from "../../src/core/imaging/ground-tile.ts";
+import { BUILT_FLAG, buildGroundTile, HEADING_KNOWN, HEIGHT_STEP_M, groundAnchor, squareMap, TILE_CELLS, TILE_RIM, TILE_SPAN, tileFrame, tileSceneSideM, tileSideM, tileZoomFor } from "../../src/core/imaging/ground-tile.ts";
 import { ecefToLocal, localFrame } from "../../src/core/imaging/geometry.ts";
 import { geodeticToEcef } from "../../src/core/frames/geodesy.ts";
 import { MATERIAL } from "../../src/core/imaging/scene.ts";
@@ -46,7 +46,12 @@ test("a tile carries its buildings and its water", () => {
   const tower = cell(100, -100), pond = cell(-150, 100), field = cell(0, 250);
   assert.ok(tile.colour[tower + 3]! & BUILT_FLAG);
   assert.ok(tile.shape[tower + 2]! > 55, "the tower stands on the ground");
-  assert.ok(tile.walls[tower]! > 0, "and has walls of some colour");
+  assert.ok(Math.abs(tile.made[tower + 1]! * HEIGHT_STEP_M - 60) < 0.1, "and is as high as on the map");
+  // Its west wall faces west, a quarter turn back from north.
+  const wall = Array.from({ length: 6 }, (_, k) => tile.made[cell(75, -100) - 8 + k * 4 + 2]!).find(value => value & HEADING_KNOWN)!;
+  assert.ok(Math.abs((wall & 4095) / 4096 - 0.75) < 0.01, `the wall faces ${(wall & 4095) / 4096 * 360}°`);
+  assert.equal(tile.made[tower + 2]! & HEADING_KNOWN, 0, "a cell in the middle of the roof has none");
+  assert.ok(tile.made[tower + 3]! > 0 && tile.made[field + 3] === 0, "windows in the tower alone");
   assert.equal(tile.colour[pond + 3], MATERIAL.water);
   assert.ok(tile.waveSlopeVariance !== null && tile.waveSlopeVariance >= 0);
   assert.equal(tile.colour[field + 3]! & BUILT_FLAG, 0);

@@ -6,7 +6,7 @@ import { type OpticalFrame, type OpticalRenderOptions, opticalViewFromMission, s
 import { MAX_SCENE_CELLS, type SceneKind } from "../../core/imaging/scene.ts";
 import { sensorGroundView } from "../../core/imaging/sensor-view.ts";
 import { type SpaceLook, spaceLook } from "../../core/imaging/space-view.ts";
-import type { GeodeticPosition, GroundAsset, Mission } from "../../core/types.ts";
+import type { GeodeticPosition, GroundAsset, Mission, Vector3 } from "../../core/types.ts";
 import { format } from "../dom.ts";
 import type { SarJob, SceneSource } from "./imaging-protocol.ts";
 import { fetchGround, MAP_ATTRIBUTION } from "./map-source.ts";
@@ -19,7 +19,8 @@ export const ANY_PLACE = "imaging:any-place";
 /** Target entries that follow a sensor of the imaging satellite: this and the sensor's id, or nothing for straight down. */
 export const BORESIGHT = "imaging:boresight:";
 /** Lowest a satellite may stand over the target: a camera, and a radar. */
-const MIN_ELEVATION_RAD = { optical: 5 * DEG_TO_RAD, sar: 10 * DEG_TO_RAD };
+export const MIN_CAMERA_ELEVATION_RAD = 5 * DEG_TO_RAD;
+const MIN_ELEVATION_RAD = { optical: MIN_CAMERA_ELEVATION_RAD, sar: 10 * DEG_TO_RAD };
 
 /** Nothing to image at this time. `brief` fits on a small picture. */
 export class NoPicture extends Error {
@@ -46,6 +47,8 @@ export interface OpticalShot {
   readonly settings: Pick<OpticalRenderOptions, "sensor" | "atmosphere" | "shadows">;
   readonly sun: { readonly elevationRad: number; readonly azimuthRad: number } | undefined;
   readonly stretch: boolean;
+  /** The daytime exposure gives way to an automatic one as the Sun goes down. */
+  readonly nightGain: boolean;
   /** The camera grows with the range. */
   readonly fit: boolean;
   /** Always a north-up map, however low the satellite stands. */
@@ -87,8 +90,13 @@ export function spaceOf(mission: Mission, aim: Aim, timeUnixS: number): SpaceLoo
 
 /** Satellites higher than this get a longer lens and a wider mirror to match, m. */
 const CAMERA_RANGE_M = 1_000_000;
-/** The camera for a range: as set, or grown so that a high satellite sees as fine as a low one. */
-export function cameraAt({ settings, fit }: OpticalShot, sensorLocalM: readonly number[]): OpticalShot["settings"] {
+/** With the Sun lower than this a camera left to itself sets its own exposure, up to so much gain. */
+const NIGHT_GAIN_BELOW_RAD = 10 * DEG_TO_RAD;
+export const NIGHT_GAIN = 5000;
+/** The camera for a view: as set, or grown with the range so that a high satellite sees as fine as a low one, and with an exposure for the light. */
+export function cameraAt({ settings: given, fit, nightGain }: OpticalShot, { sensorLocalM, illumination }: Pick<OpticalView, "sensorLocalM" | "illumination">): OpticalShot["settings"] {
+  const { sunLocal } = illumination, low = sunLocal[2] < Math.hypot(...sunLocal) * Math.sin(NIGHT_GAIN_BELOW_RAD);
+  const settings = nightGain && low ? { ...given, sensor: { ...given.sensor, exposure: "auto" as const, maxExposureGain: NIGHT_GAIN } } : given;
   const growth = fit ? Math.max(1, Math.hypot(...sensorLocalM) / CAMERA_RANGE_M) : 1, { sensor } = settings;
   return growth === 1 || !sensor ? settings : { ...settings, sensor: { ...sensor, ...(sensor.ifovRad ? { ifovRad: sensor.ifovRad / growth } : {}), ...(sensor.apertureDiameterM ? { apertureDiameterM: sensor.apertureDiameterM * growth } : {}) } };
 }
@@ -97,9 +105,14 @@ export function cameraAt({ settings, fit }: OpticalShot, sensorLocalM: readonly 
 export const sceneSizeM = (aim: Aim, place: Place, mostM = WIDEST_BUILT_M): number => aim.sensorFov && place.widthM ? Math.min(mostM, Math.max(200, place.widthM)) : place.widthM ? Math.min(aim.sizeM, Math.max(200, Math.round(place.widthM / 100) * 100)) : aim.sizeM;
 
 /** Below this elevation a picture is what the camera sees; above it, a north-up map. */
-const FRAMED_BELOW_RAD = 60 * DEG_TO_RAD;
+export const FRAMED_BELOW_RAD = 60 * DEG_TO_RAD;
 /** Deepest strip of ground a framed picture may take in: this many picture widths, and never more than this, m. */
 const DEPTH_WIDTHS = 1.6, MOST_DEPTH_M = 14_000;
+
+/** Whether all of a sensor's own view can be built. */
+export function holds(own: ViewM, sensorLocalM: Vector3): boolean {
+  return sceneSideFor(sensorLocalM, own) <= 0.999 * WIDEST_BUILT_M && own.heightM <= MOST_DEPTH_M * sensorLocalM[2] / Math.hypot(...sensorLocalM);
+}
 
 /** The camera's frame for a picture this wide, or for a whole clip of them; undefined for a north-up map. Low pictures are wide rather than square, so the ground behind them stays sharp. */
 export function frameOf({ northUp }: OpticalShot, looks: readonly OpticalView[], widthM: number, own?: ViewM | null): { frame: OpticalFrame; sideM: number } | undefined {

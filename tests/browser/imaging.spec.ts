@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { encodeVectorTile } from "../unit/vector-tile-fixture.ts";
 
 async function openImaging(page: Page, scene = "canal"): Promise<void> {
@@ -214,7 +215,7 @@ test("an overhead daytime view is drawn on the graphics chip, and comes back to 
   await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
   await page.getByRole("button", { name: "London", exact: true }).click();
   await expect(page.locator("#img-status")).toContainText(/scene/, { timeout: 60_000 });
-  // The pass may be a low one: a north-up map with the Sun overhead is what the chip takes on.
+  // The pass may be a low one, or at night: here the Sun is up and the picture a map.
   await page.locator("#img-opt-sun-override").evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
   await page.locator("#img-opt-north").evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
   await page.locator("#imaging-modal-minimize, #btn-img-live").first().click();
@@ -234,6 +235,66 @@ test("an overhead daytime view is drawn on the graphics chip, and comes back to 
   await expect(canvas).toHaveAttribute("data-drawn", "chip", { timeout: 30_000 });
 });
 
+test("a slanted view, by day and by night, is drawn on the graphics chip, and night exposes for itself", async ({ page }) => {
+  test.slow();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "warning" && /WebGL|live view/i.test(message.text())) errors.push(message.text()); });
+  await fakeMap(page);
+  await page.goto(CHIP);
+  await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  await expect(page.locator("#img-opt-exposure")).toHaveValue("light");
+  await page.getByRole("button", { name: "London", exact: true }).click();
+  const status = page.locator("#img-status"), elevation = async () => Number(/([\d.]+)° max elevation/.exec(await status.innerText())?.[1] ?? 90);
+  await expect(status).toContainText("max elevation", { timeout: 60_000 });
+  for (let k = 0; k < 8 && await elevation() >= 55; k += 1) {
+    const before = await status.innerText();
+    await page.locator("#btn-img-pass").click();
+    await expect.poll(async () => { const now = await status.innerText(); return now !== before && now.includes("max elevation"); }, { timeout: 30_000 }).toBe(true);
+  }
+  expect(await elevation(), "a pass low enough for the camera's own view").toBeLessThan(55);
+  await page.locator("#img-light").selectOption("night");
+  // Night light without the night exposure of its own choice: the one the window starts with does it.
+  await page.locator("#img-opt-exposure").selectOption("light");
+  await page.locator("#btn-img-live").click();
+  const view = page.locator(".live-view"), canvas = view.locator("canvas");
+  await expect(canvas).toHaveAttribute("data-drawn", "chip", { timeout: 60_000 });
+  await expect(view.locator(".live-view-caption")).toHaveText("Night", { timeout: 30_000 });
+  const brightest = () => canvas.evaluate((node: HTMLCanvasElement) => { const { data } = node.getContext("2d")!.getImageData(0, 0, node.width, node.height); let most = 0; for (let k = 0; k < data.length; k += 4) most = Math.max(most, data[k]!); return most; });
+  await expect.poll(brightest, { message: "lamps show", timeout: 30_000 }).toBeGreaterThan(150);
+  expect(errors).toEqual([]);
+});
+
+test("a narrow sensor pointed far to the side is imaged in its own perspective, edges and all", async ({ page }) => {
+  test.slow();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "warning" && /WebGL|live view/i.test(message.text())) errors.push(message.text()); });
+  await fakeMap(page);
+  const mission = JSON.parse(readFileSync(new URL("../../examples/leo-imaging-passes.json", import.meta.url), "utf8")), seventh = mission.satellites.find((item: { name: string }) => item.name === "Imaging-20 2.2");
+  seventh.sensors[0].geometry = { shape: "cone", halfAngleRad: Math.PI / 180 };
+  seventh.sensors[0].pointing = { mode: "custom", offNadirRad: 62 * Math.PI / 180, azimuthRad: 270 * Math.PI / 180 };
+  Object.assign(mission, { satellites: [seventh], analyses: [], cases: [], view: { ...mission.view, selectedId: seventh.id, startOffsetS: 17_880, playing: false } });
+  await page.route(url => url.pathname === "/oblique.json", route => route.fulfill({ json: mission }));
+  await page.goto(`${CHIP}${CHIP.includes("?") ? "&" : "?"}scenario=/oblique.json`);
+  await fakePhotos(page);
+  await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  await page.locator("#img-target").selectOption(`imaging:boresight:${seventh.sensors[0].id}`);
+  await page.locator("#img-scene").selectOption("map");
+  await page.locator("#img-sensor-fov").check();
+  await expect(page.locator("#img-status")).toContainText(/as the sensor sees it: 17\.\d° elevation[^]*2\.0° × 2\.0°, 45\.\d km across/, { timeout: 60_000 });
+  await page.locator("#btn-img-live").click();
+  const canvas = page.locator(".live-view canvas");
+  await expect(canvas).toHaveAttribute("data-drawn", "chip", { timeout: 60_000 });
+  const [middle, corner, wide, high] = await canvas.evaluate((node: HTMLCanvasElement) => {
+    const mean = (x: number, y: number) => { const { data } = node.getContext("2d")!.getImageData(x, y, 12, 12); let sum = 0; for (let k = 0; k < data.length; k += 4) sum += data[k + 1]!; return sum / 144; };
+    return [mean(node.width / 2 - 6, node.height / 2 - 6), mean(0, 0), node.width, node.height] as const;
+  });
+  expect(wide, "a round sensor's picture is square").toBe(high);
+  expect(corner, "outside the sensor's edge it is darkened").toBeLessThan(0.7 * middle);
+  expect(errors).toEqual([]);
+});
+
 test("without a graphics chip live views are drawn by the processor", async ({ page }) => {
   test.slow();
   await fakeMap(page);
@@ -250,11 +311,8 @@ test("without a graphics chip live views are drawn by the processor", async ({ p
   await expect(page.locator(".live-view canvas")).toHaveAttribute("data-drawn", "processor", { timeout: 60_000 });
 });
 
-test("until its ground is built the chip's view is a satellite photo, and says so with its credit", async ({ page }) => {
-  test.slow();
-  await fakeMap(page);
-  await page.goto(CHIP);
-  // Half meadow, half sand.
+/** Satellite photos, half meadow and half sand, for a page that has opened. Which were asked for. */
+async function fakePhotos(page: Page): Promise<string[]> {
   const photo = await page.evaluate(() => {
     const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;
     canvas.width = canvas.height = 256;
@@ -263,6 +321,14 @@ test("until its ground is built the chip's view is a satellite photo, and says s
   });
   const asked: string[] = [];
   await page.route("https://tiles.maps.eox.at/**", route => { asked.push(route.request().url()); return route.fulfill({ body: Buffer.from(photo, "base64"), contentType: "image/jpeg", headers: { "access-control-allow-origin": "*" } }); });
+  return asked;
+}
+
+test("until its ground is built the chip's view is a satellite photo, and says so with its credit", async ({ page }) => {
+  test.slow();
+  await fakeMap(page);
+  await page.goto(CHIP);
+  const asked = await fakePhotos(page);
   await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
   await page.getByRole("button", { name: "London", exact: true }).click();
   await expect(page.locator("#img-status")).toContainText(/scene/, { timeout: 60_000 });

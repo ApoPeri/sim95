@@ -84,10 +84,10 @@ function run(job: ImagingJob): Done | Promise<Done> {
     case "opticalFinish": { const image = finishOptical(job.patch, job.options, job.radiance); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "opticalFrame": { const image = renderOptical(scene(job.sceneKey), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "liveOptical": { const image = renderOptical(liveScene(job.source), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
-    case "groundTile": { const tile = groundTile(job.source); return { result: tile, transfer: [tile.colour.buffer, tile.heightM.buffer, tile.shape.buffer, tile.walls.buffer, tile.blockMaxM.buffer] }; }
+    case "groundTile": { const tile = groundTile(job.source); return { result: tile, transfer: [tile.colour.buffer, tile.heightM.buffer, tile.shape.buffer, tile.made.buffer, tile.lamps.buffer, tile.glow.buffer, tile.blockMaxM.buffer] }; }
     case "liveSar": return { result: radar(liveScene(job.source), job.job), transfer: [] };
     case "sar": return { result: radar(scene(job.sceneKey), job.job), transfer: [] };
-    case "space": return earthMaps(job.textures).then(maps => { const rgba = renderSpaceView(job.look, maps, job.sizePx); return { result: rgba, transfer: [rgba.buffer] }; });
+    case "space": return earthMaps(job.textures).then(maps => { const rgba = renderSpaceView(job.look, maps, job.sizePx, job.highPx); return { result: rgba, transfer: [rgba.buffer] }; });
     case "nei": return { result: renderNei(job.options), transfer: [] };
   }
 }

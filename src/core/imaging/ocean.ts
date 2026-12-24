@@ -74,6 +74,10 @@ class Fft {
 const CASCADE_LENGTHS_M = [47.3, 211.7, 947.9, 4273.1] as const;
 const CASCADE_GRID = 128;
 
+export interface Swell { /** Significant height, m. */ readonly heightM: number; readonly wavelengthM: number; readonly fromRad: number }
+/** Spread of a swell's wavelengths, as a logarithm, and of its directions, rad. */
+const SWELL_SPREAD = 0.16, SWELL_FAN_RAD = 0.17;
+
 export interface SeaStateOptions {
   /** Wind speed at 10 m, m/s. */
   readonly windSpeedMS: number;
@@ -86,6 +90,8 @@ export interface SeaStateOptions {
   readonly timeS?: number;
   /** Waves shorter than this are left to the unresolved slope variance, m. */
   readonly minWavelengthM?: number;
+  /** Long waves from a storm far off, with a direction of their own. */
+  readonly swell?: Swell;
 }
 
 export interface SeaState {
@@ -136,7 +142,7 @@ export function seaState(options: SeaStateOptions): SeaState {
   // Direction the waves travel, counter-clockwise from east.
   const travel = -Math.PI / 2 - options.windFromRad;
   const windE = Math.cos(travel), windN = Math.sin(travel);
-  const kMax = 2 * Math.PI / Math.max(0.1, options.minWavelengthM ?? 0.1);
+  const kMax = 2 * Math.PI / Math.max(0.1, options.minWavelengthM ?? 0.1), { swell } = options, swellTravel = swell ? -Math.PI / 2 - swell.fromRad : 0;
   const n = CASCADE_GRID, fft = new Fft(n);
   let variance = 0, slopeVariance = 0;
   const tiles = CASCADE_LENGTHS_M.map((lengthM, cascade) => {
@@ -151,14 +157,19 @@ export function seaState(options: SeaStateOptions): SeaState {
         if (k === 0 || k > kMax) continue;
         const cosine = (kx * windE + ky * windN) / k;
         const window = cascadeWindow(k, lengthM);
-        if (cosine <= 0 || window === 0) continue;
+        if (window === 0 || cosine <= 0 && !swell) continue;
         let windows = 0;
         for (const other of CASCADE_LENGTHS_M) windows += cascadeWindow(k, other);
         const omega = Math.sqrt(GRAVITY * k);
         const sigma = omega <= peak.omega ? 0.07 : 0.09;
         const enhancement = peak.gamma ** Math.exp(-0.5 * ((omega - peak.omega) / (sigma * peak.omega)) ** 2);
         const density = peak.alpha * GRAVITY ** 2 / omega ** 5 * Math.exp(-1.25 * (peak.omega / omega) ** 4) * enhancement;
-        const energy = density * 2 / Math.PI * cosine * cosine * GRAVITY / (2 * omega * k) * dk * dk * window / windows;
+        let energy = cosine <= 0 ? 0 : density * 2 / Math.PI * cosine * cosine * GRAVITY / (2 * omega * k) * dk * dk * window / windows;
+        if (swell) {
+          const off = Math.atan2(ky, kx) - swellTravel, turn = Math.atan2(Math.sin(off), Math.cos(off)) / SWELL_FAN_RAD, long = Math.log(k * swell.wavelengthM / (2 * Math.PI)) / SWELL_SPREAD;
+          energy += (swell.heightM / 4) ** 2 * Math.exp(-0.5 * (long * long + turn * turn)) / (2 * Math.PI * SWELL_SPREAD * SWELL_FAN_RAD * k * k) * dk * dk * window / windows;
+        }
+        if (energy === 0) continue;
         const key = options.seed ^ hash(Math.imul(cascade, 0xa511e9b3) + y * n + x);
         const radius = Math.sqrt(-2 * Math.log(uniform(key))) * Math.sqrt(energy / 4), angle = 2 * Math.PI * uniform(key ^ 0x9e3779b9);
         h0Re[y * n + x] = radius * Math.cos(angle); h0Im[y * n + x] = radius * Math.sin(angle);
@@ -311,39 +322,60 @@ export function waterField(scene: SyntheticScene, options: WaterOptions): WaterF
   return field;
 }
 
+/** Open sea: wind that has blown over it for so far, and the swell that is nearly always there. */
+const OPEN_FETCH_M = 250_000, SWELL_HEIGHT_M = 1.5, SWELL_WAVELENGTH_M = 135, SWELL_OFF_WIND_RAD = -0.9;
+/** The pieces of a picture share a sea: the last few are kept. */
+const seas = new Map<string, SeaState>();
+
+function sharedSea(options: SeaStateOptions): SeaState {
+  const key = JSON.stringify(options), known = seas.get(key);
+  if (known) return known;
+  const made = seaState(options);
+  if (seas.size >= 6) seas.delete(seas.keys().next().value!);
+  seas.set(key, made);
+  return made;
+}
+
 function buildWaterField(scene: SyntheticScene, windSpeedMS: number, windFromRad: number, fetchM: number, timeS: number): WaterField {
-  const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2, grid = CASCADE_GRID;
-  const sea = seaState({ windSpeedMS, windFromRad, fetchM, seed: scene.seed * 7919 + 5, timeS, minWavelengthM: 3 * cell });
+  const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2, grid = CASCADE_GRID, { openSea } = scene;
+  let openSum = 0, waterCells = 0, sheltered = false;
+  for (let index = 0; index < n * n; index += 1) if (scene.material[index] === MATERIAL.water) { const open = openSea?.[index] ?? 0; openSum += open; waterCells += 1; if (open < 1) sheltered = true; }
+  const common = { windSpeedMS, windFromRad, seed: scene.seed * 7919 + 5, timeS, minWavelengthM: 3 * cell }, openShare = openSum / Math.max(1, waterCells);
+  const near = sheltered ? sharedSea({ ...common, fetchM }) : null, far = openSum > 0 ? sharedSea({ ...common, fetchM: Math.max(fetchM, OPEN_FETCH_M), swell: { heightM: SWELL_HEIGHT_M, wavelengthM: SWELL_WAVELENGTH_M, fromRad: windFromRad + SWELL_OFF_WIND_RAD } }) : null;
   const slopeE = new Float32Array(n * n), slopeN = new Float32Array(n * n), foam = new Float32Array(n * n), roughness = new Float32Array(n * n).fill(1);
-  // Whitecap cover (Monahan & O'Muircheartaigh 1980), placed on the highest, steepest crests.
-  const whitecaps = Math.min(0.2, 3.84e-6 * windSpeedMS ** 3.41);
-  const crest = Math.max(0.02, sea.significantHeightM / 4);
+  // Whitecap cover (Monahan & O'Muircheartaigh 1980), placed on the highest, steepest crests. A light breeze breaks hardly any.
+  const whitecaps = Math.min(0.2, 3.84e-6 * windSpeedMS ** 3.41) * smooth(4, 8, windSpeedMS);
   const breaking = whitecaps > 2e-4 ? new Float32Array(n * n).fill(-1e9) : null;
   const downE = -Math.sin(windFromRad), downN = -Math.cos(windFromRad);
   const [anchorE, anchorN] = scene.anchorM ?? [0, 0];
-  const tiles = sea.tiles.filter(tile => tile.slopeE.some(value => value !== 0));
+  const layers = ([[near, false], [far, true]] as const).flatMap(([sea, open]) => sea ? sea.tiles.filter(tile => tile.slopeE.some(value => value !== 0)).map(tile => ({ tile, open, crest: Math.max(0.02, sea.significantHeightM / 4) })) : []);
   for (let iy = 0; iy < n; iy += 1) {
     for (let ix = 0; ix < n; ix += 1) {
       const index = iy * n + ix;
       if (scene.material[index] !== MATERIAL.water) continue;
-      const e = (ix + 0.5) * cell - half + anchorE, nn = (iy + 0.5) * cell - half + anchorN;
+      const e = (ix + 0.5) * cell - half + anchorE, nn = (iy + 0.5) * cell - half + anchorN, open = openSea?.[index] ?? 0;
       let height = 0, sE = 0, sN = 0;
-      for (const tile of tiles) {
+      for (const { tile, open: far, crest } of layers) {
+        const share = far ? open : 1 - open;
+        if (share === 0) continue;
         const gx = e / tile.lengthM * grid, gy = nn / tile.lengthM * grid;
         const x0 = Math.floor(gx), y0 = Math.floor(gy), fx = gx - x0, fy = gy - y0, mask = grid - 1;
         const a = (y0 & mask) * grid + (x0 & mask), b = (y0 & mask) * grid + ((x0 + 1) & mask);
         const c = ((y0 + 1) & mask) * grid + (x0 & mask), d = ((y0 + 1) & mask) * grid + ((x0 + 1) & mask);
-        const wa = (1 - fx) * (1 - fy), wb = fx * (1 - fy), wc = (1 - fx) * fy, wd = fx * fy;
-        height += wa * tile.height[a]! + wb * tile.height[b]! + wc * tile.height[c]! + wd * tile.height[d]!;
+        const wa = share * (1 - fx) * (1 - fy), wb = share * fx * (1 - fy), wc = share * (1 - fx) * fy, wd = share * fx * fy;
+        height += (wa * tile.height[a]! + wb * tile.height[b]! + wc * tile.height[c]! + wd * tile.height[d]!) / crest;
         sE += wa * tile.slopeE[a]! + wb * tile.slopeE[b]! + wc * tile.slopeE[c]! + wd * tile.slopeE[d]!;
         sN += wa * tile.slopeN[a]! + wb * tile.slopeN[b]! + wc * tile.slopeN[c]! + wd * tile.slopeN[d]!;
       }
       slopeE[index] = sE; slopeN[index] = sN;
-      // Gusts: patches of rougher and smoother water some tens of metres across.
-      roughness[index] = 0.7 + 0.6 * fbm(e, nn, 130, scene.seed + 61, 3);
+      const down = e * downE + nn * downN, across = e * downN - nn * downE;
+      // Gusts: patches of rougher and smoother water some tens of metres across, and out at sea long streaks down the wind.
+      const patch = open < 1 ? 0.7 + 0.6 * fbm(e, nn, 130, scene.seed + 61, 3) : 1, streaks = open > 0 ? 0.76 + 0.3 * fbm(down / 5, across, 90, scene.seed + 66, 3) + 0.18 * fbm(down / 2, across, 1400, scene.seed + 67, 2) : 1;
+      roughness[index] = patch + (streaks - patch) * open;
       if (breaking) {
-        const streak = valueNoise((e * downE + nn * downN) * 0.12, (e * downN - nn * downE) * 0.45, scene.seed + 62);
-        breaking[index] = 0.5 * streak + 0.35 * height / crest + 0.25 * valueNoise(e / 1.7, nn / 1.7, scene.seed + 65);
+        // A breaker is a short length of crest, across the wind, and they come in groups.
+        const line = valueNoise(down / 3.2, across / 9, scene.seed + 62), group = valueNoise(down / 60, across / 38, scene.seed + 68);
+        breaking[index] = 0.45 * line + 0.22 * height + 0.13 * group + 0.3 * valueNoise(e / 1.7, nn / 1.7, scene.seed + 65);
       }
     }
   }
@@ -353,11 +385,13 @@ function buildWaterField(scene: SyntheticScene, windSpeedMS: number, windFromRad
     for (let index = 0; index < breaking.length; index += 7) if (breaking[index]! > -1e8) sample.push(breaking[index]!);
     sample.sort((a, b) => a - b);
     const at = (share: number) => sample[Math.min(sample.length - 1, Math.max(0, Math.floor((1 - share) * sample.length)))] ?? Infinity;
-    const start = at(1.6 * whitecaps), full = Math.max(start + 1e-3, at(0.4 * whitecaps));
-    for (let index = 0; index < breaking.length; index += 1) if (breaking[index]! > start) foam[index] = 0.75 * smooth(start, full, breaking[index]!);
+    // Cells larger than a breaker are only partly under it: more of them, and none of them white.
+    const part = Math.min(1, 2.2 / cell), start = at(Math.min(0.5, 2.2 * whitecaps / part)), full = Math.max(start + 1e-3, at(0.25 * whitecaps / part));
+    for (let index = 0; index < breaking.length; index += 1) if (breaking[index]! > start) foam[index] = 0.8 * part * smooth(start, full, breaking[index]!);
   }
   for (const object of scene.objects) if (object.kind === "ship" && (object.speedMS ?? 0) > 0.5) addWake(scene, object, slopeE, slopeN, foam, roughness);
-  return { slopeE, slopeN, foam, roughness, resolvedSlopeVariance: sea.slopeVariance, significantHeightM: sea.significantHeightM };
+  const mean = (of: (sea: SeaState) => number) => (near ? of(near) * (far ? 1 - openShare : 1) : 0) + (far ? of(far) * (near ? openShare : 1) : 0);
+  return { slopeE, slopeN, foam, roughness, resolvedSlopeVariance: mean(sea => sea.slopeVariance), significantHeightM: mean(sea => sea.significantHeightM) };
 }
 
 function addWake(scene: SyntheticScene, ship: SceneObject, slopeE: Float32Array, slopeN: Float32Array, foam: Float32Array, roughness: Float32Array): void {

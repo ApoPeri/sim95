@@ -107,6 +107,10 @@ function keep<T>(name: string, load: () => Promise<T>): Promise<T> {
 }
 
 const FEATURE_ZOOM = 14;
+/** The heights hold the sea's bed everywhere at this zoom, 300 m a pixel at most; closer up they are often level there. */
+const SEA_BED_ZOOM = 9;
+/** Whether any of a tile is at sea level or under it. */
+const reachesSea = ({ rgba }: ElevationTile): boolean => { for (let k = 0; k < rgba.length; k += 64) if (rgba[k]! < 128 || rgba[k] === 128 && rgba[k + 1] === 0) return true; return false; };
 /** Most tiles a view may take of each kind: a wide one gets coarser tiles. */
 const MOST_TILES = 16;
 const featureIds = (center: GeodeticPosition, sizeM: number, most = MOST_TILES): TileId[] => tilesAround(center, sizeM + 80, FEATURE_ZOOM, most);
@@ -144,7 +148,7 @@ export async function fetchGround(center: GeodeticPosition, sizeM: number, signa
       throw new Error(`Map tiles not fetched (${error instanceof Error ? error.message : String(error)}). Real map needs the internet.`);
     }
   })();
-  const heights = inTurn(elevationIds(center, sizeM, most), async (tile): Promise<ElevationTile | null> => {
+  const heightTiles = (ids: readonly TileId[]) => inTurn(ids, async (tile): Promise<ElevationTile | null> => {
     const address = `${ELEVATION_TILES}/${tile.z}/${tile.x}/${tile.y}.png`;
     try {
       return await keep(nameOf("elevation", tile), async () => {
@@ -155,13 +159,15 @@ export async function fetchGround(center: GeodeticPosition, sizeM: number, signa
         return { tile, rgba: image.data, side: image.width };
       });
     } catch { return null; }
-  });
-  const [parts, tiles, regionRgb] = await Promise.all([features, heights, regionColour(center)]);
+  }).then(tiles => tiles.filter((tile): tile is ElevationTile => tile !== null));
+  const heights = heightTiles(elevationIds(center, sizeM, most));
+  // One coarse tile, kept for the whole region, tells how deep the sea is.
+  const depths = heights.then(tiles => tiles.some(reachesSea) ? heightTiles(tilesAround(center, sizeM * 1.1, SEA_BED_ZOOM, 4)) : []);
+  const [parts, elevation, seaBed, regionRgb] = await Promise.all([features, heights, depths, regionColour(center)]);
   signal.throwIfAborted();
-  const elevation = tiles.filter((tile): tile is ElevationTile => tile !== null);
   return {
-    key: [...parts.map(part => `${part.tile.z}/${part.tile.x}/${part.tile.y}`), elevation.length, regionRgb?.map(value => value.toFixed(3)).join(",")].join("|"),
-    ground: { features: parts, elevation, regionRgb },
+    key: [...parts.map(part => `${part.tile.z}/${part.tile.x}/${part.tile.y}`), elevation.length, seaBed.length, regionRgb?.map(value => value.toFixed(3)).join(",")].join("|"),
+    ground: { features: parts, elevation, seaBed, regionRgb },
     note: elevation.length > 0 ? "" : "No terrain heights: level ground.",
   };
 }

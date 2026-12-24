@@ -2,13 +2,14 @@
 import { geodeticToEcef } from "../../core/frames/geodesy.ts";
 import { ecefToLocal, localFrame } from "../../core/imaging/geometry.ts";
 import { neiSceneFromMission, neiToRgba } from "../../core/imaging/nei.ts";
-import { meanStretch, opticalStretch, type OpticalStretch, opticalToRgba } from "../../core/imaging/optical.ts";
+import { lightingRegime, meanStretch, type OpticalFrame, opticalStretch, type OpticalStretch, opticalToRgba } from "../../core/imaging/optical.ts";
 import { sarToRgba } from "../../core/imaging/sar.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { errorText, format } from "../dom.ts";
 import { GPU_LEAST_SUN_RAD, GPU_MOST_PX, GpuLive, type GpuViewState, newGpuViewState } from "./gpu-live.ts";
 import { ImagingClient } from "./imaging-client.ts";
 import { missingTiles, PHOTO_CREDIT } from "./map-source.ts";
+import { drawOutline, outlined, type Sight, sightOf } from "./sight.ts";
 import { BORESIGHT, cameraAt, framedAcross, framedCells, frameOf, NoPicture, ownView, type Place, placeOf, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "./shot.ts";
 
 export const MAX_LIVE_VIEWS = 6;
@@ -23,7 +24,7 @@ const FRAME_TILES = 4;
  * the ground faster than that skips ahead between frames. With nobody at the controls for a
  * while no more are asked for: the tiles are a free public service.
  */
-const TILE_BURST = 60, TILES_PER_S = 3, IDLE_MS = 10 * 60_000;
+const MAP_BURST = 120, PHOTO_BURST = 60, TILES_PER_S = 3, IDLE_MS = 10 * 60_000;
 /** Frames whose display stretch is averaged, so the brightness does not flicker. */
 const STRETCH_FRAMES = 6;
 /** A moving view's ground patterns are fixed to the ground about here until it is this far away. */
@@ -45,6 +46,8 @@ const GPU_ROUND_MS = 13;
  * than this many pixels wide the processor's few sharp pictures are better than that blur.
  */
 const GPU_BLUR_PX = 3, PHOTO_CELLS = 256;
+/** After dark a moving view must take this long to cross its own width, s. */
+const DARK_LASTS_S = 3;
 /** A view that changed this lately may be drawn smaller by a slow chip. */
 const LIVELY_MS = 500;
 
@@ -53,6 +56,12 @@ function gpuSetting(): "off" | "auto" | "any" {
     const asked = new URLSearchParams(location.search).get("gpu-imagery") ?? localStorage.getItem(GPU_SETTING);
     return asked === "0" || asked === "off" ? "off" : asked === "1" || asked === "on" ? "any" : "auto";
   } catch { return "auto"; }
+}
+
+/** What a view says of its light: nothing by day. */
+function lightOf(sunElevationRad: number): string {
+  const regime = lightingRegime(sunElevationRad);
+  return regime === "day" || regime === "low sun" ? "" : regime[0]!.toUpperCase() + regime.slice(1);
 }
 
 /** Says so when a picture is less than the sensor sees. */
@@ -102,7 +111,7 @@ export class LiveViews {
   private timer = 0;
   private revision = 0;
   /** Two services, each with an allowance of its own. */
-  private readonly tiles = { map: { left: TILE_BURST, atMs: performance.now() }, photos: { left: TILE_BURST, atMs: performance.now() } };
+  private readonly tiles = { map: { most: MAP_BURST, left: MAP_BURST, atMs: performance.now() }, photos: { most: PHOTO_BURST, left: PHOTO_BURST, atMs: performance.now() } };
   private touchedMs = performance.now();
   /** Null until it is first wanted, and while it cannot be had: not before `gpuFromMs`. */
   private gpu: GpuLive | null = null;
@@ -239,12 +248,12 @@ export class LiveViews {
     this.clockRate = passedMs < 1000 ? Math.abs(timeUnixS - clockSeen.timeUnixS) / passedMs * 1000 : 0;
     this.clockSeen = { timeUnixS, atMs: now };
   }
-  /** Whether the clock carries this view along too fast for a photo as sharp as its picture. */
-  private blurs({ shot, canvas }: Running, place: Place, sizeM: number, timeUnixS: number): boolean {
+  /** Whether the clock carries this view along too fast for a photo as sharp as its picture, or after dark, when no photo will do, for its ground to be built. */
+  private blurs({ shot, canvas }: Running, place: Place, sizeM: number, lamplit: boolean, timeUnixS: number): boolean {
     if (this.clockRate === 0 || !shot.targetId.startsWith(BORESIGHT)) return false;
     const a = geodeticToEcef(place.position), b = geodeticToEcef(placeOf(this.context.getMission(), shot, timeUnixS + 1).position);
-    const cellM = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * this.clockRate / PHOTO_CELLS;
-    return cellM > GPU_BLUR_PX * sizeM / Math.max(LEAST_PX, Math.min(canvas.clientWidth, canvas.clientHeight));
+    const speedMS = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * this.clockRate, cellM = speedMS / PHOTO_CELLS;
+    return lamplit ? speedMS * DARK_LASTS_S > sizeM : cellM > GPU_BLUR_PX * sizeM / Math.max(LEAST_PX, Math.min(canvas.clientWidth, canvas.clientHeight));
   }
 
   private tick(): void {
@@ -290,7 +299,7 @@ export class LiveViews {
   /** Whether `count` new tiles may be fetched now. */
   private spend(count: number, of: "map" | "photos" = "map"): boolean {
     const now = performance.now(), purse = this.tiles[of];
-    purse.left = Math.min(TILE_BURST, purse.left + (now - purse.atMs) / 1000 * TILES_PER_S);
+    purse.left = Math.min(purse.most, purse.left + (now - purse.atMs) / 1000 * TILES_PER_S);
     purse.atMs = now;
     if (count === 0) return true;
     if (now - this.touchedMs > IDLE_MS || purse.left < count) return false;
@@ -347,7 +356,7 @@ export class LiveViews {
 
   /** What the graphics chip would draw, or null for a view it does not take on. */
 
-  private gpuLook(view: Running, timeUnixS: number): { place: Place; sizeM: number; looking: ReturnType<typeof viewOf> } | null {
+  private gpuLook(view: Running, timeUnixS: number): { place: Place; sizeM: number; frame: OpticalFrame | undefined; looking: ReturnType<typeof viewOf> } | null {
     const { shot, bareMs } = view;
     if (!shot.optical || shot.ground.kind !== "map") return null;
     if (!this.chipReady() && !(this.gpu && performance.now() - this.gpuStartedMs < GPU_START_MS)) return null;
@@ -355,12 +364,20 @@ export class LiveViews {
     const mission = this.context.getMission();
     try {
       if (spaceOf(mission, shot, timeUnixS)) return null;
-      const place = placeOf(mission, shot, timeUnixS), sizeM = sceneSizeM(shot, place, WIDEST_PHOTO_M), looking = viewOf(mission, shot, place, timeUnixS, shot.optical.sun);
-      // Wider ground than can be built is always the chip's: a photo, laid out as a map.
-      return sizeM <= WIDEST_BUILT_M && frameOf(shot.optical, [looking], sizeM) || looking.illumination.sunLocal[2] < Math.sin(GPU_LEAST_SUN_RAD) || this.blurs(view, place, sizeM, timeUnixS) ? null : { place, sizeM, looking };
+      const place = placeOf(mission, shot, timeUnixS), looking = viewOf(mission, shot, place, timeUnixS, shot.optical.sun), lamplit = looking.illumination.sunLocal[2] < Math.sin(GPU_LEAST_SUN_RAD);
+      // Wider ground than can be built is a photo, laid out as a map: by day.
+      const sizeM = sceneSizeM(shot, place, lamplit ? WIDEST_BUILT_M : WIDEST_PHOTO_M);
+      if (this.blurs(view, place, sizeM, lamplit, timeUnixS)) return null;
+      return { place, sizeM, looking, frame: sizeM > WIDEST_BUILT_M ? undefined : frameOf(shot.optical, [looking], sizeM, ownView(shot, [place]))?.frame };
     } catch { return null; } // The other path says what is wrong.
   }
-  private gpuTakes(view: Running, timeUnixS: number): boolean { return this.gpuLook(view, timeUnixS) !== null; }
+  private gpuTakes(view: Running, timeUnixS: number): boolean { return this.gpuSight(view, timeUnixS) !== null || this.gpuLook(view, timeUnixS) !== null; }
+  /** What a sensor sees where that is more than can be built, if the chip can draw it. */
+  private gpuSight({ shot, bareMs }: Running, timeUnixS: number): Sight | null {
+    if (!shot.optical || bareMs !== null && performance.now() - bareMs > GPU_PATIENCE_MS) return null;
+    if (!this.chipReady() && !(this.gpu && performance.now() - this.gpuStartedMs < GPU_START_MS)) return null;
+    try { return sightOf(this.context.getMission(), shot, shot.optical, shot.ground, timeUnixS); } catch { return null; } // The other path says what is wrong.
+  }
 
   private gpuTick(): void {
     this.gpuFrame = this.views.length > 0 ? requestAnimationFrame(() => this.gpuTick()) : 0;
@@ -376,13 +393,16 @@ export class LiveViews {
       const { canvas, shot } = view, drew = `${timeUnixS}|${this.revision}`;
       if (view.drew !== drew) { view.drew = drew; view.changedMs = now; }
       const scale = now - view.changedMs < LIVELY_MS ? gpu.pace.scale : 1;
-      const mostPx = Math.round(scale * Math.min(GPU_MOST_PX, Math.max(LEAST_PX, Math.round(Math.min(canvas.clientWidth, canvas.clientHeight) * devicePixelRatio))));
-      const seen = `gpu|${drew}|${mostPx}|${gpu.revision}`;
+      const roomPx = [canvas.clientWidth, canvas.clientHeight].map(side => scale * side * devicePixelRatio) as [number, number];
+      const seen = `gpu|${drew}|${Math.round(roomPx[0])}|${Math.round(roomPx[1])}|${gpu.revision}`;
       if (seen === view.seen && !(view.settling && now - view.startedMs > GPU_WAIT_MS)) continue;
-      const look = this.gpuLook(view, timeUnixS);
-      if (!look) continue;
-      const { place, sizeM, looking } = look;
-      const drawn = gpu.draw(view.gpu, { shot: shot.optical!, settings: cameraAt(shot.optical!, looking.sensorLocalM), seed: shot.ground.seed, center: place.position, looking, sizeM, mostPx, timeS: timeUnixS, anchorM: this.anchor(view, place) });
+      const sighted = this.gpuSight(view, timeUnixS), look = sighted ? null : this.gpuLook(view, timeUnixS), looking = sighted?.looking ?? look?.looking;
+      if (!looking) continue;
+      const frame = sighted ? { widthM: sighted.sight.halfWide, heightM: sighted.sight.halfTall } : look!.frame, shape = frame ?? { widthM: 1, heightM: 1 };
+      const mostPx = Math.round(Math.min(framedAcross(GPU_MOST_PX, shape), Math.max(scale * (frame ? 32 : LEAST_PX), Math.min(roomPx[0], roomPx[1] * shape.widthM / shape.heightM))));
+      const common = { shot: shot.optical!, settings: cameraAt(shot.optical!, looking), seed: shot.ground.seed, looking, sharers: count, mostPx };
+      const drawn = sighted ? gpu.drawSight(view.gpu, { ...common, ...sighted, anchorM: this.anchor(view, { id: shot.targetId, position: sighted.sight.center }) })
+        : gpu.draw(view.gpu, { ...common, center: look!.place.position, sizeM: look!.sizeM, frame, timeS: timeUnixS, anchorM: this.anchor(view, look!.place) });
       view.seen = seen;
       view.startedMs = now;
       view.settling = !drawn?.complete;
@@ -391,13 +411,17 @@ export class LiveViews {
       if (!drawn) { view.bareMs ??= now; continue; }
       view.bareMs = null;
       view.frames += 1;
-      if (canvas.width !== drawn.side || canvas.height !== drawn.side) { canvas.width = drawn.side; canvas.height = drawn.side; }
-      canvas.getContext("2d")?.drawImage(drawn.source, 0, drawn.source.height - drawn.side, drawn.side, drawn.side, 0, 0, drawn.side, drawn.side);
+      const { source, width, height } = drawn;
+      if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+      const shown = canvas.getContext("2d");
+      shown?.drawImage(source, 0, source.height - height, width, height, 0, 0, width, height);
+      if (sighted && shown) drawOutline(shown, sighted.sight);
       canvas.dataset.frames = String(view.frames);
       canvas.dataset.drawn = "chip";
       canvas.dataset.settled = String(drawn.complete);
       if (gpu.chipMs !== null) canvas.dataset.chipMs = gpu.chipMs.toFixed(2);
-      const said = drawn.photo ? "Satellite photo" : "";
+      const [e, n, up] = looking.illumination.sunLocal;
+      const said = [look && shot.sensorFov ? partOf(look.place, frame?.widthM ?? look.sizeM, frame !== undefined) : "", lightOf(Math.asin(up / Math.hypot(e, n, up))), drawn.photo ? "Satellite photo" : ""].filter(Boolean).join("  ");
       if (view.caption.textContent !== said) view.caption.textContent = said;
       this.creditPhotos(view, drawn.photo);
       view.credit.hidden = false;
@@ -429,6 +453,12 @@ export class LiveViews {
       const image = await this.client.liveNei(lane, { scene: neiSceneFromMission(mission, shot.satelliteId, shot.targetId, timeUnixS), model, ...settings, noiseSeed: settings.seed + view.frames });
       return { ...neiToRgba(image, 2), caption: image.geometry.sunlit ? "" : "In Earth shadow" };
     }
+    const sighted = shot.optical && sightOf(mission, shot, shot.optical, shot.ground, timeUnixS);
+    if (sighted) {
+      const { sight, look } = sighted, across = framedAcross(cells, { widthM: sight.halfWide, heightM: sight.halfTall }), high = Math.max(8, Math.round(across * sight.halfTall / sight.halfWide));
+      const picture = outlined(new ImageData(new Uint8ClampedArray(await this.client.liveSpace(look, across, high)), across, high), sight);
+      return { rgba: picture.data, width: across, height: high, caption: "" };
+    }
     const space = spaceOf(mission, shot, timeUnixS);
     if (space) return { rgba: await this.client.liveSpace(space, cells), width: cells, height: cells, caption: "" };
     const mapped = shot.ground.kind === "map";
@@ -442,11 +472,11 @@ export class LiveViews {
       const image = await this.client.liveSar(lane, source, { mission, transmitterId: shot.satelliteId, receiverIds, timeUnixS, systems, options });
       return { rgba: sarToRgba(image.sigma0, image.width, image.height, minDb, maxDb), width: image.width, height: image.height, caption: "", mapped };
     }
-    const { stretch } = shot.optical!, settings = cameraAt(shot.optical!, looking.sensorLocalM);
+    const { stretch } = shot.optical!, settings = cameraAt(shot.optical!, looking);
     const anchorM = this.anchor(view, place);
     const { source } = await sceneOf(shot.ground, place, { ...base, cellM: 0.8, motion: { timeS: timeUnixS, anchorM } });
     const image = await this.client.liveOptical(lane, source, { ...looking, ...settings, seed: source.seed, noiseSeed: source.seed + view.frames, maxPixels: framed ? framedAcross(cells, framed.frame) : cells, ...(framed ? { frame: framed.frame } : {}) });
     view.stretches = [...view.stretches.slice(1 - STRETCH_FRAMES), opticalStretch(image)];
-    return { rgba: opticalToRgba(image, stretch ? meanStretch(view.stretches) : "linear"), width: image.width, height: image.height, caption: [shot.sensorFov ? partOf(place, framed?.frame.widthM ?? sizeM, framed !== undefined) : "", image.lighting === "day" || image.lighting === "low sun" ? "" : image.lighting[0]!.toUpperCase() + image.lighting.slice(1)].filter(Boolean).join("  "), mapped };
+    return { rgba: opticalToRgba(image, stretch ? meanStretch(view.stretches) : "linear"), width: image.width, height: image.height, caption: [shot.sensorFov ? partOf(place, framed?.frame.widthM ?? sizeM, framed !== undefined) : "", lightOf(image.geometry.sunElevationRad)].filter(Boolean).join("  "), mapped };
   }
 }

@@ -88,6 +88,8 @@ export interface SyntheticScene {
   readonly windows?: Float32Array;
   /** The building each cell is part of: its place in `objects` plus one, or 0. */
   readonly built?: Uint32Array;
+  /** How far each cell of water is open sea, 0–1, by its depth: swell reaches it, and the wind has had room. Absent where none is. */
+  readonly openSea?: Float32Array;
   readonly objects: readonly SceneObject[];
   readonly maxSurfaceM: number;
   readonly meanTerrainM: number;
@@ -166,6 +168,8 @@ interface Builder {
   readonly lights: Float32Array;
   readonly windows: Float32Array;
   readonly built: Uint32Array;
+  /** Made with the first deep water. */
+  openSea?: Float32Array;
   readonly objects: SceneObject[];
   readonly random: () => number;
   readonly seed: number;
@@ -922,6 +926,9 @@ function orientedBox(ring: LocalPath): { eastM: number; northM: number; lengthM:
 }
 
 /** Carriageway widths by OpenMapTiles road class, m. */
+/** Reflectance of water: a river's, the deep sea's, and what a coast's plankton and the bed under the shallows add. */
+export const DEEP_SEA = [0.004, 0.014, 0.034] as const, COASTAL_SEA = [0.004, 0.015, 0.01], SEA_BED = [0.022, 0.042, 0.03], INLAND_WATER = [0.022, 0.036, 0.04];
+const ramp = (from: number, to: number, value: number): number => { const t = Math.max(0, Math.min(1, (value - from) / (to - from))); return t * t * (3 - 2 * t); };
 const ROAD_WIDTH_M: Readonly<Record<string, number>> = { motorway: 15, trunk: 13, primary: 12, secondary: 10, tertiary: 8.5, minor: 7, service: 4, track: 3, path: 2, raceway: 10, busway: 7, bus_guideway: 7 };
 const ROAD_RANK = ["path", "track", "service", "minor", "busway", "bus_guideway", "raceway", "tertiary", "secondary", "primary", "trunk", "motorway"];
 const RAIL = new Set(["rail", "transit"]);
@@ -1035,9 +1042,23 @@ function buildMap(b: Builder, map: GroundMap, timeS: number): number {
     for (let k = 0; k < cells.length; k += step) heights.push(b.terrain[cells[k]!]!);
     heights.sort((p, q) => p - q);
     const level = heights[Math.floor(heights.length * 0.2)]!;
-    for (const index of cells) { b.terrain[index] = b.surface[index] = level; setMaterial(b, index, "water", 0.9 + 0.2 * e(index), [0.022, 0.036, 0.04]); }
+    for (const index of cells) {
+      // Shallows show their bed, and the deep is blue. Within a coarse cell of the shore the depth is a guess.
+      const depthM = salt[index] === 1 ? Math.hypot(8, Math.max(0, bedDepthM(index)) * (0.5 + fbm(eastOf(b, index % n), northOf(b, Math.floor(index / n)), 240, b.seed + 31, 4))) : 0, sea = ramp(1, 6, depthM), bed = Math.exp(-depthM / 9), green = Math.exp(-depthM / 60);
+      b.terrain[index] = b.surface[index] = level;
+      const colour = [0, 1, 2].map(band => INLAND_WATER[band]! * (1 - sea) + sea * (DEEP_SEA[band]! + COASTAL_SEA[band]! * green + SEA_BED[band]! * bed)) as [number, number, number];
+      setMaterial(b, index, "water", 0.9 + 0.2 * e(index), colour);
+      if (depthM > 10) (b.openSea ??= new Float32Array(n * n))[index] = ramp(10, 60, depthM);
+    }
   };
   const murk = (index: number) => fbm(eastOf(b, index % n), northOf(b, Math.floor(index / n)), 200, b.seed + 70, 3);
+  const salt = new Uint8Array(n * n), bed = map.seaBed;
+  const bedDepthM = (index: number): number => {
+    if (!bed) return 0;
+    const at = (metres: number) => Math.max(0, Math.min(bed.side - 1.001, (metres / bed.spanM + 0.5) * (bed.side - 1))), fx = at(eastOf(b, index % n)), fy = at(northOf(b, Math.floor(index / n))), x = Math.floor(fx), y = Math.floor(fy), tx = fx - x, ty = fy - y, h = (dx: number, dy: number) => bed.heightsM[(y + dy) * bed.side + x + dx]!;
+    return -((h(0, 0) * (1 - tx) + h(1, 0) * tx) * (1 - ty) + (h(0, 1) * (1 - tx) + h(1, 1) * tx) * ty);
+  };
+  for (const area of map.areas) if (area.layer === "water" && area.kind === "ocean") forPolygon(b, area.rings, index => { salt[index] = 1; });
   // One sheet of water comes in pieces, cut at the edges of the map's tiles: level what touches together.
   const wet = new Uint8Array(n * n);
   for (const area of map.areas) if (area.layer === "water") forPolygon(b, area.rings, index => { wet[index] = 1; });
@@ -1217,7 +1238,7 @@ function finishScene(b: Builder, kind: SyntheticScene["kind"], center: GeodeticP
   }
   return {
     kind, seed: b.seed, center, sizeM: b.sizeM, cells: n, cellM: b.cellM,
-    terrainM: b.terrain, surfaceM: b.surface, material: b.material, albedo: b.albedo, lights: b.lights, windows: b.windows, built: b.built,
+    terrainM: b.terrain, surfaceM: b.surface, material: b.material, albedo: b.albedo, lights: b.lights, windows: b.windows, built: b.built, ...(b.openSea ? { openSea: b.openSea } : {}),
     objects: b.objects, maxSurfaceM, meanTerrainM: terrainSum / (n * n),
   };
 }

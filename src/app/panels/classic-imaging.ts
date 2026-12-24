@@ -13,8 +13,10 @@ import { geodeticToEcef } from "../../core/frames/geodesy.ts";
 import { type LiveView, LiveViews } from "../imaging/live-views.ts";
 import { LIGHTS, PLACES, WEATHERS } from "../imaging/presets.ts";
 import { PHOTO_CREDIT, tileCount } from "../imaging/map-source.ts";
-import { GPU_LEAST_SUN_RAD, GPU_MOST_PX } from "../imaging/gpu-live.ts";
-import { type Aim, ANY_PLACE, BORESIGHT, cameraAt, framedCells, framedAcross, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, ownView, type Place, placeOf, type SarShot, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "../imaging/shot.ts";
+import { GPU_LEAST_SUN_RAD, GPU_MOST_PX, type GpuViewState, newGpuViewState } from "../imaging/gpu-live.ts";
+import { outlined, type Sight, sightOf } from "../imaging/sight.ts";
+import { widerSight } from "../../core/imaging/sensor-view.ts";
+import { type Aim, ANY_PLACE, NIGHT_GAIN, BORESIGHT, cameraAt, framedCells, framedAcross, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, ownView, type Place, placeOf, type SarShot, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "../imaging/shot.ts";
 import { DETAIL_LEVEL_EVENT, isSimple } from "../detail-level.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { download, element, errorText, format, input, options, readNumber, select, text, utc } from "../dom.ts";
@@ -287,9 +289,19 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       }
       const at = aim(), under = ground(), lens = opticalShot(), { sun, stretch: stretched } = lens, flown = mission();
       if (!at.satelliteId) throw new Error("Add a satellite to carry the camera.");
-      if (spaceOf(flown, at, start)) {
+      const sights = times.map(time => sightOf(flown, at, lens, under, time)), seen = sights.filter(item => item !== null);
+      if (seen.length > 0 || spaceOf(flown, at, start)) {
+        // One frame for the whole clip.
+        const halfWide = Math.max(...seen.map(({ sight }) => sight.halfWide)), halfTall = Math.max(...seen.map(({ sight }) => sight.halfTall)), state = newGpuViewState();
         for (let index = 0; index < count; index += 1) {
           signal.throwIfAborted();
+          const sighted = sights[index];
+          if (sighted) {
+            const made = await sightPicture({ ...sighted, sight: widerSight(sighted.sight, halfWide, halfTall) }, lens, under.seed, state);
+            if (made.photo) note = PHOTO_NOTE;
+            arrived(index, made);
+            continue;
+          }
           arrived(index, { rgba: await client.space(spaceLook(flown, at.satelliteId, at.targetId.slice(BORESIGHT.length), times[index]!), SPACE_PX), width: SPACE_PX, height: SPACE_PX });
         }
         return;
@@ -312,7 +324,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
         const place = places[index]!, [east, north] = ecefToLocal(origin, geodeticToEcef(place.position));
         const built = await sceneOf(under, place, { sizeM, cellM: 0.8, mostCells: framed ? framedCells(512, sizeM, widthM) : 512, signal, motion: { timeS: times[index]!, anchorM: [east, north] } });
         note = built.note;
-        return { source: built.source, options: { ...views[index]!, ...cameraAt(lens, views[index]!.sensorLocalM), seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: framed ? framedAcross(512, framed.frame) : 512, ...(framed ? { frame: framed.frame } : {}) } };
+        return { source: built.source, options: { ...views[index]!, ...cameraAt(lens, views[index]!), seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: framed ? framedAcross(512, framed.frame) : 512, ...(framed ? { frame: framed.frame } : {}) } };
       }, (index, image) => {
         waiting.set(index, { width: image.width, height: image.height, bits: image.bits, dn: image.dn, whiteBalance: image.whiteBalance, geometry: image.geometry });
         if (linear) { develop(index, "linear"); return; }
@@ -356,13 +368,14 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       settings: {
         sensor: {
           ifovRad: readNumber("img-opt-ifov") * 1e-6, apertureDiameterM: readNumber("img-opt-aperture"),
-          exposure: exposure === "fixed" ? "fixed" : "auto", maxExposureGain: exposure === "night" ? 5000 : 64,
+          exposure: exposure === "auto" || exposure === "night" ? "auto" : "fixed", maxExposureGain: exposure === "night" ? NIGHT_GAIN : 64,
         },
         atmosphere: { visibilityKm: readNumber("img-opt-visibility"), cloudCover: readNumber("img-opt-cloud") / 100, windSpeedMS: readNumber("img-opt-wind") },
         shadows: input("img-opt-shadows").checked,
       },
       sun: input("img-opt-sun-override").checked ? { elevationRad: readNumber("img-opt-sun-el") * DEG_TO_RAD, azimuthRad: readNumber("img-opt-sun-az") * DEG_TO_RAD } : undefined,
       stretch: input("img-opt-stretch").checked,
+      nightGain: exposure === "light",
       fit: input("img-opt-fit").checked,
       northUp: input("img-opt-north").checked,
     };
@@ -377,10 +390,34 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     return made;
   };
 
+  const PHOTO_NOTE = PHOTO_CREDIT.map(({ text, href }) => href ? `${text} (${href})` : text).join("");
+  /** All that a sensor sees, in perspective: on the graphics chip from satellite photos, or by the processor from the globe's own map. */
+  const sightPicture = async (sighted: Sight, lens: OpticalShot, seed: number, state?: GpuViewState): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; photo: boolean }> => {
+    const { sight, look, looking } = sighted, across = framedAcross(GPU_MOST_PX, { widthM: sight.halfWide, heightM: sight.halfTall }), chip = await views.chipSoon();
+    const drawn = await chip?.still({ shot: lens, settings: cameraAt(lens, looking), seed, sight, look: { ...look, sight }, looking, mostPx: across, anchorM: [0, 0], running: state !== undefined && state.sampled.count > 0 }, 12_000, state) ?? null;
+    const high = Math.max(8, Math.round(across * sight.halfTall / sight.halfWide)), picture = drawn?.picture ?? new ImageData(new Uint8ClampedArray(await client.space({ ...look, sight }, across, high)), across, high);
+    return { rgba: outlined(picture, sight).data, width: picture.width, height: picture.height, photo: drawn?.photo ?? false };
+  };
+
   const renderOpticalImage = async (): Promise<void> => {
     const at = aim();
     if (!at.satelliteId) throw new Error("Add a satellite to carry the camera.");
-    const time = context.getTimeUnixS(), lens = opticalShot(), { sun } = lens, space = spaceOf(mission(), at, time);
+    const time = context.getTimeUnixS(), lens = opticalShot(), { sun } = lens, sighted = sightOf(mission(), at, lens, ground(), time);
+    if (sighted) {
+      status("Fetching the satellite photo…");
+      const { sight, looking, rangeM } = sighted, { rgba, width, height, photo } = await sightPicture(sighted, lens, ground().seed), [e, n, u] = looking.sensorLocalM, half = (tangent: number) => format(2 * Math.atan(tangent) / DEG_TO_RAD, 1);
+      lastOptical = null;
+      wideShown = true;
+      draw(rgba, width, height);
+      lastLook = sight.aimed ? looking.sensorLocalM : null;
+      status([
+        `${utc(time).slice(0, 19)}Z  ${photo ? "Satellite photo" : "Globe map"}, as the sensor sees it${sight.aimed ? `: ${deg(Math.asin(u / Math.hypot(e, n, u)))}° elevation, range ${km(rangeM)} km` : ", past the horizon"}`,
+        `Sensor sees ${half(sight.halfWide)}° × ${half(sight.halfTall)}°${sight.aimed ? `, ${format(2 * rangeM * sight.halfWide / 1000, 1)} km across at the boresight` : ""}`,
+        photo ? PHOTO_NOTE : "",
+      ].filter(Boolean).join("\n"));
+      return;
+    }
+    const space = spaceOf(mission(), at, time);
     if (space) {
       const rgba = await client.space(space, SPACE_PX);
       lastOptical = null;
@@ -391,7 +428,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const place = placeOf(mission(), at, time), view = viewOf(mission(), at, place, time, sun);
     if (at.sensorFov && ground().kind === "map" && place.widthM && place.widthM > WIDEST_BUILT_M && await renderWide(at, place, view, lens, time)) return;
     const own = ownView(at, [place]), framed = frameOf(lens, [view], sceneSizeM(at, place), own);
-    const { source, note } = await still(at, place, 0.8, framed ? MAX_SCENE_CELLS : 1024, framed?.sideM), settings = cameraAt(lens, view.sensorLocalM);
+    const { source, note } = await still(at, place, 0.8, framed ? MAX_SCENE_CELLS : 1024, framed?.sideM), settings = cameraAt(lens, view);
     const image = await client.optical(source, { ...view, ...settings, maxPixels: framed ? framedAcross(1024, framed.frame) : 1024, ...(framed ? { frame: framed.frame } : {}) });
     lastOptical = image;
     wideShown = false;
@@ -420,15 +457,16 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const chip = await views.chipSoon();
     if (!chip) return false;
     status("Fetching the satellite photo…");
-    const picture = await chip.still({ shot: lens, settings: cameraAt(lens, view.sensorLocalM), seed: ground().seed, center: place.position, looking: view, sizeM, mostPx: GPU_MOST_PX, timeS: time, anchorM: [0, 0] });
-    if (!picture) return false;
+    const made = await chip.still({ shot: lens, settings: cameraAt(lens, view), seed: ground().seed, center: place.position, looking: view, sizeM, mostPx: GPU_MOST_PX, timeS: time, anchorM: [0, 0] });
+    if (!made) return false;
+    const { picture } = made;
     lastOptical = null;
     wideShown = true;
     draw(picture.data, picture.width, picture.height);
     status([
       `${utc(time).slice(0, 19)}Z  Satellite photo, north up  pixel ${format(sizeM / picture.width, 0)} m`,
       `Sensor sees ${format(place.widthM! / 1000, 0)} km${place.widthM! > sizeM * 1.02 ? `: the middle ${format(sizeM / 1000, 0)} km shown` : ""}`,
-      PHOTO_CREDIT.map(({ text, href }) => href ? `${text} (${href})` : text).join(""),
+      PHOTO_NOTE,
     ].join("\n"));
     return true;
   };
@@ -702,7 +740,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   const passOf = (satelliteId: string, startUnixS: number, durationS: number) => {
     const base = mission(), at = aim(), place = { ...placeOf(base, at, context.getTimeUnixS()), name: at.targetName };
     const windows = predictContacts(withPlace(base, place), satelliteId, at.targetId, { startUnixS, durationS, stepS: 30 });
-    // Radar smears range out when it looks nearly straight down, and a daytime exposure shows nothing at night: pass over those.
+    // Radar smears range out when it looks nearly straight down, and by day the camera sees the ground itself rather than its lamps: other passes are passed over.
     const sunUp = (timeUnixS: number): boolean => {
       try { return opticalViewFromMission(base, { center: place.position }, satelliteId, timeUnixS).illumination.sunLocal[2] > Math.sin(8 * DEG_TO_RAD); } catch { return true; }
     };
@@ -911,7 +949,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const light = LIGHTS[select("img-light").value];
     input("img-opt-sun-override").checked = Boolean(light);
     if (light) input("img-opt-sun-el").value = String(light.sunDeg);
-    select("img-opt-exposure").value = light?.exposure ?? "fixed";
+    select("img-opt-exposure").value = light?.exposure ?? "light";
     showSun();
   });
   on("img-weather", "change", () => {
@@ -926,7 +964,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   const picture = element<HTMLCanvasElement>("img-canvas");
   const movable = (): boolean => mode !== "nei" && select("img-scene").value === "map" && !clip && !clipping;
   /** The ground now shown: its middle, and its width. */
-  const shownGround = () => { const at = aim(), place = placeOf(mission(), at, context.getTimeUnixS()); return { position: place.position, sizeM: sceneSizeM(at, place, WIDEST_PHOTO_M) }; };
+  const shownGround = () => { const at = aim(), place = placeOf(mission(), at, context.getTimeUnixS()); return { position: place.position, sizeM: at.sensorFov && lastLook && place.viewM ? place.viewM.widthM : sceneSizeM(at, place, WIDEST_PHOTO_M) }; };
   let grip: { x: number; y: number; dx: number; dy: number } | null = null;
   picture.addEventListener("pointermove", event => {
     picture.classList.toggle("movable", movable());

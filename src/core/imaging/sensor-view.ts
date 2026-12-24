@@ -3,9 +3,9 @@ import { eciVectorToEcef } from "../frames/frames.ts";
 import { ecefToGeodetic } from "../frames/geodesy.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
 import { missionTargetResolver } from "../scenario/mission.ts";
-import { intersectEarthRay, mountedSensors, sensorBasis, sensorFootprint } from "../sensors/sensors.ts";
+import { intersectEarthRay, mountedSensors, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, sensorOutlineDirection, sensorOutlineLoops } from "../sensors/sensors.ts";
 import type { GeodeticPosition, Mission, Vector3 } from "../types.ts";
-import { cross, dot, magnitude, scale, subtract } from "../vector.ts";
+import { add, cross, dot, magnitude, scale, subtract } from "../vector.ts";
 
 export interface SensorGroundView {
   /** Where the boresight meets the ellipsoid. */
@@ -47,4 +47,64 @@ export function sensorGroundView(mission: Mission, satelliteId: string, sensorId
     tall = Math.max(tall, Math.abs(dot(ray, upright)) / depth);
   }
   return reach > 0 ? { center: ground(hit), widthM: Math.min(2 * reach, 2 * WGS84_SEMI_MAJOR_AXIS_M), viewM: { widthM: 2 * rangeM * wide, heightM: 2 * rangeM * tall } } : { center: ground(hit), widthM: null, viewM: null };
+}
+
+/** The widest a flat picture can be, half, as an angle. */
+const WIDEST_RAD = 70 * Math.PI / 180;
+/** Points round one loop of a sensor's edge. */
+const OUTLINE_POINTS = 96;
+
+/** A sensor's own view in perspective: its axes, Earth-fixed, and how far it reaches either side of its boresight. */
+export interface SensorSight {
+  readonly positionEcefM: Vector3;
+  readonly ahead: Vector3;
+  readonly right: Vector3;
+  readonly up: Vector3;
+  /** Tangents of half the picture's width and height as angles. */
+  readonly halfWide: number;
+  readonly halfTall: number;
+  /** The sensor's edges, one loop after another, in halves of the picture: right and up from its middle. */
+  readonly outline: readonly (readonly (readonly [number, number])[])[];
+  /** Ground in view: where the boresight meets it, or the middle of what is seen if it passes the Earth by. */
+  readonly center: GeodeticPosition;
+  /** Whether the boresight meets the Earth. */
+  readonly aimed: boolean;
+}
+
+/** What a sensor sees, up being away from the Earth, or north; null when none of the Earth is in it. */
+export function sensorSight(mission: Mission, satelliteId: string, sensorId: string, timeUnixS: number, northUp = false): SensorSight | null {
+  const satellite = mission.satellites.find(asset => asset.id === satelliteId), sensor = satellite && mountedSensors(satellite).find(item => item.id === sensorId);
+  if (!satellite || !sensor) throw new RangeError(`Unknown sensor: ${satelliteId} ${sensorId}`);
+  if (satellite.centralBody === "moon") return null;
+  const state = propagateSatellite(satellite, timeUnixS), resolve = missionTargetResolver(mission), basis = sensorBasis(sensor, state, resolve), from = state.positionM;
+  const hit = intersectEarthRay(from, basis.z), seen = hit ? [hit] : sensorFootprint(sensor, state, 64, resolve).filter(point => point !== null);
+  if (seen.length === 0) return null;
+  const middle = scale(seen.reduce(add), 1 / seen.length), { latitudeRad, longitudeRad } = ecefToGeodetic(eciVectorToEcef(middle, timeUnixS));
+  const { z: ahead } = basis;
+  let right = northUp ? cross(ahead, [0, 0, 1]) : cross(ahead, from);
+  if (magnitude(right) < 1e-6 * (northUp ? 1 : magnitude(from))) right = cross(ahead, state.velocityMps);
+  right = scale(right, 1 / magnitude(right));
+  const up = cross(right, ahead), cutoutRad = sensorCutoutHalfAngleRad(sensor), most = Math.tan(WIDEST_RAD), clamp = (value: number) => Math.max(-most, Math.min(most, value));
+  const loops = Array.from({ length: sensorOutlineLoops(sensor.geometry, cutoutRad) }, (_, loop) => Array.from({ length: OUTLINE_POINTS }, (_, k): [number, number] => {
+    const [x, y, z] = sensorOutlineDirection(sensor.geometry, k / OUTLINE_POINTS, loop, cutoutRad), way = add(add(scale(basis.x, x), scale(basis.y, y)), scale(basis.z, z)), depth = Math.max(1e-3, dot(way, ahead));
+    return [clamp(dot(way, right) / depth), clamp(dot(way, up) / depth)];
+  }));
+  const reach = (axis: 0 | 1) => Math.max(1e-6, ...loops.flat().map(point => Math.abs(point[axis]))), halfWide = reach(0), halfTall = reach(1), fixed = (v: Vector3) => eciVectorToEcef(v, timeUnixS);
+  return {
+    positionEcefM: fixed(from), ahead: fixed(ahead), right: fixed(right), up: fixed(up), halfWide, halfTall, aimed: hit !== null, center: { latitudeRad, longitudeRad, heightM: 0 },
+    outline: loops.map(loop => loop.map(([x, y]) => [x / halfWide, y / halfTall] as const)),
+  };
+}
+
+/** The same view in a picture that takes in more. */
+export function widerSight(sight: SensorSight, halfWide: number, halfTall: number): SensorSight {
+  return { ...sight, halfWide, halfTall, outline: sight.outline.map(loop => loop.map(([x, y]) => [x * sight.halfWide / halfWide, y * sight.halfTall / halfTall] as const)) };
+}
+
+/** Where a line of sight meets the ground: right and up in halves of the picture. Its range and the sine of its height over the horizon there. */
+export function sightGround(sight: SensorSight, x: number, y: number): { readonly pointEcefM: Vector3; readonly latitudeRad: number; readonly longitudeRad: number; readonly rangeM: number; readonly sineElevation: number } | null {
+  const way = add(sight.ahead, add(scale(sight.right, x * sight.halfWide), scale(sight.up, y * sight.halfTall))), line = scale(way, 1 / magnitude(way)), pointEcefM = intersectEarthRay(sight.positionEcefM, line);
+  if (!pointEcefM) return null;
+  const { latitudeRad, longitudeRad } = ecefToGeodetic(pointEcefM), c = Math.cos(latitudeRad);
+  return { pointEcefM, latitudeRad, longitudeRad, rangeM: magnitude(subtract(pointEcefM, sight.positionEcefM)), sineElevation: Math.max(0, -(line[0] * c * Math.cos(longitudeRad) + line[1] * c * Math.sin(longitudeRad) + line[2] * Math.sin(latitudeRad))) };
 }

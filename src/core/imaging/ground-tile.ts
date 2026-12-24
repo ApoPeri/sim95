@@ -3,7 +3,7 @@ import type { GeodeticPosition } from "../types.ts";
 import { HEIGHT_BLOCK_CELLS, surfaceNormals } from "./geometry.ts";
 import { type GroundMap, type LocalPath, type TileId, tilePosition, tileToGeodetic } from "./ground-map.ts";
 import { waterField } from "./ocean.ts";
-import { wallTone } from "./optical.ts";
+import { wallHeading, wallId } from "./optical.ts";
 import { generateMapScene, MATERIAL } from "./scene.ts";
 
 /**
@@ -25,6 +25,14 @@ export const TILE_BLOCKS = TILE_CELLS / HEIGHT_BLOCK_CELLS;
 
 /** Set in the material byte of a cell that is part of a building. */
 export const BUILT_FLAG = 128;
+
+/** In the third number of a cell's making: its wall's heading is known (12 bits, a full turn), and it is a warehouse's. */
+export const HEADING_KNOWN = 1 << 12, WAREHOUSE = 1 << 13;
+/** Building heights are kept in steps of this, m, and the roughness of water up to this. */
+export const HEIGHT_STEP_M = 0.05, MOST_ROUGHNESS = 1.5;
+/** Lamplight is kept as a fourth root, up to this radiance, W m⁻² sr⁻¹ µm⁻¹. */
+export const LAMP_MOST = 0.5;
+const lampByte = (radiance: number): number => Math.round(255 * Math.min(1, radiance / LAMP_MOST) ** 0.25);
 
 /** How far round a point its patterns are fixed to one origin, degrees. */
 const REGION_DEG = 0.25;
@@ -81,11 +89,17 @@ export interface GroundTile {
   readonly heightM: Float32Array;
   /** East and north slope of the ground or the waves, height above the bare ground, m, and foam. */
   readonly shape: Float32Array;
-  /** Buildings: square root of their walls' reflectance, and glass. Water: roughness, over 1.5. */
-  readonly walls: Uint8Array;
+  /** Buildings: wallId, height, and which way the wall below faces with its flags. Water: its roughness in place of the height. Then the share of windows lit after dark, all of 65535. */
+  readonly made: Uint16Array;
+  /** Light of lamps leaving the ground, three bands and one spare, and its mean over each block: lampByte. */
+  readonly lamps: Uint8Array;
+  readonly glow: Uint8Array;
+  /** The mean of the lamps, three bands. */
+  readonly lampMean: readonly number[];
   /** Highest surface in each block of HEIGHT_BLOCK_CELLS cells. */
   readonly blockMaxM: Float32Array;
   readonly meanM: number;
+  readonly minM: number;
   readonly maxM: number;
   /** Mean-square slope of the waves drawn; null where there is no water. */
   readonly waveSlopeVariance: number | null;
@@ -110,14 +124,15 @@ export function buildGroundTile(map: GroundMap, frame: TileFrame, options: Groun
   const scene = generateMapScene(map, { sizeM: tileSceneSideM(frame), cells: TILE_SPAN, seed: options.seed, timeS: options.timeS, anchorM: frame.anchorM });
   const datum = scene.datumM ?? 0, normals = surfaceNormals(scene), n = TILE_CELLS;
   const water = waterField(scene, { windSpeedMS: options.windSpeedMS, windFromRad: options.windFromRad, fetchM: options.fetchM, timeS: options.timeS });
-  const colour = new Uint8Array(n * n * 4), shape = new Float32Array(n * n * 4), walls = new Uint8Array(n * n * 4), heightM = new Float32Array(TILE_SPAN * TILE_SPAN);
-  const blockMaxM = new Float32Array(TILE_BLOCKS * TILE_BLOCKS).fill(-Infinity), tones = scene.objects.map(object => wallTone(object, scene.seed));
+  const colour = new Uint8Array(n * n * 4), shape = new Float32Array(n * n * 4), made = new Uint16Array(n * n * 4), lamps = new Uint8Array(n * n * 4), heightM = new Float32Array(TILE_SPAN * TILE_SPAN);
+  const blockMaxM = new Float32Array(TILE_BLOCKS * TILE_BLOCKS).fill(-Infinity), blockLamps = new Float32Array(TILE_BLOCKS * TILE_BLOCKS * 3);
   // The height data goes on under the sea, where each tile would find a level of its own.
   for (let index = 0; index < heightM.length; index += 1) {
     const height = scene.surfaceM[index]! + datum;
     heightM[index] = scene.material[index] === MATERIAL.water && height < 0 ? 0 : height;
   }
-  let sum = 0, maxM = -Infinity;
+  let sum = 0, minM = Infinity, maxM = -Infinity;
+  const { surfaceM } = scene, stepM = 1.5 * scene.cellM, ways = [1, -1, TILE_SPAN, -TILE_SPAN, TILE_SPAN + 1, TILE_SPAN - 1, 1 - TILE_SPAN, -1 - TILE_SPAN];
   const root = (value: number) => Math.round(255 * Math.sqrt(Math.max(0, Math.min(1, value))));
   for (let y = 0; y < n; y += 1) for (let x = 0; x < n; x += 1) {
     const from = (y + TILE_RIM) * TILE_SPAN + x + TILE_RIM, to = (y * n + x) * 4, material = scene.material[from]!, isWater = material === MATERIAL.water, built = scene.built![from]!;
@@ -126,17 +141,30 @@ export function buildGroundTile(map: GroundMap, frame: TileFrame, options: Groun
     colour[to + 3] = material + (built > 0 ? BUILT_FLAG : 0);
     if (isWater && water) {
       shape[to] = water.slopeE[from]!; shape[to + 1] = water.slopeN[from]!; shape[to + 3] = water.foam[from]!;
-      walls[to] = Math.round(255 * Math.min(1, water.roughness[from]! / 1.5));
+      made[to + 1] = Math.round(65535 * Math.min(1, water.roughness[from]! / MOST_ROUGHNESS));
     } else {
       const up = normals[from * 3 + 2]!;
       shape[to] = -normals[from * 3]! / up; shape[to + 1] = -normals[from * 3 + 1]! / up;
     }
     shape[to + 2] = scene.surfaceM[from]! - scene.terrainM[from]!;
-    const tone = built > 0 ? tones[built - 1] : undefined;
-    if (tone) { for (let band = 0; band < 3; band += 1) walls[to + band] = root(tone[band]!); walls[to + 3] = Math.round(255 * tone[3]); }
+    const object = built > 0 ? scene.objects[built - 1] : undefined;
+    if (object) {
+      made[to] = wallId(object); made[to + 1] = Math.min(65535, Math.round(object.heightM / HEIGHT_STEP_M));
+      made[to + 2] = object.kind === "warehouse" ? WAREHOUSE : 0;
+      // Only a cell at the edge of something has a wall: it is taken half way up.
+      let lowest = surfaceM[from]!;
+      for (const way of ways) lowest = Math.min(lowest, surfaceM[from + way]!);
+      const heading = surfaceM[from]! - lowest > stepM ? wallHeading(scene, from, (surfaceM[from]! + lowest) / 2, object.headingRad) : null;
+      if (heading !== null) made[to + 2]! |= HEADING_KNOWN | Math.round(heading / (2 * Math.PI) * 4096) & 4095;
+    }
+    made[to + 3] = Math.round(65535 * Math.min(1, scene.windows?.[from] ?? 0));
+    for (let band = 0; band < 3; band += 1) { const light = scene.lights[from * 3 + band]!; lamps[to + band] = lampByte(light); blockLamps[block * 3 + band]! += light / HEIGHT_BLOCK_CELLS ** 2; }
     if (height > blockMaxM[block]!) blockMaxM[block] = height;
     if (height > maxM) maxM = height;
+    if (height < minM) minM = height;
     sum += height;
   }
-  return { colour, heightM, shape, walls, blockMaxM, meanM: sum / (n * n), maxM, waveSlopeVariance: water ? water.resolvedSlopeVariance : null };
+  const glow = new Uint8Array(TILE_BLOCKS * TILE_BLOCKS * 4), lampMean = [0, 0, 0];
+  for (let k = 0; k < TILE_BLOCKS * TILE_BLOCKS; k += 1) for (let band = 0; band < 3; band += 1) { const light = blockLamps[k * 3 + band]!; glow[k * 4 + band] = lampByte(light); lampMean[band]! += light / TILE_BLOCKS ** 2; }
+  return { colour, heightM, shape, made, lamps, glow, lampMean, blockMaxM, meanM: sum / (n * n), minM, maxM, waveSlopeVariance: water ? water.resolvedSlopeVariance : null };
 }

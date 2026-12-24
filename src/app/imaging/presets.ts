@@ -12,7 +12,7 @@ export const PLACES: readonly { readonly name: string; readonly place: string; r
 
 /** Sun elevation and exposure for each choice of light; null leaves the Sun where it is. */
 export const LIGHTS: Readonly<Record<string, { readonly sunDeg: number; readonly exposure: string } | null>> = {
-  real: null, midday: { sunDeg: 60, exposure: "fixed" }, low: { sunDeg: 14, exposure: "fixed" }, night: { sunDeg: -30, exposure: "night" },
+  real: null, midday: { sunDeg: 60, exposure: "light" }, low: { sunDeg: 14, exposure: "light" }, night: { sunDeg: -30, exposure: "night" },
 };
 /** Visibility, km, cloud, %, and wind, m/s. */
 export const WEATHERS: Readonly<Record<string, readonly [number, number, number]>> = { clear: [23, 0, 5], haze: [6, 0, 3], cloud: [23, 40, 7], wind: [30, 5, 14] };
