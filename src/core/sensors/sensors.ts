@@ -44,7 +44,7 @@ function validateLabel(value: string, maximumLength: number, name: string): void
 
 function validateHalfAngle(value: number, name: string): void {
   positive(value, name);
-  if (value >= Math.PI / 2) throw new RangeError(`${name} must be less than pi/2`);
+  if (value >= Math.PI / 2) throw new RangeError(`${name} must be less than 90 degrees (pi/2)`);
 }
 
 function validatePointing(pointing: Sensor["pointing"]): void {

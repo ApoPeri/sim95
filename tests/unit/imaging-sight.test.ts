@@ -34,6 +34,12 @@ test("the edges of a sensor's sight fall on its footprint, however far it leans 
   }
 });
 
+test("a very wide sensor's picture has the whole Earth in it, sky all round", () => {
+  const { mission, satellite, sensor, time } = pointed(cone(85), 0), sight = sensorSight(mission, satellite.id, sensor.id, time)!;
+  assert.ok(sightGround(sight, 0, 0) !== null);
+  for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) assert.equal(sightGround(sight, x, y), null);
+});
+
 test("up in a slanted sight is farther off, and a wider picture keeps the sensor's edges", () => {
   const { mission, satellite, sensor, time } = pointed(cone(2), 62), sight = sensorSight(mission, satellite.id, sensor.id, time)!;
   assert.ok(sightGround(sight, 0, 0.9)!.rangeM > sightGround(sight, 0, -0.9)!.rangeM + 100_000);

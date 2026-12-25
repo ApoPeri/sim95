@@ -88,6 +88,8 @@ export interface ScenarioSpec {
 export const DEFAULT_SHOT_FOV_DEG = 42;
 /** Ground shots default wider: a sky view reads better with more of the sky in frame. */
 export const DEFAULT_GROUND_FOV_DEG = 60;
+/** Sensors may see anything over nothing and under a hemisphere. */
+const LEAST_HALF_ANGLE_DEG = 1e-6, MOST_HALF_ANGLE_DEG = 89.99;
 
 export type CameraShot =
   | { readonly type: "earth"; readonly latDeg: number; readonly lonDeg: number; readonly altitudeKm: number; readonly fovDeg: number }
@@ -253,10 +255,10 @@ function parseSensor(value: unknown, path: string): SensorSpec {
   }
   const id = json.id === undefined ? undefined : identifier(json.id, `${path}.id`);
   const name = optionalText(json.name, `${path}.name`, 120);
-  const crossHalfAngleDeg = shape === "rectangular" ? number(json.crossHalfAngleDeg, `${path}.crossHalfAngleDeg`, 0.001, 89.9) : undefined;
+  const crossHalfAngleDeg = shape === "rectangular" ? number(json.crossHalfAngleDeg, `${path}.crossHalfAngleDeg`, LEAST_HALF_ANGLE_DEG, MOST_HALF_ANGLE_DEG) : undefined;
   return {
     ...(id !== undefined ? { id } : {}), ...(name !== undefined ? { name } : {}), shape,
-    halfAngleDeg: number(json.halfAngleDeg, `${path}.halfAngleDeg`, 0.001, 89.9),
+    halfAngleDeg: number(json.halfAngleDeg, `${path}.halfAngleDeg`, LEAST_HALF_ANGLE_DEG, MOST_HALF_ANGLE_DEG),
     ...(crossHalfAngleDeg !== undefined ? { crossHalfAngleDeg } : {}),
     pointing, minElevationDeg: number(json.minElevationDeg, `${path}.minElevationDeg`, 0, 89, 0),
   };

@@ -12,7 +12,7 @@ import { ecefToLocal, localFrame } from "../../core/imaging/geometry.ts";
 import { geodeticToEcef } from "../../core/frames/geodesy.ts";
 import { type LiveView, LiveViews } from "../imaging/live-views.ts";
 import { LIGHTS, PLACES, WEATHERS } from "../imaging/presets.ts";
-import { PHOTO_CREDIT, tileCount } from "../imaging/map-source.ts";
+import { PHOTO_CREDIT, TERRAIN_CREDIT, tileCount } from "../imaging/map-source.ts";
 import { GPU_LEAST_SUN_RAD, GPU_MOST_PX, type GpuViewState, newGpuViewState } from "../imaging/gpu-live.ts";
 import { outlined, type Sight, sightOf } from "../imaging/sight.ts";
 import { widerSight } from "../../core/imaging/sensor-view.ts";
@@ -298,7 +298,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
           const sighted = sights[index];
           if (sighted) {
             const made = await sightPicture({ ...sighted, sight: widerSight(sighted.sight, halfWide, halfTall) }, lens, under.seed, state);
-            if (made.photo) note = PHOTO_NOTE;
+            if (made.photo) note = made.terrain ? `${PHOTO_NOTE}\n${TERRAIN_CREDIT}` : PHOTO_NOTE;
             arrived(index, made);
             continue;
           }
@@ -378,6 +378,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       nightGain: exposure === "light",
       fit: input("img-opt-fit").checked,
       northUp: input("img-opt-north").checked,
+      terrain: input("img-opt-terrain").checked,
     };
   };
 
@@ -392,11 +393,11 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
 
   const PHOTO_NOTE = PHOTO_CREDIT.map(({ text, href }) => href ? `${text} (${href})` : text).join("");
   /** All that a sensor sees, in perspective: on the graphics chip from satellite photos, or by the processor from the globe's own map. */
-  const sightPicture = async (sighted: Sight, lens: OpticalShot, seed: number, state?: GpuViewState): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; photo: boolean }> => {
+  const sightPicture = async (sighted: Sight, lens: OpticalShot, seed: number, state?: GpuViewState): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; photo: boolean; terrain: boolean }> => {
     const { sight, look, looking } = sighted, across = framedAcross(GPU_MOST_PX, { widthM: sight.halfWide, heightM: sight.halfTall }), chip = await views.chipSoon();
     const drawn = await chip?.still({ shot: lens, settings: cameraAt(lens, looking), seed, sight, look: { ...look, sight }, looking, mostPx: across, anchorM: [0, 0], running: state !== undefined && state.sampled.count > 0 }, 12_000, state) ?? null;
     const high = Math.max(8, Math.round(across * sight.halfTall / sight.halfWide)), picture = drawn?.picture ?? new ImageData(new Uint8ClampedArray(await client.space({ ...look, sight }, across, high)), across, high);
-    return { rgba: outlined(picture, sight).data, width: picture.width, height: picture.height, photo: drawn?.photo ?? false };
+    return { rgba: outlined(picture, sight).data, width: picture.width, height: picture.height, photo: drawn?.photo ?? false, terrain: drawn?.terrain ?? false };
   };
 
   const renderOpticalImage = async (): Promise<void> => {
@@ -405,7 +406,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const time = context.getTimeUnixS(), lens = opticalShot(), { sun } = lens, sighted = sightOf(mission(), at, lens, ground(), time);
     if (sighted) {
       status("Fetching the satellite photo…");
-      const { sight, looking, rangeM } = sighted, { rgba, width, height, photo } = await sightPicture(sighted, lens, ground().seed), [e, n, u] = looking.sensorLocalM, half = (tangent: number) => format(2 * Math.atan(tangent) / DEG_TO_RAD, 1);
+      const { sight, looking, rangeM } = sighted, { rgba, width, height, photo, terrain } = await sightPicture(sighted, lens, ground().seed), [e, n, u] = looking.sensorLocalM, half = (tangent: number) => format(2 * Math.atan(tangent) / DEG_TO_RAD, 1);
       lastOptical = null;
       wideShown = true;
       draw(rgba, width, height);
@@ -414,6 +415,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
         `${utc(time).slice(0, 19)}Z  ${photo ? "Satellite photo" : "Globe map"}, as the sensor sees it${sight.aimed ? `: ${deg(Math.asin(u / Math.hypot(e, n, u)))}° elevation, range ${km(rangeM)} km` : ", past the horizon"}`,
         `Sensor sees ${half(sight.halfWide)}° × ${half(sight.halfTall)}°${sight.aimed ? `, ${format(2 * rangeM * sight.halfWide / 1000, 1)} km across at the boresight` : ""}`,
         photo ? PHOTO_NOTE : "",
+        terrain ? TERRAIN_CREDIT : "",
       ].filter(Boolean).join("\n"));
       return;
     }

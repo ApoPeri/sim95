@@ -2327,9 +2327,7 @@
                     ><input
                       type="number"
                       id="prop-sensor-halfangle"
-                      step="1"
-                      min="1"
-                      max="90"
+                      step="any"
                     />
                   </div>
                   <div
@@ -2341,9 +2339,7 @@
                     ><input
                       type="number"
                       id="prop-sensor-crossangle"
-                      step="1"
-                      min="1"
-                      max="90"
+                      step="any"
                     />
                   </div>
                   <div id="sensor-axe-group" style="display: none">
@@ -2352,9 +2348,7 @@
                       ><input
                         type="number"
                         id="prop-sensor-blade"
-                        step="1"
-                        min="1"
-                        max="180"
+                        step="any"
                         value="120"
                       />
                     </div>
@@ -2363,9 +2357,9 @@
                       ><input
                         type="number"
                         id="prop-sensor-cutout"
-                        step="1"
+                        step="any"
                         min="0"
-                        max="90"
+                        max="180"
                         value="40"
                       />
                     </div>
@@ -3737,9 +3731,7 @@ radialAccelMps2</textarea
                     ><input
                       type="number"
                       id="prop-const-sensor-halfangle"
-                      step="1"
-                      min="1"
-                      max="90"
+                      step="any"
                       placeholder="No change"
                     />
                   </div>
@@ -3752,9 +3744,7 @@ radialAccelMps2</textarea
                     ><input
                       type="number"
                       id="prop-const-sensor-crossangle"
-                      step="1"
-                      min="1"
-                      max="90"
+                      step="any"
                       placeholder="No change"
                     />
                   </div>
@@ -5419,14 +5409,14 @@ help()</textarea
                   <option value="velocity">Velocity</option>
                 </select>
                 <label id="tle-sensor-fov-label">FOV half (°):</label>
-                <input type="number" id="tle-sensor-fov" value="60" step="0.5" min="0.1" max="180" style="width: 56px" />
+                <input type="number" id="tle-sensor-fov" value="60" step="any" style="width: 56px" />
                 <span id="tle-sensor-cross-group" style="display: none">
                   <label>Cross (°):</label>
-                  <input type="number" id="tle-sensor-cross" value="1.5" step="0.1" min="0.1" max="180" style="width: 54px" />
+                  <input type="number" id="tle-sensor-cross" value="1.5" step="any" style="width: 54px" />
                 </span>
                 <span id="tle-sensor-blade-group" style="display: none">
                   <label>Blade (°):</label>
-                  <input type="number" id="tle-sensor-blade" value="90" step="1" min="0" max="180" style="width: 48px" />
+                  <input type="number" id="tle-sensor-blade" value="90" step="any" style="width: 48px" />
                   <label>Cutout (°):</label>
                   <input type="number" id="tle-sensor-cutout" value="20" step="1" min="0" max="90" style="width: 48px" />
                 </span>
@@ -5534,7 +5524,7 @@ help()</textarea
                     <option value="rural">Rural</option>
                   </select>
                 </div>
-                <div class="form-group" style="width: 84px"><label for="img-size">Width (m):</label><input type="number" id="img-size" value="800" min="200" max="6000" step="100" style="width: 100%" /></div>
+                <div class="form-group" style="width: 84px"><label for="img-size">Width (m):</label><input type="number" id="img-size" value="800" min="200" max="20000" step="100" style="width: 100%" /></div>
               </div>
               <label data-mode="optical" style="margin-bottom: 8px" title="Take in all that the sensor sees. The target must be one of the satellite's own sensors."><input type="checkbox" id="img-sensor-fov" /> Match sensor's field of view</label>
               <div style="display: flex; gap: 4px" data-mode="optical">
@@ -5639,11 +5629,12 @@ help()</textarea
               <fieldset data-more>
                 <legend>Camera</legend>
                 <div style="display: flex; gap: 4px" data-more>
-                  <div class="form-group" style="flex: 1"><label>IFOV (µrad):</label><input type="number" id="img-opt-ifov" value="0.7" min="0.2" max="200" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label>IFOV (µrad):</label><input type="number" id="img-opt-ifov" value="0.7" min="0.01" max="1000" step="any" /></div>
                   <div class="form-group" style="flex: 1"><label>Aperture (m):</label><input type="number" id="img-opt-aperture" value="1.1" min="0.02" max="5" step="0.05" /></div>
                 </div>
                 <label data-more><input type="checkbox" id="img-opt-fit" checked /> Scale with altitude</label>
                 <label data-more title="Lay every picture out on the ground, even when the satellite is low"><input type="checkbox" id="img-opt-north" /> Always north up</label>
+                <label data-more style="display: block" title="Draw real hills on slanted satellite photos. Your browser downloads their heights, about 1 to 3 MB for each new view."><input type="checkbox" id="img-opt-terrain" /> Terrain on satellite photos</label>
                 <div class="form-group" data-more>
                   <label>Exposure:</label>
                   <select id="img-opt-exposure" style="width: 100%">

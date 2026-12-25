@@ -4,6 +4,7 @@
 import { BUILT_FLAG, HEADING_KNOWN, HEIGHT_STEP_M, LAMP_MOST, MOST_ROUGHNESS, TILE_BLOCKS, TILE_CELLS, TILE_RIM, WAREHOUSE } from "../../core/imaging/ground-tile.ts";
 import { HEIGHT_BLOCK_CELLS } from "../../core/imaging/geometry.ts";
 import { AEROSOL_ASYMMETRY, AEROSOL_SINGLE_SCATTER_ALBEDO, BAY_M, FLOOR_M, FOAM_REFLECTANCE, GLASS, NIGHT_SKY_RATIO, ROOM_LIGHT, SKYGLOW, STREET_REFLECTANCE, SUNWARD_SKY, TWILIGHT_DECADES_PER_DEG, TWILIGHT_REFERENCE_DEG, WALL_COLOURS } from "../../core/imaging/optical.ts";
+import { HILL_WINDOW } from "../../core/imaging/hills.ts";
 import { DEEP_SEA, MATERIAL, MATERIAL_PROPERTIES } from "../../core/imaging/scene.ts";
 
 /** Pieces a side of the window of ground a picture can draw on. */
@@ -335,19 +336,23 @@ uniform vec3 middle;            // that middle: cosine and sine of its longitude
 uniform vec3 origin, east, north; uniform vec2 anchorM; // of the clouds
 uniform vec3 e0, rayleigh, aerosol; uniform float moonScale, unit, waveSpread, starLight, sampleRad, cloudHeightM, cloudThreshold;
 uniform int cloudSeed, clouds;
+uniform sampler2DArray hillMap; uniform int hills;      // whether there are any
+uniform ivec4 hillCells[${HILL_WINDOW ** 2}];          // for each tile of the window: layer, how many levels coarser that is, and where in it the tile lies, in tiles
+uniform vec4 hillAt;            // tiles across the whole map, how far the middle is into the window (right and down), and a cell's size, m
+uniform vec3 fromHigh, highBodyM; uniform float highM; // the satellite and the Earth, were it as large as the tallest hill in view
 out vec4 radiance;
-const float PI = 3.14159265358979, DEG = PI / 180.0;
+const float PI = 3.14159265358979, DEG = PI / 180.0, EARTH_M = 6371008.8;
 ${NOISE}
 ${PHOTO_GROUND}
 float airMass(float elevation) { float zenith = 90.0 - max(0.0, elevation) / DEG; return 1.0 / (cos(zenith * DEG) + 0.50572 * pow(96.07995 - zenith, -1.6364)); }
 
-vec3 sunBeam, moonBeam, sky, path, through, cloudLight;
+vec3 sunBeam, moonBeam, sky, path, through, cloudLight, thinRayleigh, thinAerosol; // the last two: the air over the point looked at
 /** atmospherics(), for the Sun, the Moon and the sensor this high (sines), and the cosine of the angle light is turned by. */
 void airAt(float sunUp, float moonUp, float viewUp, float turn) {
   float high = asin(clamp(sunUp, -1.0, 1.0)), least = ${number(TWILIGHT_REFERENCE_DEG)} * DEG, twilight = high < least ? pow(10.0, ${number(TWILIGHT_DECADES_PER_DEG)} * (high - least) / DEG) : 1.0;
   float effective = max(high, least), sunMass = airMass(effective), viewMass = airMass(asin(clamp(viewUp, 0.0, 1.0)));
   const float g = ${number(AEROSOL_ASYMMETRY)}, w = ${number(AEROSOL_SINGLE_SCATTER_ALBEDO)};
-  vec3 tau = rayleigh + aerosol, scattering = rayleigh + w * aerosol, downward = (0.5 * rayleigh + w * aerosol * (1.0 + g) / 2.0) / scattering;
+  vec3 rayleigh = thinRayleigh, aerosol = thinAerosol, tau = rayleigh + aerosol, scattering = rayleigh + w * aerosol, downward = (0.5 * rayleigh + w * aerosol * (1.0 + g) / 2.0) / scattering;
   sunBeam = high > 0.0 ? e0 * exp(-tau * airMass(high)) : vec3(0.0);
   vec3 slantPath = 0.5 * tau * (sunMass - 1.0), skyDay = e0 * sin(effective) * (1.0 - exp(-scattering * sunMass)) * downward * max(exp(-slantPath), 0.6 / (1.0 + slantPath));
   vec3 phase = (rayleigh * 0.75 * (1.0 + turn * turn) + w * aerosol * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * turn, 1.5)) / tau;
@@ -379,6 +384,59 @@ vec4 photoAt(vec2 map) {
   return vec4(mix(mix(photoCell(c, layer), photoCell(c + ivec2(1, 0), layer), f.x), mix(photoCell(c + ivec2(0, 1), layer), photoCell(c + ivec2(1, 1), layer), f.x), f.y), 1.0);
 }
 
+/** How far a point is from the middle on the map, the whole map being 1, by its upright. From the middle, not from the map's edge: a narrow view is a small part of the Earth. */
+vec2 mapOf(vec3 upright) {
+  float height = clamp(upright.z, -0.99627, 0.99627);
+  return vec2(atan(upright.y * middle.x - upright.x * middle.y, upright.x * middle.x + upright.y * middle.y), -atanh((height - middle.z) / (1.0 - height * middle.z))) / (2.0 * PI);
+}
+/** Straight up at a place this high, whose coordinates are on the axes that make the Earth the unit sphere. */
+vec3 uprightAt(vec3 p, float heightM) { vec3 body = bodyM + heightM; return normalize(p * bodyM / (body * body)); }
+
+float hillTexel(ivec2 t) {
+  ivec2 c = clamp(t >> 8, ivec2(0), ivec2(${HILL_WINDOW - 1})); ivec4 cell = hillCells[c.y * ${HILL_WINDOW} + c.x];
+  return cell.x < 0 ? 0.0 : texelFetch(hillMap, ivec3(((t & 255) + cell.zw * 256) >> cell.y, cell.x), 0).r;
+}
+/** Height of the ground, m. */
+float hillsAt(vec2 map) {
+  vec2 q = (map * hillAt.x + hillAt.yz) * 256.0; ivec2 c = clamp(ivec2(floor(q)) >> 8, ivec2(0), ivec2(${HILL_WINDOW - 1}));
+  int wide = 1 << hillCells[c.y * ${HILL_WINDOW} + c.x].y; q = q / float(wide) - 0.5; vec2 i = floor(q), f = q - i; ivec2 a = ivec2(i) * wide + wide / 2;
+  return mix(mix(hillTexel(a), hillTexel(a + ivec2(wide, 0)), f.x), mix(hillTexel(a + ivec2(0, wide)), hillTexel(a + ivec2(wide, wide)), f.x), f.y);
+}
+/** Follows a line of sight down to the first hill in its way: its range (under 0 if it meets none), place on the map and height. seaM is where it meets the sea, or under 0. */
+float hillAlong(vec3 way, float seaM, out vec2 map, out float heightM) {
+  map = vec2(0.0); heightM = 0.0;
+  vec3 d = way / highBodyM; float a = dot(d, d), b = dot(fromHigh, d), disc = b * b - a * (dot(fromHigh, fromHigh) - 1.0);
+  if (disc < 0.0 || b > 0.0) return -1.0;
+  float root = sqrt(disc), near = (-b - root) / a, far = seaM > 0.0 ? seaM : (-b + root) / a, lengthM = max(1.0, far - near), endM = seaM > 0.0 ? 0.0 : highM;
+  // Height and place along the line, from its ends and middle: far closer than working them out from the Earth's centre each time.
+  vec3 step1 = way / bodyM, n0 = uprightAt(from + step1 * near, highM), nm = uprightAt(from + step1 * (near + 0.5 * lengthM), 0.5 * (highM + endM)), n1 = uprightAt(from + step1 * far, endM);
+  float level = 1.0 - pow(dot(nm, way), 2.0), sag = lengthM * lengthM * level / (2.0 * EARTH_M);
+  vec2 m0 = mapOf(n0), mm = mapOf(nm), m1 = mapOf(n1), slope = 4.0 * mm - 3.0 * m0 - m1, bend = 2.0 * (m0 + m1) - 4.0 * mm;
+  float least = max(0.4 * hillAt.w / lengthM, 1.0 / 200.0), before = 0.0, u = 0.0; bool met = false;
+  for (int k = 0; k < 220; k += 1) {
+    float over = mix(highM, endM, u) - u * (1.0 - u) * sag - hillsAt(m0 + u * (slope + u * bend));
+    if (over <= 0.0) { met = true; break; }
+    if (u >= 1.0) break;
+    before = u; u = min(1.0, u + max(least, over / (1.3 * lengthM)));
+  }
+  if (!met) { if (seaM < 0.0) return -1.0; before = u = 1.0; }
+  for (int k = 0; k < 7; k += 1) {
+    float between = 0.5 * (before + u);
+    if (mix(highM, endM, between) - between * (1.0 - between) * sag > hillsAt(m0 + between * (slope + between * bend))) before = between; else u = between;
+  }
+  map = m0 + u * (slope + u * bend); heightM = max(0.0, mix(highM, endM, u) - u * (1.0 - u) * sag);
+  return near + u * lengthM;
+}
+/** Whether a hill stands between a place and the Sun, whose way over the map is per metre. */
+bool hillShade(vec2 map, float heightM, vec2 sunward, float sunUp) {
+  for (float along = hillAt.w; along < 60000.0; along *= 1.22) {
+    float z = heightM + 0.04 * hillAt.w + along * sunUp + along * along * (1.0 - sunUp * sunUp) / (2.0 * EARTH_M);
+    if (z > highM) return false;
+    if (hillsAt(map + sunward * along) > z) return true;
+  }
+  return false;
+}
+
 /** Stars, the Sun and the Moon, 1 being bright: as in core/imaging/space-view.ts. */
 vec3 heavens(vec3 way) {
   float toSun = acos(clamp(dot(way, sun), -1.0, 1.0)), glare = toSun < 0.00465 ? 1.0 : 0.8 * exp(-(toSun - 0.00465) / 0.02);
@@ -393,7 +451,10 @@ vec3 heavens(vec3 way) {
 void main() {
   vec2 share = (gl_FragCoord.xy - halfSize) / halfSize; vec3 way = normalize(ahead + share.x * right + share.y * up), d = way / bodyM;
   float a = dot(d, d), b = dot(from, d), disc = b * b - a * (dot(from, from) - 1.0);
-  if (disc < 0.0 || b > 0.0) {
+  bool ground = disc >= 0.0 && b <= 0.0; float rangeM = ground ? (-b - sqrt(disc)) / a : -1.0, heightM = 0.0; vec2 map = vec2(0.0);
+  thinRayleigh = rayleigh; thinAerosol = aerosol;
+  if (hills == 1) { rangeM = hillAlong(way, rangeM, map, heightM); ground = rangeM > 0.0; }
+  if (!ground) {
     vec3 light = heavens(way) * starLight;
     if (b < 0.0) {
       // Past the limb the air still glows, by the ray's lowest height.
@@ -403,20 +464,28 @@ void main() {
     }
     radiance = vec4(light * unit, 0.9); return;
   }
-  float rangeM = (-b - sqrt(disc)) / a; vec3 p = from + d * rangeM, normal = normalize(p / bodyM), view = -way;
+  vec3 p = from + d * rangeM, normal = uprightAt(p, heightM), view = -way, slope = normal;
+  if (hills == 0) map = mapOf(normal);
+  else { thinRayleigh *= exp(-heightM / 8000.0); thinAerosol *= exp(-heightM / 1500.0); }
   float viewUp = max(0.0, dot(normal, view)), sunUp = dot(normal, sun), stepM = rangeM * sampleRad / sqrt(max(0.02, viewUp));
   float latitude = asin(clamp(normal.z, -1.0, 1.0)), longitude = atan(p.y, p.x); vec3 moon = normalize(moonM);
   airAt(sunUp, dot(normal, moon), viewUp, -dot(sun, view));
-  // From the middle, not from the map's edge: a narrow view is a small part of the Earth.
-  float height = clamp(normal.z, -0.99627, 0.99627);
-  vec4 photo = photoAt(vec2(atan(normal.y * middle.x - normal.x * middle.y, normal.x * middle.x + normal.y * middle.y), -atanh((height - middle.z) / (1.0 - height * middle.z))) / (2.0 * PI));
+  vec4 photo = photoAt(map);
   // The whole Earth's own map stands in where there is no photo.
   vec2 world = vec2(longitude / (2.0 * PI) + 0.5, 0.5 - latitude / PI); float level = max(0.0, log2(stepM / 9784.0));
   vec3 haze = vec3(${PHOTO_HAZE});
   if (photo.a < 0.5) { photo.rgb = textureLod(dayMap, world, level).rgb * ${PHOTO_GAIN}; haze = vec3(0.0); }
-  vec4 ground = photoGround(photo.rgb, haze); photo.rgb = max(vec3(0.005), photo.rgb - haze); vec3 albedo = ground.rgb; float wet = ground.a;
+  vec4 cell = photoGround(photo.rgb, haze); photo.rgb = max(vec3(0.005), photo.rgb - haze); vec3 albedo = cell.rgb; float wet = cell.a, sunOn = max(0.0, sunUp), open = 1.0;
+  if (hills == 1) {
+    // The lie of the land, and the shadows of hills. Water is level.
+    vec3 right = normalize(vec3(-normal.y, normal.x, 1e-9)), ahead = cross(normal, right); float mapM = 2.0 * PI * bodyM.x * length(normal.xy), wide = max(hillAt.w, stepM); vec2 to = vec2(wide / mapM, 0.0);
+    vec2 rise = vec2(hillsAt(map + to) - hillsAt(map - to), hillsAt(map - to.yx) - hillsAt(map + to.yx)) / (2.0 * wide) * (1.0 - wet);
+    slope = normalize(normal - rise.x * right - rise.y * ahead); open = 0.5 + 0.5 * dot(slope, normal);
+    sunOn = max(0.0, dot(slope, sun));
+    if (sunUp > 0.0 && sunOn > 0.0 && hillShade(map, heightM, vec2(dot(sun, right), -dot(sun, ahead)) / mapM, sunUp)) sunOn = 0.0;
+  }
   vec3 offset = p * bodyM - origin; vec2 at = vec2(dot(offset, east), dot(offset, north)) + anchorM, lean = vec2(dot(view, east), dot(view, north)) / max(0.12, viewUp), sunward = vec2(dot(sun, east), dot(sun, north)) / max(0.1, sunUp);
-  float cover = cloudsAt(at + lean * cloudHeightM, stepM), shade = sunUp > 0.0 ? cloudsAt(at + sunward * cloudHeightM, stepM) : 0.0;
+  float cloudUpM = max(0.0, cloudHeightM - heightM), cover = cloudsAt(at + lean * cloudUpM, stepM), shade = sunUp > 0.0 ? cloudsAt(at + sunward * cloudUpM, stepM) : 0.0;
   sunBeam *= 1.0 - 0.88 * shade;
   vec3 face = normal; float spread = waveSpread;
   if (wet > 0.0) {
@@ -431,7 +500,7 @@ void main() {
     }
   }
   float fresnel = 0.02 + 0.98 * pow(1.0 - max(0.12, dot(face, view)), 5.0);
-  vec3 leaving = albedo / PI * (sunBeam * max(0.0, sunUp) + moonBeam * max(0.0, dot(normal, moon)) + sky * (1.0 - 0.4 * cover)) + wet * fresnel * sky / PI;
+  vec3 leaving = albedo / PI * (sunBeam * sunOn + moonBeam * max(0.0, dot(slope, moon)) + sky * open * (1.0 - 0.4 * cover)) + wet * fresnel * sky / PI;
   float halfUp = dot(face, normalize(sun + view));
   if (wet > 0.0 && sunUp > 0.0) { float c2 = halfUp * halfUp; leaving += wet * fresnel * exp(-(1.0 - c2) / (c2 * spread)) / (PI * spread * c2 * c2) / (4.0 * max(0.12, viewUp)) * sunBeam; }
   float night = 1.0 - smoothstep(-0.035, 0.087, sunUp);

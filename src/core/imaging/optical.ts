@@ -902,8 +902,8 @@ function contrastOverNoise({ dn, bits, width, height }: OpticalPicture): number 
   return Math.max(0, Math.min(1, ((at(0.9) - at(0.1)) / (2.56 * noise) - 1.05) / 0.15));
 }
 
-/** The display curve for a picture; `mostHaze`, digital numbers a band, where the haze is known and the scene may have nothing dark to tell it by. */
-export function opticalStretch(image: OpticalPicture & { readonly mostHaze?: readonly number[] | undefined }): OpticalStretch {
+/** The display curve for a picture; `mostHaze`, digital numbers a band, where the haze is known and the scene may have nothing dark to tell it by; `darkShare`, how much of it may be darker than the haze. */
+export function opticalStretch(image: OpticalPicture & { readonly mostHaze?: readonly number[] | undefined; readonly darkShare?: number }): OpticalStretch {
   const pixels = image.width * image.height, maxDn = 2 ** image.bits - 1, dn = image.dn, gain = image.radiometry?.exposureGain ?? 1;
   // Balancing a low Sun's red beam to white would turn all that the blue sky lights deep blue: let the evening be warm.
   const balanced = Math.max(0, Math.min(1, image.geometry.sunElevationRad * 180 / Math.PI / 25));
@@ -917,7 +917,7 @@ export function opticalStretch(image: OpticalPicture & { readonly mostHaze?: rea
     for (let index = 0; index < pixels; index += 1) counts[dn[index * 3 + band]!]! += 1;
     let seen = 0, level = 0;
     const most = Math.min(maxDn, Math.round(image.mostHaze?.[band] ?? maxDn));
-    while (level < most && (seen += counts[level]!) < 0.003 * pixels) level += 1;
+    while (level < most && (seen += counts[level]!) < (image.darkShare ?? 0.003) * pixels) level += 1;
     // Leave a little of the darkest tone, so shadows are dark and not black.
     // Less from a picture that is nearly even, such as open sea: taking all but its noise away would stretch that.
     let above = 0, top = maxDn;

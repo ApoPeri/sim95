@@ -87,6 +87,13 @@ test("sensor validation rejects malformed shapes, modes, labels, and missing obj
   for (const name of ["", "\t ", "n".repeat(121), null, 4]) assert.throws(() => validateSensor({ ...cone(), name } as unknown as Sensor), RangeError);
 });
 
+test("a sensor may see as little as you like, or nearly a hemisphere", () => {
+  for (const angle of [1e-7, 1e-4, 1.57]) {
+    validateSensor(cone(angle));
+    validateSensor(rectangle(angle, 0.2));
+  }
+});
+
 test("sensor half angles are strictly between zero and pi/2 and custom angles are finite and bounded", () => {
   for (const angle of [0, -0.1, Math.PI / 2, Math.PI, NaN, Infinity, -Infinity]) {
     assert.throws(() => validateSensor(cone(angle)), RangeError);

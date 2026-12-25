@@ -4,6 +4,7 @@ import { ecefToGeodetic } from "../frames/geodesy.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
 import { missionTargetResolver } from "../scenario/mission.ts";
 import { intersectEarthRay, mountedSensors, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, sensorOutlineDirection, sensorOutlineLoops } from "../sensors/sensors.ts";
+import { throughShell } from "./hills.ts";
 import type { GeodeticPosition, Mission, Vector3 } from "../types.ts";
 import { add, cross, dot, magnitude, scale, subtract } from "../vector.ts";
 
@@ -49,8 +50,8 @@ export function sensorGroundView(mission: Mission, satelliteId: string, sensorId
   return reach > 0 ? { center: ground(hit), widthM: Math.min(2 * reach, 2 * WGS84_SEMI_MAJOR_AXIS_M), viewM: { widthM: 2 * rangeM * wide, heightM: 2 * rangeM * tall } } : { center: ground(hit), widthM: null, viewM: null };
 }
 
-/** The widest a flat picture can be, half, as an angle. */
-const WIDEST_RAD = 70 * Math.PI / 180;
+/** Half the widest field of view a flat picture is drawn of: the whole Earth from any height above 100 km. The sensor itself may see more. */
+export const WIDEST_RAD = 80 * Math.PI / 180;
 /** Points round one loop of a sensor's edge. */
 const OUTLINE_POINTS = 96;
 
@@ -101,9 +102,9 @@ export function widerSight(sight: SensorSight, halfWide: number, halfTall: numbe
   return { ...sight, halfWide, halfTall, outline: sight.outline.map(loop => loop.map(([x, y]) => [x * sight.halfWide / halfWide, y * sight.halfTall / halfTall] as const)) };
 }
 
-/** Where a line of sight meets the ground: right and up in halves of the picture. Its range and the sine of its height over the horizon there. */
-export function sightGround(sight: SensorSight, x: number, y: number): { readonly pointEcefM: Vector3; readonly latitudeRad: number; readonly longitudeRad: number; readonly rangeM: number; readonly sineElevation: number } | null {
-  const way = add(sight.ahead, add(scale(sight.right, x * sight.halfWide), scale(sight.up, y * sight.halfTall))), line = scale(way, 1 / magnitude(way)), pointEcefM = intersectEarthRay(sight.positionEcefM, line);
+/** Where a line of sight meets the ground, or ground that much higher: right and up in halves of the picture. Its range and the sine of its height over the horizon there. */
+export function sightGround(sight: SensorSight, x: number, y: number, heightM = 0): { readonly pointEcefM: Vector3; readonly latitudeRad: number; readonly longitudeRad: number; readonly rangeM: number; readonly sineElevation: number } | null {
+  const way = add(sight.ahead, add(scale(sight.right, x * sight.halfWide), scale(sight.up, y * sight.halfTall))), line = scale(way, 1 / magnitude(way)), raisedM = heightM > 0 ? throughShell(sight.positionEcefM, line, heightM)?.[0] : undefined, pointEcefM = heightM > 0 ? raisedM === undefined ? null : add(sight.positionEcefM, scale(line, raisedM)) : intersectEarthRay(sight.positionEcefM, line);
   if (!pointEcefM) return null;
   const { latitudeRad, longitudeRad } = ecefToGeodetic(pointEcefM), c = Math.cos(latitudeRad);
   return { pointEcefM, latitudeRad, longitudeRad, rangeM: magnitude(subtract(pointEcefM, sight.positionEcefM)), sineElevation: Math.max(0, -(line[0] * c * Math.cos(longitudeRad) + line[1] * c * Math.sin(longitudeRad) + line[2] * Math.sin(latitudeRad))) };

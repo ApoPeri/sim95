@@ -6,12 +6,13 @@ import { type TileId, tilePosition } from "../../core/imaging/ground-map.ts";
 import { TILE_BLOCKS, TILE_CELLS, TILE_SPAN, tileFrame, tileSceneSideM, tileSideM, tileZoomFor, type GroundTile } from "../../core/imaging/ground-tile.ts";
 import { cloudThreshold, detectorGain, framedGround, FULL_MOON_RATIO, gaussianSource, isDark, meanStretch, moonPhaseFactor, OPTICAL_BAND_CENTRES_UM, opticalDepths, type OpticalFrame, type OpticalSensor, opticalStretch, unresolvedSlopeVariance, SOLAR_BAND_IRRADIANCE_1AU, type OpticalStretch, prepare, whiteRadiance } from "../../core/imaging/optical.ts";
 import { localFrame } from "../../core/imaging/geometry.ts";
+import { type Heights, HILL_WINDOW, hillTiles, type HillTiles, hillZoom, stretchesOf, TALLEST_M } from "../../core/imaging/hills.ts";
 import { type SensorSight, sightGround } from "../../core/imaging/sensor-view.ts";
 import type { SpaceLook } from "../../core/imaging/space-view.ts";
 import type { GeodeticPosition, Vector3 } from "../../core/types.ts";
 import { WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../../core/constants.ts";
 import type { ImagingClient } from "./imaging-client.ts";
-import { fetchGround, fetchPhoto, missingTiles, PHOTO_LEAST_ZOOM, PHOTO_MOST_ZOOM } from "./map-source.ts";
+import { fetchGround, fetchHeights, fetchPhoto, missingTiles, PHOTO_LEAST_ZOOM, PHOTO_MOST_ZOOM } from "./map-source.ts";
 import { Pace } from "./gpu-pace.ts";
 import { AUREOLE, AUREOLE_STEP, BLUR, DETECT, DISPLAY, GLOBE, GLOBE_TILES, GROUND, SAMPLE, SHRINK, SKY, SUPERSAMPLE, VERTEX, WINDOW } from "./gpu-shaders.ts";
 import { type OpticalShot, type OpticalView, WIDEST_BUILT_M } from "./shot.ts";
@@ -35,6 +36,10 @@ const LARGEST_PIECE_M = 18_500, GLOBE_FROM_M = 100_000;
 const PHOTO_FROM_M = 10;
 /** Satellite photos kept on the chip, 0.25 MB each, and how many are fetched at once. */
 const PHOTO_LAYERS = 96, MOST_PHOTOS_PENDING = 4;
+/** Height tiles kept on the chip, 0.25 MB each, how many are fetched at once, and the most one picture takes: about 3 MB to download. */
+const HILL_LAYERS = 64, MOST_HILLS_PENDING = 4, MOST_HILLS = 26, MOST_FIRST_HILLS = 6;
+/** Hills are this many pixels coarser than the picture, and the first ones this many levels coarser again. */
+const HILL_CELL_PX = 2, FIRST_HILLS_COARSER = 3;
 /** Lines of sight each way that a perspective picture's photos are chosen by. */
 const SIGHT_RAYS = 16;
 /** A view this long in one place is drawn from finer ground. */
@@ -107,6 +112,8 @@ interface Exposure {
   readonly sky?: boolean;
   /** Radiance of the air itself, if no more than that is to be taken for haze. */
   readonly haze?: readonly number[];
+  /** Shadows on high ground have less haze before them than the rest: they do not tell how much there is. */
+  readonly hilly?: boolean;
 }
 
 interface Piece { readonly layer: number; readonly meanM: number; readonly minM: number; readonly maxM: number; readonly lampMean: readonly number[]; readonly waves: number | null; readonly groundKey: string; timeS: number; builtMs: number; usedMs: number }
@@ -115,7 +122,7 @@ interface Program { readonly program: WebGLProgram; readonly at: (name: string) 
 interface Target { readonly texture: WebGLTexture; readonly frame: WebGLFramebuffer; width: number; height: number }
 
 /** Whether so many new tiles of a kind may be fetched now. */
-export type Spend = (count: number, of: "map" | "photos") => boolean;
+export type Spend = (count: number, of: "map" | "photos" | "hills") => boolean;
 
 const wrap = (x: number, n: number): number => ((x % n) + n) % n;
 
@@ -145,6 +152,11 @@ export class GpuLive {
   private readonly photos = new Map<string, { readonly layer: number; usedMs: number }>();
   private photoWishes = new Map<string, { readonly id: TileId; readonly rank: number; readonly atMs: number }>();
   private readonly photosPending = new Set<string>();
+  /** Heights for the hills of slanted photos, from the first picture that wants them. */
+  private hillMap: WebGLTexture | null = null;
+  private readonly hills = new Map<string, { readonly layer: number; readonly mostM: number; usedMs: number }>();
+  private hillWishes = new Map<string, { readonly id: TileId; readonly rank: number; readonly atMs: number }>();
+  private readonly hillsPending = new Set<string>();
   private readonly failed = new Map<string, number>();
   private readonly timer: { readonly TIME_ELAPSED_EXT: number; readonly GPU_DISJOINT_EXT: number } | null;
   private timing: WebGLQuery | null = null;
@@ -307,6 +319,7 @@ export class GpuLive {
   /** Starts on the most wanted ground. Call after a round of pictures. */
   pump(): void {
     this.pumpPhotos();
+    this.pumpHills();
     const now = performance.now(), wanted = [...this.wishes.values()].filter(wish => now - wish.atMs < 250).sort((a, b) => a.rank - b.rank);
     this.wishes = new Map(wanted.map(wish => [wish.key, wish]));
     for (const wish of wanted) {
@@ -337,6 +350,87 @@ export class GpuLive {
         this.failed.set(key, performance.now() + 30_000);
       }).finally(() => { this.photosPending.delete(key); });
     }
+  }
+
+  /** Starts on the most wanted heights. */
+  private pumpHills(): void {
+    const now = performance.now(), wanted = [...this.hillWishes].filter(([, wish]) => now - wish.atMs < 250).sort((a, b) => a[1].rank - b[1].rank);
+    this.hillWishes = new Map(wanted);
+    for (const [key, { id }] of wanted) {
+      if (this.hillsPending.size >= MOST_HILLS_PENDING || !this.spend(1, "hills")) return;
+      this.hillWishes.delete(key);
+      this.hillsPending.add(key);
+      void fetchHeights(id, this.signal).then(heights => { if (!this.signal.aborted && !this.lost) this.storeHills(key, heights); }).catch(() => {
+        // Without heights the ground is level, as it is with the switch off.
+        this.failed.set(key, performance.now() + 30_000);
+        this.revision += 1;
+      }).finally(() => { this.hillsPending.delete(key); });
+    }
+  }
+
+  private storeHills(key: string, { heightM, mostM }: Heights): void {
+    const { gl } = this;
+    gl.activeTexture(gl.TEXTURE0);
+    if (!this.hillMap) {
+      this.hillMap = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.hillMap);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.R32F, TILE_CELLS, TILE_CELLS, HILL_LAYERS);
+      this.nearest(gl.TEXTURE_2D_ARRAY);
+    }
+    let layer = this.hills.size;
+    if (layer >= HILL_LAYERS) {
+      const [oldest, tile] = [...this.hills].reduce((a, b) => a[1].usedMs <= b[1].usedMs ? a : b);
+      this.hills.delete(oldest);
+      layer = tile.layer;
+    }
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.hillMap);
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, TILE_CELLS, TILE_CELLS, 1, gl.RED, gl.FLOAT, heightM);
+    this.hills.set(key, { layer, mostM, usedMs: performance.now() });
+    this.storedMs = performance.now();
+    this.revision += 1;
+  }
+
+  /** The hills in a sensor's view, and whether they are all there. Coarse ones come first: they say how tall the rest may be, and so how much ground is in view. */
+  private hillsFor({ sight, sharers }: GpuSight, middle: { readonly x: number; readonly y: number }, latitudeRad: number, pixelRad: number, finestZoom: number, now: number): { readonly whole: boolean; readonly drawn: { readonly tiles: HillTiles; readonly cells: Int32Array; readonly mostM: number } | null } {
+    const none = { whole: true, drawn: null }, all = stretchesOf(sight, middle, TALLEST_M), nearM = Math.min(...all.map(item => item.nearM));
+    // From afar no mountain stands a pixel high.
+    if (all.length === 0 || TALLEST_M < nearM * pixelRad) return none;
+    const zoom = Math.min(finestZoom, hillZoom(latitudeRad, HILL_CELL_PX * nearM * pixelRad)), keyOf = ({ z, x, y }: TileId) => `hills/${z}/${x}/${y}`;
+    const ask = (ids: readonly TileId[], rank: number) => {
+      const have: { readonly layer: number; readonly mostM: number }[] = [];
+      let whole = true;
+      for (const id of ids) {
+        const key = keyOf(id), tile = this.hills.get(key);
+        if (tile) { tile.usedMs = now; have.push(tile); continue; }
+        if ((this.failed.get(key) ?? 0) > now) continue;
+        whole = false;
+        if (!this.hillsPending.has(key)) this.hillWishes.set(key, { id, rank, atMs: now });
+      }
+      return { have, whole };
+    };
+    const first = hillTiles(all, middle, zoom - FIRST_HILLS_COARSER, MOST_FIRST_HILLS);
+    if (!first) return none;
+    const start = ask(first.ids, 0);
+    if (!start.whole) return { whole: false, drawn: null };
+    // Coarse tiles are averages: the peaks stand higher.
+    const tallest = Math.max(0, ...start.have.map(tile => tile.mostM)), highM = Math.min(TALLEST_M, 1.15 * tallest + 150);
+    if (highM < nearM * pixelRad || tallest < 30) return none;
+    const tiles = hillTiles(stretchesOf(sight, middle, highM), middle, zoom, Math.min(MOST_HILLS, Math.floor(0.8 * HILL_LAYERS / Math.max(1, sharers ?? 1)) - MOST_FIRST_HILLS)) ?? first, fine = ask(tiles.ids, 1);
+    // Every tile of the window from the sharpest there is of it.
+    const cells = new Int32Array(4 * HILL_WINDOW ** 2).fill(-1), n = 2 ** tiles.z;
+    let mostM = 0;
+    for (let row = 0; row < HILL_WINDOW; row += 1) for (let column = 0; column < HILL_WINDOW; column += 1) {
+      const x = wrap(tiles.x0 + column, n), y = tiles.y0 + row, at = 4 * (row * HILL_WINDOW + column);
+      cells[at + 1] = 0;
+      for (let up = 0; y < n && tiles.z - up >= first.z; up += 1) {
+        const tile = this.hills.get(keyOf({ z: tiles.z - up, x: x >> up, y: y >> up }));
+        if (!tile) continue;
+        cells.set([tile.layer, up, x & (1 << up) - 1, y & (1 << up) - 1], at);
+        mostM = Math.max(mostM, tile.mostM);
+        break;
+      }
+    }
+    return { whole: fine.whole, drawn: mostM > 0 ? { tiles, cells, mostM: mostM + 1 } : null };
   }
 
   private storePhoto(key: string, bitmap: ImageBitmap): void {
@@ -414,11 +508,17 @@ export class GpuLive {
     const finest = still ? PHOTO_MOST_ZOOM : Math.max(PHOTO_LEAST_ZOOM, Math.min(PHOTO_MOST_ZOOM, Math.floor(Math.log2(mapM / Math.max(1, 1000 * metresAMs))))), pixelRad = 2 * sight.halfWide / side;
     const rays: { readonly x: number; readonly y: number; readonly z: number }[] = [];
     let sky = false;
+    // A middle nearer the pole than photos go counts as the photos' edge.
+    const middle = Math.max(-1.484, Math.min(1.484, center.latitudeRad)), from = tilePosition(middle, center.longitudeRad, 0);
+    const hills = picture.shot.terrain ? this.hillsFor(picture, from, middle, pixelRad, finest, now) : null, relief = hills?.drawn ?? null;
     for (let row = 0; row <= SIGHT_RAYS; row += 1) for (let column = 0; column <= SIGHT_RAYS; column += 1) {
-      const ground = sightGround(sight, 2 * column / SIGHT_RAYS - 1, 2 * row / SIGHT_RAYS - 1);
-      if (!ground) { sky = true; continue; }
-      const { latitudeRad, longitudeRad, sineElevation } = ground;
-      if (Math.abs(latitudeRad) < 1.4835) rays.push({ ...tilePosition(latitudeRad, longitudeRad, 0), z: Math.min(finest, tileZoomFor(latitudeRad, 1.05 * ground.rangeM * pixelRad / Math.sqrt(Math.max(0.02, sineElevation)), PHOTO_LEAST_ZOOM, PHOTO_MOST_ZOOM)) });
+      // Hills bring nearer ground into view.
+      for (const heightM of relief ? [0, relief.mostM / 2, relief.mostM] : [0]) {
+        const ground = sightGround(sight, 2 * column / SIGHT_RAYS - 1, 2 * row / SIGHT_RAYS - 1, heightM);
+        if (!ground) { sky ||= heightM === 0; continue; }
+        const { latitudeRad, longitudeRad, sineElevation } = ground;
+        if (Math.abs(latitudeRad) < 1.4835) rays.push({ ...tilePosition(latitudeRad, longitudeRad, 0), z: Math.min(finest, tileZoomFor(latitudeRad, 1.05 * ground.rangeM * pixelRad / Math.sqrt(Math.max(0.02, sineElevation)), PHOTO_LEAST_ZOOM, PHOTO_MOST_ZOOM)) });
+      }
     }
     const most = Math.min(GLOBE_TILES - 16, Math.floor(0.7 * PHOTO_LAYERS / Math.max(1, picture.sharers ?? 1))), photoKey = (id: TileId) => `photo/${id.z}/${id.x}/${id.y}`;
     const tilesAt = (coarser: number): Map<string, TileId> => {
@@ -443,10 +543,8 @@ export class GpuLive {
     };
     ask(under, 0);
     const whole = ask(wanted, 1), tiles = new Float32Array(GLOBE_TILES * 4), drawn = [...shown.values()].slice(0, GLOBE_TILES);
-    // A middle nearer the pole than photos go counts as the photos' edge.
-    const middle = Math.max(-1.484, Math.min(1.484, center.latitudeRad)), from = tilePosition(middle, center.longitudeRad, 0);
     drawn.forEach(([z, x, y, layer], k) => { tiles.set([z, from.x * 2 ** z - x, from.y * 2 ** z - y, layer], 4 * k); });
-    const groundNow = `${drawn.length}|${coarser}|${still}`;
+    const groundNow = `${drawn.length}|${coarser}|${still}|${relief?.tiles.z ?? 0}|${hills?.whole ?? true}`;
     if (view.sampled.ground !== groundNow) view.sampled = { ground: groundNow, count: 0 };
 
     const lamplit = sun[2] < Math.sin(GPU_LEAST_SUN_RAD), dark = isDark(sun), white = whiteRadiance(made, false), unit = lamplit ? Math.max(1, Math.min(1e4, 30 / Math.max(1e-9, white[1]!))) : 1;
@@ -471,11 +569,18 @@ export class GpuLive {
     const cover = atmosphere.cloudCover;
     gl.uniform1i(globe.at("clouds"), cover <= 0 ? 0 : cover >= 1 ? 2 : 1); gl.uniform1i(globe.at("cloudSeed"), seed + 50);
     for (const [name, value] of [["moonScale", FULL_MOON_RATIO * moonPhaseFactor(illumination.moonPhaseAngleRad ?? 0)], ["unit", unit], ["waveSpread", 0.003 + 0.00512 * atmosphere.windSpeedMS], ["starLight", view.gain > 0 ? 0.3 * sensor.fullWellElectrons / view.gain : 0], ["sampleRad", pixelRad / SUPERSAMPLE], ["cloudHeightM", atmosphere.cloudHeightM], ["cloudThreshold", this.cloudsFor(cover, seed)]] as const) gl.uniform1f(globe.at(name), value);
+    gl.uniform1i(globe.at("hills"), relief ? 1 : 0); gl.uniform1i(globe.at("hillMap"), 3);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, relief ? this.hillMap : this.arrays.photo);
+    if (relief) {
+      const { tiles: { z, x0, y0 }, cells, mostM } = relief, n = 2 ** z, raised = body.map(radius => radius + mostM);
+      gl.uniform4iv(globe.at("hillCells"), cells); gl.uniform4f(globe.at("hillAt"), n, from.x * n - x0, from.y * n - y0, tileSideM(middle, z) / TILE_CELLS);
+      three("fromHigh", sight.positionEcefM.map((value, axis) => value / raised[axis]!)); three("highBodyM", raised); gl.uniform1f(globe.at("highM"), mostM);
+    }
     this.fill();
-    const developed = this.develop(view, { side, high, rangeM, pixelM, dark, sensor, unit, white, sun, viewZ: toSensor[2], linear: !picture.shot.stretch, now, sky, haze: air.path });
+    const developed = this.develop(view, { side, high, rangeM, pixelM, dark, sensor, unit, white, sun, viewZ: toSensor[2], linear: !picture.shot.stretch, now, sky, haze: air.path, hilly: relief !== null });
     if (timed && this.timer) gl.endQuery(this.timer.TIME_ELAPSED_EXT);
     if (!developed) return null;
-    return { source: this.canvas, width: side, height: high, complete: still && whole && (picture.running === true || view.sampled.count > SAMPLES), photo: drawn.length > 0 };
+    return { source: this.canvas, width: side, height: high, complete: still && whole && (hills?.whole ?? true) && (picture.running === true || view.sampled.count > SAMPLES), photo: drawn.length > 0, terrain: relief !== null };
   }
 
   private cloudsFor(cover: number, seed: number): number {
@@ -485,7 +590,7 @@ export class GpuLive {
   }
 
   /** Draws one picture; `source` then holds it in its lower left corner. Null when there is no ground to draw yet. */
-  draw(view: GpuViewState, picture: GpuPicture): { readonly source: OffscreenCanvas; readonly width: number; readonly height: number; readonly complete: boolean; /** Some of it is a real satellite photo. */ readonly photo: boolean } | null {
+  draw(view: GpuViewState, picture: GpuPicture): { readonly source: OffscreenCanvas; readonly width: number; readonly height: number; readonly complete: boolean; /** Some of it is a real satellite photo. */ readonly photo: boolean; /** With hills on it. */ readonly terrain?: boolean } | null {
     const { gl } = this, { center, sizeM, looking, seed, frame } = picture, now = performance.now();
     const made = prepare({ seed, cells: 1, cellM: sizeM, sizeM }, { ...looking, ...picture.settings, seed }), { air, sun, moon, view: toSensor, sensor, atmosphere, rangeM } = made;
     const widthM = frame?.widthM ?? sizeM, gsdM = rangeM * sensor.ifovRad / (frame ? 1 : Math.sqrt(toSensor[2])), side = Math.max(16, Math.min(picture.mostPx, GPU_MOST_PX, Math.round(widthM / gsdM))), pixelM = widthM / side;
@@ -675,7 +780,7 @@ export class GpuLive {
   }
 
   /** The camera's part, from radiance in `fine` to the picture in the canvas. False while there is nothing to set the exposure from. */
-  private develop(view: GpuViewState, { side, high, rangeM, pixelM, dark, sensor, unit, white, sun, viewZ, linear, now, sky = false, haze }: Exposure): boolean {
+  private develop(view: GpuViewState, { side, high, rangeM, pixelM, dark, sensor, unit, white, sun, viewZ, linear, now, sky = false, haze, hilly = false }: Exposure): boolean {
     const { gl } = this;
     const sigmaPx = Math.hypot(0.45 * OPTICAL_BAND_CENTRES_UM[1] * 1e-6 / sensor.apertureDiameterM * rangeM / pixelM, 0.35);
     const { blur, sample, detect, display } = this.programs, { targets } = this, fineHigh = high * SUPERSAMPLE;
@@ -709,7 +814,7 @@ export class GpuLive {
       kept.forEach((index, k) => { for (let band = 0; band < 3; band += 1) { const electrons = radiance[index + band]! / unit * set.gain; dn[k * 3 + band] = Math.round(Math.min(1, Math.max(0, electrons + Math.sqrt(electrons + sensor.readNoiseElectrons ** 2) * this.draws()) / sensor.fullWellElectrons) * maxDn); } });
       view.gain = set.gain;
       view.sampled.count += 1;
-      view.stretches = [...view.stretches.slice(1 - SAMPLES), opticalStretch({ width: kept.length, height: 1, bits: sensor.bits, dn, whiteBalance: dark ? [1, 1, 1] : [white[0]! / white[1]!, 1, white[2]! / white[1]!], geometry: { sunElevationRad: Math.asin(sun[2]), viewZenithRad: Math.acos(viewZ) }, radiometry: { exposureGain: set.gain / set.fixedGain }, mostHaze: haze?.map(radiance => radiance * set.gain / sensor.fullWellElectrons * maxDn) })];
+      view.stretches = [...view.stretches.slice(1 - SAMPLES), opticalStretch({ ...(hilly ? { darkShare: 0.03 } : {}), width: kept.length, height: 1, bits: sensor.bits, dn, whiteBalance: dark ? [1, 1, 1] : [white[0]! / white[1]!, 1, white[2]! / white[1]!], geometry: { sunElevationRad: Math.asin(sun[2]), viewZenithRad: Math.acos(viewZ) }, radiometry: { exposureGain: set.gain / set.fixedGain }, mostHaze: haze?.map(radiance => radiance * set.gain / sensor.fullWellElectrons * maxDn) })];
     };
     if (view.reading) {
       const { buffer, sync } = view.reading;
@@ -761,7 +866,7 @@ export class GpuLive {
   }
 
   /** One finished picture, or null if its ground does not come. */
-  async still(picture: GpuPicture | GpuSight, patienceMs = 12_000, view = newGpuViewState()): Promise<{ readonly picture: ImageData; /** Some of it is a real satellite photo. */ readonly photo: boolean } | null> {
+  async still(picture: GpuPicture | GpuSight, patienceMs = 12_000, view = newGpuViewState()): Promise<{ readonly picture: ImageData; /** Some of it is a real satellite photo. */ readonly photo: boolean; /** With hills on it. */ readonly terrain: boolean } | null> {
     const started = performance.now();
     try {
       while (performance.now() - started < patienceMs && !this.signal.aborted && !this.lost) {
@@ -770,7 +875,7 @@ export class GpuLive {
         if (drawn?.complete) {
           const { source, width, height } = drawn, copy = new OffscreenCanvas(width, height), context = copy.getContext("2d")!;
           context.drawImage(source, 0, source.height - height, width, height, 0, 0, width, height);
-          return { picture: context.getImageData(0, 0, width, height), photo: drawn.photo };
+          return { picture: context.getImageData(0, 0, width, height), photo: drawn.photo, terrain: drawn.terrain ?? false };
         }
         await new Promise(resolve => setTimeout(resolve, 50));
       }

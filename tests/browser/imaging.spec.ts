@@ -283,6 +283,28 @@ test("a narrow sensor pointed far to the side is imaged in its own perspective, 
   await page.locator("#img-scene").selectOption("map");
   await page.locator("#img-sensor-fov").check();
   await expect(page.locator("#img-status")).toContainText(/as the sensor sees it: 17\.\d° elevation[^]*2\.0° × 2\.0°, 45\.\d km across/, { timeout: 60_000 });
+
+  // Hills are left out, and their heights not fetched, until they are asked for.
+  const heights: string[] = [], terrain = page.locator("#img-opt-terrain"), done = page.locator("#btn-img-render");
+  const tile = await page.evaluate(() => {
+    const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;
+    canvas.width = canvas.height = 256;
+    // Ridges of 1500 m on ground of 476 m: 256 R + G - 32768.
+    for (let x = 0; x < 256; x += 32) { context.fillStyle = x % 64 ? "rgb(133, 220, 0)" : "rgb(129, 220, 0)"; context.fillRect(x, 0, 32, 256); }
+    return canvas.toDataURL("image/png").split(",")[1]!;
+  });
+  await page.route("https://s3.amazonaws.com/**", route => { heights.push(route.request().url()); return route.fulfill({ body: Buffer.from(tile, "base64"), contentType: "image/png", headers: { "access-control-allow-origin": "*" } }); });
+  await expect(done).toBeEnabled({ timeout: 30_000 });
+  await expect(terrain).not.toBeChecked();
+  await done.click();
+  await expect(done).toBeEnabled({ timeout: 30_000 });
+  await expect(page.locator("#img-status")).toContainText("as the sensor sees it");
+  await expect(page.locator("#img-status")).not.toContainText("Terrain:");
+  expect(heights).toEqual([]);
+  await terrain.evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
+  await expect(page.locator("#img-status")).toContainText("Terrain: Mapzen", { timeout: 60_000 });
+  expect(heights.length).toBeGreaterThan(0);
+  expect(heights.length, "a few coarse tiles").toBeLessThan(33);
   await page.locator("#btn-img-live").click();
   const canvas = page.locator(".live-view canvas");
   await expect(canvas).toHaveAttribute("data-drawn", "chip", { timeout: 60_000 });

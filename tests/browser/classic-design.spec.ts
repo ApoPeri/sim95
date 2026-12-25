@@ -69,6 +69,13 @@ test("tree expands and sensor edits use half-angle units, preserves drafts durin
   const geometry = await page.evaluate(() => window.designHarness.mission().satellites[3]!.sensors[0]!.geometry);
   expect(geometry.shape).toBe("cone");
   if (geometry.shape === "cone") expect(geometry.halfAngleRad).toBeCloseTo(40 * Math.PI / 180, 12);
+  // Neither a very narrow sensor nor a very wide one is pulled back to a rounder number.
+  for (const deg of [0.02, 89.5]) {
+    await page.locator("#prop-sensor-halfangle").fill(String(deg));
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#prop-sensor-halfangle")).toHaveValue(String(deg));
+    await expect.poll(() => page.evaluate(() => { const { geometry: own } = window.designHarness.mission().satellites[3]!.sensors[0]!; return own.shape === "cone" ? own.halfAngleRad * 180 / Math.PI : 0; })).toBeCloseTo(deg, 9);
+  }
   await page.locator("#prop-sensor-shape").selectOption("rect");
   await page.locator("#prop-sensor-crossangle").fill("15");
   await page.locator("#prop-sensor-pointing").selectOption("custom");

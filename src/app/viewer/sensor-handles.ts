@@ -21,8 +21,8 @@ interface SensorKnob extends Mesh { userData: { sensorId: string; role: KnobRole
 
 const AIM_COLOR = "#ffd23f";
 const EDGE_COLOR = "#7cf0ff";
-const MIN_HALF_ANGLE_RAD = 0.01 * Math.PI / 180;
-const MAX_HALF_ANGLE_RAD = 89 * Math.PI / 180;
+/** A field of view is flat: it can come as near 90 degrees as you like, but not reach it. */
+const MIN_HALF_ANGLE_RAD = 1e-7, MAX_HALF_ANGLE_RAD = 89.99 * Math.PI / 180;
 
 interface Drag {
   readonly sensorId: string;
@@ -225,10 +225,13 @@ export class SensorHandles implements HandleTool {
     const geometry = sensor.geometry;
     const text = knob.userData.role === "aim"
       ? `${sensor.name} aim\n${pointing.mode === "custom" ? `off-nadir ${degText(pointing.offNadirRad)}, azimuth ${degText(pointing.azimuthRad)}` : `pointing: ${pointing.mode}`}`
-      : `${sensor.name} field\n${geometry.shape === "rectangular" ? `along ${degText(geometry.alongTrackHalfAngleRad, 2)}, cross ${degText(geometry.crossTrackHalfAngleRad, 2)}` : `half-angle ${degText(geometry.halfAngleRad, 2)}`}`;
+      : `${sensor.name} field\n${geometry.shape === "rectangular" ? `along ${fieldText(geometry.alongTrackHalfAngleRad)}, cross ${fieldText(geometry.crossTrackHalfAngleRad)}` : `half-angle ${fieldText(geometry.halfAngleRad)}`}`;
     this.label.show(this.view, knob.getWorldPosition(new ThreeVector3()), text);
   }
 }
+
+/** A narrow field needs more decimals. */
+const fieldText = (rad: number): string => degText(rad, rad < 0.001 ? 5 : 2);
 
 /** The edge knobs a field of view has, as directions from the satellite. */
 function edgeDirections(geometry: SensorGeometry, basis: { x: Vector3; y: Vector3; z: Vector3 }): [KnobRole, Vector3][] {

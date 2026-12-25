@@ -10,7 +10,7 @@ import { missionTargetResolver } from "../scenario/mission.ts";
 import { mountedSensors, sensorBasis } from "../sensors/sensors.ts";
 import type { Mission, SensorGeometry, Vector3 } from "../types.ts";
 import { lattice } from "./scene.ts";
-import type { SensorSight } from "./sensor-view.ts";
+import { type SensorSight, WIDEST_RAD } from "./sensor-view.ts";
 import { cross, magnitude, scale } from "../vector.ts";
 
 export interface SpaceLook {
@@ -26,9 +26,6 @@ export interface SpaceLook {
 }
 /** A plate carrée map, north up, 180° W at the left edge. */
 export interface EarthMap { readonly data: Uint8ClampedArray; readonly width: number; readonly height: number }
-
-/** The widest field of view a flat picture can take. */
-const WIDEST_RAD = 70 * Math.PI / 180;
 
 export function spaceLook(mission: Mission, satelliteId: string, sensorId: string, timeUnixS: number): SpaceLook {
   const satellite = mission.satellites.find(asset => asset.id === satelliteId);

@@ -111,7 +111,7 @@ export class LiveViews {
   private timer = 0;
   private revision = 0;
   /** Two services, each with an allowance of its own. */
-  private readonly tiles = { map: { most: MAP_BURST, left: MAP_BURST, atMs: performance.now() }, photos: { most: PHOTO_BURST, left: PHOTO_BURST, atMs: performance.now() } };
+  private readonly tiles = { map: { most: MAP_BURST, left: MAP_BURST, atMs: performance.now() }, photos: { most: PHOTO_BURST, left: PHOTO_BURST, atMs: performance.now() }, hills: { most: PHOTO_BURST, left: PHOTO_BURST, atMs: performance.now() } };
   private touchedMs = performance.now();
   /** Null until it is first wanted, and while it cannot be had: not before `gpuFromMs`. */
   private gpu: GpuLive | null = null;
@@ -297,7 +297,7 @@ export class LiveViews {
   }
 
   /** Whether `count` new tiles may be fetched now. */
-  private spend(count: number, of: "map" | "photos" = "map"): boolean {
+  private spend(count: number, of: "map" | "photos" | "hills" = "map"): boolean {
     const now = performance.now(), purse = this.tiles[of];
     purse.left = Math.min(purse.most, purse.left + (now - purse.atMs) / 1000 * TILES_PER_S);
     purse.atMs = now;

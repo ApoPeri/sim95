@@ -3,6 +3,7 @@
 // website. The requests name tiles a kilometre or two across and carry nothing about the mission;
 // they are only made when a real-map scene is asked for.
 import { type ElevationTile, type GroundTiles, type TileId, tilesAround } from "../../core/imaging/ground-map.ts";
+import { decodeHeights, type Heights } from "../../core/imaging/hills.ts";
 import type { GeodeticPosition } from "../../core/types.ts";
 
 const FEATURES_INDEX = "https://tiles.openfreemap.org/planet";
@@ -47,6 +48,16 @@ export async function fetchPhoto({ z, x, y }: TileId, signal: AbortSignal): Prom
   if (bitmap.width === 256 && bitmap.height === 256) return bitmap;
   bitmap.close();
   throw new Error("unexpected photo size");
+}
+
+export const TERRAIN_CREDIT = "Terrain: Mapzen Terrain Tiles (USGS SRTM, 3DEP and GMTED2010, NOAA ETOPO1, EU-DEM and others)";
+/** The heights of one tile, for the hills of a slanted satellite photo. */
+export async function fetchHeights({ z, x, y }: TileId, signal: AbortSignal): Promise<Heights> {
+  const response = await get(`${ELEVATION_TILES}/${z}/${x}/${y}.png`, signal);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const image = await pixels(await response.blob());
+  if (image.width !== 256 || image.height !== 256) throw new Error("unexpected height tile size");
+  return decodeHeights(image.data);
 }
 
 let tileUrl: Promise<string> | null = null;

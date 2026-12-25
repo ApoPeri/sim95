@@ -53,6 +53,8 @@ export interface OpticalShot {
   readonly fit: boolean;
   /** Always a north-up map, however low the satellite stands. */
   readonly northUp: boolean;
+  /** Hills on slanted satellite photos, for which the browser fetches heights. */
+  readonly terrain?: boolean;
 }
 export interface SarShot extends Pick<SarJob, "receiverIds" | "systems" | "options"> { readonly minDb: number; readonly maxDb: number }
 export interface NeiShot { readonly model: NeiModel; readonly settings: Omit<NeiRenderOptions, "scene" | "model" | "noiseSeed"> & { readonly seed: number } }
