@@ -7,9 +7,8 @@ import { BusPropagator } from "../../core/spacecraft/bus.ts";
 import type { Mission, SatelliteAsset, SatelliteBus } from "../../core/types.ts";
 
 export const BUS_STEP_S = 30;
-// Chart samples: one per integration step so eclipse entry/exit (minutes long) are
-// resolved, capped so very long spans stay cheap to draw.
-const MAX_CHART_SAMPLES = 2000;
+/** Most points of a chart, which has one per integration step up to there: eclipse entry and exit, minutes long, stay resolved. */
+export const MAX_CHART_SAMPLES = 2000;
 
 let entry: { readonly id: string; readonly key: string; readonly propagator: BusPropagator } | null = null;
 
@@ -23,8 +22,4 @@ export function selectedBusPropagator(mission: Mission, satellite: SatelliteAsse
 // Release the integrator when no satellite with a bus is selected.
 export function releaseBusPropagator(selectedId: string | null): void {
   if (entry && entry.id !== selectedId) entry = null;
-}
-
-export function busChartSampleCount(spanS: number): number {
-  return Math.min(MAX_CHART_SAMPLES, Math.max(120, Math.ceil(spanS / BUS_STEP_S) + 1));
 }

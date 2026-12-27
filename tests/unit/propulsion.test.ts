@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BusPropagator, createDefaultBus } from "../../src/core/spacecraft/bus.ts";
 import { validateMission } from "../../src/core/scenario/mission.ts";
 import { propagateJ2, propagateSatellite } from "../../src/core/propagation/orbit.ts";
-import { createDefaultPropulsion, ManeuverTimeline, STANDARD_GRAVITY_MPS2 } from "../../src/core/maneuvers/propulsion.ts";
+import { createDefaultPropulsion, ManeuverTimeline, maneuverTimeline, STANDARD_GRAVITY_MPS2 } from "../../src/core/maneuvers/propulsion.ts";
 import type { Maneuver, OrbitalElements, SatelliteAsset, SatelliteBus } from "../../src/core/types.ts";
 
 const d = (deg: number): number => deg * Math.PI / 180;
@@ -82,4 +82,16 @@ test("mission validation requires propulsion for maneuvers", () => {
   const { propulsion: _p, ...noProp } = satellite;
   const mission = { version: 1, name: "t", epochUnixS: 0, groups: [], satellites: [noProp], stations: [] } as never;
   assert.throws(() => validateMission(mission), /propulsion/);
+});
+
+test("a satellite copied or renamed keeps its plan, and any change to its flight makes a new one", () => {
+  const spiral: Maneuver = { id: "q", name: "Raise", kind: "qLaw", startUnixS: 1000, maxDurationS: 40 * 86400, target: { semiMajorAxisM: 7.05e6 } };
+  const satellite = sat([spiral]), plan = maneuverTimeline(satellite);
+  assert.ok(plan.sampledBytes > 0);
+  assert.equal(maneuverTimeline(structuredClone(satellite)), plan);
+  const renamed: SatelliteAsset = { ...satellite, name: "Other", color: "#000000" };
+  assert.equal(maneuverTimeline(renamed), plan);
+  const changed = [{ ...satellite, orbit: { ...orbit, raanRad: 0.1 } }, { ...satellite, propulsion: { ...satellite.propulsion!, electricThrustN: satellite.propulsion!.electricThrustN * 1.1 } }, { ...satellite, propagator: "twoBody" as const }, sat([{ ...spiral, startUnixS: 2000 }])];
+  for (const other of changed) assert.notEqual(maneuverTimeline(other), plan);
+  assert.deepEqual(maneuverTimeline(changed[3]!).maneuvers, new ManeuverTimeline(changed[3]!).maneuvers);
 });

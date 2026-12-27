@@ -19,6 +19,7 @@ import {
   estimateLowThrustTransfer, findFeasibleLowThrustTransfer, j2SecularRates, propagateLowThrustTransfer,
   propagateMeanElementsJ2, solveLowThrustTransfer, type LowThrustLaw, type LowThrustTransfer,
 } from "./maneuvers-lowthrust.ts";
+import { earthOrientationVersion } from "../frames/frames.ts";
 import { elementsFromState, propagateJ2, propagateTwoBody, validateOrbitalElements } from "../propagation/orbit.ts";
 import { MOON_GM_M3_S2, MOON_RADIUS_M, moonStateEci } from "../environment/moon.ts";
 import type { CartesianState, Maneuver, OrbitalElements, PropulsionSystem, QLawTarget, QLawTolerances, QLawWeights, Vector3 } from "../types.ts";
@@ -882,6 +883,11 @@ export class ManeuverTimeline {
     return null;
   }
 
+  /** Memory its sampled orbits take. */
+  get sampledBytes(): number {
+    return this.phases.reduce((sum, { grid, cartesian }) => sum + (grid?.values.byteLength ?? 0) + (cartesian ? cartesian.states.byteLength + cartesian.timesUnixS.byteLength : 0), 0);
+  }
+
   /** Electric-thruster power drawn from the bus at `timeUnixS`, W. */
   electricPowerW(timeUnixS: number): number {
     return this.thrustAt(timeUnixS)?.powerW ?? 0;
@@ -895,15 +901,37 @@ export class ManeuverTimeline {
   }
 }
 
+// Keyed by satellite object first, as mission objects are immutable, then by value: opening a
+// mission, renaming a satellite and undoing make new objects, and a spiral takes a while to plan.
 const timelines = new WeakMap<object, ManeuverTimeline>();
+const timelinesByValue = new Map<string, ManeuverTimeline>();
+/** Sampled orbits the second may hold on to, bytes: a spiral of nine months takes 19 MB. */
+const VALUE_CACHE_BYTES = 64e6;
+let valueCacheBytes = 0;
 
-/** Cached timeline for a satellite object (mission objects are immutable). */
+/** Cached timeline for a satellite object. */
 export function maneuverTimeline(satellite: { orbit: OrbitalElements; propagator?: string; propulsion?: PropulsionSystem; maneuvers?: readonly Maneuver[] }): ManeuverTimeline {
   let timeline = timelines.get(satellite);
-  if (!timeline) {
-    timeline = new ManeuverTimeline(satellite);
-    timelines.set(satellite, timeline);
+  if (timeline) return timeline;
+  const { orbit, propagator, propulsion, maneuvers } = satellite;
+  // Without maneuvers there is nothing to plan.
+  if (!maneuvers?.length) timeline = new ManeuverTimeline(satellite);
+  else {
+    const key = JSON.stringify([earthOrientationVersion(), orbit, propagator, propulsion, maneuvers]);
+    timeline = timelinesByValue.get(key);
+    if (timeline) timelinesByValue.delete(key);
+    else {
+      timeline = new ManeuverTimeline(satellite);
+      valueCacheBytes += timeline.sampledBytes;
+    }
+    timelinesByValue.set(key, timeline);
+    for (const [oldest, { sampledBytes }] of timelinesByValue) {
+      if (oldest === key || (valueCacheBytes <= VALUE_CACHE_BYTES && timelinesByValue.size <= 1000)) break;
+      timelinesByValue.delete(oldest);
+      valueCacheBytes -= sampledBytes;
+    }
   }
+  timelines.set(satellite, timeline);
   return timeline;
 }
 

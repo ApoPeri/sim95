@@ -25,7 +25,9 @@ export function moonPositionEciM(timeUnixS: number): Vector3 {
   finite(timeUnixS, "timeUnixS");
   const version = earthOrientationVersion();
   if (version !== recentVersion) { recentTimes.fill(Number.NaN); recentVersion = version; }
-  for (let index = 0; index < RECENT; index += 1) if (recentTimes[index] === timeUnixS) return recentPositions[index]!;
+  timeBits[0] = timeUnixS;
+  const slot = Math.imul(timeWords[0]! ^ Math.imul(timeWords[1]!, 0x9e3779b1), 0x85ebca6b) >>> (32 - RECENT_BITS);
+  if (recentTimes[slot] === timeUnixS) return recentPositions[slot]!;
   const t = centuriesSinceJ2000Tt(timeUnixS);
   const t2 = t * t, t3 = t2 * t, t4 = t3 * t;
   const deg = DEG_TO_RAD;
@@ -40,6 +42,8 @@ export function moonPositionEciM(timeUnixS: number): Vector3 {
   fillPowers(mPowers, m);
   fillPowers(mpPowers, mp);
   fillPowers(fPowers, f);
+  fillProducts(SOLAR, dPowers, mPowers);
+  fillProducts(LUNAR, mpPowers, fPowers);
   const eFactor = [1, e, e * e];
   const longitudeTerms = sumTerms(LONGITUDE_SERIES, eFactor, true);
   const latitudeTerms = sumTerms(LATITUDE_SERIES, eFactor, true);
@@ -61,9 +65,8 @@ export function moonPositionEciM(timeUnixS: number): Vector3 {
   const ce = Math.cos(obliquityRad);
   const se = Math.sin(obliquityRad);
   const position = meanOfDateVectorToEci([xe, ce * ye - se * ze, se * ye + ce * ze], timeUnixS);
-  recentTimes[recentNext] = timeUnixS;
-  recentPositions[recentNext] = position;
-  recentNext = (recentNext + 1) % RECENT;
+  recentTimes[slot] = timeUnixS;
+  recentPositions[slot] = position;
   return position;
 }
 
@@ -75,11 +78,12 @@ const dPowers = new Float64Array(2 * POWERS);
 const mPowers = new Float64Array(2 * POWERS);
 const mpPowers = new Float64Array(2 * POWERS);
 const fPowers = new Float64Array(2 * POWERS);
-// The last few times asked for: a Moon velocity needs three, and a frame asks for the same ones often.
-const RECENT = 8;
-const recentTimes = new Float64Array(RECENT).fill(Number.NaN);
-const recentPositions: Vector3[] = new Array<Vector3>(RECENT).fill([0, 0, 0]);
-let recentNext = 0;
+// Times asked for before, each in the slot its bits point to: a frame asks for the same ones often,
+// and planning a flight to the Moon goes over the same hours again and again.
+const RECENT_BITS = 14;
+const recentTimes = new Float64Array(2 ** RECENT_BITS).fill(Number.NaN);
+const recentPositions: Vector3[] = new Array<Vector3>(2 ** RECENT_BITS);
+const timeBits = new Float64Array(1), timeWords = new Uint32Array(timeBits.buffer);
 let recentVersion = -1;
 
 function fillPowers(out: Float64Array, angle: number): void {
@@ -96,15 +100,25 @@ function fillPowers(out: Float64Array, angle: number): void {
   }
 }
 
-/** A series table as typed arrays: where each term's four powers sit in the tables, |m|, and its amplitude. */
+/** Products of two of the four powers that the terms use, as places in the power tables, and their values at the time in hand. */
+interface Products { readonly at: Int32Array; readonly value: Float64Array }
+const solarProducts: number[] = [], lunarProducts: number[] = [];
+
+/** A series table as typed arrays: which two products each term is of, |m|, and its amplitude. */
 interface Series { readonly at: Int32Array; readonly amplitude: Float64Array }
 
 function series(terms: readonly number[]): Series {
   const count = terms.length / 5;
-  const at = new Int32Array(count * 5), amplitude = new Float64Array(count);
+  const at = new Int32Array(count * 3), amplitude = new Float64Array(count);
+  const place = (products: number[], first: number, second: number): number => {
+    const a = 2 * (MAX_MULTIPLE + first), b = 2 * (MAX_MULTIPLE + second);
+    for (let k = 0; k < products.length; k += 2) if (products[k] === a && products[k + 1] === b) return k;
+    return products.push(a, b) - 2;
+  };
   for (let i = 0; i < count; i += 1) {
-    for (let k = 0; k < 4; k += 1) at[5 * i + k] = 2 * (MAX_MULTIPLE + terms[5 * i + k]!);
-    at[5 * i + 4] = Math.abs(terms[5 * i + 1]!);
+    at[3 * i] = place(solarProducts, terms[5 * i]!, terms[5 * i + 1]!);
+    at[3 * i + 1] = place(lunarProducts, terms[5 * i + 2]!, terms[5 * i + 3]!);
+    at[3 * i + 2] = Math.abs(terms[5 * i + 1]!);
     amplitude[i] = terms[5 * i + 4]!;
   }
   return { at, amplitude };
@@ -112,18 +126,26 @@ function series(terms: readonly number[]): Series {
 
 const LONGITUDE_SERIES = series(MOON_LONGITUDE_TERMS), LATITUDE_SERIES = series(MOON_LATITUDE_TERMS), DISTANCE_SERIES = series(MOON_DISTANCE_TERMS);
 
-/** Σ amplitude · E^|m| · sin (or cos) of (d·D + m·M + mp·M' + f·F), from the four power tables. */
+const SOLAR: Products = { at: Int32Array.from(solarProducts), value: new Float64Array(solarProducts.length) };
+const LUNAR: Products = { at: Int32Array.from(lunarProducts), value: new Float64Array(lunarProducts.length) };
+
+/** Complex products of two power tables: the 255 terms need only a few dozen between them. */
+function fillProducts({ at, value }: Products, first: Float64Array, second: Float64Array): void {
+  for (let k = 0; k < at.length; k += 2) {
+    const a = at[k]!, b = at[k + 1]!;
+    value[k] = first[a]! * second[b]! - first[a + 1]! * second[b + 1]!;
+    value[k + 1] = first[a]! * second[b + 1]! + first[a + 1]! * second[b]!;
+  }
+}
+
+/** Σ amplitude · E^|m| · sin (or cos) of (d·D + m·M + mp·M' + f·F), from the products. */
 function sumTerms({ at, amplitude }: Series, eFactor: readonly number[], sine: boolean): number {
+  const solar = SOLAR.value, lunar = LUNAR.value;
   let sum = 0;
-  for (let term = 0, i = 0; term < amplitude.length; term += 1, i += 5) {
-    const id = at[i]!, im = at[i + 1]!, imp = at[i + 2]!, iff = at[i + 3]!;
-    // (a)(b) and (c)(d) as complex products, then their product.
-    const abRe = dPowers[id]! * mPowers[im]! - dPowers[id + 1]! * mPowers[im + 1]!;
-    const abIm = dPowers[id]! * mPowers[im + 1]! + dPowers[id + 1]! * mPowers[im]!;
-    const cdRe = mpPowers[imp]! * fPowers[iff]! - mpPowers[imp + 1]! * fPowers[iff + 1]!;
-    const cdIm = mpPowers[imp]! * fPowers[iff + 1]! + mpPowers[imp + 1]! * fPowers[iff]!;
-    const value = sine ? abRe * cdIm + abIm * cdRe : abRe * cdRe - abIm * cdIm;
-    sum += amplitude[term]! * eFactor[at[i + 4]!]! * value;
+  for (let term = 0, i = 0; term < amplitude.length; term += 1, i += 3) {
+    const ab = at[i]!, cd = at[i + 1]!;
+    const value = sine ? solar[ab]! * lunar[cd + 1]! + solar[ab + 1]! * lunar[cd]! : solar[ab]! * lunar[cd]! - solar[ab + 1]! * lunar[cd + 1]!;
+    sum += amplitude[term]! * eFactor[at[i + 2]!]! * value;
   }
   return sum;
 }

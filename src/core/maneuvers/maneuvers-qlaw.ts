@@ -259,12 +259,12 @@ export function chooseQLawControl(x: readonly number[], f: number, mu: number, s
       let total = 0;
       for (let j = 0; j < QLAW_SECTORS; j++) if (keep[j]) total += sign * dq[j]!;
       if (!Number.isFinite(total) || !(total < best.dQdt)) continue;
-      const chosen = mergeWindows(sectors.flatMap((p, j) => (keep[j] ? p : [])));
-      const r = isFull(chosen) ? averagedLawRates(law, a, e, i, w, f, mu) : windowedLawRates(law, a, e, i, w, f, mu, chosen);
-      best = { law, sign, dQdt: total, rates: r.map(v => v * sign) as AveragedRates, windows: chosen, q };
+      best = { law, sign, dQdt: total, rates: best.rates, windows: mergeWindows(sectors.flatMap((p, j) => (keep[j] ? p : []))), q };
     }
   }
-  return best;
+  if (best.law === null) return best;
+  const rates = isFull(best.windows) ? averagedLawRates(best.law, a, e, i, w, f, mu) : windowedLawRates(best.law, a, e, i, w, f, mu, best.windows);
+  return { ...best, rates: rates.map(v => v * best.sign) as AveragedRates };
 }
 
 export function qLawConverged(x: readonly number[], s: QLawSettings): boolean {

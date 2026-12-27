@@ -1,6 +1,6 @@
 // Satellite bus editor and live power/thermal readout in the Properties tab.
 import { createDefaultBus, type BusPropagator, type BusReadout } from "../../core/spacecraft/bus.ts";
-import { busChartSampleCount, releaseBusPropagator, selectedBusPropagator } from "./bus-cache.ts";
+import { MAX_CHART_SAMPLES, releaseBusPropagator, selectedBusPropagator } from "./bus-cache.ts";
 import { orbitalPeriod } from "../../core/propagation/orbit.ts";
 import type { AttitudeProfile, SatelliteAsset, SatelliteBus, SolarArray, Vector3 } from "../../core/types.ts";
 import type { ClassicContext } from "../classic-context.ts";
@@ -191,7 +191,7 @@ export function initClassicBus(context: ClassicContext): void {
     const periodS = asset.tle ? 5400 : orbitalPeriod(asset.orbit.semiMajorAxisM);
     const spanS = Math.min(2 * periodS, 2 * 86400);
     const from = Math.max(nowUnixS, propagator.startUnixS);
-    const samples = propagator.sample(from, from + spanS, busChartSampleCount(spanS));
+    const samples = propagator.track("bus", from, from + spanS, MAX_CHART_SAMPLES);
     if (samples.length < 2) { chart.clear(); return; }
     const at = (value: (sample: BusReadout) => number): Point[] => samples.map(sample => [sample.timeUnixS, value(sample)] as const);
     const overlays = asset.maneuvers?.length && !asset.tle ? maneuverOverlays(maneuverTimeline(asset)) : { bands: [], markers: [] };

@@ -74,6 +74,19 @@ test("battery discharges in eclipse, recharges in sunlight and stays bounded", (
   assert.ok(sawDischarge && sawCharge);
 });
 
+test("a chart that moves with the clock keeps its points, and they are what a fresh look gives", () => {
+  const make = () => new BusPropagator({ orbit: leo, bus: createDefaultBus() }, epoch, 30), moving = make(), span = 2 * orbitalPeriod(leo.semiMajorAxisM);
+  const before = moving.track("chart", epoch + 100, epoch + 100 + span, 2000);
+  moving.track("other", epoch, epoch + 1000, 10);
+  const after = moving.track("chart", epoch + 171, epoch + 171 + span, 2000), had = new Set(before);
+  assert.ok(after.filter(point => had.has(point)).length > after.length - 8, "nearly all of them kept");
+  const fresh = make();
+  for (const point of after) assert.deepEqual(point, fresh.readoutAt(point.timeUnixS));
+  assert.equal(after[0]!.timeUnixS, epoch + 171); assert.equal(after.at(-1)!.timeUnixS, epoch + 171 + span);
+  for (let k = 1; k < after.length; k += 1) assert.ok(after[k]!.timeUnixS > after[k - 1]!.timeUnixS && after[k]!.timeUnixS - after[k - 1]!.timeUnixS <= 30 + 1e-6);
+  assert.ok(moving.track("chart", epoch, epoch + 10 * span, 200).length <= 200);
+});
+
 test("state is independent of query order", () => {
   const bus = createDefaultBus();
   const forward = new BusPropagator({ orbit: leo, bus }, epoch, 30);

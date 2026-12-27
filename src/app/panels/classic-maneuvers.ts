@@ -3,7 +3,7 @@
 // resolved by src/core/maneuvers/propulsion.ts; the bus model draws electric-thruster power, so
 // battery depletion during low-thrust arcs shows up here and in Power & Thermal Status.
 import type { BusPropagator, BusReadout } from "../../core/spacecraft/bus.ts";
-import { busChartSampleCount, selectedBusPropagator } from "./bus-cache.ts";
+import { MAX_CHART_SAMPLES, selectedBusPropagator } from "./bus-cache.ts";
 import { EARTH_MU_M3_S2 } from "../../core/constants.ts";
 import { searchLambertTransfer } from "../../core/maneuvers/maneuvers-impulsive.ts";
 import { estimateLowThrustTransfer, findFeasibleLowThrustTransfer, propagateMeanElementsJ2 } from "../../core/maneuvers/maneuvers-lowthrust.ts";
@@ -626,7 +626,7 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
       if (to > socFrom) {
         strips.push({ label: "Battery SoC", floor: 0, ceiling: 1, minSpan: 0.1, format: v => `${(v * 100).toFixed(0)}%`,
           thresholds: [{ value: 0.2, color: "#c00000", label: "20%" }],
-          series: [{ label: "SoC", color: "#008000", points: bus.sample(socFrom, to, busChartSampleCount(to - socFrom)).map(r => [r.timeUnixS, r.stateOfCharge] as const) }] });
+          series: [{ label: "SoC", color: "#008000", points: bus.track("propulsion", socFrom, to, MAX_CHART_SAMPLES).map(r => [r.timeUnixS, r.stateOfCharge] as const) }] });
       }
     } else if (bus) socNote = " · SoC shown for spans ≤ 48 h";
     chart.render({ title: `Propellant & Power — ${asset.name}`, from, to, now, strips, bands: overlays.bands, markers: overlays.markers });

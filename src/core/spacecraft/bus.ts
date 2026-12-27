@@ -324,6 +324,9 @@ export class BusPropagator {
   private readonly checkpoints: BusState[] = [];
   private readonly checkpointEvery = 120;
   private cursor: { index: number; state: BusState } | null = null;
+  private environment: { timeUnixS: number; value: BusEnvironment } | null = null;
+  /** What `track` last read out for each chart, by step. */
+  private readonly tracked = new Map<string, Map<number, BusReadout>>();
 
   constructor(satellite: Satellite, startUnixS: number, stepS = 30) {
     finite(startUnixS, "startUnixS");
@@ -337,7 +340,11 @@ export class BusPropagator {
   }
 
   environmentAt(timeUnixS: number): BusEnvironment {
-    return busEnvironment(this.satellite.bus, propagateSatellite(this.satellite, timeUnixS), attitudeCentre(this.satellite, timeUnixS));
+    // The end of a step is the start of the next, and is read out as well.
+    if (this.environment?.timeUnixS === timeUnixS) return this.environment.value;
+    const value = busEnvironment(this.satellite.bus, propagateSatellite(this.satellite, timeUnixS), attitudeCentre(this.satellite, timeUnixS));
+    this.environment = { timeUnixS, value };
+    return value;
   }
 
   private step(state: BusState, deltaS: number): BusState {
@@ -392,6 +399,23 @@ export class BusPropagator {
   readoutAt(timeUnixS: number): BusReadout | null {
     const state = this.stateAt(timeUnixS);
     return state ? readout(this.satellite.bus, this.environmentAt(timeUnixS), state, this.propulsionW(timeUnixS)) : null;
+  }
+
+  /** Readouts at both ends and at steps of the integration between, `most` at most, for a chart that moves with the clock: the steps `chart` had before are kept. */
+  track(chart: string, fromUnixS: number, toUnixS: number, most: number): BusReadout[] {
+    if (!(most >= 3) || !(toUnixS > fromUnixS)) throw new RangeError("track needs at least 3 points and a positive span");
+    const stride = Math.max(1, Math.ceil((toUnixS - fromUnixS) / this.stepS / (most - 2))), out: BusReadout[] = [], had = this.tracked.get(chart), kept = new Map<number, BusReadout>();
+    const first = this.readoutAt(fromUnixS);
+    if (first) out.push(first);
+    for (let index = stride * Math.max(0, Math.floor((fromUnixS - this.startUnixS) / this.stepS / stride) + 1); this.startUnixS + index * this.stepS < toUnixS; index += stride) {
+      const value = had?.get(index) ?? this.readoutAt(this.startUnixS + index * this.stepS)!;
+      kept.set(index, value);
+      out.push(value);
+    }
+    this.tracked.set(chart, kept);
+    const last = this.readoutAt(toUnixS);
+    if (last) out.push(last);
+    return out;
   }
 
   // Evenly spaced readouts across [fromUnixS, toUnixS], for plotting.

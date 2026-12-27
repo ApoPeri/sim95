@@ -167,6 +167,55 @@ const GL_X = [-0.9894009349916499, -0.9445750230732326, -0.8656312023878318, -0.
 const GL_W = [0.0271524594117541, 0.0622535239386479, 0.0951585116824928, 0.1246289712555339, 0.1495959888165767, 0.1691565193950025, 0.1826034150449236, 0.1894506104550685,
   0.1894506104550685, 0.1826034150449236, 0.1691565193950025, 0.1495959888165767, 0.1246289712555339, 0.0951585116824928, 0.0622535239386479, 0.0271524594117541];
 
+/** The quadrature points of a stretch of the orbit, by eccentric anomaly: sine and cosine of its half, its cosine, and the weight. */
+interface Nodes { readonly hi: number; readonly values: Float64Array }
+/** What the laws need there: sine and cosine of the true anomaly, the anomaly itself, the weight; and for those that thrust across the orbit, cosine and sine of the argument of latitude. */
+interface Stretch { readonly hi: number; readonly points: Float64Array; across: Float64Array | null }
+// The laws are compared over the same stretches of one orbit, and most stretches are the same whole
+// sectors on every orbit. Both are keyed by where the stretch starts; the second is for one orbit.
+const nodesFrom = new Map<number, Nodes>(), stretchesFrom = new Map<number, Stretch>();
+let stretchesE = NaN, stretchesW = NaN;
+
+function nodesOf(lo: number, hi: number): Float64Array {
+  const known = nodesFrom.get(lo);
+  if (known?.hi === hi) return known.values;
+  const span = hi - lo, pieces = Math.max(1, Math.ceil(span / (Math.PI / 4))), len = span / pieces, half = len / 2, values = new Float64Array(pieces * 64);
+  for (let piece = 0, at = 0; piece < pieces; piece++) {
+    const mid = lo + (piece + 0.5) * len;
+    for (let q = 0; q < 16; q++, at += 4) {
+      const E = mid + half * GL_X[q]!;
+      values[at] = Math.sin(E / 2); values[at + 1] = Math.cos(E / 2); values[at + 2] = Math.cos(E); values[at + 3] = half * GL_W[q]!;
+    }
+  }
+  if (nodesFrom.size > 256) nodesFrom.clear();
+  nodesFrom.set(lo, { hi, values });
+  return values;
+}
+
+function stretch(lo: number, hi: number, e: number, w: number): Stretch {
+  if (stretchesE !== e || stretchesW !== w || stretchesFrom.size > 64) { stretchesFrom.clear(); stretchesE = e; stretchesW = w; }
+  const known = stretchesFrom.get(lo);
+  if (known?.hi === hi) return known;
+  const nodes = nodesOf(lo, hi), points = new Float64Array(nodes.length), far = Math.sqrt(1 + e), near = Math.sqrt(1 - e);
+  for (let at = 0; at < nodes.length; at += 4) {
+    // `trueFromEccentric`
+    const nu = 2 * Math.atan2(far * nodes[at]!, near * nodes[at + 1]!);
+    points[at] = Math.sin(nu); points[at + 1] = Math.cos(nu); points[at + 2] = nu;
+    points[at + 3] = nodes[at + 3]! * (1 - e * nodes[at + 2]!) / TAU;
+  }
+  const made: Stretch = { hi, points, across: null };
+  stretchesFrom.set(lo, made);
+  return made;
+}
+
+/** Cosine and sine of the argument of latitude at the points of a stretch. */
+function latitudes(of: Stretch, w: number): Float64Array {
+  if (of.across) return of.across;
+  const { points } = of, across = of.across = new Float64Array(points.length / 2);
+  for (let at = 0; at < points.length; at += 4) { const u = w + points[at + 2]!; across[at / 2] = Math.cos(u); across[at / 2 + 1] = Math.sin(u); }
+  return across;
+}
+
 /**
  * Averaged rates of a law (s = +1) over a full revolution with the thruster on only inside the
  * given eccentric-anomaly windows [E1, E2] (E2 > E1, within one 2pi span). Quadrature split at the
@@ -179,25 +228,30 @@ export function windowedLawRates(law: QLawSteeringLaw, a: number, e: number, i: 
     const base = law === "C" ? Math.PI / 2 : 0;
     for (const u of [base, base + Math.PI]) breaks.push(eccentricFromTrue(u - w, e));
   }
+  // `gaussRates` of `steeringAccelerationRtn`, with what stays the same over the orbit worked out once.
+  const p = a * (1 - e * e), h = Math.sqrt(mu * p), si = Math.sin(i), ci = Math.cos(i), root = Math.sqrt(1 - e * e), across = law === "C" || law === "D";
   const out: AveragedRates = [0, 0, 0, 0, 0, 0];
   for (const [lo, hi] of windows) {
     const cuts = [lo, hi];
     for (const b of breaks) for (let k = -2; k <= 2; k++) { const x = b + k * TAU; if (x > lo && x < hi) cuts.push(x); }
-    cuts.sort((p, q) => p - q);
+    cuts.sort((x, y) => x - y);
     for (let c = 0; c + 1 < cuts.length; c++) {
-      const span = cuts[c + 1]! - cuts[c]!;
-      const pieces = Math.max(1, Math.ceil(span / (Math.PI / 4)));
-      const len = span / pieces;
-      for (let piece = 0; piece < pieces; piece++) {
-        const mid = cuts[c]! + (piece + 0.5) * len;
-        const half = len / 2;
-        for (let q = 0; q < 16; q++) {
-          const E = mid + half * GL_X[q]!;
-          const nu = trueFromEccentric(E, e);
-          const rates = gaussRates(a, e, i, w, nu, steeringAccelerationRtn(law, 1, f, nu, w), mu);
-          const weight = half * GL_W[q]! * (1 - e * Math.cos(E)) / TAU;
-          for (let j = 0; j < 6; j++) out[j]! += weight * rates[j]!;
+      const part = stretch(cuts[c]!, cuts[c + 1]!, e, w), { points } = part;
+      if (across) {
+        const u = latitudes(part, w);
+        for (let at = 0; at < points.length; at += 4) {
+          const cu = u[at / 2]!, su = u[at / 2 + 1]!, weight = points[at + 3]!, r = p / (1 + e * points[at + 1]!), fn = f * ((law === "C" ? cu : su) >= 0 ? 1 : -1);
+          out[2] += weight * (r * cu / h * fn);
+          out[3] += weight * (r * su / (h * si) * fn);
+          out[4] += weight * -(r * su * ci / (h * si) * fn);
         }
+      } else for (let at = 0; at < points.length; at += 4) {
+        const sn = points[at]!, cn = points[at + 1]!, weight = points[at + 3]!, r = p / (1 + e * cn);
+        const fr = law === "A" ? 0 : law === "B" ? f * sn : f * cn, ft = law === "A" ? f : law === "B" ? f * cn : -f * sn;
+        out[0] += weight * (2 * a * a / h * (e * sn * fr + p / r * ft));
+        out[1] += weight * ((p * sn * fr + ((p + r) * cn + r * e) * ft) / h);
+        out[4] += weight * ((-p * cn * fr + (p + r) * sn * ft) / (h * e));
+        out[5] += weight * (root / (h * e) * ((p * cn - 2 * r * e) * fr - (p + r) * sn * ft));
       }
     }
   }
