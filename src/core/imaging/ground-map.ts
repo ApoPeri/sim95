@@ -37,7 +37,12 @@ export interface GroundMap {
   readonly seaBed?: GroundElevation | null;
   /** Average colour of the region's land from orbit (sRGB, 0–1), which bare ground is tinted by. */
   readonly regionRgb: readonly [number, number, number] | null;
+  /** What a satellite photo shows there, which natural ground is tinted by. */
+  readonly photo?: GroundPhoto | null;
 }
+
+/** Reflectance in three bands about the centre, rows from the south; NaN where there is no photo. */
+export interface GroundPhoto { readonly rgb: Float32Array; readonly side: number; readonly spanM: number }
 
 // --- Tile arithmetic -------------------------------------------------------------------------
 
@@ -325,12 +330,15 @@ export function groundElevation(tiles: readonly ElevationTile[], center: Geodeti
 }
 
 /** Fetched tiles about a place, not yet decoded. Plain data: it can be posted to a worker. */
+export interface PhotoTile { readonly tile: TileId; /** Four bytes a pixel, rows from the south. */ readonly rgba: ArrayLike<number>; readonly side: number }
 export interface GroundTiles {
   readonly features: readonly { readonly tile: TileId; readonly bytes: Uint8Array }[];
   readonly elevation: readonly ElevationTile[];
   /** Coarse ones, where there is sea. */
   readonly seaBed?: readonly ElevationTile[];
   readonly regionRgb: GroundMap["regionRgb"];
+  /** Satellite photos of one zoom, to tint natural ground by. */
+  readonly photos?: readonly PhotoTile[];
 }
 
 export function groundMapFromTiles(tiles: GroundTiles, center: GeodeticPosition, sizeM: number): GroundMap {
@@ -338,5 +346,48 @@ export function groundMapFromTiles(tiles: GroundTiles, center: GeodeticPosition,
   return {
     center, areas: parts.flatMap(part => part.areas), buildings: parts.flatMap(part => part.buildings), lines: parts.flatMap(part => part.lines),
     elevation: groundElevation(tiles.elevation, center, sizeM), ...(tiles.seaBed?.length ? { seaBed: groundElevation(tiles.seaBed, center, sizeM, true) } : {}), regionRgb: tiles.regionRgb,
+    ...(tiles.photos?.length ? { photo: groundPhoto(tiles.photos, center, sizeM) } : {}),
   };
+}
+
+/** A cloudless mosaic's value from 0 to 1 as reflectance: its gain, the haze still in it, and how much of its enriched colour is real. Fitted to Sentinel-2's calibrated reflectance at 46 places. */
+export const PHOTO_GAIN = 0.308, PHOTO_HAZE = [0.004, 0.009, 0.025] as const, PHOTO_COLOUR = 0.84;
+/** Metres between the points a photo is taken over at: about its own pixels, but no more than so many of them a side. */
+const PHOTO_STEP_M = 10, PHOTO_MOST_SIDE = 512;
+/** A photo file keeps colour more coarsely than light: its colour is taken over this many points either way. */
+const PHOTO_COLOUR_REACH = 2;
+
+/** The photo about a place, from tiles of one zoom with rows from the south. */
+export function groundPhoto(tiles: readonly PhotoTile[], center: GeodeticPosition, sizeM: number): GroundPhoto {
+  const stepM = Math.max(PHOTO_STEP_M, sizeM / PHOTO_MOST_SIDE), spanM = sizeM + 2 * (PHOTO_COLOUR_REACH + 2) * stepM, side = Math.ceil(spanM / stepM) + 1, rgb = new Float32Array(side * side * 3).fill(NaN), z = tiles[0]!.tile.z, n = 2 ** z;
+  const at = tilePosition(center.latitudeRad, center.longitudeRad, z), tileM = 40_075_017 * Math.cos(center.latitudeRad) / n, byPlace = new Map(tiles.map(item => [`${item.tile.x}/${item.tile.y}`, item]));
+  const value = (px: number, py: number, band: number, cells: number): number => {
+    const tx = Math.floor(px / cells), ty = Math.floor(py / cells), item = byPlace.get(`${((tx % n) + n) % n}/${ty}`);
+    return item ? item.rgba[((cells - 1 - (py - ty * cells)) * cells + px - tx * cells) * 4 + band]! / 255 : NaN;
+  };
+  const cells = tiles[0]!.side, seen = [0, 0, 0];
+  for (let row = 0; row < side; row += 1) for (let column = 0; column < side; column += 1) {
+    const x = (at.x + (column / (side - 1) - 0.5) * spanM / tileM) * cells - 0.5, y = (at.y - (row / (side - 1) - 0.5) * spanM / tileM) * cells - 0.5, px = Math.floor(x), py = Math.floor(y), fx = x - px, fy = y - py;
+    for (let band = 0; band < 3; band += 1) {
+      const raw = (value(px, py, band, cells) * (1 - fx) + value(px + 1, py, band, cells) * fx) * (1 - fy) + (value(px, py + 1, band, cells) * (1 - fx) + value(px + 1, py + 1, band, cells) * fx) * fy;
+      seen[band] = Math.max(0.003, PHOTO_GAIN * raw - PHOTO_HAZE[band]!);
+    }
+    const grey = 0.3 * seen[0]! + 0.59 * seen[1]! + 0.11 * seen[2]!;
+    for (let band = 0; band < 3; band += 1) rgb[(row * side + column) * 3 + band] = Math.max(0.003, grey + (seen[band]! - grey) * PHOTO_COLOUR);
+  }
+  const smooth = new Float32Array(rgb.length), light = (k: number) => 0.3 * rgb[k]! + 0.59 * rgb[k + 1]! + 0.11 * rgb[k + 2]!, within = (value: number) => Math.max(0, Math.min(side - 1, value));
+  for (let row = 0; row < side; row += 1) for (let column = 0; column < side; column += 1) {
+    const sum = [0, 0, 0], at = (row * side + column) * 3;
+    let all = 0;
+    for (let y = -PHOTO_COLOUR_REACH; y <= PHOTO_COLOUR_REACH; y += 1) for (let x = -PHOTO_COLOUR_REACH; x <= PHOTO_COLOUR_REACH; x += 1) {
+      const from = (within(row + y) * side + within(column + x)) * 3, grey = light(from);
+      // Points as bright as this one share its colour; those across an edge do not.
+      const weight = 1 / (0.02 + Math.abs(Math.log(grey / light(at)))) / grey;
+      if (!(weight > 0)) continue;
+      all += weight * grey;
+      for (let band = 0; band < 3; band += 1) sum[band]! += weight * rgb[from + band]!;
+    }
+    for (let band = 0; band < 3; band += 1) smooth[at + band] = light(at) * sum[band]! / all;
+  }
+  return { rgb: smooth, side, spanM };
 }

@@ -4,7 +4,7 @@
 // else, is the reference for this one.
 import { type TileId, tilePosition } from "../../core/imaging/ground-map.ts";
 import { TILE_BLOCKS, TILE_CELLS, TILE_SPAN, tileFrame, tileSceneSideM, tileSideM, tileZoomFor, type GroundTile } from "../../core/imaging/ground-tile.ts";
-import { SCRUB, YARDS } from "../../core/imaging/scene.ts";
+import { SCRUB, TINT, YARDS } from "../../core/imaging/scene.ts";
 import { cloudThreshold, detectorGain, framedGround, FULL_MOON_RATIO, gaussianSource, isDark, meanStretch, moonPhaseFactor, OPTICAL_BAND_CENTRES_UM, opticalDepths, type OpticalFrame, type OpticalSensor, opticalStretch, unresolvedSlopeVariance, SOLAR_BAND_IRRADIANCE_1AU, type OpticalStretch, prepare, whiteRadiance } from "../../core/imaging/optical.ts";
 import { localFrame } from "../../core/imaging/geometry.ts";
 import { type Heights, HILL_WINDOW, hillTiles, type HillTiles, hillZoom, stretchesOf, TALLEST_M } from "../../core/imaging/hills.ts";
@@ -82,6 +82,8 @@ export interface GpuPicture {
   readonly yards?: number | undefined;
   readonly scrub?: number | undefined;
   readonly snowM?: number | undefined;
+  /** MapSceneOptions.tint. */
+  readonly tint?: number | undefined;
   readonly greenness?: number | undefined;
   readonly center: GeodeticPosition;
   readonly looking: OpticalView;
@@ -126,7 +128,7 @@ interface Exposure {
 }
 
 interface Piece { readonly layer: number; readonly meanM: number; readonly minM: number; readonly maxM: number; readonly lampMean: readonly number[]; readonly waves: number | null; readonly groundKey: string; timeS: number; builtMs: number; usedMs: number }
-interface Wish { readonly key: string; readonly id: TileId; readonly seed: number; readonly yards: number; readonly scrub: number; readonly snowM: number; readonly greenness: number; readonly windSpeedMS: number; readonly timeS: number; readonly rank: number; readonly atMs: number }
+interface Wish { readonly key: string; readonly id: TileId; readonly seed: number; readonly yards: number; readonly scrub: number; readonly snowM: number; readonly tint: number; readonly greenness: number; readonly windSpeedMS: number; readonly timeS: number; readonly rank: number; readonly atMs: number }
 interface Program { readonly program: WebGLProgram; readonly at: (name: string) => WebGLUniformLocation | null }
 interface Target { readonly texture: WebGLTexture; readonly frame: WebGLFramebuffer; width: number; height: number }
 
@@ -338,7 +340,7 @@ export class GpuLive {
       // Ground that is only a little out of date gives way to ground that is missing.
       if (this.pieces.has(wish.key) && this.pending.size >= MOST_PENDING / 2) return;
       const { center } = tileFrame(wish.id), sideM = tileSceneSideM(tileFrame(wish.id));
-      if (!this.spend(missingTiles(center, sideM, PIECE_TILES), "map")) return; // Nothing less wanted may use up what this waits for.
+      if (!this.spend(missingTiles(center, sideM, PIECE_TILES, wish.tint > 0), "map")) return; // Nothing less wanted may use up what this waits for.
       this.wishes.delete(wish.key);
       this.pending.add(wish.key);
       void this.fetch(wish, center, sideM).catch((error: unknown) => {
@@ -461,8 +463,8 @@ export class GpuLive {
   }
 
   private async fetch(wish: Wish, center: GeodeticPosition, sideM: number): Promise<void> {
-    const { ground, key: groundKey } = await fetchGround(center, sideM, this.signal, PIECE_TILES);
-    const tile = await this.client.groundTile({ tile: wish.id, seed: wish.seed, yards: wish.yards, scrub: wish.scrub, snowM: wish.snowM, greenness: wish.greenness, timeS: wish.timeS, windSpeedMS: wish.windSpeedMS, ground, groundKey });
+    const { ground, key: groundKey } = await fetchGround(center, sideM, this.signal, PIECE_TILES, wish.tint > 0);
+    const tile = await this.client.groundTile({ tile: wish.id, seed: wish.seed, yards: wish.yards, scrub: wish.scrub, snowM: wish.snowM, tint: wish.tint, greenness: wish.greenness, timeS: wish.timeS, windSpeedMS: wish.windSpeedMS, ground, groundKey });
     if (!this.signal.aborted && !this.lost) this.store(wish.key, wish.id, tile, groundKey, wish.timeS);
   }
 
@@ -616,7 +618,7 @@ export class GpuLive {
   }
 
   private paint(view: GpuViewState, picture: GpuPicture, ahead: boolean): ReturnType<GpuLive["draw"]> | boolean {
-    const { gl } = this, { center, sizeM, looking, seed, frame, yards = YARDS, scrub = SCRUB, snowM = 0, greenness = 1 } = picture, now = performance.now();
+    const { gl } = this, { center, sizeM, looking, seed, frame, yards = YARDS, scrub = SCRUB, snowM = 0, tint = TINT, greenness = 1 } = picture, now = performance.now();
     const made = prepare({ seed, cells: 1, cellM: sizeM, sizeM }, { ...looking, ...picture.settings, seed }), { air, sun, moon, view: toSensor, sensor, atmosphere, rangeM } = made;
     const widthM = frame?.widthM ?? sizeM, gsdM = rangeM * sensor.ifovRad / (frame ? 1 : Math.sqrt(toSensor[2])), side = Math.max(16, Math.min(picture.mostPx, GPU_MOST_PX, Math.round(widthM / gsdM))), pixelM = widthM / side;
     const high = frame ? Math.max(1, Math.min(2 * GPU_MOST_PX, Math.round(frame.heightM / pixelM))) : side;
@@ -633,7 +635,7 @@ export class GpuLive {
       const near = Math.min(0.3 * depth, Math.max(0, view.relief.highM) * lean), far = Math.min(0.3 * depth, Math.max(0, -view.relief.lowM) * lean);
       return { rightE, rightN, awayE: -rightN, awayN: rightE, halfWide: widthM / 2 + 2 * pixelM, nearM: depth / 2 + near + 2 * pixelM, farM: depth / 2 + far + 2 * pixelM };
     })() : null;
-    const keyOf = (id: TileId) => `${id.z}/${id.x}/${id.y}|${seed}|${yards}|${scrub}|${snowM}|${greenness}|${windSpeedMS}`;
+    const keyOf = (id: TileId) => `${id.z}/${id.x}/${id.y}|${seed}|${yards}|${scrub}|${snowM}|${tint}|${greenness}|${windSpeedMS}`;
     /** The pieces a square about a point takes, and how many of them there are. */
     const level = (z: number, x = at.x, y = at.y, there = (id: TileId) => this.pieces.has(keyOf(id))) => {
       const n = 2 ** z, half = (sizeM / 2 + 2 * pixelM) / tileSideM(center.latitudeRad, z), ids: TileId[] = [];
@@ -671,7 +673,7 @@ export class GpuLive {
           piece.usedMs = now;
           if (!refresh || Math.abs(picture.timeS - piece.timeS) < STALE_CLOCK_S || now - piece.builtMs < STALE_WALL_MS) continue;
         }
-        this.wish({ key, id, seed, yards, scrub, snowM, greenness, windSpeedMS, timeS: picture.timeS, rank: piece ? 9 : rank + Math.min(0.9, middle(id) / 100), atMs: now });
+        this.wish({ key, id, seed, yards, scrub, snowM, tint, greenness, windSpeedMS, timeS: picture.timeS, rank: piece ? 9 : rank + Math.min(0.9, middle(id) / 100), atMs: now });
       }
     };
     const still = !skim && now - view.movedMs > STILL_MS, metresAMs = still || skim ? 0 : Math.hypot(view.speed.x, view.speed.y) * mapM;

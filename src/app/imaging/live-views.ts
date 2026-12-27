@@ -2,6 +2,7 @@
 import { geodeticToEcef } from "../../core/frames/geodesy.ts";
 import { ecefToLocal, localFrame } from "../../core/imaging/geometry.ts";
 import { tilePosition } from "../../core/imaging/ground-map.ts";
+import { TINT } from "../../core/imaging/scene.ts";
 import { TILE_CELLS, tileSideM } from "../../core/imaging/ground-tile.ts";
 import { neiSceneFromMission, neiToRgba } from "../../core/imaging/nei.ts";
 import { lightingRegime, meanStretch, type OpticalFrame, opticalStretch, type OpticalStretch, opticalToRgba } from "../../core/imaging/optical.ts";
@@ -367,7 +368,7 @@ export class LiveViews {
     viewOf(mission, shot, place, timeS); // Says so if the radar cannot see it.
     const sideM = patchSideM([reach(fromS), reach(toS)], sizeM, cellM);
     if (!this.spend(missingTiles(place.position, sideM, FRAME_TILES))) return null;
-    const { source } = await sceneOf(shot.ground, place, { sizeM: sideM, cellM, mostCells: Infinity, mostTiles: FRAME_TILES, signal: this.context.signal }), { receiverIds, systems, options, minDb, maxDb } = shot.sar!;
+    const { source } = await sceneOf({ ...shot.ground, tint: 0 }, place, { sizeM: sideM, cellM, mostCells: Infinity, mostTiles: FRAME_TILES, signal: this.context.signal }), { receiverIds, systems, options, minDb, maxDb } = shot.sar!;
     const { rgba, width, height, pixelM } = await this.client.liveSar(lane, source, { mission, transmitterId: shot.satelliteId, receiverIds, timeUnixS: timeS, systems, options: { ...options, pixelM: sizeM / this.cellsOf(view) / 2, maxPixels: Math.round(2 * sideM / cellM) } }, minDb, maxDb);
     const picture = new OffscreenCanvas(width, height);
     picture.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
@@ -520,7 +521,7 @@ export class LiveViews {
   }
   private pictureOf(view: Running, { place, sizeM, frame, looking, timeS, skim }: Look, scale: number): GpuPicture {
     const { shot } = view;
-    return { shot: shot.optical!, settings: cameraAt(shot.optical!, looking), seed: shot.ground.seed, yards: shot.ground.yards, scrub: shot.ground.scrub, snowM: shot.ground.snowM, greenness: shot.ground.greenness, looking, sharers: this.views.length, mostPx: this.acrossPx(view, frame, scale), center: place.position, sizeM, frame, timeS, anchorM: this.anchor(view, place), skim };
+    return { shot: shot.optical!, settings: cameraAt(shot.optical!, looking), seed: shot.ground.seed, yards: shot.ground.yards, scrub: shot.ground.scrub, snowM: shot.ground.snowM, tint: shot.ground.tint, greenness: shot.ground.greenness, looking, sharers: this.views.length, mostPx: this.acrossPx(view, frame, scale), center: place.position, sizeM, frame, timeS, anchorM: this.anchor(view, place), skim };
   }
   private gpuTakes(view: Running, timeUnixS: number): boolean { return this.gpuSight(view, timeUnixS) !== null || this.gpuLook(view, timeUnixS) !== null; }
   /** What a sensor sees where that is more than can be built, if the chip can draw it. */
@@ -580,7 +581,7 @@ export class LiveViews {
       if (look?.skim) canvas.dataset.behindS = (timeUnixS - look.timeS).toFixed(3); else delete canvas.dataset.behindS;
       const said = [look && shot.sensorFov ? partOf(look.place, frame?.widthM ?? look.sizeM, frame !== undefined) : "", lightOf(Math.asin(up / Math.hypot(e, n, up))), drawn.photo ? "Satellite photo" : "", look?.skim ? "Slowed" : ""].filter(Boolean).join("  ");
       if (view.caption.textContent !== said) view.caption.textContent = said;
-      this.creditPhotos(view, drawn.photo);
+      this.creditPhotos(view, drawn.photo || shot.ground.kind === "map" && (shot.ground.tint ?? TINT) > 0);
       view.credit.hidden = false;
     }
     if (drawnNow > 0) gpu.sent();
@@ -621,11 +622,11 @@ export class LiveViews {
     const mapped = shot.ground.kind === "map";
     const place = placeOf(mission, shot, timeUnixS), sizeM = sceneSizeM(shot, place), looking = viewOf(mission, shot, place, timeUnixS, shot.optical?.sun);
     const framed = shot.optical ? frameOf(shot.optical, [looking], sizeM, ownView(shot, [place])) : undefined, sideM = framed?.sideM ?? sizeM;
-    if (mapped && !this.spend(missingTiles(place.position, sideM, FRAME_TILES))) return null;
+    if (mapped && !this.spend(missingTiles(place.position, sideM, FRAME_TILES, !shot.sar && (shot.ground.tint ?? TINT) > 0))) return null;
     const base = { sizeM: sideM, mostCells: framed ? framedCells(cells, sideM, sizeM) : cells, mostTiles: FRAME_TILES, signal };
     if (shot.sar) {
       const { receiverIds, systems, options, minDb, maxDb } = shot.sar;
-      const { source } = await sceneOf(shot.ground, place, { ...base, cellM: 1.6, ...radarView(looking, options, 1.6) });
+      const { source } = await sceneOf({ ...shot.ground, tint: 0 }, place, { ...base, cellM: 1.6, ...radarView(looking, options, 1.6) });
       return { ...await this.client.liveSar(lane, source, { mission, transmitterId: shot.satelliteId, receiverIds, timeUnixS, systems, options: { ...options, pictureM: sizeM } }, minDb, maxDb), caption: "", mapped };
     }
     const { stretch } = shot.optical!, settings = cameraAt(shot.optical!, looking);

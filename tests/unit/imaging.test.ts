@@ -7,7 +7,7 @@ import { airMass, lightingRegime, renderOptical, opticalToRgba } from "../../src
 import { NEI_MATERIALS } from "../../src/core/imaging/mesh.ts";
 import { NEI_BLACK_POINT, NEI_SEA, NEI_SELF_FILL } from "../../src/core/imaging/nei.ts";
 import { bistaticSigma0, SAR_CORNERS, SAR_SHADOWS, SAR_WALLS, sarFromShares, sarShare, simulateSar, SPEED_OF_LIGHT_M_S, type SarCollectionOptions, type SarSurfaces } from "../../src/core/imaging/sar.ts";
-import { generateScene, MATERIAL, MATERIAL_PROPERTIES, SCENE_KINDS, seededRandom, type SyntheticScene, SCRUB, YARDS } from "../../src/core/imaging/scene.ts";
+import { generateScene, MATERIAL, MATERIAL_PROPERTIES, SCENE_KINDS, seededRandom, type SyntheticScene, SCRUB, TINT, YARDS } from "../../src/core/imaging/scene.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 
 const DEG = Math.PI / 180;
@@ -148,6 +148,7 @@ test("the imaging window starts with the tuned values", () => {
   assert.equal(Number(shown("img-scrub")) / 100, SCRUB);
   assert.equal(Number(shown("img-greenness")), 100);
   assert.equal(Number(shown("img-snow")), 0);
+  assert.equal(Number(shown("img-tint")) / 100, TINT);
   const rgb = (id: string) => shown(id).split(",").map(part => Math.round(Number(part) * 1000) / 1e5);
   for (const [id, name] of [["white", "whiteTile"], ["black", "blackTile"], ["wing", "wingTop"], ["radiator", "radiator"], ["liner", "bayLiner"], ["cell", "solarCell"], ["array-frame", "arrayFrame"]] as const) assert.deepEqual(rgb(`img-nei-${id}`), [...NEI_MATERIALS[name].albedo], name);
   assert.deepEqual(rgb("img-nei-sea"), [...NEI_SEA]);

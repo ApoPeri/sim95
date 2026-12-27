@@ -423,12 +423,35 @@ async function fakePhotos(page: Page): Promise<string[]> {
   return asked;
 }
 
+const setTint = (page: Page, percent: string) => page.locator("#img-tint").evaluate((node: HTMLInputElement, value) => { node.value = value; node.dispatchEvent(new Event("change", { bubbles: true })); }, percent);
+
+test("a still on real ground asks for a few photos to tint it by and credits them; at 0 % it asks for none", async ({ page }) => {
+  await fakeMap(page);
+  await page.goto("/");
+  const asked = await fakePhotos(page), status = page.locator("#img-status");
+  await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  // The picture the window opens with comes first.
+  await expect(status).toContainText(/GSD|pixel|sees/, { timeout: 60_000 });
+  await setTint(page, "0");
+  asked.length = 0;
+  await page.getByRole("button", { name: "London", exact: true }).click();
+  await expect(status).toContainText(/scene/, { timeout: 60_000 });
+  await expect(status).not.toContainText("Copernicus");
+  expect(asked).toEqual([]);
+  await setTint(page, "80");
+  await expect(status).toContainText("modified Copernicus Sentinel data 2016", { timeout: 60_000 });
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.length).toBeLessThan(10);
+});
+
 test("until its ground is built the chip's view is a satellite photo, and says so with its credit", async ({ page }) => {
   test.slow();
   await fakeMap(page);
   await page.goto(CHIP);
   const asked = await fakePhotos(page);
   await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  // The ground's own colours need photos too: here only the view's count.
+  await setTint(page, "0");
   await page.getByRole("button", { name: "London", exact: true }).click();
   await expect(page.locator("#img-status")).toContainText(/scene/, { timeout: 60_000 });
   for (const id of ["img-opt-sun-override", "img-opt-north"]) await page.locator(`#${id}`).evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -456,6 +479,8 @@ test("a view the satellite carries along has a coarser photo under the next ones
   await page.goto(`${CHIP}${CHIP.includes("?") ? "&" : "?"}scenario=/down.json`);
   const asked = await fakePhotos(page), zooms = () => new Set(asked.map(url => Number(/\/(\d+)\/\d+\/\d+\.jpg/.exec(url)![1])));
   await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  // The ground's own colours need photos too: here only the view's count.
+  await setTint(page, "0");
   await page.locator("#img-target").selectOption(`imaging:boresight:${seventh.sensors[0].id}`);
   await page.locator("#img-scene").selectOption("map");
   await page.locator("#img-opt-sun-override").evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });

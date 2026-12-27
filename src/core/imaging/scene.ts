@@ -1,6 +1,6 @@
 import type { GeodeticPosition } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
-import type { GroundArea, GroundBuilding, GroundLine, GroundMap, LocalPath } from "./ground-map.ts";
+import type { GroundArea, GroundBuilding, GroundLine, GroundMap, GroundPhoto, LocalPath } from "./ground-map.ts";
 
 /**
  * Synthetic ground scenes for the imaging simulators.
@@ -1091,7 +1091,7 @@ const STRAW: Rgb = [0.15, 0.128, 0.078], PASTURE: Rgb = [0.062, 0.082, 0.038];
 const WORN_ASPHALT: Rgb = [0.14, 0.128, 0.108], SLAB_M = [108, 68] as const, ASPHALT_SHARE = 0.38;
 
 /** Returns the map's height at the centre, which the terrain counts from. */
-function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, greenness: number, scrub: number, snowM: number): number {
+function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, greenness: number, scrub: number, snowM: number, tint: number): number {
   const { n } = b;
   let datum = 0;
   // Reflectance from the region's colour seen from orbit: linear, less the haze that lifts it.
@@ -1433,7 +1433,51 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
     if (place < ROAD_RANK.indexOf("minor") || way.bridge) continue;
     drive(b, way.path, way.key, { spacingM: busy ? 45 : 90, laneM: Math.min(2.2, ROAD_WIDTH_M[way.kind]! / 4), speedMS: ROAD_SPEED_MS[way.kind] ?? 8, truckShare: busy ? 0.12 : 0 }, timeS);
   }
+  if (map.photo && tint > 0) tintGround(b, map.photo, tint, tint * Math.max(0, 1 - Math.abs(greenness - 1)));
   return datum;
+}
+
+/** Default share of a photo's colour that natural ground takes. */
+export const TINT = 0.8;
+/** How far a photo's pixel is spread over the ground's own detail: finer than this is ours, broader is the photo's, m. No more than a tile's rim, in cells. */
+const TINT_REACH_M = 15, TINT_MOST_CELLS = 8;
+/** What a wood of ours looks like from above, its crowns' own shade included, and the most a photo changes open ground, woods and water by either way: a tree on a pale field is no paler for it. */
+const WOOD_SEEN: Rgb = [0.023, 0.037, 0.0145], TINT_MOST = [3, 1.5, 1.8] as const;
+/** Sky that water mirrors, in a photo's reflectance. */
+const SKY_ON_WATER: Rgb = [0.026, 0.031, 0.037];
+
+/** Gives natural ground the broad colours a satellite photo shows there, under the detail it has. Open ground less so in a season that is not the photo's. */
+function tintGround(b: Builder, photo: GroundPhoto, strength: number, openStrength: number): void {
+  const { n } = b, reach = Math.max(1, Math.min(TINT_MOST_CELLS, Math.round(TINT_REACH_M / b.cellM))), open = new Uint8Array(n * n), sums = [0, 1, 2, 3].map(() => new Float64Array((n + 1) * (n + 1)));
+  for (let index = 0; index < n * n; index += 1) {
+    const material = b.material[index]!, at = index * 3;
+    // Snow is the season's, not the photo's.
+    if (b.built[index]! > 0 || b.albedo[at]! + b.albedo[at + 1]! + b.albedo[at + 2]! > 1.5) continue;
+    open[index] = material === MATERIAL.grass || material === MATERIAL.soil || material === MATERIAL.sand || material === MATERIAL.rock ? 1 : material === MATERIAL.forest ? 2 : material === MATERIAL.water ? 3 : 0;
+  }
+  for (let iy = 0; iy < n; iy += 1) {
+    const run = [0, 0, 0, 0];
+    for (let ix = 0; ix < n; ix += 1) {
+      const index = iy * n + ix;
+      if (open[index] === 1) { for (let band = 0; band < 3; band += 1) run[band]! += b.albedo[index * 3 + band]!; run[3]! += 1; }
+      for (let k = 0; k < 4; k += 1) sums[k]![(iy + 1) * (n + 1) + ix + 1] = sums[k]![iy * (n + 1) + ix + 1]! + run[k]!;
+    }
+  }
+  const { rgb, side, spanM } = photo, over = (k: number, x0: number, y0: number, x1: number, y1: number) => { const sum = sums[k]!, w = n + 1; return sum[y1 * w + x1]! - sum[y0 * w + x1]! - sum[y1 * w + x0]! + sum[y0 * w + x0]!; };
+  for (let iy = 0; iy < n; iy += 1) {
+    const fy = Math.max(0, Math.min(side - 1.001, (northOf(b, iy) / spanM + 0.5) * (side - 1))), y = Math.floor(fy), ty = fy - y, y0 = Math.max(0, iy - reach), y1 = Math.min(n, iy + reach + 1);
+    for (let ix = 0; ix < n; ix += 1) {
+      const index = iy * n + ix, kind = open[index]!;
+      if (kind === 0) continue;
+      const fx = Math.max(0, Math.min(side - 1.001, (eastOf(b, ix) / spanM + 0.5) * (side - 1))), x = Math.floor(fx), tx = fx - x, p = (y * side + x) * 3, q = p + side * 3, x0 = Math.max(0, ix - reach), x1 = Math.min(n, ix + reach + 1), count = kind === 1 ? over(3, x0, y0, x1, y1) : 0, most = TINT_MOST[kind - 1]!;
+      for (let band = 0; band < 3; band += 1) {
+        const seen = (rgb[p + band]! * (1 - tx) + rgb[p + 3 + band]! * tx) * (1 - ty) + (rgb[q + band]! * (1 - tx) + rgb[q + 3 + band]! * tx) * ty, at = index * 3 + band, own = b.albedo[at]!;
+        if (!(seen > 0) || !(own > 0)) continue;
+        const change = kind === 1 ? seen / (over(band, x0, y0, x1, y1) / count) : kind === 2 ? seen / WOOD_SEEN[band]! : Math.max(0.003, seen - SKY_ON_WATER[band]!) / own;
+        b.albedo[at] = Math.min(0.95, own * Math.max(1 / most, Math.min(most, change)) ** (kind === 1 ? openStrength : strength));
+      }
+    }
+  }
 }
 
 /** Typical speeds by road class, m/s. */
@@ -1509,6 +1553,8 @@ export interface MapSceneOptions extends Omit<SceneOptions, "kind" | "center"> {
   readonly greenness?: number;
   /** How far above its usual height for the latitude the snow line lies, and the tree line with it, m. Default 0. */
   readonly snowM?: number;
+  /** How far natural ground takes the colours of the map's satellite photo, where it has one, 0–1. Default TINT. */
+  readonly tint?: number;
 }
 
 /**
@@ -1523,7 +1569,7 @@ export function generateMapScene(map: GroundMap, options: MapSceneOptions = {}):
   const [east, north] = options.anchorM ?? [0, 0], [groundE, groundN] = options.groundM ?? [0, 0];
   anchorE = groundE + east; anchorN = groundN + north;
   let datumM = 0;
-  try { datumM = buildMap(b, map, options.timeS ?? 0, options.yards ?? YARDS, options.greenness ?? 1, options.scrub ?? SCRUB, options.snowM ?? 0); } finally { anchorE = 0; anchorN = 0; }
+  try { datumM = buildMap(b, map, options.timeS ?? 0, options.yards ?? YARDS, options.greenness ?? 1, options.scrub ?? SCRUB, options.snowM ?? 0, options.tint ?? TINT); } finally { anchorE = 0; anchorN = 0; }
   return { ...finishScene(b, "map", map.center), anchorM: [east, north], datumM };
 }
 

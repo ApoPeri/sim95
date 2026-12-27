@@ -13,7 +13,7 @@ import { ecefToLocal, localFrame } from "../../core/imaging/geometry.ts";
 import { geodeticToEcef } from "../../core/frames/geodesy.ts";
 import { type LiveView, LiveViews } from "../imaging/live-views.ts";
 import { LIGHTS, PLACES, WEATHERS } from "../imaging/presets.ts";
-import { PHOTO_CREDIT, TERRAIN_CREDIT, tileCount } from "../imaging/map-source.ts";
+import { PHOTO_NOTE, TERRAIN_CREDIT, tileCount } from "../imaging/map-source.ts";
 import { GPU_LEAST_SUN_RAD, GPU_MOST_PX, type GpuViewState, newGpuViewState } from "../imaging/gpu-live.ts";
 import { outlined, type Sight, sightOf } from "../imaging/sight.ts";
 import { widerSight } from "../../core/imaging/sensor-view.ts";
@@ -133,7 +133,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     targetId: select(targetField()).value, targetName: select(targetField()).value === ANY_PLACE ? PLACES.find(item => item.place === input("img-place").value.trim())?.name ?? input("img-place").value.trim() : nameIn(targetField()),
     place: input("img-place").value, sizeM: readNumber("img-size"), sensorFov: matchable() && input("img-sensor-fov").checked,
   });
-  const ground = (): Ground => ({ kind: select("img-scene").value as Ground["kind"], seed: Math.round(readNumber("img-seed")), yards: readNumber("img-yards") / 100, scrub: readNumber("img-scrub") / 100, snowM: readNumber("img-snow"), greenness: readNumber("img-greenness") / 100 });
+  const ground = (): Ground => ({ kind: select("img-scene").value as Ground["kind"], seed: Math.round(readNumber("img-seed")), yards: readNumber("img-yards") / 100, scrub: readNumber("img-scrub") / 100, snowM: readNumber("img-snow"), tint: readNumber("img-tint") / 100, greenness: readNumber("img-greenness") / 100 });
 
   let txSeen = "";
   const populateReceivers = (): void => {
@@ -397,14 +397,13 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
 
   /** The scene of a still, saying so while its map is fetched. */
   const still = async (at: Aim, place: Place, cellM: number, mostCells: number, sizeM = sceneSizeM(at, place), view?: SceneRequest["view"]) => {
-    const under = ground();
+    const under = at.mode === "sar" ? { ...ground(), tint: 0 } : ground();
     if (under.kind === "map") status("Fetching the map…");
     const made = await sceneOf(under, place, { sizeM, cellM, mostCells, signal: context.signal, ...(view ? { view } : {}) });
     status(at.mode === "sar" ? "Simulating SAR collection…" : "Rendering…");
     return made;
   };
 
-  const PHOTO_NOTE = PHOTO_CREDIT.map(({ text, href }) => href ? `${text} (${href})` : text).join("");
   /** All that a sensor sees, in perspective: on the graphics chip from satellite photos, or by the processor from the globe's own map. */
   const sightPicture = async (sighted: Sight, lens: OpticalShot, seed: number, state?: GpuViewState): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; photo: boolean; terrain: boolean }> => {
     const { sight, look, looking } = sighted, across = framedAcross(GPU_MOST_PX, { widthM: sight.halfWide, heightM: sight.halfTall }), chip = await views.chipSoon();
@@ -473,7 +472,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const chip = await views.chipSoon();
     if (!chip) return false;
     status("Fetching the satellite photo…");
-    const made = await chip.still({ shot: lens, settings: cameraAt(lens, view), seed: ground().seed, yards: ground().yards, scrub: ground().scrub, snowM: ground().snowM, greenness: ground().greenness, center: place.position, looking: view, sizeM, mostPx: GPU_MOST_PX, timeS: time, anchorM: [0, 0] });
+    const made = await chip.still({ shot: lens, settings: cameraAt(lens, view), seed: ground().seed, yards: ground().yards, scrub: ground().scrub, snowM: ground().snowM, tint: ground().tint, greenness: ground().greenness, center: place.position, looking: view, sizeM, mostPx: GPU_MOST_PX, timeS: time, anchorM: [0, 0] });
     if (!made) return false;
     const { picture } = made;
     lastOptical = null;

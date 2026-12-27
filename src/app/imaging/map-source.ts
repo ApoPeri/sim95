@@ -2,7 +2,7 @@
 // and heights from the Terrain Tiles open data set. Both are public, need no key and answer any
 // website. The requests name tiles a kilometre or two across and carry nothing about the mission;
 // they are only made when a real-map scene is asked for.
-import { type ElevationTile, type GroundTiles, type TileId, tilesAround } from "../../core/imaging/ground-map.ts";
+import { type ElevationTile, type GroundTiles, type PhotoTile, type TileId, tilesAround } from "../../core/imaging/ground-map.ts";
 import { decodeHeights, type Heights } from "../../core/imaging/hills.ts";
 import type { GeodeticPosition } from "../../core/types.ts";
 
@@ -40,6 +40,8 @@ export const PHOTO_LEAST_ZOOM = 4, PHOTO_MOST_ZOOM = 14;
 export const PHOTO_CREDIT: readonly { readonly text: string; readonly href?: string }[] = [
   { text: "Photo: " }, { text: "EOxCloudless", href: "https://cloudless.eox.at" }, { text: " by EOX (modified Copernicus Sentinel data 2016), " }, { text: "CC BY 4.0", href: "https://creativecommons.org/licenses/by/4.0/" },
 ];
+/** The same in one line. */
+export const PHOTO_NOTE = PHOTO_CREDIT.map(({ text, href }) => href ? `${text} (${href})` : text).join("");
 /** One photo tile, 256 pixels a side, rows from the south. */
 export async function fetchPhoto({ z, x, y }: TileId, signal: AbortSignal): Promise<ImageBitmap> {
   const response = await fetch(`${PHOTO_TILES}/${z}/${y}/${x}.jpg`, { signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]), credentials: "omit" });
@@ -75,6 +77,9 @@ function featureTiles(signal: AbortSignal): Promise<string> {
 async function pixels(blob: Blob): Promise<ImageData> {
   // Heights are coded in the exact pixel values: no colour management.
   const bitmap = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+  return pixelsOf(bitmap);
+}
+function pixelsOf(bitmap: ImageBitmap): ImageData {
   const canvas = document.createElement("canvas");
   canvas.width = bitmap.width; canvas.height = bitmap.height;
   const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -126,7 +131,7 @@ const reachesSea = ({ rgba }: ElevationTile): boolean => { for (let k = 0; k < r
 const MOST_TILES = 16;
 const featureIds = (center: GeodeticPosition, sizeM: number, most = MOST_TILES): TileId[] => tilesAround(center, sizeM + 80, FEATURE_ZOOM, most);
 const elevationIds = (center: GeodeticPosition, sizeM: number, most = MOST_TILES): TileId[] => tilesAround(center, sizeM * 1.1, FEATURE_ZOOM, most);
-const nameOf = (kind: "features" | "elevation", tile: TileId): string => `${kind}/${tile.z}/${tile.x}/${tile.y}`;
+const nameOf = (kind: "features" | "elevation" | "photo", tile: TileId): string => `${kind}/${tile.z}/${tile.x}/${tile.y}`;
 const namesOf = (center: GeodeticPosition, sizeM: number, most?: number): string[] => [...featureIds(center, sizeM, most).map(tile => nameOf("features", tile)), ...elevationIds(center, sizeM, most).map(tile => nameOf("elevation", tile))];
 
 /** How many tiles a set of views needs in all. */
@@ -135,11 +140,32 @@ export function tileCount(centers: readonly GeodeticPosition[], sizeM: number): 
 }
 
 /** How many tiles of a view would have to be fetched. */
-export function missingTiles(center: GeodeticPosition, sizeM: number, most?: number): number {
-  return namesOf(center, sizeM, most).filter(name => !kept.has(name)).length;
+export function missingTiles(center: GeodeticPosition, sizeM: number, most?: number, tinted = false): number {
+  const names = namesOf(center, sizeM, most);
+  if (tinted && performance.now() >= noTintUntilMs) names.push(...tintIds(center, sizeM, most).map(tile => nameOf("photo", tile)));
+  return names.filter(name => !kept.has(name)).length;
 }
 
-export async function fetchGround(center: GeodeticPosition, sizeM: number, signal: AbortSignal, most = MOST_TILES): Promise<GroundResult> {
+/** Ground is built without its photo's colours if that takes longer, ms. */
+const TINT_PATIENCE_MS = 4000;
+/** After photos that did not come none are asked for so long, or every piece of ground would wait for them, ms. */
+const TINT_PAUSE_MS = 60_000;
+let noTintUntilMs = 0;
+const tintIds = (center: GeodeticPosition, sizeM: number, most = MOST_TILES): TileId[] => tilesAround(center, sizeM * 1.1 + 100, PHOTO_MOST_ZOOM, most);
+/** The photos to tint a place's ground by: all of them or none, or a patch would stand out. */
+async function tintPhotos(center: GeodeticPosition, sizeM: number, signal: AbortSignal, most: number): Promise<PhotoTile[]> {
+  if (performance.now() < noTintUntilMs) return [];
+  try {
+    const patience = AbortSignal.any([signal, AbortSignal.timeout(TINT_PATIENCE_MS)]);
+    return await inTurn(tintIds(center, sizeM, most), tile => keep(nameOf("photo", tile), async () => ({ tile, side: 256, rgba: pixelsOf(await fetchPhoto(tile, patience)).data })));
+  } catch {
+    if (!signal.aborted) noTintUntilMs = performance.now() + TINT_PAUSE_MS;
+    return [];
+  }
+}
+
+/** `tinted`: with the satellite photos that natural ground takes its colours from. */
+export async function fetchGround(center: GeodeticPosition, sizeM: number, signal: AbortSignal, most = MOST_TILES, tinted = false): Promise<GroundResult> {
   const features = (async () => {
     try {
       const url = await featureTiles(signal);
@@ -174,11 +200,11 @@ export async function fetchGround(center: GeodeticPosition, sizeM: number, signa
   const heights = heightTiles(elevationIds(center, sizeM, most));
   // One coarse tile, kept for the whole region, tells how deep the sea is.
   const depths = heights.then(tiles => tiles.some(reachesSea) ? heightTiles(tilesAround(center, sizeM * 1.1, SEA_BED_ZOOM, 4)) : []);
-  const [parts, elevation, seaBed, regionRgb] = await Promise.all([features, heights, depths, regionColour(center)]);
+  const [parts, elevation, seaBed, regionRgb, photos] = await Promise.all([features, heights, depths, regionColour(center), tinted ? tintPhotos(center, sizeM, signal, most) : []]);
   signal.throwIfAborted();
   return {
-    key: [...parts.map(part => `${part.tile.z}/${part.tile.x}/${part.tile.y}`), elevation.length, seaBed.length, regionRgb?.map(value => value.toFixed(3)).join(",")].join("|"),
-    ground: { features: parts, elevation, seaBed, regionRgb },
+    key: [...parts.map(part => `${part.tile.z}/${part.tile.x}/${part.tile.y}`), elevation.length, seaBed.length, photos.length, regionRgb?.map(value => value.toFixed(3)).join(",")].join("|"),
+    ground: { features: parts, elevation, seaBed, regionRgb, photos },
     note: elevation.length > 0 ? "" : "No terrain heights: level ground.",
   };
 }

@@ -6,13 +6,13 @@ import { groundElevation } from "../../core/imaging/ground-map.ts";
 import { groundAnchor } from "../../core/imaging/ground-tile.ts";
 import { type OpticalFrame, type OpticalRenderOptions, opticalViewFromMission, sceneSideFor, sceneSideOver } from "../../core/imaging/optical.ts";
 import { sarSceneSide } from "../../core/imaging/sar.ts";
-import { MAX_SCENE_CELLS, type SceneKind, SCRUB, YARDS } from "../../core/imaging/scene.ts";
+import { MAX_SCENE_CELLS, type SceneKind, SCRUB, TINT, YARDS } from "../../core/imaging/scene.ts";
 import { radarLooksAside, radarSideView, sensorGroundView } from "../../core/imaging/sensor-view.ts";
 import { type SpaceLook, spaceLook } from "../../core/imaging/space-view.ts";
 import type { GeodeticPosition, GroundAsset, Mission, Vector3 } from "../../core/types.ts";
 import { format } from "../dom.ts";
 import type { SarJob, SceneSource } from "./imaging-protocol.ts";
-import { fetchGround, MAP_ATTRIBUTION } from "./map-source.ts";
+import { fetchGround, MAP_ATTRIBUTION, PHOTO_NOTE } from "./map-source.ts";
 import { parsePlace } from "./place.ts";
 
 export type Mode = "optical" | "sar" | "nei";
@@ -45,7 +45,7 @@ export interface Aim {
   /** The picture takes in what the sensor sees, whatever sizeM says. */
   readonly sensorFov?: boolean;
 }
-export interface Ground { readonly kind: SceneKind | "map"; readonly seed: number; /** MapSceneOptions.yards. */ readonly yards?: number; /** MapSceneOptions.scrub. */ readonly scrub?: number; /** MapSceneOptions.snowM. */ readonly snowM?: number; /** MapSceneOptions.greenness. */ readonly greenness?: number }
+export interface Ground { readonly kind: SceneKind | "map"; readonly seed: number; /** MapSceneOptions.yards. */ readonly yards?: number; /** MapSceneOptions.scrub. */ readonly scrub?: number; /** MapSceneOptions.snowM. */ readonly snowM?: number; /** MapSceneOptions.tint. */ readonly tint?: number; /** MapSceneOptions.greenness. */ readonly greenness?: number }
 export interface OpticalShot {
   readonly settings: Pick<OpticalRenderOptions, "sensor" | "atmosphere" | "shadows">;
   readonly sun: { readonly elevationRad: number; readonly azimuthRad: number } | undefined;
@@ -183,13 +183,13 @@ export const radarView = ({ sensorLocalM }: Pick<OpticalView, "sensorLocalM">, {
 
 /** `marginCells`: for a picture laid out on the ground, what of the scene lies outside it. */
 export async function sceneOf(ground: Ground, place: Place, request: SceneRequest): Promise<{ source: SceneSource; note: string; marginCells: number }> {
-  const { sizeM: askedM, motion, view } = request, { kind, seed, yards = YARDS, scrub = SCRUB, greenness = 1, snowM = 0 } = ground, { latitudeRad, longitudeRad, heightM } = place.position, center = { latitudeRad, longitudeRad, heightM };
+  const { sizeM: askedM, motion, view } = request, { kind, seed, yards = YARDS, scrub = SCRUB, greenness = 1, snowM = 0, tint = TINT } = ground, { latitudeRad, longitudeRad, heightM } = place.position, center = { latitudeRad, longitudeRad, heightM };
   let sizeM = askedM, cells = Math.min(request.mostCells, Math.max(64, Math.round(sizeM / request.cellM))), marginCells = 0;
   const wide = place.widthM && place.widthM > sizeM + 100 ? `Footprint ${format(place.widthM / 1000, 1)} km  scene ${format(sizeM / 1000, 1)} km` : "";
   // Synthetic scenes are the same wherever they stand, and nothing in them moves but the sea.
   if (kind !== "map") return { source: { key: [latitudeRad, longitudeRad, heightM, kind, sizeM, seed, cells].join("|"), kind, center, sizeM, cells, seed }, note: wide, marginCells };
   const groundM = groundAnchor(motion?.from ?? center);
-  const groundOver = (sideM: number) => fetchGround(center, sideM, request.signal, request.mostTiles);
+  const groundOver = (sideM: number) => fetchGround(center, sideM, request.signal, request.mostTiles, tint > 0);
   let fetched = await groundOver(sizeM);
   /** What a radar needs: looks farther out for as long as ground at the edge of what it knows still falls in the picture. */
   const radarNeedM = async (toRadar: Vector3, widest: number): Promise<number> => {
@@ -226,6 +226,6 @@ export async function sceneOf(ground: Ground, place: Place, request: SceneReques
   }
   cells = view?.frame ? Math.min(MAX_SCENE_CELLS, Math.round(cells * sizeM / askedM)) : cells + 2 * marginCells;
   const { ground: tiles, key: groundKey, note } = fetched;
-  const key = [latitudeRad, longitudeRad, heightM, groundKey, sizeM, seed, yards, scrub, greenness, snowM, cells, motion?.timeS ?? 0, motion?.anchorM.join() ?? "", groundM.join()].join("|");
-  return { source: { key, kind, center, sizeM, cells, seed, yards, scrub, greenness, snowM, ground: tiles, groundKey, groundM, ...(motion ? { timeS: motion.timeS, anchorM: motion.anchorM } : {}) }, note: [wide, note, `Map: ${MAP_ATTRIBUTION}`].filter(Boolean).join("\n"), marginCells };
+  const key = [latitudeRad, longitudeRad, heightM, groundKey, sizeM, seed, yards, scrub, greenness, snowM, tint, cells, motion?.timeS ?? 0, motion?.anchorM.join() ?? "", groundM.join()].join("|");
+  return { source: { key, kind, center, sizeM, cells, seed, yards, scrub, greenness, snowM, tint, ground: tiles, groundKey, groundM, ...(motion ? { timeS: motion.timeS, anchorM: motion.anchorM } : {}) }, note: [wide, note, `Map: ${MAP_ATTRIBUTION}`, tiles.photos?.length ? PHOTO_NOTE : ""].filter(Boolean).join("\n"), marginCells };
 }

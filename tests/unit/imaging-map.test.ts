@@ -242,3 +242,19 @@ test("busy industrial land has goods and vehicles in its yards, empty industrial
   assert.equal(busy.material[Math.floor(370 * 400 + 370)], MATERIAL.runway);
   for (let index = 0; index < busy.surfaceM.length; index += 1) if (busy.material[index] === MATERIAL.metal) assert.ok(busy.surfaceM[index]! - busy.terrainM[index]! < 5.3, "stacks of at most two");
 });
+
+test("natural ground takes the broad colours of a satellite photo and keeps its own detail; roads and a season asked for do not", () => {
+  const side = 45, spanM = 440, rgb = new Float32Array(side * side * 3), brown = [0.2, 0.13, 0.09], green = [0.03, 0.07, 0.035], cells = 200;
+  for (let k = 0; k < side * side; k += 1) rgb.set(k % side < side / 2 ? brown : green, k * 3);
+  const lines = [{ layer: "transportation", kind: "primary", path: new Float32Array([-200, 0, 200, 0]) }] as unknown as GroundMap["lines"];
+  const scene = (photo: boolean, options: { tint?: number; greenness?: number } = {}) => generateMapScene({ center, areas: [], buildings: [], lines, elevation: null, regionRgb: null, ...(photo ? { photo: { rgb, side, spanM } } : {}) }, { sizeM: 400, cells, seed: 3, scrub: 0, ...options });
+  const mean = ({ albedo, material }: ReturnType<typeof scene>, from: number, to: number, kind: number) => [0, 1, 2].map(band => { let sum = 0, count = 0; for (let k = 0; k < material.length; k += 1) if (material[k] === kind && k % cells >= from && k % cells < to) { sum += albedo[k * 3 + band]!; count += 1; } return sum / count; });
+  const full = scene(true, { tint: 1 }), plain = scene(false);
+  for (const [want, from, to] of [[brown, 10, 80], [green, 120, 190]] as const) mean(full, from, to, MATERIAL.grass).forEach((value, band) => assert.ok(Math.abs(value / want[band]! - 1) < 0.15, `${value} for ${want[band]}`));
+  // Next cells differ as much as they did.
+  const rough = ({ albedo, material }: ReturnType<typeof scene>) => { let sum = 0, count = 0; for (let k = 1; k < material.length; k += 1) if (k % cells > 10 && k % cells < 80 && material[k] === MATERIAL.grass && material[k - 1] === MATERIAL.grass) { sum += Math.abs(Math.log(albedo[k * 3 + 1]! / albedo[k * 3 - 2]!)); count += 1; } return sum / count; };
+  assert.ok(rough(full) > 0.8 * rough(plain), `${rough(full)} of ${rough(plain)}`);
+  assert.deepEqual(mean(full, 0, cells, MATERIAL.asphalt), mean(plain, 0, cells, MATERIAL.asphalt));
+  assert.deepEqual(scene(true, { tint: 0 }).albedo, plain.albedo);
+  assert.deepEqual(scene(true, { greenness: 0 }).albedo, scene(false, { greenness: 0 }).albedo);
+});

@@ -5,6 +5,7 @@ import { BUILT_FLAG, HEADING_KNOWN, HEIGHT_STEP_M, LAMP_MOST, MOST_ROUGHNESS, TI
 import { HEIGHT_BLOCK_CELLS, NATURAL } from "../../core/imaging/geometry.ts";
 import { AEROSOL_ASYMMETRY, AEROSOL_SINGLE_SCATTER_ALBEDO, BAY_M, FLOOR_M, FOAM_REFLECTANCE, GLASS, NIGHT_SKY_RATIO, ROOM_LIGHT, SKYGLOW, STREET_REFLECTANCE, SUNWARD_SKY, TWILIGHT_DECADES_PER_DEG, TWILIGHT_REFERENCE_DEG, WALL_COLOURS } from "../../core/imaging/optical.ts";
 import { HILL_WINDOW } from "../../core/imaging/hills.ts";
+import { PHOTO_COLOUR as COLOUR, PHOTO_GAIN as GAIN, PHOTO_HAZE as HAZE } from "../../core/imaging/ground-map.ts";
 import { DEEP_SEA, MATERIAL, MATERIAL_PROPERTIES } from "../../core/imaging/scene.ts";
 
 /** Pieces a side of the window of ground a picture can draw on. */
@@ -15,7 +16,9 @@ export const SUPERSAMPLE = 2;
 export const AUREOLE_STEP = 4;
 
 /** A photo's value from 0 to 1 is about this much reflectance (Sentinel-2's own colour pictures have 0.3558), less what haze adds in each band. Its colours come enriched: some of that is taken out. */
-const PHOTO_GAIN = "0.36", PHOTO_HAZE = "0.0, 0.002, 0.016", PHOTO_COLOUR = "0.7";
+const PHOTO_GAIN = String(GAIN), PHOTO_HAZE = HAZE.join(", "), PHOTO_COLOUR = String(COLOUR);
+/** The globe's own day map, the same way. */
+const DAY_GAIN = "0.36";
 
 const HEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2DArray; precision highp sampler2D;`;
@@ -477,7 +480,7 @@ void main() {
   // The whole Earth's own map stands in where there is no photo.
   vec2 world = vec2(longitude / (2.0 * PI) + 0.5, 0.5 - latitude / PI); float level = max(0.0, log2(stepM / 9784.0));
   vec3 haze = vec3(${PHOTO_HAZE});
-  if (photo.a < 0.5) { photo.rgb = textureLod(dayMap, world, level).rgb * ${PHOTO_GAIN}; haze = vec3(0.0); }
+  if (photo.a < 0.5) { photo.rgb = textureLod(dayMap, world, level).rgb * ${DAY_GAIN}; haze = vec3(0.0); }
   vec4 cell = photoGround(photo.rgb, haze); photo.rgb = max(vec3(0.005), photo.rgb - haze); vec3 albedo = cell.rgb; float wet = cell.a, sunOn = max(0.0, sunUp), open = 1.0;
   if (hills == 1) {
     // The lie of the land, and the shadows of hills. Water is level.
