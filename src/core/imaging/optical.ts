@@ -127,6 +127,8 @@ export interface OpticalImage {
   readonly lighting: LightingRegime;
   /** At-sensor radiance of a white surface in this light (level ground, or the mix of ground and walls a frame sees) per band, relative to green: what to divide by for neutral greys. */
   readonly whiteBalance: readonly [number, number, number];
+  /** The air's own light in the picture, digital numbers a band: a display takes off no more than that as haze. */
+  readonly mostHaze: readonly [number, number, number];
   readonly geometry: {
     readonly rangeM: number;
     readonly viewZenithRad: number;
@@ -877,6 +879,7 @@ export function exposeOptical(scene: OpticalPatch, options: OpticalRenderOptions
   const { gain, fixedGain } = detectorGain(greens, sensor, dark);
   const maxDn = 2 ** sensor.bits - 1;
   const gaussian = gaussianTable(), random = seededRandom((options.noiseSeed ?? seed) + 99), { fullWellElectrons } = sensor, readVariance = sensor.readNoiseElectrons ** 2;
+  const inDn = (radiance: number) => radiance * gain / fullWellElectrons * maxDn;
   const dn = new Uint16Array(side * high * 3);
   let signalSum = 0, noiseSum = 0, saturated = 0, greenSum = 0;
   const record = (index: number): number => {
@@ -904,6 +907,7 @@ export function exposeOptical(scene: OpticalPatch, options: OpticalRenderOptions
   return {
     width: side, height: high, pixelM, bits: sensor.bits, dn, radiance,
     lighting: lightingRegime(sunAngles.elevationRad), whiteBalance,
+    mostHaze: [inDn(air.path[0]!), inDn(air.path[1]!), inDn(air.path[2]!)],
     geometry: {
       rangeM, viewZenithRad: Math.PI / 2 - viewAngles.elevationRad, viewAzimuthRad: viewAngles.azimuthRad,
       sunElevationRad: sunAngles.elevationRad, sunAzimuthRad: sunAngles.azimuthRad,
