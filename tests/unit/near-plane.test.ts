@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { coneWallDistance } from "../../src/app/viewer/near-plane.ts";
+import { coneWallDistance, leastConeWallDistance } from "../../src/app/viewer/near-plane.ts";
+import { seededRandom } from "../../src/core/imaging/scene.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 
 const deg = Math.PI / 180;
@@ -29,4 +30,16 @@ test("cone wall distance outside, inside and along the cone", () => {
   assert.ok(coneWallDistance([3.805, radius, 0], apex, base, 5 * deg) < 1e-12);
   // A degenerate cone (apex at its base) is the distance to the point.
   assert.ok(Math.abs(coneWallDistance([0, 2, 0], [0, 0, 0], [0, 0, 0], 10 * deg) - 2 * Math.cos(10 * deg)) < 1e-12);
+});
+
+test("no cone along an axis comes nearer than its least distance, and a long one comes as near", () => {
+  const random = seededRandom(3), pick = (): Vector3 => [random() * 8 - 4, random() * 8 - 4, random() * 8 - 4];
+  let outside = 0;
+  for (let k = 0; k < 2000; k += 1) {
+    const camera = pick(), from = pick(), axis = pick(), half = random() * 80 * deg, size = Math.hypot(...axis), least = leastConeWallDistance(camera, from, axis, half);
+    const to = (length: number): Vector3 => [from[0] + axis[0] / size * length, from[1] + axis[1] / size * length, from[2] + axis[2] / size * length];
+    for (const length of [1e-3, 0.1, 1, 3, 10, 100]) assert.ok(coneWallDistance(camera, from, to(length), half) >= least - 1e-9);
+    if (least > 0) { outside += 1; assert.ok(Math.abs(coneWallDistance(camera, from, to(100), half) - least) < 1e-9); }
+  }
+  assert.ok(outside > 500);
 });

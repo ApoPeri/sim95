@@ -58,6 +58,7 @@ import { type CoverageRegion, RegionHandles, type RegionShape } from "./region-h
 import { SensorHandles } from "./sensor-handles.ts";
 import type { ViewEdit } from "./view-edit.ts";
 import { WaypointHandles } from "./waypoint-handles.ts";
+import { type CapEdge, CapLayout, closedCapEdge, createCapGeometry, MOST_CAP_RINGS, newCapEdge, ringsFor } from "./sensor-caps.ts";
 import { capGrid, castCapRays, RAY_EARTH, RAY_MOON, RAY_SPACE } from "../../core/sensors/cap-rays.ts";
 import { boundaryDirection, intersectEarthRay, mountedSensors, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, sensorRayEnd, type SensorSurfaces, type SensorTargetResolver } from "../../core/sensors/sensors.ts";
 import { buildCoverageSurface, type CoverageSurface } from "../../core/access/coverage-surface.ts";
@@ -118,7 +119,7 @@ import { MOON_GM_M3_S2, MOON_RADIUS_M, moonPositionEciM, moonStateEci } from "..
 import { attitudeCentre, satelliteBody } from "../../core/scenario/central-body.ts";
 import { moonPoleEci, selenographicToMoonFixed } from "../../core/environment/moon-orientation.ts";
 import { moonSurface } from "../../core/frames/body-surface.ts";
-import { coneWallDistance } from "./near-plane.ts";
+import { coneWallDistance, leastConeWallDistance } from "./near-plane.ts";
 
 export type PassTrailKind = "groundTrack" | "ecef" | "eci";
 
@@ -279,7 +280,6 @@ const SPEED_OF_LIGHT_M_S = 299_792_458;
 const formatKm = (meters: number): string => `${Math.round(meters / 1000).toLocaleString("en-US")} km`;
 const sensorSamples = 64;
 export { SENSOR_DISPLAY_LIMIT } from "./render-limits.ts";
-const sensorCapRings = 12;
 const sensorSurfaceOffset = 1.004;
 const GLOW_STRENGTH = 0.5;
 const surfaceOverlayScale = 1.0012;
@@ -375,6 +375,7 @@ function endTangent(field: "eci" | "ecef" | "ground"): (point: TrailPoint) => Ve
 
 /** A footprint edge turning more than this at one sample is a corner, not a curve. */
 const RING_CORNER_RAD = 0.5;
+const CAP_EDGE_PARAMS = Float64Array.from({ length: sensorSamples + 1 }, (_, k) => k);
 
 function writeRenderPoint(attribute: BufferAttribute, index: number, positionM: Vector3): void {
   attribute.setXYZ(index, ...toRenderCoordinates(positionM));
@@ -595,86 +596,12 @@ function ensureGeometryCapacity(object: SegmentLine, vertices: number, colored =
   previous.dispose();
 }
 
-function createSensorVolumeGeometry(capacity: number, samples: number): BufferGeometry {
-  const rings = sensorCapRings;
-  const verticesPerSensor = 2 + (rings + 1) * samples;
-  const geometry = new BufferGeometry();
-  const positions = new BufferAttribute(new Float32Array(Math.max(1, capacity) * verticesPerSensor * 3), 3);
-  positions.setUsage(DynamicDrawUsage);
-  geometry.setAttribute("position", positions);
-  const colors = new BufferAttribute(new Float32Array(Math.max(1, capacity) * verticesPerSensor * 3), 3);
-  colors.setUsage(DynamicDrawUsage);
-  geometry.setAttribute("color", colors);
-  const indices = new Uint32Array(Math.max(1, capacity) * samples * (6 * rings + 3));
-  for (let sensor = 0; sensor < Math.max(1, capacity); sensor += 1) {
-    const base = sensor * verticesPerSensor;
-    const apex = base;
-    const center = base + 1;
-    const ring = (r: number): number => base + 2 + (r - 1) * samples;
-    const inner = (index: number): number => base + 2 + rings * samples + index;
-    const boundary = ring(rings);
-    let segment = sensor * samples * (6 * rings + 3);
-    for (let index = 0; index < samples; index += 1) {
-      const next = (index + 1) % samples;
-      indices[segment] = apex;
-      indices[segment + 1] = boundary + index;
-      indices[segment + 2] = boundary + next;
-      indices[segment + 3] = center;
-      indices[segment + 4] = ring(1) + next;
-      indices[segment + 5] = ring(1) + index;
-      segment += 6;
-      for (let r = 1; r < rings; r += 1) {
-        const a = ring(r) + index;
-        const b = ring(r) + next;
-        const c = ring(r + 1) + index;
-        const d = ring(r + 1) + next;
-        indices[segment] = a;
-        indices[segment + 1] = c;
-        indices[segment + 2] = d;
-        indices[segment + 3] = a;
-        indices[segment + 4] = d;
-        indices[segment + 5] = b;
-        segment += 6;
-      }
-      indices[segment] = apex;
-      indices[segment + 1] = inner(next);
-      indices[segment + 2] = inner(index);
-      segment += 3;
-    }
-  }
-  geometry.setIndex(new BufferAttribute(indices, 1));
-  geometry.setDrawRange(0, 0);
-  return geometry;
-}
-
-function ensureSensorGeometryCapacity(mesh: Mesh<BufferGeometry, MeshBasicMaterial>, capacity: number, samples: number): void {
-  if (mesh.geometry.getAttribute("position").count >= capacity * (2 + (sensorCapRings + 1) * samples)) return;
+function ensureSensorGeometryCapacity(mesh: Mesh<BufferGeometry, MeshBasicMaterial>, capacity: number, samples: number): boolean {
+  if (mesh.geometry.getAttribute("position").count >= capacity * (2 + MOST_CAP_RINGS * samples)) return false;
   const previous = mesh.geometry;
-  mesh.geometry = createSensorVolumeGeometry(capacity, samples);
+  mesh.geometry = createCapGeometry(capacity, samples);
   previous.dispose();
-}
-
-// Each cap has a centre fan from its centre vertex to the first ring. A solid cap needs it;
-// a cap with a central hole must not have it: its centre vertex is the apex, so the fan would
-// be an inner wall that, seen down the boresight, lays a second translucent layer over the
-// hole and makes it read as filled. Collapsing the fan's triangles removes it.
-function setCapCentreFan(geometry: BufferGeometry, sensor: number, samples: number, filled: boolean): void {
-  const index = geometry.getIndex()!;
-  const verticesPerSensor = 2 + (sensorCapRings + 1) * samples;
-  const base = sensor * verticesPerSensor;
-  const center = base + 1;
-  const firstRing = base + 2;
-  let changed = false;
-  for (let sample = 0; sample < samples; sample += 1) {
-    const offset = sensor * samples * (6 * sensorCapRings + 3) + sample * (6 * sensorCapRings + 3) + 3;
-    const wanted = filled ? [center, firstRing + (sample + 1) % samples, firstRing + sample] : [center, center, center];
-    for (let corner = 0; corner < 3; corner += 1) {
-      if (index.getX(offset + corner) === wanted[corner]) continue;
-      index.setX(offset + corner, wanted[corner]!);
-      changed = true;
-    }
-  }
-  if (changed) index.needsUpdate = true;
+  return true;
 }
 
 function uploadSensorGeometry(geometry: BufferGeometry, vertices: number, indices: number, colors: boolean): void {
@@ -822,7 +749,7 @@ export class OrbitViewer {
   // Reachable-domain envelopes (src/core/maneuvers/reachability.ts), inertial frame.
   private readonly reachability = new Group();
   private readonly footprintRings = new LineSegments(createGeometry(2, true, true), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false }));
-  private sensorVolumes = new Mesh(createSensorVolumeGeometry(1, 16), new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.1, side: DoubleSide, depthWrite: false, blending: AdditiveBlending }));
+  private sensorVolumes = new Mesh(createCapGeometry(1, 16), new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.1, side: DoubleSide, depthWrite: false, blending: AdditiveBlending }));
   private cloudsMesh: Mesh<SphereGeometry, ShaderMaterial> | null = null;
   private cloudsRequested = false;
   // The 8K Earth maps replace the 4K startup ones when the camera comes close (see earth-textures.ts).
@@ -862,7 +789,18 @@ export class OrbitViewer {
   /** The footprint rings' edges as smooth curves, and the detail line that redraws them up close. */
   private ringRuns: CurveRun[] = [];
   private readonly ringDetail = new SmoothDetail(this.footprintRings);
-  private readonly ringSource: CurveSource = (_camera, _kOverTolerance, emit) => { for (const run of this.ringRuns) emit(run, 0, run.params.length - 1); };
+  /** Edges that are one closed curve, used over from frame to frame: so many now. */
+  private readonly capEdges: CapEdge[] = [];
+  private capEdgeCount = 0;
+  private readonly ringSource: CurveSource = (camera, kOverTolerance, emit) => {
+    for (let k = 0; k < this.capEdgeCount; k += 1) {
+      const { points, tangents, cx, cy, cz, radius, sag } = this.capEdges[k]!;
+      if (Math.hypot(camera[0] - cx, camera[1] - cy, camera[2] - cz) - radius <= sag * kOverTolerance) emit({ points, tangents, params: CAP_EDGE_PARAMS, colorVertex: this.capEdgeVertices[k]! }, 0, sensorSamples);
+    }
+    for (const run of this.ringRuns) emit(run, 0, run.params.length - 1);
+  };
+  /** Where each one's colours are. */
+  private readonly capEdgeVertices: number[] = [];
   private readonly endDetails = new Map<LineSegments, { readonly detail: SmoothDetail; runs: CurveRun[] }>();
   private lastSensorTimeUnixS = Number.NaN;
   // Whether sensor rays land on the Moon this frame (it is drawn), and its state at sensorMoonTimeUnixS.
@@ -3194,7 +3132,7 @@ export class OrbitViewer {
     for (const arena of [this.trailArenas.eci, this.trailArenas.ecef, this.trailArenas.ground, this.lunarGroundArena, this.lunarFixedArena, this.moonTrailArena, this.rotatingTrailArena]) arena.updateFrame(this.cameraWorld, k);
     this.orbitHandles.conicDetail.update(this.cameraWorld, k, this.orbitHandles.visible ? this.orbitHandles.conicSource : null);
     this.orbitHandles.kinDetail.update(this.cameraWorld, k, this.orbitHandles.visible ? this.orbitHandles.kinSource : null);
-    this.ringDetail.update(this.cameraWorld, k, this.footprintRings.visible && this.ringRuns.length > 0 ? this.ringSource : null);
+    this.ringDetail.update(this.cameraWorld, k, this.footprintRings.visible && this.ringRuns.length + this.capEdgeCount > 0 ? this.ringSource : null);
     for (const [line, ends] of this.endDetails) {
       const runs = ends.runs;
       const source: CurveSource = (_camera, _kOverTolerance, emit) => { for (const run of runs) emit(run, 0, 1); };
@@ -3303,14 +3241,15 @@ export class OrbitViewer {
   };
 
   // One cap's ray ends and what each is on (castCapRays), used over for every sensor.
-  private readonly capPoints = new Float64Array((sensorCapRings + 1) * sensorSamples * 3);
-  private readonly capBodies = new Uint8Array((sensorCapRings + 1) * sensorSamples);
+  private readonly capPoints = new Float64Array((MOST_CAP_RINGS + 1) * sensorSamples * 3);
+  private readonly capBodies = new Uint8Array((MOST_CAP_RINGS + 1) * sensorSamples);
+  private readonly capLayout = new CapLayout(sensorSamples);
 
   private updateSensors(snapshot: MissionSnapshot): void {
     if (snapshot.timeUnixS === this.lastSensorTimeUnixS) return;
     const samples = sensorSamples;
     const sensorCount = snapshot.satellites.reduce((count, satellite) => count + (this.satelliteAssets.get(satellite.id)?.sensors.length ?? 0), 0);
-    ensureSensorGeometryCapacity(this.sensorVolumes, sensorCount, samples);
+    this.capLayout.begin(ensureSensorGeometryCapacity(this.sensorVolumes, sensorCount, samples));
     const positions = this.sensorVolumes.geometry.getAttribute("position") as BufferAttribute;
     const colors = this.sensorVolumes.geometry.getAttribute("color") as BufferAttribute;
     const resolveTarget = snapshotTargetResolver(snapshot);
@@ -3320,9 +3259,9 @@ export class OrbitViewer {
     const ringColors = this.footprintRings.geometry.getAttribute("color") as BufferAttribute;
     const ringSags = sagAttribute(this.footprintRings.geometry);
     this.ringRuns = [];
+    this.capEdgeCount = 0;
+    const moonAt: [number, number, number] = [0, 0, 0];
     let ringVertex = 0;
-    let sensorIndex = 0;
-    let vertex = 0;
     let colorsChanged = false;
     for (const satellite of snapshot.satellites) {
       const asset = this.satelliteAssets.get(satellite.id);
@@ -3337,7 +3276,7 @@ export class OrbitViewer {
         const ringColor = this.ringColor.copy(color).lerp(this.ringHighlight, this.sensorStyle.edgeHighlight);
         // A central hole (an axe blade's cutout, or a SAR's near-range exclusion) makes the
         // cap an annulus: the rings run from the hole's edge out to the boundary instead of
-        // from the boresight, and the centre fan is removed (setCapCentreFan) so nothing is
+        // from the boresight, and the centre is left open (CapLayout) so nothing is
         // drawn over the hole. Each inner point shares its boundary point's azimuth.
         //
         // An azimuth whose boundary has collapsed onto the hole covers nothing at all — the
@@ -3349,32 +3288,49 @@ export class OrbitViewer {
         // A ray that misses the Earth (a sensor turned off the limb, or out to space) is drawn
         // as a beam into space, so the volume follows the sensor past the limb instead of
         // staying pinned to it.
-        const { directions, empty } = capGrid(sensor.geometry, holeRad, samples, sensorCapRings);
         const points = this.capPoints, bodies = this.capBodies;
-        castCapRays(apex, basis, directions, (sensorCapRings + 1) * samples, surfaces, points, bodies);
         const mx = moonM?.[0] ?? 0, my = moonM?.[1] ?? 0, mz = moonM?.[2] ?? 0;
-        // The widest angle a drawn cell spans at the centre of its body, as its cosine. Only
-        // cells on the ground are lifted (cells out in space need no clearance), and empty
-        // sectors are not drawn, so neither widens the lift. Each ring is measured along itself
-        // and against the one inside it; ring 0 is the hole's edge, or the boresight.
-        let widestCos = 1;
-        for (let ring = 1; ring <= sensorCapRings; ring += 1) {
-          for (let index = 0; index < samples; index += 1) {
-            if (empty[index] === 1) continue;
-            const here = ring * samples + index, body = bodies[here]!, next = ring * samples + (index + 1) % samples, inner = here - samples;
-            if (body === RAY_SPACE || bodies[next] !== body) continue;
-            const lunar = body === RAY_MOON, ox = lunar ? mx : 0, oy = lunar ? my : 0, oz = lunar ? mz : 0;
-            const hx = points[here * 3]! - ox, hy = points[here * 3 + 1]! - oy, hz = points[here * 3 + 2]! - oz, size = hx * hx + hy * hy + hz * hz;
-            const nx = points[next * 3]! - ox, ny = points[next * 3 + 1]! - oy, nz = points[next * 3 + 2]! - oz;
-            widestCos = Math.min(widestCos, (hx * nx + hy * ny + hz * nz) / Math.sqrt(size * (nx * nx + ny * ny + nz * nz)));
-            if (bodies[inner] !== body) continue;
-            const ix = points[inner * 3]! - ox, iy = points[inner * 3 + 1]! - oy, iz = points[inner * 3 + 2]! - oz;
-            widestCos = Math.min(widestCos, (hx * ix + hy * iy + hz * iz) / Math.sqrt(size * (ix * ix + iy * iy + iz * iz)));
+        moonAt[0] = mx; moonAt[1] = my; moonAt[2] = mz;
+        // Cut as finely as can be: a cap open in the middle, and one the Moon may stand in front of.
+        const finest = holeRad > 0 || (moonM !== null && magnitude(apex) > 0.9 * magnitude(moonM));
+        let rings = finest ? MOST_CAP_RINGS : this.capLayout.last, empty: Uint8Array, widest: number;
+        // Finer until it will do, but coarser only at the first try: the two may not take turns.
+        for (let tries = 0; ; tries += 1) {
+          const grid = capGrid(sensor.geometry, holeRad, samples, rings);
+          empty = grid.empty;
+          castCapRays(apex, basis, grid.directions, (rings + 1) * samples, surfaces, points, bodies, holeRad > 0 ? 0 : samples);
+          // The middle of a cap that is not open there is one point.
+          if (holeRad <= 0) castCapRays(apex, basis, grid.directions, 1, surfaces, points, bodies);
+          // The widest angles a drawn cell spans at the centre of its body, as cosines. Only
+          // cells on the ground are lifted (cells out in space need no clearance), and empty
+          // sectors are not drawn, so neither widens the lift. Each ring is measured along itself
+          // and against the one inside it; ring 0 is the hole's edge, or the boresight.
+          let widestCos = 1, widestOutCos = 1, whole = true;
+          for (let ring = 1; ring <= rings; ring += 1) {
+            for (let index = 0; index < samples; index += 1) {
+              if (empty[index] === 1) continue;
+              const here = ring * samples + index, body = bodies[here]!, next = ring * samples + (index + 1) % samples, inner = ring === 1 && holeRad <= 0 ? 0 : here - samples;
+              if (bodies[inner] !== body || body === RAY_SPACE) whole = false;
+              if (body === RAY_SPACE || bodies[next] !== body) continue;
+              const lunar = body === RAY_MOON, ox = lunar ? mx : 0, oy = lunar ? my : 0, oz = lunar ? mz : 0;
+              const hx = points[here * 3]! - ox, hy = points[here * 3 + 1]! - oy, hz = points[here * 3 + 2]! - oz, size = hx * hx + hy * hy + hz * hz;
+              const nx = points[next * 3]! - ox, ny = points[next * 3 + 1]! - oy, nz = points[next * 3 + 2]! - oz;
+              widestCos = Math.min(widestCos, (hx * nx + hy * ny + hz * nz) / Math.sqrt(size * (nx * nx + ny * ny + nz * nz)));
+              if (bodies[inner] !== body) continue;
+              const ix = points[inner * 3]! - ox, iy = points[inner * 3 + 1]! - oy, iz = points[inner * 3 + 2]! - oz;
+              widestOutCos = Math.min(widestOutCos, (hx * ix + hy * iy + hz * iz) / Math.sqrt(size * (ix * ix + iy * iy + iz * iz)));
+            }
           }
+          // Otherwise as the ground under it curves, unless it lies over an edge.
+          const widestOut = Math.acos(Math.max(-1, widestOutCos));
+          // The height is that of a cap cut finely, so that it stays put when the number of rings changes.
+          widest = Math.max(Math.acos(Math.max(-1, widestCos)), widestOut * rings / MOST_CAP_RINGS);
+          const wanted = finest || !whole ? MOST_CAP_RINGS : ringsFor(rings, widestOut);
+          if (wanted === rings || wanted < rings && tries > 0) break;
+          rings = wanted;
         }
-        const lift = sensorSurfaceOffset / Math.cos(Math.min(Math.acos(Math.max(-1, widestCos)), 1.5) / 2);
-        const base = sensorIndex * (2 + (sensorCapRings + 1) * samples);
-        setCapCentreFan(this.sensorVolumes.geometry, sensorIndex, samples, holeRad <= 0);
+        const lift = sensorSurfaceOffset / Math.cos(Math.min(widest, 1.5) / 2);
+        const base = this.capLayout.vertices, moved = this.capLayout.add(rings, holeRad <= 0), endVertex = this.capLayout.vertices;
         // Vertices: the apex, the cap's centre, then the rings outwards. Ground points are raised
         // by `lift` about the centre of their own body.
         const raw = positions.array as Float32Array, rawColors = colors.array as Float32Array, unit = 1 / WGS84_SEMI_MAJOR_AXIS_M;
@@ -3387,22 +3343,34 @@ export class OrbitViewer {
         };
         writeRenderPoint(positions, base, apex);
         if (holeRad > 0) writeRenderPoint(positions, base + 1, apex); else write(base + 1, 0);
-        for (let ring = 1; ring <= sensorCapRings; ring += 1) {
+        for (let ring = 1; ring <= rings; ring += 1) {
           for (let index = 0; index < samples; index += 1) {
             const vertexIndex = base + 2 + (ring - 1) * samples + index;
             if (empty[index] === 1) writeRenderPoint(positions, vertexIndex, apex); else write(vertexIndex, ring * samples + index);
           }
         }
         // A sensor's vertices share one colour, which seldom changes: only then is it written.
-        const endVertex = base + 2 + (sensorCapRings + 1) * samples;
-        if (rawColors[base * 3] !== Math.fround(color.r) || rawColors[base * 3 + 1] !== Math.fround(color.g) || rawColors[base * 3 + 2] !== Math.fround(color.b)) {
+        if (moved || rawColors[base * 3] !== Math.fround(color.r) || rawColors[base * 3 + 1] !== Math.fround(color.g) || rawColors[base * 3 + 2] !== Math.fround(color.b)) {
           for (let k = base; k < endVertex; k += 1) { rawColors[k * 3] = color.r; rawColors[k * 3 + 1] = color.g; rawColors[k * 3 + 2] = color.b; }
           colorsChanged = true;
         }
         // The light ring traces the outer edge and, when there is one, the hole's edge.
-        const edges = holeRad > 0 ? [sensorCapRings, 0] : [sensorCapRings];
+        const edges = holeRad > 0 ? [rings, 0] : [rings];
         for (const edgeRing of edges) {
-          const edge = edgeRing * samples;
+          const edge = edgeRing * samples, whole = this.capEdges[this.capEdgeCount] ??= newCapEdge(samples);
+          if (closedCapEdge(whole, points, bodies, empty, edge, samples, lift, moonAt, WGS84_SEMI_MAJOR_AXIS_M, RAY_SPACE, RAY_MOON, Math.cos(RING_CORNER_RAD))) {
+            const place = ringPositions.array as Float32Array, tint = ringColors.array as Float32Array, sags = ringSags.array as Float32Array, from = whole.points;
+            this.capEdgeVertices[this.capEdgeCount++] = ringVertex;
+            for (let k = 0; k < samples; k += 1) {
+              for (const at of [k * 3, k * 3 + 3]) {
+                const to = ringVertex * 3;
+                place[to] = from[at]!; place[to + 1] = from[at + 1]!; place[to + 2] = from[at + 2]!;
+                tint[to] = ringColor.r; tint[to + 1] = ringColor.g; tint[to + 2] = ringColor.b;
+                sags[ringVertex++] = whole.sags[k]!;
+              }
+            }
+            continue;
+          }
           // Drawn segments in runs of consecutive ones, each a smooth curve (one closed run when
           // the whole edge is drawn), with tangents fitted through the neighbours.
           const drawn = Array.from({ length: samples }, (_, index) => {
@@ -3449,17 +3417,9 @@ export class OrbitViewer {
             }
           }
         }
-        // The inner fan is unused: a hole is left open rather than walled, so it stays
-        // collapsed onto the apex.
-        const innerBase = base + 2 + sensorCapRings * samples;
-        for (let index = 0; index < samples; index += 1) {
-          writeRenderPoint(positions, innerBase + index, apex);
-        }
-        vertex = innerBase + samples;
-        sensorIndex += 1;
       }
     }
-    uploadSensorGeometry(this.sensorVolumes.geometry, vertex, sensorIndex * samples * (6 * sensorCapRings + 3), colorsChanged);
+    uploadSensorGeometry(this.sensorVolumes.geometry, this.capLayout.vertices, this.capLayout.finish(this.sensorVolumes.geometry), colorsChanged);
     uploadGeometry(this.footprintRings.geometry, ringVertex);
     if (ringVertex > 0) { ringSags.clearUpdateRanges(); ringSags.addUpdateRange(0, ringVertex); ringSags.needsUpdate = true; }
     this.lastSensorTimeUnixS = snapshot.timeUnixS;
@@ -3884,6 +3844,9 @@ export class OrbitViewer {
         // A rectangular sensor's widest reach is its corner, wider than either half-angle.
         const geometry = sensor.geometry;
         const halfAngle = geometry.shape === "rectangular" ? Math.atan(Math.hypot(Math.tan(geometry.alongTrackHalfAngleRad), Math.tan(geometry.crossTrackHalfAngleRad))) : sensorHalfAngle(geometry);
+        // Most cones are further off than something else already is, however far they reach.
+        const axis = nearBase.set(...toRenderCoordinates(basis.z)).applyAxisAngle(nearAxis, frameRotation).applyQuaternion(worldQuaternion);
+        if (leastConeWallDistance([this.camera.position.x, this.camera.position.y, this.camera.position.z], [apex.x, apex.y, apex.z], [axis.x, axis.y, axis.z], halfAngle) >= nearest) continue;
         // The cone reaches as far as the longest ray drawn: turned off nadir, the far edge runs
         // to the limb or out into space, well past where the boresight lands.
         const origin = satellite.eci.positionM;

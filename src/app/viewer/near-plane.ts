@@ -20,3 +20,14 @@ export function coneWallDistance(camera: Vector3, apex: Vector3, base: Vector3, 
   const fromAxis = Math.hypot(toCamera[0] - axis[0] * t, toCamera[1] - axis[1] * t, toCamera[2] - axis[2] * t);
   return Math.abs(fromAxis - radiusThere) * Math.cos(half);
 }
+
+/**
+ * The least `coneWallDistance` can be for a cone from `apex` along `axis` (of any length), however far it
+ * reaches: that of the endless cone, or 0 within that, where the end decides.
+ */
+export function leastConeWallDistance(camera: Vector3, apex: Vector3, axis: Vector3, halfAngleRad: number): number {
+  const x = camera[0] - apex[0], y = camera[1] - apex[1], z = camera[2] - apex[2], half = Math.min(Math.max(0, halfAngleRad), Math.PI / 2 - 1e-6);
+  const along = Math.max(0, (x * axis[0] + y * axis[1] + z * axis[2]) / Math.hypot(axis[0], axis[1], axis[2]));
+  const fromAxis = Math.sqrt(Math.max(0, x * x + y * y + z * z - along * along));
+  return Math.max(0, (fromAxis - along * Math.tan(half)) * Math.cos(half));
+}

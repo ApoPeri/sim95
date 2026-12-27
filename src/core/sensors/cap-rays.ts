@@ -17,12 +17,14 @@ export interface CapGrid {
   readonly empty: Uint8Array;
 }
 
-const grids = new WeakMap<SensorGeometry, { readonly holeRad: number; readonly samples: number; readonly rings: number; readonly grid: CapGrid }>();
+const grids = new WeakMap<SensorGeometry, { readonly holeRad: number; readonly samples: number; readonly byRings: Map<number, CapGrid> }>();
 
 /** A cap's grid; worked out once for each geometry, since it only turns with the sensor. */
 export function capGrid(geometry: SensorGeometry, holeRad: number, samples: number, rings: number): CapGrid {
-  const known = grids.get(geometry);
-  if (known && known.holeRad === holeRad && known.samples === samples && known.rings === rings) return known.grid;
+  let known = grids.get(geometry);
+  if (!known || known.holeRad !== holeRad || known.samples !== samples) { known = { holeRad, samples, byRings: new Map() }; grids.set(geometry, known); }
+  const made = known.byRings.get(rings);
+  if (made) return made;
   const directions = new Float64Array((rings + 1) * samples * 3), empty = new Uint8Array(samples);
   for (let index = 0; index < samples; index += 1) {
     const outer = boundaryDirection(geometry, index / samples), inner: Vector3 = holeRad > 0 ? cutoutDirection(outer, holeRad) : [0, 0, 1];
@@ -33,15 +35,15 @@ export function capGrid(geometry: SensorGeometry, holeRad: number, samples: numb
     }
   }
   const grid = { directions, empty };
-  grids.set(geometry, { holeRad, samples, rings, grid });
+  known.byRings.set(rings, grid);
   return grid;
 }
 
 /**
- * Casts `count` rays from `originM`, their directions given in `basis`, and writes where each ends
- * (as `sensorRayEnd` says) into `points` and what it ended on into `bodies`.
+ * Casts rays `first` up to `count` from `originM`, their directions given in `basis`, and writes where each
+ * ends (as `sensorRayEnd` says) into `points` and what it ended on into `bodies`.
  */
-export function castCapRays(originM: Vector3, basis: { readonly x: Vector3; readonly y: Vector3; readonly z: Vector3 }, directions: Float64Array, count: number, surfaces: SensorSurfaces, points: Float64Array, bodies: Uint8Array): void {
+export function castCapRays(originM: Vector3, basis: { readonly x: Vector3; readonly y: Vector3; readonly z: Vector3 }, directions: Float64Array, count: number, surfaces: SensorSurfaces, points: Float64Array, bodies: Uint8Array, first = 0): void {
   const [px, py, pz] = originM, [xx, xy, xz] = basis.x, [yx, yy, yz] = basis.y, [zx, zy, zz] = basis.z;
   if (!Number.isFinite(px + py + pz)) throw new RangeError("originM must be finite");
   const moon = surfaces.moon?.positionM ?? null, aboutMoon = surfaces.centralBody === "moon" ? moon : null;
@@ -56,7 +58,7 @@ export function castCapRays(originM: Vector3, basis: { readonly x: Vector3; read
   const radius = aboutMoon ? Math.hypot(px - aboutMoon[0], py - aboutMoon[1], pz - aboutMoon[2]) : Math.hypot(px, py, pz), bodyRadius = aboutMoon ? MOON_RADIUS_M : A;
   const beam = Math.max(Math.sqrt(Math.max(0, radius * radius - bodyRadius * bodyRadius)), MINIMUM_SPACE_BEAM_M * bodyRadius / A);
 
-  for (let ray = 0, at = 0; ray < count; ray += 1, at += 3) {
+  for (let ray = first, at = first * 3; ray < count; ray += 1, at += 3) {
     const a = directions[at]!, b = directions[at + 1]!, c = directions[at + 2]!;
     let dx = xx * a + yx * b + zx * c, dy = xy * a + yy * b + zy * c, dz = xz * a + yz * b + zz * c;
     const length = Math.sqrt(dx * dx + dy * dy + dz * dz);
