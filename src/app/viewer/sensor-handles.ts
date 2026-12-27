@@ -20,7 +20,7 @@ type KnobRole = "aim" | "edge" | "along" | "cross";
 interface SensorKnob extends Mesh { userData: { sensorId: string; role: KnobRole } }
 
 const AIM_COLOR = "#ffd23f";
-const EDGE_COLOR = "#7cf0ff";
+const EDGE_COLOR = "#ff4f8b";
 /** A field of view is flat: it can come as near 90 degrees as you like, but not reach it. */
 const MIN_HALF_ANGLE_RAD = 1e-7, MAX_HALF_ANGLE_RAD = 89.99 * Math.PI / 180;
 
