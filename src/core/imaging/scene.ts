@@ -158,6 +158,29 @@ export function fbm(xM: number, yM: number, scaleM: number, seed: number, octave
   return total / norm;
 }
 
+/**
+ * `fbm` for points taken in order, each near the last: every octave keeps the corners of the lattice cell it
+ * was in, so they are not hashed again. The same to the last bit.
+ */
+export function fbmAlong(scaleM: number, seed: number, octaves = 4): (xM: number, yM: number) => number {
+  const cellX = new Float64Array(octaves).fill(NaN), cellY = new Float64Array(octaves), corners = new Float64Array(octaves * 4);
+  const frequencies = Float64Array.from({ length: octaves }, (_, octave) => 1 / scaleM * 2 ** octave), amplitudes = Float64Array.from({ length: octaves }, (_, octave) => 0.5 ** (octave + 1)), norm = amplitudes.reduce((sum, value) => sum + value, 0);
+  return (xM, yM) => {
+    let total = 0;
+    for (let octave = 0; octave < octaves; octave += 1) {
+      const x = (xM + anchorE) * frequencies[octave]!, y = (yM + anchorN) * frequencies[octave]!, ix = Math.floor(x), iy = Math.floor(y), at = octave * 4;
+      if (cellX[octave] !== ix || cellY[octave] !== iy) {
+        const layer = seed + octave * 101;
+        cellX[octave] = ix; cellY[octave] = iy;
+        corners[at] = lattice(ix, iy, layer); corners[at + 1] = lattice(ix + 1, iy, layer); corners[at + 2] = lattice(ix, iy + 1, layer); corners[at + 3] = lattice(ix + 1, iy + 1, layer);
+      }
+      const fx = x - ix, fy = y - iy, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy), a = corners[at]!, b = corners[at + 1]!, c = corners[at + 2]!, d = corners[at + 3]!;
+      total += amplitudes[octave]! * (a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy);
+    }
+    return total / norm;
+  };
+}
+
 // --- Scene construction --------------------------------------------------------------------
 
 interface Builder {

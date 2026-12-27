@@ -826,6 +826,9 @@ export function buildBvh(mesh: TriangleMesh): MeshBvh {
   return { mesh, bounds: bounds.slice(0, nodes * 6), left: left.slice(0, nodes), start: start.slice(0, nodes), count: count.slice(0, nodes), order, triangles, radiusM: radius };
 }
 
+/** Nodes a ray has yet to look at: one array for all rays. */
+let rayStack = new Int32Array(256);
+
 export interface RayHit {
   readonly distanceM: number;
   /** Triangle index in the mesh. */
@@ -842,10 +845,14 @@ export function intersectBvh(bvh: MeshBvh, origin: Vector3, direction: Vector3, 
   const [ox, oy, oz] = origin, [dx, dy, dz] = direction;
   const ix = 1 / dx, iy = 1 / dy, iz = 1 / dz;
   let best = maxDistanceM, bestIndex = -1;
-  const stack = [0];
-  const tri = bvh.triangles, bounds = bvh.bounds;
-  while (stack.length > 0) {
-    const node = stack.pop()!;
+  const { triangles: tri, bounds, left, start, count } = bvh;
+  // No more can wait than there are.
+  if (rayStack.length < left.length + 1) rayStack = new Int32Array(left.length + 1);
+  const stack = rayStack;
+  let waiting = 1;
+  stack[0] = 0;
+  while (waiting > 0) {
+    const node = stack[waiting -= 1]!;
     const o = node * 6;
     let t0 = (bounds[o]! - ox) * ix, t1 = (bounds[o + 3]! - ox) * ix;
     let tmin = Math.min(t0, t1), tmax = Math.max(t0, t1);
@@ -854,8 +861,8 @@ export function intersectBvh(bvh: MeshBvh, origin: Vector3, direction: Vector3, 
     t0 = (bounds[o + 2]! - oz) * iz; t1 = (bounds[o + 5]! - oz) * iz;
     tmin = Math.max(tmin, Math.min(t0, t1)); tmax = Math.min(tmax, Math.max(t0, t1));
     if (!(tmax >= Math.max(tmin, 0)) || tmin > best) continue;
-    if (bvh.left[node]! >= 0) { stack.push(bvh.left[node]! + 1, bvh.left[node]!); continue; }
-    const first = bvh.start[node]!, end = first + bvh.count[node]!;
+    if (left[node]! >= 0) { stack[waiting] = left[node]! + 1; stack[waiting + 1] = left[node]!; waiting += 2; continue; }
+    const first = start[node]!, end = first + count[node]!;
     for (let i = first; i < end; i += 1) {
       // Möller–Trumbore, two-sided.
       const b = i * 9;

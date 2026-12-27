@@ -7,7 +7,7 @@ import type { Mission, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
 import { buildBvh, intersectBvh, spaceplaneMesh, type MeshBvh, type SpaceplaneOptions, type TriangleMesh } from "./mesh.ts";
 import { airMass, gaussianSource, opticalDepths, OPTICAL_BAND_CENTRES_UM, SOLAR_BAND_IRRADIANCE_1AU } from "./optical.ts";
-import { fbm, seededRandom, valueNoise } from "./scene.ts";
+import { fbm, fbmAlong, seededRandom, valueNoise } from "./scene.ts";
 
 /**
  * Non-Earth imaging (NEI): what one satellite's telescope sees of another spacecraft.
@@ -659,72 +659,100 @@ function renderBackground(
   const threshold = cloudThreshold(cloudCover, seed + 50);
   const slopeVariance = 0.003 + 0.00512 * windSpeedMS;
   const sphere = Math.sqrt(2 * Math.PI * EARTH_A / 8000);
-  for (let j = 0; j < size; j += 1) {
-    for (let i = 0; i < size; i += 1) {
-      const d = directionFor(i, j);
-      const o = (j * size + i) * 3;
-      const t = rayEllipsoid(origin, d);
-      const cosScatter = dot3(sun, d);
-      const rayleighPhase = 0.75 * (1 + cosScatter * cosScatter);
-      const aerosolPhase = (1 - 0.49) / (1 + 0.49 - 1.4 * cosScatter) ** 1.5;
-      if (t === null) {
-        // Limb: single scattering along the tangent path, if that path is sunlit.
-        const along = -dot3(origin, d);
-        if (along <= 0) continue;
-        const tangent: Vector3 = [origin[0] + along * d[0], origin[1] + along * d[1], origin[2] + along * d[2]];
-        const height = Math.hypot(...tangent) - EARTH_A;
-        if (height > LIMB_TOP_M) continue;
-        kind[j * size + i] = 1;
-        const lit = smoothstep(-0.06, 0.04, dot3(norm3(tangent), sun));
-        for (let band = 0; band < 3; band += 1) {
-          const tauTangent = tau[band]! * sphere * Math.exp(-Math.max(0, height) / 8000);
-          radiance[o + band] = irradiance[band]! * lit * (rayleighPhase * 0.8 + aerosolPhase * 0.2) / (4 * Math.PI) * (1 - Math.exp(-tauTangent)) * Math.exp(-0.15 * tauTangent);
-        }
-        continue;
+  const cloudAt = fbmAlong(2500, seed + 50, 6), cloudTextureAt = fbmAlong(180, seed + 60, 4), seaAt = fbmAlong(45, seed + 70, 3), leastSun = Math.sin(1 * DEG);
+  /** Light from past the Earth's edge: single scattering along the tangent path, if that path is sunlit. */
+  const limb = (i: number, j: number): void => {
+    const d = directionFor(i, j), o = (j * size + i) * 3, along = -dot3(origin, d);
+    if (along <= 0) return;
+    const tangent: Vector3 = [origin[0] + along * d[0], origin[1] + along * d[1], origin[2] + along * d[2]];
+    const height = Math.hypot(...tangent) - EARTH_A;
+    if (height > LIMB_TOP_M) return;
+    kind[j * size + i] = 1;
+    const cosScatter = dot3(sun, d), rayleighPhase = 0.75 * (1 + cosScatter * cosScatter), aerosolPhase = (1 - 0.49) / (1 + 0.49 - 1.4 * cosScatter) ** 1.5;
+    const lit = smoothstep(-0.06, 0.04, dot3(norm3(tangent), sun));
+    for (let band = 0; band < 3; band += 1) {
+      const tauTangent = tau[band]! * sphere * Math.exp(-Math.max(0, height) / 8000);
+      radiance[o + band] = irradiance[band]! * lit * (rayleighPhase * 0.8 + aerosolPhase * 0.2) / (4 * Math.PI) * (1 - Math.exp(-tauTangent)) * Math.exp(-0.15 * tauTangent);
+    }
+  };
+  /**
+   * All that changes smoothly over the ground: map coordinates for clouds and waves (two), then for each band what
+   * open sea sends up for its texture and besides it, what cloud does, and the light of the air before them, all
+   * as they reach the sensor. False off the Earth.
+   */
+  const ground = (i: number, j: number, out: Float64Array, at: number): boolean => {
+    const d = directionFor(i, j), t = rayEllipsoid(origin, d);
+    if (t === null) return false;
+    const cosScatter = dot3(sun, d);
+    const rayleighPhase = 0.75 * (1 + cosScatter * cosScatter);
+    const aerosolPhase = (1 - 0.49) / (1 + 0.49 - 1.4 * cosScatter) ** 1.5;
+    const p: Vector3 = [origin[0] + t * d[0], origin[1] + t * d[1], origin[2] + t * d[2]];
+    const normal = norm3([p[0] / (EARTH_A * EARTH_A), p[1] / (EARTH_A * EARTH_A), p[2] / (EARTH_B * EARTH_B)]);
+    const view: Vector3 = [-d[0], -d[1], -d[2]];
+    const muS = dot3(normal, sun), muV = Math.max(0.01, dot3(normal, view));
+    // Earth-fixed.
+    const ex = m[0] * p[0] + m[1] * p[1] + m[2] * p[2], ey = m[3] * p[0] + m[4] * p[1] + m[5] * p[2], ez = m[6] * p[0] + m[7] * p[1] + m[8] * p[2];
+    const latitude = Math.asin(clamp(ez / Math.hypot(ex, ey, ez), -1, 1)), longitude = Math.atan2(ey, ex);
+    out[at] = longitude * EARTH_A * Math.cos(latitude); out[at + 1] = latitude * EARTH_A;
+    const elevationDeg = Math.asin(clamp(muS, -1, 1)) / DEG;
+    const twilight = elevationDeg < 1 ? 10 ** (0.35 * (elevationDeg - 1)) : 1;
+    const effective = Math.max(muS, leastSun);
+    const sunMass = airMass(Math.asin(effective)), viewMass = airMass(Math.asin(muV)), beamMass = effective === muS || muS <= 0 ? sunMass : airMass(Math.asin(muS));
+    let glint = 0;
+    if (muS > 0) {
+      const half = norm3([sun[0] + view[0], sun[1] + view[1], sun[2] + view[2]]);
+      const cosHalf = dot3(normal, half);
+      if (cosHalf > 0) {
+        const tan2 = (1 - cosHalf * cosHalf) / (cosHalf * cosHalf);
+        const fresnel = 0.02 + 0.98 * (1 - Math.max(0, dot3(view, half))) ** 5;
+        glint = fresnel * Math.exp(-tan2 / slopeVariance) / (Math.PI * slopeVariance * cosHalf ** 4) / (4 * muV);
       }
-      kind[j * size + i] = 2;
-      const p: Vector3 = [origin[0] + t * d[0], origin[1] + t * d[1], origin[2] + t * d[2]];
-      const normal = norm3([p[0] / (EARTH_A * EARTH_A), p[1] / (EARTH_A * EARTH_A), p[2] / (EARTH_B * EARTH_B)]);
-      const view: Vector3 = [-d[0], -d[1], -d[2]];
-      const muS = dot3(normal, sun), muV = Math.max(0.01, dot3(normal, view));
-      // Earth-fixed map coordinates for clouds and sea texture.
-      const ex = m[0] * p[0] + m[1] * p[1] + m[2] * p[2], ey = m[3] * p[0] + m[4] * p[1] + m[5] * p[2], ez = m[6] * p[0] + m[7] * p[1] + m[8] * p[2];
-      const latitude = Math.asin(clamp(ez / Math.hypot(ex, ey, ez), -1, 1)), longitude = Math.atan2(ey, ex);
-      const X = longitude * EARTH_A * Math.cos(latitude), Y = latitude * EARTH_A;
-      let cloud = 0;
-      if (threshold === -Infinity) cloud = 1;
-      else if (threshold !== Infinity) cloud = smoothstep(threshold - 0.015, threshold + 0.06, fbm(X, Y, 2500, seed + 50, 6));
-      const cloudTexture = 0.8 + 0.35 * fbm(X, Y, 180, seed + 60, 4);
-      const sea = 1 + 0.5 * (fbm(X, Y, 45, seed + 70, 3) - 0.5);
-      const elevationDeg = Math.asin(clamp(muS, -1, 1)) / DEG;
-      const twilight = elevationDeg < 1 ? 10 ** (0.35 * (elevationDeg - 1)) : 1;
-      const effective = Math.max(muS, Math.sin(1 * DEG));
-      const sunMass = airMass(Math.asin(effective)), viewMass = airMass(Math.asin(muV));
-      let glint = 0;
-      if (muS > 0) {
-        const half = norm3([sun[0] + view[0], sun[1] + view[1], sun[2] + view[2]]);
-        const cosHalf = dot3(normal, half);
-        if (cosHalf > 0) {
-          const tan2 = (1 - cosHalf * cosHalf) / (cosHalf * cosHalf);
-          const fresnel = 0.02 + 0.98 * (1 - Math.max(0, dot3(view, half))) ** 5;
-          glint = fresnel * Math.exp(-tan2 / slopeVariance) / (Math.PI * slopeVariance * cosHalf ** 4) / (4 * muV);
-        }
-      }
-      for (let band = 0; band < 3; band += 1) {
-        const e0 = irradiance[band]!;
-        const beam = muS > 0 ? e0 * Math.exp(-tau[band]! * airMass(Math.asin(muS))) : 0;
-        const sky = e0 * effective * (1 - Math.exp(-scattering[band]! * sunMass)) * 0.5 * twilight;
-        const ocean = seaReflectance[band]! * sea / Math.PI * (beam * Math.max(0, muS) + sky) + glint * beam + 0.02 * sky / Math.PI;
-        const cloudTop = CLOUD_ALBEDO * cloudTexture / Math.PI * (e0 * Math.max(0, muS) * Math.exp(-0.3 * tau[band]! * sunMass) + 2 * sky);
-        const surface = ocean * (1 - cloud) + cloudTop * cloud;
-        const phaseAlbedo = (rayleigh[band]! * rayleighPhase + 0.9 * aerosol[band]! * aerosolPhase) / tau[band]!;
-        const path = e0 * phaseAlbedo / (4 * Math.PI) * (1 / sunMass) / (1 / sunMass + 1 / viewMass) * (1 - Math.exp(-tau[band]! * (sunMass + viewMass))) * twilight;
-        radiance[o + band] = surface * Math.exp(-tau[band]! * viewMass) + path * (1 - 0.6 * cloud);
+    }
+    for (let band = 0; band < 3; band += 1) {
+      const e0 = irradiance[band]!, through = Math.exp(-tau[band]! * viewMass), to = at + 2 + band * 4;
+      const beam = muS > 0 ? e0 * Math.exp(-tau[band]! * beamMass) : 0;
+      const sky = e0 * effective * (1 - Math.exp(-scattering[band]! * sunMass)) * 0.5 * twilight;
+      out[to] = seaReflectance[band]! / Math.PI * (beam * Math.max(0, muS) + sky) * through;
+      out[to + 1] = (glint * beam + 0.02 * sky / Math.PI) * through;
+      out[to + 2] = CLOUD_ALBEDO / Math.PI * (e0 * Math.max(0, muS) * Math.exp(-0.3 * tau[band]! * sunMass) + 2 * sky) * through;
+      const phaseAlbedo = (rayleigh[band]! * rayleighPhase + 0.9 * aerosol[band]! * aerosolPhase) / tau[band]!;
+      out[to + 3] = e0 * phaseAlbedo / (4 * Math.PI) * (1 / sunMass) / (1 / sunMass + 1 / viewMass) * (1 - Math.exp(-tau[band]! * (sunMass + viewMass))) * twilight;
+    }
+    return true;
+  };
+  /** Clouds and waves over the smooth part. */
+  const finish = (i: number, j: number, at: Float64Array): void => {
+    const X = at[0]!, Y = at[1]!, o = (j * size + i) * 3;
+    kind[j * size + i] = 2;
+    const cloud = threshold === -Infinity ? 1 : threshold === Infinity ? 0 : smoothstep(threshold - 0.015, threshold + 0.06, cloudAt(X, Y));
+    // Neither is looked at where the other hides it.
+    const cloudTexture = cloud > 0 ? 0.8 + 0.35 * cloudTextureAt(X, Y) : 0;
+    const sea = cloud < 1 ? 1 + 0.5 * (seaAt(X, Y) - 0.5) : 0;
+    for (let band = 0, k = 2; band < 3; band += 1, k += 4) radiance[o + band] = (at[k]! * sea + at[k + 1]!) * (1 - cloud) + at[k + 2]! * cloudTexture * cloud + at[k + 3]! * (1 - 0.6 * cloud);
+  };
+  // A frame takes in a few hundred metres of ground, over which the smooth part is all but linear: it is worked
+  // out at the corners of blocks and drawn between them, unless a block's middle shows that this would be off.
+  const nodes = Math.ceil(size / GROUND_BLOCK) + 1, known = new Float64Array(nodes * nodes * GROUND_TERMS), hits = new Uint8Array(nodes * nodes);
+  for (let y = 0; y < nodes; y += 1) for (let x = 0; x < nodes; x += 1) hits[y * nodes + x] = ground(x * GROUND_BLOCK, y * GROUND_BLOCK, known, (y * nodes + x) * GROUND_TERMS) ? 1 : 0;
+  const middle = new Float64Array(GROUND_TERMS), here = new Float64Array(GROUND_TERMS), step = new Float64Array(GROUND_TERMS);
+  for (let y = 0; y + 1 < nodes; y += 1) {
+    for (let x = 0; x + 1 < nodes; x += 1) {
+      const node = y * nodes + x, a = node * GROUND_TERMS, b = a + GROUND_TERMS, c = a + nodes * GROUND_TERMS, d = c + GROUND_TERMS;
+      const i0 = x * GROUND_BLOCK, j0 = y * GROUND_BLOCK, i1 = Math.min(size, i0 + GROUND_BLOCK), j1 = Math.min(size, j0 + GROUND_BLOCK);
+      let even = hits[node]! + hits[node + 1]! + hits[node + nodes]! + hits[node + nodes + 1]! === 4 && ground(i0 + GROUND_BLOCK / 2, j0 + GROUND_BLOCK / 2, middle, 0);
+      for (let k = 0; even && k < GROUND_TERMS; k += 1) even = Math.abs((known[a + k]! + known[b + k]! + known[c + k]! + known[d + k]!) / 4 - middle[k]!) <= (k < 2 ? GROUND_OFF_M : GROUND_OFF * Math.abs(middle[k]!));
+      for (let j = j0; j < j1; j += 1) {
+        if (!even) { for (let i = i0; i < i1; i += 1) if (ground(i, j, here, 0)) finish(i, j, here); else limb(i, j); continue; }
+        const v = (j - j0) / GROUND_BLOCK;
+        for (let k = 0; k < GROUND_TERMS; k += 1) { const left = known[a + k]! + (known[c + k]! - known[a + k]!) * v; here[k] = left; step[k] = (known[b + k]! + (known[d + k]! - known[b + k]!) * v - left) / GROUND_BLOCK; }
+        for (let i = i0; i < i1; i += 1) { finish(i, j, here); for (let k = 0; k < GROUND_TERMS; k += 1) here[k]! += step[k]!; }
       }
     }
   }
   return { radiance, kind };
 }
+/** Side of the blocks, sub-pixels; the terms; and how far off a block's middle may be, in map metres and as a part of each radiance. */
+const GROUND_BLOCK = 16, GROUND_TERMS = 14, GROUND_OFF_M = 1e-4, GROUND_OFF = 2e-7;
 
 /**
  * How far the background moves across the frame during the exposure, in sub-pixels (x right,
@@ -760,31 +788,33 @@ function smearBackground(data: Float32Array, size: number, dx: number, dy: numbe
   const scaleDown = length > limit ? limit / length : 1;
   const sx = dx * scaleDown, sy = dy * scaleDown;
   const samples = Math.ceil(Math.hypot(sx, sy)) + 1;
-  const out = new Float32Array(data.length);
-  // Where each sample along the smear falls: columns depend on i alone, rows on j alone.
-  const column = new Int32Array(size * samples), row = new Int32Array(size * samples), columnPart = new Float64Array(size * samples), rowPart = new Float64Array(size * samples);
-  for (let i = 0; i < size; i += 1) {
-    for (let k = 0; k < samples; k += 1) {
-      const f = k / (samples - 1) - 0.5, x = clamp(i + f * sx, 0, size - 1), y = clamp(i + f * sy, 0, size - 1);
-      column[i * samples + k] = Math.floor(x); columnPart[i * samples + k] = x - Math.floor(x);
-      row[i * samples + k] = Math.floor(y); rowPart[i * samples + k] = y - Math.floor(y);
+  // Every pixel takes its samples from the same places around it, each between four pixels. Neighbouring
+  // samples share most of theirs, so what each place counts for is added up first.
+  const reach = Math.ceil(Math.max(Math.abs(sx), Math.abs(sy)) / 2) + 1, across = 2 * reach + 1, weights = new Float64Array(across * across);
+  for (let k = 0; k < samples; k += 1) {
+    const f = k / (samples - 1) - 0.5, x = f * sx + reach, y = f * sy + reach, x0 = Math.floor(x), y0 = Math.floor(y), tx = x - x0, ty = y - y0, at = y0 * across + x0;
+    weights[at]! += (1 - tx) * (1 - ty) / samples;
+    if (tx > 0) weights[at + 1]! += tx * (1 - ty) / samples;
+    if (ty > 0) weights[at + across]! += (1 - tx) * ty / samples;
+    if (tx > 0 && ty > 0) weights[at + across + 1]! += tx * ty / samples;
+  }
+  const taps = [...weights.keys()].filter(at => weights[at]! > 0);
+  const out = new Float32Array(data.length), wide = (size + 2 * reach) * 3, held = new Float32Array(wide * size), sums = new Float64Array(size * 3);
+  // The edge pixels are held outside the frame.
+  for (let j = 0; j < size; j += 1) {
+    for (let i = -reach; i < size + reach; i += 1) {
+      const from = (j * size + clamp(i, 0, size - 1)) * 3, to = j * wide + (i + reach) * 3;
+      held[to] = data[from]!; held[to + 1] = data[from + 1]!; held[to + 2] = data[from + 2]!;
     }
   }
   for (let j = 0; j < size; j += 1) {
-    for (let i = 0; i < size; i += 1) {
-      let r = 0, g = 0, b = 0;
-      for (let k = 0; k < samples; k += 1) {
-        const x0 = column[i * samples + k]!, y0 = row[j * samples + k]!, x1 = Math.min(size - 1, x0 + 1), y1 = Math.min(size - 1, y0 + 1);
-        const tx = columnPart[i * samples + k]!, ty = rowPart[j * samples + k]!;
-        const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
-        const a = (y0 * size + x0) * 3, bb = (y0 * size + x1) * 3, c = (y1 * size + x0) * 3, d = (y1 * size + x1) * 3;
-        r += w00 * data[a]! + w10 * data[bb]! + w01 * data[c]! + w11 * data[d]!;
-        g += w00 * data[a + 1]! + w10 * data[bb + 1]! + w01 * data[c + 1]! + w11 * data[d + 1]!;
-        b += w00 * data[a + 2]! + w10 * data[bb + 2]! + w01 * data[c + 2]! + w11 * data[d + 2]!;
-      }
-      const o = (j * size + i) * 3;
-      out[o] = r / samples; out[o + 1] = g / samples; out[o + 2] = b / samples;
+    sums.fill(0);
+    for (let k = 0; k < taps.length; k += 4) {
+      const [a, b, c, d] = [k, k + 1, k + 2, k + 3].map(n => { const at = taps[n]; return at === undefined ? 0 : clamp(j + Math.floor(at / across) - reach, 0, size - 1) * wide + at % across * 3; }) as [number, number, number, number];
+      const wa = weights[taps[k]!]!, wb = weights[taps[k + 1] ?? -1] ?? 0, wc = weights[taps[k + 2] ?? -1] ?? 0, wd = weights[taps[k + 3] ?? -1] ?? 0;
+      for (let i = 0; i < sums.length; i += 1) sums[i]! += wa * held[a + i]! + wb * held[b + i]! + wc * held[c + i]! + wd * held[d + i]!;
     }
+    out.set(sums, j * size * 3);
   }
   return out;
 }
