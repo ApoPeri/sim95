@@ -43,7 +43,7 @@ export const MATERIAL_PROPERTIES: Readonly<Record<MaterialName, MaterialProperti
   forest: { reflectanceRgb: [0.03, 0.07, 0.025], opticalSpecular: null, radar: { gamma: 0.2, slopeVariance: 0, fresnel: 0.1 }, radarTexture: { patchDb: 1.5, patchM: 10, shape: 4 } },
   soil: { reflectanceRgb: [0.2, 0.15, 0.1], opticalSpecular: null, radar: { gamma: 0.04, slopeVariance: 0.15, fresnel: 0.045 }, radarTexture: { patchDb: 1.5, patchM: 30, shape: 30 } },
   sand: { reflectanceRgb: [0.42, 0.34, 0.24], opticalSpecular: null, radar: { gamma: 0.015, slopeVariance: 0.08, fresnel: 0.1 }, radarTexture: { patchDb: 1.5, patchM: 50, shape: 40 } },
-  asphalt: { reflectanceRgb: [0.08, 0.08, 0.085], opticalSpecular: null, radar: { gamma: 0.019, slopeVariance: 0.01, fresnel: 0.2 }, radarTexture: { patchDb: 1.5, patchM: 25, shape: 30 } },
+  asphalt: { reflectanceRgb: [0.095, 0.088, 0.076], opticalSpecular: null, radar: { gamma: 0.019, slopeVariance: 0.01, fresnel: 0.2 }, radarTexture: { patchDb: 1.5, patchM: 25, shape: 30 } },
   concrete: { reflectanceRgb: [0.3, 0.29, 0.27], opticalSpecular: null, radar: { gamma: 0.063, slopeVariance: 0.02, fresnel: 0.25 }, radarTexture: { patchDb: 1.5, patchM: 50, shape: 12 } },
   roof: { reflectanceRgb: [0.24, 0.2, 0.18], opticalSpecular: null, radar: { gamma: 0.12, slopeVariance: 0.03, fresnel: 0.3 }, radarTexture: { patchDb: 2, patchM: 30, shape: 3 } },
   metal: { reflectanceRgb: [0.35, 0.33, 0.32], opticalSpecular: { slopeVariance: 0.05, fresnel: 0.05 }, radar: { gamma: 0.35, slopeVariance: 0.01, fresnel: 1 }, radarTexture: { patchDb: 3, patchM: 12, shape: 0.7 } },
@@ -831,10 +831,10 @@ function buildUrban(b: Builder): void {
 
 /** Crops and field states, from bare plough to ripe grain. */
 const FIELDS: readonly { readonly material: MaterialName; readonly rgb: Rgb; readonly heightM: number }[] = [
-  { material: "grass", rgb: [0.045, 0.085, 0.028], heightM: 0.5 }, { material: "grass", rgb: [0.06, 0.105, 0.035], heightM: 0.4 },
-  { material: "grass", rgb: [0.2, 0.165, 0.08], heightM: 0.8 }, { material: "grass", rgb: [0.085, 0.1, 0.045], heightM: 0.2 },
-  { material: "soil", rgb: [0.125, 0.088, 0.058], heightM: 0 }, { material: "soil", rgb: [0.17, 0.128, 0.086], heightM: 0 },
-  { material: "grass", rgb: [0.04, 0.07, 0.025], heightM: 1.4 },
+  { material: "grass", rgb: [0.043, 0.07, 0.03], heightM: 0.5 }, { material: "grass", rgb: [0.058, 0.085, 0.038], heightM: 0.4 },
+  { material: "grass", rgb: [0.19, 0.16, 0.092], heightM: 0.8 }, { material: "grass", rgb: [0.08, 0.093, 0.048], heightM: 0.2 },
+  { material: "soil", rgb: [0.12, 0.094, 0.067], heightM: 0 }, { material: "soil", rgb: [0.165, 0.132, 0.094], heightM: 0 },
+  { material: "grass", rgb: [0.037, 0.06, 0.026], heightM: 1.4 },
 ];
 
 function buildRural(b: Builder): void {
@@ -966,8 +966,13 @@ const YARD_FROM_PER_KM2 = 30, YARD_OVER_PER_KM2 = 90, LOT_M = [54, 34] as const;
 /** Default share of lots in use. */
 export const YARDS = 0.75;
 
+/** Reflectance of dry grass and of green pasture. */
+const STRAW: Rgb = [0.15, 0.128, 0.078], PASTURE: Rgb = [0.062, 0.082, 0.038];
+/** Weathered asphalt, as yards are paved with, and the slabs one paving goes on for, m. */
+const WORN_ASPHALT: Rgb = [0.14, 0.128, 0.108], SLAB_M = [108, 68] as const, ASPHALT_SHARE = 0.38;
+
 /** Returns the map's height at the centre, which the terrain counts from. */
-function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number): number {
+function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, greenness: number): number {
   const { n } = b;
   let datum = 0;
   // Reflectance from the region's colour seen from orbit: linear, less the haze that lifts it.
@@ -975,10 +980,23 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number): num
   // A coast's average can be mostly sea, which says nothing about its land.
   const region: Rgb | null = linear && linear[2] <= Math.max(linear[0], linear[1]) * 1.15 ? linear : null;
   const bright = region ? (region[0] + region[1] + region[2]) / 3 : 0.08;
-  const icy = region !== null && bright > 0.45, dry = region !== null && !icy && (region[0] > region[1] * 1.12 || bright > 0.24);
-  // Haze greys a desert seen from orbit: half its own colour, half sand of the same brightness.
-  const desert: Rgb = region ? [region[0] * 0.5 + bright * 0.63, region[1] * 0.5 + bright * 0.51, region[2] * 0.5 + bright * 0.36] : [0, 0, 0];
-  const lushness = icy ? 0 : region ? Math.max(0, Math.min(1, (region[1] / Math.max(region[0], 1e-3) - 0.8) / 0.5)) : 0.5;
+  // Snow and ice are bluer than they are red on the day map (1.04 or more to 1), and pale desert is not (0.85 or less).
+  const icy = region !== null && bright > 0.45 && region[2] > region[0] * 0.95, dry = region !== null && !icy && (region[0] > region[1] * 1.12 || bright > 0.24);
+  // Haze greys a desert seen from orbit: half its own colour, half sand of the same brightness, and no brighter than dunes are.
+  const dune = Math.min(1, 0.36 / bright);
+  const desert: Rgb = region ? [(region[0] * 0.5 + bright * 0.63) * dune, (region[1] * 0.5 + bright * 0.51) * dune, (region[2] * 0.5 + bright * 0.36) * dune] : [0, 0, 0];
+  // Pale sand is as green as it is red, with nothing growing there.
+  const lushness = icy ? 0 : region ? Math.max(0, Math.min(1, (region[1] / Math.max(region[0], 1e-3) - 0.8) / 0.5)) * (dry ? 0.4 : 1) : 0.5;
+
+  // Open ground between straw and pasture, by how green the region is. The day map is painted
+  // twice as bright as grass is, so it says which kind of grass this is and not how bright.
+  const vary = region ? Math.max(0.8, Math.min(1.25, (bright / 0.17) ** 0.4)) : 1;
+  const green = Math.max(0, Math.min(1, lushness * greenness)), parched = Math.max(0, 1 - greenness);
+  const open = STRAW.map((value, band) => (value + (PASTURE[band]! - value) * green) * vary) as unknown as Rgb;
+  const turf: Rgb = dry ? [0.12, 0.11, 0.065] : [0.066, 0.086, 0.04], mown = STRAW.map((value, band) => value + (turf[band]! - value) * Math.min(1, greenness)) as unknown as Rgb;
+
+  // Rock too steep for soil, with what green holds on to it.
+  const crag = MATERIAL_PROPERTIES.rock.reflectanceRgb.map((value, band) => value * 0.8 + (open[band]! - value * 0.8) * 0.6 * green) as unknown as Rgb;
 
   // Terrain: the elevation raster, smoothly interpolated, about the height of the scene's centre.
   const dem = map.elevation;
@@ -1004,10 +1022,10 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number): num
       const index = iy * n + ix, e = eastOf(b, ix), nn = northOf(b, iy);
       const patch = fbm(e, nn, 90, b.seed + 61, 5), fine = 0.8 + 0.4 * fbm(e, nn, 7, b.seed + 62, 3), steep = slopeAt(index, ix, iy) > 0.7;
       if (icy) setMaterial(b, index, "sand", 0.92 + 0.12 * patch, [0.8, 0.83, 0.86]);
-      else if (steep) setMaterial(b, index, "rock", fine, dry ? desert : region ?? undefined);
+      else if (steep) setMaterial(b, index, "rock", fine, dry ? desert : crag);
       else if (dry) setMaterial(b, index, patch > 0.62 ? "soil" : "sand", (0.55 + 0.45 * fine) * (0.86 + 0.28 * patch), desert);
       else {
-        const base: Rgb = region ? [region[0] * 0.55 + 0.03, region[1] * 0.55 + 0.045, region[2] * 0.4 + 0.015] : [0.07, 0.088, 0.038];
+        const base = open;
         const crown = lushness > 0.35 && patch > 0.66 - 0.12 * lushness ? crowns(e, nn, 6, b.seed + 63) : null;
         if (crown && crown.height > 0.35) treeCell(b, index, e, nn, 2 + 6 * crown.height, crown);
         else setMaterial(b, index, "grass", fine * (0.75 + 0.5 * patch), base);
@@ -1016,17 +1034,19 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number): num
   }
 
   const bare = (index: number) => { b.surface[index] = b.terrain[index]!; };
-  const lawn = (index: number, e: number, nn: number, brightness = 1) => { bare(index); setMaterial(b, index, "grass", brightness * (0.78 + 0.5 * fbm(e, nn, 12, b.seed + 8, 3)), dry ? [0.12, 0.11, 0.065] : [0.066, 0.086, 0.04]); };
+  const lawn = (index: number, e: number, nn: number, brightness = 1) => { bare(index); setMaterial(b, index, "grass", brightness * (0.78 + 0.5 * fbm(e, nn, 12, b.seed + 8, 3)), mown); };
+  const meadow = (index: number, e: number, nn: number) => { bare(index); setMaterial(b, index, "grass", 0.78 + 0.5 * fbm(e, nn, 12, b.seed + 8, 3), open); };
   const wood = (index: number, e: number, nn: number) => {
     const crown = crowns(e, nn, 8, b.seed + 64);
     if (crown.height > 0.16) treeCell(b, index, e, nn, 5 + 12 * crown.height, crown); else { bare(index); setMaterial(b, index, "grass", 0.5, [0.05, 0.06, 0.03]); }
   };
+  const crops = FIELDS.map(crop => crop.material === "grass" ? { ...crop, rgb: crop.rgb.map((value, band) => value + (STRAW[band]! - value) * parched) as unknown as Rgb } : crop);
   const field = (index: number, e: number, nn: number) => {
     const ge = e + anchorE, gn = nn + anchorN;
     // Plots about 110 m × 180 m, staggered, each with its own crop state.
     const turn = 0.35, wx = ge * Math.cos(turn) - gn * Math.sin(turn) + 16 * (fbm(e, nn, 260, b.seed + 34, 2) - 0.5), wy = ge * Math.sin(turn) + gn * Math.cos(turn);
     const fx = Math.floor(wx / 110), shifted = wy + 180 * lattice(fx, 0, b.seed + 36), fy = Math.floor(shifted / 180);
-    const edge = Math.min(wx - fx * 110, (fx + 1) * 110 - wx, shifted - fy * 180, (fy + 1) * 180 - shifted), crop = FIELDS[Math.floor(lattice(fx, fy, b.seed + 15) * FIELDS.length)]!;
+    const edge = Math.min(wx - fx * 110, (fx + 1) * 110 - wx, shifted - fy * 180, (fy + 1) * 180 - shifted), crop = crops[Math.floor(lattice(fx, fy, b.seed + 15) * FIELDS.length)]!;
     bare(index);
     if (edge < 1.6) { setMaterial(b, index, "grass", 0.8, [0.09, 0.1, 0.05]); return; }
     const row = lattice(fx, fy, b.seed + 40) < 0.5 ? wx : wy;
@@ -1034,8 +1054,11 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number): num
   };
   const paved = (index: number, e: number, nn: number) => {
     bare(index);
-    if (fbm(e, nn, 70, b.seed + 65, 2) > 0.52) setMaterial(b, index, "asphalt", 0.95 + 0.45 * fbm(e, nn, 18, b.seed + 13, 3));
-    else setMaterial(b, index, "concrete", 0.68 + 0.35 * fbm(e, nn, 16, b.seed + 6, 3), [0.21, 0.2, 0.185]);
+    // Paved piece by piece, each its own age.
+    const turn = 0.35, ge = e + anchorE, gn = nn + anchorN, wx = ge * Math.cos(turn) - gn * Math.sin(turn), wy = ge * Math.sin(turn) + gn * Math.cos(turn);
+    const row = Math.floor(wy / SLAB_M[1]), piece = Math.floor(wx / (SLAB_M[0] * (0.7 + 0.9 * lattice(row, 0, b.seed + 67))) + lattice(row, 1, b.seed + 67)), kind = lattice(piece, row, b.seed + 65), age = 0.92 + 0.16 * lattice(piece, row, b.seed + 66);
+    if (kind < ASPHALT_SHARE) setMaterial(b, index, "asphalt", age * (0.8 + 0.4 * fbm(e, nn, 18, b.seed + 13, 3)), WORN_ASPHALT);
+    else setMaterial(b, index, "concrete", age * (0.68 + 0.35 * fbm(e, nn, 16, b.seed + 6, 3)), [0.21, 0.2, 0.185]);
   };
   /** Working yards where many buildings stand: lots with stacks of boxes and parked vehicles, and lanes between them. */
   const yard = (area: GroundArea) => {
@@ -1071,7 +1094,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number): num
     if (area.layer === "park") return null; // a boundary, not a surface: what grows there is in landcover
     switch (area.kind) {
       case "wood": case "forest": return wood;
-      case "grass": case "wetland": return lawn;
+      case "grass": case "wetland": return meadow;
       case "farmland": return field;
       case "ice": return index => { bare(index); setMaterial(b, index, "sand", 1, [0.8, 0.83, 0.86]); };
       case "sand": return (index, e, nn) => { bare(index); setMaterial(b, index, "sand", 0.85 + 0.3 * fbm(e, nn, 20, b.seed + 69, 4)); };
@@ -1302,6 +1325,8 @@ export interface MapSceneOptions extends Omit<SceneOptions, "kind" | "center"> {
   readonly anchorM?: readonly [number, number];
   /** Share of the lots in busy industrial and railway land with goods or vehicles on them, 0–1. Default YARDS. */
   readonly yards?: number;
+  /** How green grass is beside what is usual there: 0 is a dry season, 1 the usual, more a wet one. */
+  readonly greenness?: number;
 }
 
 /**
@@ -1316,7 +1341,7 @@ export function generateMapScene(map: GroundMap, options: MapSceneOptions = {}):
   const [east, north] = options.anchorM ?? [0, 0];
   anchorE = east; anchorN = north;
   let datumM = 0;
-  try { datumM = buildMap(b, map, options.timeS ?? 0, options.yards ?? YARDS); } finally { anchorE = 0; anchorN = 0; }
+  try { datumM = buildMap(b, map, options.timeS ?? 0, options.yards ?? YARDS, options.greenness ?? 1); } finally { anchorE = 0; anchorN = 0; }
   return { ...finishScene(b, "map", map.center), anchorM: [east, north], datumM };
 }
 

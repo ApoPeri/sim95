@@ -19,6 +19,8 @@ export interface SceneSource {
   readonly seed: number;
   /** For kind "map": MapSceneOptions.yards. */
   readonly yards?: number;
+  /** For kind "map": MapSceneOptions.greenness. */
+  readonly greenness?: number;
   /** For kind "map": the tiles, and a name for them, so a worker that has them is not sent them again. */
   readonly ground?: GroundTiles;
   readonly groundKey?: string;

@@ -110,6 +110,36 @@ test("water cut at a tile's edge lies at one level, whatever the terrain under e
   assert.equal(levels.size, 1);
 });
 
+test("open grass is as bright as grass wherever it grows, greener in greener country and in a wetter season", () => {
+  const grass = (regionRgb: [number, number, number] | null, greenness?: number) => {
+    const scene = generateMapScene({ center, areas: [], buildings: [], lines: [], elevation: null, regionRgb }, { sizeM: 400, cells: 120, seed: 3, ...(greenness === undefined ? {} : { greenness }) });
+    const sum = [0, 0, 0];
+    let count = 0;
+    for (let index = 0; index < scene.material.length; index += 1) if (scene.material[index] === MATERIAL.grass) { count += 1; for (let band = 0; band < 3; band += 1) sum[band]! += scene.albedo[index * 3 + band]!; }
+    assert.ok(count > 0.4 * scene.material.length, "mostly grass");
+    return sum.map(value => value / count) as [number, number, number];
+  };
+  // Day-map colours from dark taiga to pale steppe, and an unknown place.
+  for (const region of [[0.28, 0.48, 0.35], [0.37, 0.5, 0.37], [0.41, 0.58, 0.43], [0.51, 0.57, 0.4], [0.59, 0.6, 0.48], [0.36, 0.51, 0.51], null] as ([number, number, number] | null)[]) {
+    const [red, green, blue] = grass(region);
+    assert.ok(green > 0.055 && green < 0.16, `green ${green} for ${region}`);
+    assert.ok(green / red > 0.8 && green / red < 1.45 && green / blue > 1.4 && green / blue < 2.4, `${red} ${green} ${blue} for ${region}`);
+  }
+  const hue = ([red, green]: [number, number, number]) => green / red;
+  assert.ok(hue(grass([0.41, 0.58, 0.43])) > hue(grass([0.59, 0.6, 0.48])));
+  assert.ok(hue(grass([0.51, 0.57, 0.4], 0)) < 0.9 && hue(grass([0.59, 0.6, 0.48], 2)) > hue(grass([0.59, 0.6, 0.48])));
+});
+
+test("pale desert is sand, and only what is bluish on the day map is ice", () => {
+  const mean = (regionRgb: [number, number, number]) => {
+    const { albedo } = generateMapScene({ center, areas: [], buildings: [], lines: [], elevation: null, regionRgb }, { sizeM: 400, cells: 120, seed: 3 });
+    return [0, 1, 2].map(band => albedo.reduce((sum, value, k) => k % 3 === band ? sum + value : sum, 0) / (albedo.length / 3)) as [number, number, number];
+  };
+  // Abu Dhabi, Qatar and Dubai; then Greenland, Antarctica and Vatnajokull.
+  for (const region of [[0.85, 0.87, 0.81], [0.84, 0.84, 0.78], [0.8, 0.8, 0.72]] as [number, number, number][]) { const [red, , blue] = mean(region); assert.ok(blue < 0.8 * red && red > 0.3 && red < 0.48, `${red} ${blue}`); }
+  for (const region of [[0.84, 0.89, 0.94], [0.94, 0.95, 0.96], [0.86, 0.87, 0.9]] as [number, number, number][]) { const [red, , blue] = mean(region); assert.ok(blue > red && red > 0.6, `${red} ${blue}`); }
+});
+
 test("busy industrial land has goods and vehicles in its yards, empty industrial land and mines have none, and runways are smooth", () => {
   const made = (buildings: number, yards?: number) => {
     // Small buildings in a far corner of the tile, out of the scene: they only say how busy the place is.

@@ -37,7 +37,7 @@ The scene kind **Real map** builds the scene from what is really there, anywhere
 
 - building footprints and heights, roads, railways, bridges, runways, water, woods and fields from OpenStreetMap, through OpenFreeMap's vector tiles;
 - terrain from the Terrain Tiles elevation data;
-- where the map is empty, bare ground tinted by the colour of the globe's own day map there: sand, ice, or grass and scrub.
+- where the map is empty, bare ground chosen by the colour of the globe's own day map there: sand, ice, or grass and scrub, anywhere from straw to pasture. The day map is a painted one, about twice as bright as grass is, so it decides which kind of grass and not how bright; *Greenness* under More options makes it a drier or a wetter season than usual.
 
 The map does not hold everything. Roof shapes and colours, single trees, crop rows, lane paint, traffic, and the heights of buildings nobody has measured are filled in from the seed, so the image shows what stands where and not what a photograph would show. Busy industrial and railway land (many buildings about) gets stacks of containers and parked vehicles in its yards; *Yards in use* under More options sets how many lots hold any, and mines and lone sites stay empty. A pyramid, for example, comes out as a flat-topped block, because the map stores a footprint and one height. Map tiles are 5 to 10 m coarse in places, terrain is 10 to 30 m, and coverage follows OpenStreetMap's.
 
