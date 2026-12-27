@@ -88,6 +88,8 @@ export interface GpuPicture {
   readonly timeS: number;
   /** Of the centre, from the clouds' origin. */
   readonly anchorM: readonly [number, number];
+  /** One of a stretch whose ground was asked for beforehand: no more is asked for than it shows. With its ground built, or as a photo of this zoom. */
+  readonly skim?: { readonly photoZoom: number | null } | undefined;
 }
 
 /** A picture in perspective of what a sensor sees, however much of the Earth that is. */
@@ -457,6 +459,9 @@ export class GpuLive {
 
   // --- Pictures --------------------------------------------------------------------------------
 
+  /** The view is somewhere else now: that says nothing of how fast it goes. */
+  jumped(view: GpuViewState): void { view.place = null; view.speed.x = view.speed.y = 0; view.movedMs = performance.now(); }
+
   /** Keeps track of how fast a view goes. Its place on the map. */
   private follow(view: GpuViewState, center: GeodeticPosition, now: number): { readonly x: number; readonly y: number } {
     const at = tilePosition(center.latitudeRad, center.longitudeRad, 0), last = view.place;
@@ -589,8 +594,16 @@ export class GpuLive {
     return this.clouds.value;
   }
 
+  /** Asks for the ground of a picture to come. True once it is there. */
+  ahead(view: GpuViewState, picture: GpuPicture): boolean { return this.paint(view, picture, true) === true; }
+
   /** Draws one picture; `source` then holds it in its lower left corner. Null when there is no ground to draw yet. */
   draw(view: GpuViewState, picture: GpuPicture): { readonly source: OffscreenCanvas; readonly width: number; readonly height: number; readonly complete: boolean; /** Some of it is a real satellite photo. */ readonly photo: boolean; /** With hills on it. */ readonly terrain?: boolean } | null {
+    const drawn = this.paint(view, picture, false);
+    return typeof drawn === "boolean" ? null : drawn;
+  }
+
+  private paint(view: GpuViewState, picture: GpuPicture, ahead: boolean): ReturnType<GpuLive["draw"]> | boolean {
     const { gl } = this, { center, sizeM, looking, seed, frame } = picture, now = performance.now();
     const made = prepare({ seed, cells: 1, cellM: sizeM, sizeM }, { ...looking, ...picture.settings, seed }), { air, sun, moon, view: toSensor, sensor, atmosphere, rangeM } = made;
     const widthM = frame?.widthM ?? sizeM, gsdM = rangeM * sensor.ifovRad / (frame ? 1 : Math.sqrt(toSensor[2])), side = Math.max(16, Math.min(picture.mostPx, GPU_MOST_PX, Math.round(widthM / gsdM))), pixelM = widthM / side;
@@ -599,7 +612,7 @@ export class GpuLive {
     const lamplit = sun[2] < Math.sin(GPU_LEAST_SUN_RAD), dark = isDark(sun);
 
     // Where it looks, and how fast that moves over the map.
-    const at = this.follow(view, center, now);
+    const at = ahead ? tilePosition(center.latitudeRad, center.longitudeRad, 0) : this.follow(view, center, now), { skim } = picture;
 
     const windSpeedMS = atmosphere.windSpeedMS, mapM = tileSideM(center.latitudeRad, 0);
     // The strip of level ground in a camera's own view, and what stands above or lies below that level in it: east, north, and half as far each way.
@@ -649,13 +662,14 @@ export class GpuLive {
         this.wish({ key, id, seed, windSpeedMS, timeS: picture.timeS, rank: piece ? 9 : rank + Math.min(0.9, middle(id) / 100), atMs: now });
       }
     };
-    const still = now - view.movedMs > STILL_MS, metresAMs = still ? 0 : Math.hypot(view.speed.x, view.speed.y) * mapM;
+    const still = !skim && now - view.movedMs > STILL_MS, metresAMs = still || skim ? 0 : Math.hypot(view.speed.x, view.speed.y) * mapM;
     // A wide view is the photo and no more. Where that cannot be had, the ground is built after all.
     const photoKey = (id: TileId) => `photo/${id.z}/${id.x}/${id.y}`, photoLevel = (z: number, x = at.x, y = at.y) => level(z, x, y, id => this.photos.has(photoKey(id)));
     let sharpest = Math.max(PHOTO_LEAST_ZOOM, Math.min(PHOTO_MOST_ZOOM, tileZoomFor(center.latitudeRad, 1.05 * pixelM, PHOTO_LEAST_ZOOM)));
+    if (skim?.photoZoom) sharpest = Math.min(sharpest, skim.photoZoom);
     while (frame && sharpest > PHOTO_LEAST_ZOOM && level(sharpest).span > MOST_SPAN) sharpest -= 1;
     // Seen from the side it needs its hills, and after dark its lamps.
-    const wide = !frame && !lamplit && pixelM > PHOTO_FROM_M && !photoLevel(sharpest).ids.some(id => (this.failed.get(photoKey(id)) ?? 0) > now);
+    const wide = (skim ? skim.photoZoom !== null : !frame && !lamplit && pixelM > PHOTO_FROM_M) && !photoLevel(sharpest).ids.some(id => (this.failed.get(photoKey(id)) ?? 0) > now);
     const sweeping = metresAMs * FAST_MS > 1.5 * sizeM;
     // After dark a sweep has no photos: it goes over ground so coarse that a piece lasts a while.
     const passing = Math.max(least, Math.min(fit, Math.floor(Math.log2(mapM / Math.max(1, 1500 * metresAMs))))), coarsest = lamplit ? Math.max(0, least, fit - 5) : Math.max(0, fit - COARSER), levels = [];
@@ -669,10 +683,10 @@ export class GpuLive {
     }
     if (!sweeping && !wide && tileSideM(center.latitudeRad, fit) <= LARGEST_PIECE_M) {
       // At rest, straight to the finest: the step between needs map tiles of its own.
-      ask(level(still ? finer : fit).ids, 0);
+      ask(level(still ? finer : fit).ids, ahead ? 1 : 0);
       // Ground the view is about to reach.
-      if (!still) ask(level(fit, at.x + view.speed.x * FAST_MS, at.y + view.speed.y * FAST_MS).ids, 2);
-      if (chosen.z >= fit) ask(chosen.ids, 1, true);
+      if (!still && !skim) ask(level(fit, at.x + view.speed.x * FAST_MS, at.y + view.speed.y * FAST_MS).ids, 2);
+      if (chosen.z >= fit && !ahead) ask(chosen.ids, 1, true);
     }
 
     // Satellite photos lie under the ground until it is there. Each is one small file, and a far one covers a lot.
@@ -685,7 +699,13 @@ export class GpuLive {
     };
     // No photo has lamps: after dark it only stands in until there is some ground.
     const photos = !lamplit || chosen.have === 0 && !sweeping;
-    if (!photos) { /* None. */ } else if (sweeping || wide && !still) {
+    if (ahead) {
+      if (wide) askPhotos(photoLevel(sharpest).ids, 1);
+      return wide ? photoLevel(sharpest).ids.every(id => this.photos.has(photoKey(id))) : level(finer).have === level(finer).ids.length || level(fit).have === level(fit).ids.length;
+    }
+    if (!photos) { /* None. */ } else if (skim) {
+      if (!whole) askPhotos(photoLevel(sharpest).ids, 0);
+    } else if (sweeping || wide && !still) {
       // As sharp as lasts a second in view, and the ones it is heading for.
       const lasting = Math.max(PHOTO_LEAST_ZOOM, Math.min(sharpest, Math.floor(Math.log2(mapM / (1000 * metresAMs))))), under = Math.max(PHOTO_LEAST_ZOOM, lasting - 2);
       const then = (z: number, ms: number) => photoLevel(z, at.x + view.speed.x * ms, at.y + view.speed.y * ms).ids;
