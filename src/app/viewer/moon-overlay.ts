@@ -1,6 +1,6 @@
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, DataTexture, Group, NoColorSpace, RepeatWrapping, type Texture, TextureLoader, LineBasicMaterial, LineSegments, Matrix4, Mesh, type PerspectiveCamera,
-  Points, PointsMaterial, Quaternion, ShaderMaterial, SphereGeometry, SRGBColorSpace, Vector2, Vector3 as ThreeVector3,
+  BufferAttribute, BufferGeometry, CanvasTexture, DataTexture, Group, type Texture, LineBasicMaterial, LineSegments, Matrix4, Mesh, type PerspectiveCamera,
+  Points, PointsMaterial, Quaternion, ShaderMaterial, SphereGeometry, SRGBColorSpace, Vector2, Vector3 as ThreeVector3, type WebGLRenderer,
 } from "three";
 import { earthShadowRadiiM } from "../../core/environment/eclipse.ts";
 import { earthMoonFrame, LAGRANGE_POINT_NAMES, lagrangePointsEci } from "../../core/environment/cr3bp.ts";
@@ -8,6 +8,7 @@ import { MOON_RADIUS_M, moonPositionEciM } from "../../core/environment/moon.ts"
 import { sunPositionEciM } from "../../core/environment/sun.ts";
 import { moonFixedAxesEci } from "../../core/frames/body-surface.ts";
 import type { Vector3 } from "../../core/types.ts";
+import { loadMap } from "./map-loader.ts";
 import type { TrailEnds } from "./trail-set.ts";
 import { toRenderCoordinates } from "./render-frame.ts";
 
@@ -140,18 +141,15 @@ function flatNormalTexture(): DataTexture {
  * NASA SVS CGI Moon Kit maps (app/public/textures/CREDITS.md): LROC colour and a LOLA-derived
  * normal map, both equirectangular with longitude 0 (the near side) at u = 0.5.
  */
-function loadMoonMaps(detail: boolean, onLoad: (color: Texture, normal: Texture) => void): void {
+function loadMoonMaps(renderer: WebGLRenderer, detail: boolean, onLoad: (color: Texture, normal: Texture) => void): void {
   if (typeof document === "undefined") return;
-  const load = (path: string): Promise<Texture> => new Promise((resolve, reject) => new TextureLoader().load(path, resolve, undefined, reject));
-  // Startup uses 2K/1K maps (the 8K colour map alone blocked the page ~230 ms going to the GPU);
-  // the full maps load once the Moon is big on screen.
+  // Startup uses 2K/1K maps; the full ones load once the Moon is big on screen.
   const [colorPath, normalPath] = detail ? ["textures/moon-color.jpg", "textures/moon-normal.jpg"] : ["textures/moon-color-2k.jpg", "textures/moon-normal-1k.jpg"];
-  Promise.all([load(colorPath), load(normalPath)]).then(([color, normal]) => {
-    color.colorSpace = SRGBColorSpace;
-    normal.colorSpace = NoColorSpace;
-    for (const texture of [color, normal]) { texture.wrapS = RepeatWrapping; texture.anisotropy = 8; }
-    onLoad(color, normal);
-  }).catch(() => { /* keep the procedural placeholder */ });
+  void Promise.all([loadMap(renderer, colorPath, true, !detail), loadMap(renderer, normalPath, false, !detail)]).then(([color, normal]) => {
+    if (color && normal) { onLoad(color, normal); return; }
+    // Keep the procedural placeholder.
+    color?.dispose(); normal?.dispose();
+  });
 }
 
 /** Placeholder grey Moon map (and fallback when the real maps cannot load): highland base, near-side maria, scattered craters. u = 0.5 faces Earth. */
@@ -243,7 +241,9 @@ export class MoonOverlay {
   private detailRequested = false;
   private mapsLoaded = false;
 
-  constructor(container: HTMLElement) {
+  private readonly renderer: WebGLRenderer;
+  constructor(container: HTMLElement, renderer: WebGLRenderer) {
+    this.renderer = renderer;
     const texture = createMoonTexture();
     this.moon = new Mesh(new SphereGeometry(this.moonRadiusRender, 96, 48), new ShaderMaterial({
       uniforms: { map: { value: texture }, normalMap: { value: flatNormalTexture() }, normalStrength: { value: 0 }, sunLocal: { value: new ThreeVector3(1, 0, 0) }, earthLocal: { value: new ThreeVector3(1, 0, 0) }, shadow: { value: new Vector2(1, 2) } },
@@ -253,7 +253,7 @@ export class MoonOverlay {
     this.moon.name = "moon";
     this.patch = createPatchMesh(this.moon.material);
     this.moon.add(this.patch);
-    loadMoonMaps(false, (color, normal) => this.applyMaps(color, normal));
+    loadMoonMaps(renderer, false, (color, normal) => this.applyMaps(color, normal));
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(new Float32Array(LAGRANGE_POINT_NAMES.length * 3), 3));
     this.lagrange = new Points(geometry, new PointsMaterial({ color: "#ffd166", size: 7, sizeAttenuation: false, depthWrite: false }));
@@ -402,7 +402,7 @@ export class MoonOverlay {
     if (!this.detailRequested && this.moon.visible) {
       const distance = this.moonWorld.distanceTo(camera.position);
       const pixels = 2 * this.moonRadiusRender / Math.max(distance, 1e-9) / (2 * Math.tan(camera.fov * Math.PI / 360)) * height;
-      if (pixels > 400) { this.detailRequested = true; loadMoonMaps(true, (color, normal) => this.applyMaps(color, normal)); }
+      if (pixels > 400) { this.detailRequested = true; loadMoonMaps(this.renderer, true, (color, normal) => this.applyMaps(color, normal)); }
     }
     LAGRANGE_POINT_NAMES.forEach((name, index) => {
       const label = this.labels.get(name)!;

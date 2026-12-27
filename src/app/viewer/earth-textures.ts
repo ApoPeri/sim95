@@ -1,4 +1,5 @@
-import { CanvasTexture, LinearFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from "three";
+import { CanvasTexture, LinearFilter, RepeatWrapping, SRGBColorSpace, type Texture, type WebGLRenderer } from "three";
+import { loadMap } from "./map-loader.ts";
 
 const WIDTH = 1024;
 const HEIGHT = 512;
@@ -123,17 +124,13 @@ function generateTextures(): { day: CanvasTexture; night: CanvasTexture } {
   const night = new CanvasTexture(nightCanvas);
   for (const texture of [day, night]) {
     texture.colorSpace = SRGBColorSpace;
+    texture.wrapS = RepeatWrapping;
+    texture.anisotropy = 8;
     texture.generateMipmaps = false;
     texture.minFilter = LinearFilter;
     texture.magFilter = LinearFilter;
   }
   return { day, night };
-}
-
-function loadTexture(path: string): Promise<Texture | null> {
-  return new Promise((resolve) => {
-    new TextureLoader().load(path, resolve, undefined, () => resolve(null));
-  });
 }
 
 export interface EarthTextures {
@@ -142,50 +139,29 @@ export interface EarthTextures {
   readonly normal?: Texture;
 }
 
-function prepare(texture: Texture, colour: boolean): Texture {
-  // Surface normals and cloud coverage are data, not colour.
-  texture.colorSpace = colour ? SRGBColorSpace : NoColorSpace;
-  // Longitude wraps, so filtering across the antimeridian must too (see surfaceTexture).
-  texture.wrapS = RepeatWrapping;
-  // Keeps the ground sharp where it is seen at a slant, towards the limb and the horizon.
-  texture.anisotropy = 8;
-  return texture;
-}
-
 // The Earth maps (see app/public/textures/CREDITS.md). They are plain
 // north-up equirectangular images: the globe shader derives their UV from the surface
 // normal, so no mirrored repeat/offset is involved. The day map is cloudless; clouds are
 // the separate layer on the cloud shell, toggled by the toolbar checkbox.
 //
-// Startup uses 4K colour maps and a 2K normal map: sending an 8K map to the GPU blocks the
-// page for about 200 ms each, which made the first frames freeze for most of a second. The 8K
-// maps (loadEarthDetail) replace them once the camera is close enough to see the difference,
-// and the cloud map (loadCloudTexture) loads the first time clouds are turned on.
-export async function loadEarthTextures(): Promise<EarthTextures> {
+// Startup uses 4K colour maps and a 2K normal map, which are there sooner. The 8K maps
+// (loadEarthDetail) replace them once the camera is close enough to see the difference, and the
+// cloud map (loadCloudTexture) loads the first time clouds are turned on.
+export async function loadEarthTextures(renderer: WebGLRenderer): Promise<EarthTextures> {
   const [day, night, normal] = await Promise.all([
-    loadTexture("textures/earth-day-4k.webp"),
-    loadTexture("textures/earth-night-4k.webp"),
-    loadTexture("textures/earth-normal-2k.webp"),
+    loadMap(renderer, "textures/earth-day-4k.webp", true, true),
+    loadMap(renderer, "textures/earth-night-4k.webp", true, true),
+    loadMap(renderer, "textures/earth-normal-2k.webp", false, true),
   ]);
-  const textures = day && night ? { day, night } : generateTextures();
-  prepare(textures.day, true);
-  prepare(textures.night, true);
-  return { ...textures, ...(normal ? { normal: prepare(normal, false) } : {}) };
+  return { ...(day && night ? { day, night } : generateTextures()), ...(normal ? { normal } : {}) };
 }
 
-/** The full-resolution Earth maps (8K colour, 4K normal), or null if any cannot be loaded. */
-export async function loadEarthDetail(): Promise<Required<EarthTextures> | null> {
-  const [day, night, normal] = await Promise.all([
-    loadTexture("textures/earth-day.webp"),
-    loadTexture("textures/earth-night.webp"),
-    loadTexture("textures/earth-normal.webp"),
-  ]);
-  if (!day || !night || !normal) { for (const texture of [day, night, normal]) texture?.dispose(); return null; }
-  return { day: prepare(day, true), night: prepare(night, true), normal: prepare(normal, false) };
+/** The full-resolution Earth maps (8K colour, 4K normal), each handed over as it is ready; one that cannot be loaded is left out. */
+export function loadEarthDetail(renderer: WebGLRenderer, ready: (name: keyof EarthTextures, texture: Texture) => void): void {
+  for (const [name, path] of [["day", "textures/earth-day.webp"], ["normal", "textures/earth-normal.webp"], ["night", "textures/earth-night.webp"]] as const) {
+    void loadMap(renderer, path, name !== "normal").then(texture => { if (texture) ready(name, texture); });
+  }
 }
 
 /** The 8K cloud map, or null if it cannot be loaded. */
-export async function loadCloudTexture(): Promise<Texture | null> {
-  const clouds = await loadTexture("textures/earth-clouds.webp");
-  return clouds ? prepare(clouds, false) : null;
-}
+export const loadCloudTexture = (renderer: WebGLRenderer): Promise<Texture | null> => loadMap(renderer, "textures/earth-clouds.webp", false);

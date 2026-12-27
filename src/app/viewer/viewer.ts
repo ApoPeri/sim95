@@ -1047,7 +1047,7 @@ export class OrbitViewer {
     this.world.add(this.earth, this.inertial, this.satellites, this.stationMarkers, this.movers, this.links, this.chain.group, this.spacecraft.group, this.vehicleShapes.group);
     this.inertial.add(this.orbitHandles.group, this.sensorHandles.group, this.constellationHandles.group);
     this.vehicleShapes.attachLights(this.scene);
-    this.moonOverlay = new MoonOverlay(this.container);
+    this.moonOverlay = new MoonOverlay(this.container, this.renderer);
     this.rotatingTrailArena = new TrailArena(this.moonOverlay.rotatingTrail, true, point => this.moonOverlay.rotatedRender(point.eci, point.t));
     // The Moon and L1–L5 are placed at ECI positions, so they ride the inertial group: in the
     // Earth-fixed frame it turns them to their ECEF places with the trails and sensor volumes.
@@ -1108,7 +1108,7 @@ export class OrbitViewer {
   }
 
   private async initializeEarthMaterial(): Promise<void> {
-    const { day, night, normal } = await loadEarthTextures();
+    const { day, night, normal } = await loadEarthTextures(this.renderer);
     if (this.disposed) return;
     // Stand-in when the normal map is missing: a flat tangent-space normal.
     const flatNormal = new DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
@@ -1142,7 +1142,7 @@ export class OrbitViewer {
 
   /** Builds the cloud shell; called the first time clouds are shown, since the map is 11 MB. */
   private async loadClouds(): Promise<void> {
-    const clouds = await loadCloudTexture();
+    const clouds = await loadCloudTexture(this.renderer);
     if (this.disposed) { clouds?.dispose(); return; }
     if (clouds) {
       const cloudGeometry = new SphereGeometry(cloudShellRadius, 128, 96, 0, Math.PI * 2, 0, Math.PI);
@@ -1164,24 +1164,15 @@ export class OrbitViewer {
     }
   }
 
-  /**
-   * Swaps in the 8K Earth maps. Each GPU upload blocks for up to ~200 ms, so they go in one per
-   * frame rather than all at once.
-   */
-  private async loadEarthDetail(): Promise<void> {
-    const detail = await loadEarthDetail();
-    if (this.disposed || !detail || !this.earthUniforms) { for (const texture of Object.values(detail ?? {})) texture.dispose(); return; }
-    const uniforms = this.earthUniforms;
-    const swaps: [{ value: Texture | null }, Texture][] = [[uniforms.dayTexture, detail.day], [uniforms.normalMap, detail.normal], [uniforms.nightTexture, detail.night]];
-    const next = (): void => {
-      const swap = swaps.shift();
-      if (!swap || this.disposed) { for (const [, texture] of [...(swap ? [swap] : []), ...swaps]) texture.dispose(); return; }
-      swap[0].value?.dispose();
-      swap[0].value = swap[1];
-      if (swap[0] === uniforms.normalMap) uniforms.normalStrength.value = 0.6;
-      requestAnimationFrame(next);
-    };
-    next();
+  /** Swaps in the 8K Earth maps as they arrive. */
+  private loadEarthDetail(): void {
+    loadEarthDetail(this.renderer, (name, texture) => {
+      if (this.disposed || !this.earthUniforms) { texture.dispose(); return; }
+      const { dayTexture, nightTexture, normalMap, normalStrength } = this.earthUniforms, uniform = name === "day" ? dayTexture : name === "night" ? nightTexture : normalMap;
+      uniform.value?.dispose();
+      uniform.value = texture;
+      if (name === "normal") normalStrength.value = 0.6;
+    });
   }
 
   /**
@@ -3755,7 +3746,7 @@ export class OrbitViewer {
     this.atmosphereMesh.visible = natural && cameraRadius > atmosphereMinCameraRadius;
     if (this.cloudsMesh) this.cloudsMesh.visible = natural && options.showClouds !== false && cameraRadius > cloudShellRadius;
     else if (natural && options.showClouds !== false && !this.cloudsRequested) { this.cloudsRequested = true; void this.loadClouds(); }
-    if (natural && this.earthUniforms && !this.earthDetailRequested && cameraRadius - 1 < EARTH_DETAIL_HEIGHT) { this.earthDetailRequested = true; void this.loadEarthDetail(); }
+    if (natural && this.earthUniforms && !this.earthDetailRequested && cameraRadius - 1 < EARTH_DETAIL_HEIGHT) { this.earthDetailRequested = true; this.loadEarthDetail(); }
     for (const line of this.graticule) line.visible = options.showGrid === true;
     const subsolar = subsolarPoint(snapshot.timeUnixS);
     const sunLng = subsolar.longitudeRad / DEG_TO_RAD;

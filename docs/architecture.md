@@ -72,7 +72,7 @@ Legacy behavior is not an oracle. In particular, do not carry forward texture al
 
 ## Earth surface shading
 
-`app/earth-textures.ts` loads the four Earth maps (the 8K Natural Earth III day basemap, 8K night and cloud maps, and a 4K normal map) and `app/earth-shaders.ts`
+`app/earth-textures.ts` loads the four Earth maps (the 8K Natural Earth III day basemap, 8K night and cloud maps, and a 4K normal map), which `app/map-loader.ts` unpacks off the main thread and sends to the GPU in strips so that the view keeps moving, and `app/earth-shaders.ts`
 consumes them. Both the globe and the cloud shell derive their texture coordinate from the
 model-space surface normal as a plain equirectangular mapping rather than from mesh UVs, so the
 mapping is explicit and east/north are known exactly — which is what the tangent-space normal
