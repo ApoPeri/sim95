@@ -45,3 +45,27 @@ test("a scenario with low-thrust flights opens with them planned, also where the
   expect(messages[0]).toContain("Electric");
   expect(messages[1]).toBe(messages[0]);
 });
+
+test("a new thrust for a low-thrust flight is planned away from the page, and the latest of two quick edits counts", async ({ page }) => {
+  page.on("dialog", dialog => dialog.accept());
+  await page.addInitScript(() => localStorage.setItem("sim95.detailLevel", "advanced"));
+  await page.goto("/");
+  await expect(page.locator(".orbit-canvas")).toBeVisible();
+  await page.locator('[data-menu="scenarios"]').click();
+  await page.locator('[data-action="scenario:lowthrust-moon-spiral.json"]').click();
+  await expect(page).toHaveTitle(/Electric spiral/);
+  const list = page.locator("#mnv-list"), before = await list.innerText();
+  const planner = page.waitForEvent("worker", worker => worker.url().includes("flight-plan-worker"));
+  const set = (id: string, factor: number) => page.evaluate(([id, factor]) => {
+    const field = document.getElementById(id as string) as HTMLInputElement;
+    field.value = String(field.valueAsNumber * (factor as number));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    return field.value;
+  }, [id, factor] as const);
+  const thrust = await set("prop-ep-thrust", 1.02), dry = await set("prop-dry", 1.01);
+  await planner;
+  expect(await list.innerText()).toBe(before);
+  await expect(list).not.toHaveText(before, { useInnerText: true, timeout: 20_000 });
+  await expect(page.locator("#prop-ep-thrust")).toHaveValue(thrust);
+  await expect(page.locator("#prop-dry")).toHaveValue(dry);
+});

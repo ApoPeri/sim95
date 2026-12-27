@@ -989,7 +989,7 @@ export function resolveWithFixes<T extends ManeuveredSatellite>(satellite: T, ma
   let current = satellite;
   const applied: ManeuverFix[] = [];
   const find = (sat: T): ResolvedManeuver => {
-    const r = new ManeuverTimeline(sat).maneuvers.find(item => item.id === maneuverId);
+    const r = maneuverTimeline(sat).maneuvers.find(item => item.id === maneuverId);
     if (!r) throw new RangeError(`No maneuver ${maneuverId}`);
     return r;
   };

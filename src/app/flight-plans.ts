@@ -6,7 +6,7 @@ import type { Mission, SatelliteAsset } from "../core/types.ts";
 import type { FlightJob, FlightPlan } from "./flight-plan-worker.ts";
 
 /** The low-thrust flights of a mission that are still to be planned, each once. */
-export function unplannedFlights(mission: Mission): Map<string, SatelliteAsset> {
+export function unplannedFlights(mission: Pick<Mission, "satellites">): Map<string, SatelliteAsset> {
   const flights = new Map<string, SatelliteAsset>();
   for (const satellite of mission.satellites) {
     const key = satellite.tle || satellite.ephemeris || satellite.propagator === "numerical" ? null : unplannedSpiral(satellite);

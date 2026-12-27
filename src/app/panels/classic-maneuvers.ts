@@ -9,7 +9,7 @@ import { searchLambertTransfer } from "../../core/maneuvers/maneuvers-impulsive.
 import { estimateLowThrustTransfer, findFeasibleLowThrustTransfer, propagateMeanElementsJ2 } from "../../core/maneuvers/maneuvers-lowthrust.ts";
 import { orbitalPeriod } from "../../core/propagation/orbit.ts";
 import {
-  createDefaultPropulsion, ManeuverTimeline, maneuverStartUnixS, maneuverTimeline, resolveWithFixes,
+  applyManeuverFix, createDefaultPropulsion, ManeuverTimeline, maneuverStartUnixS, maneuverTimeline, resolveWithFixes,
   STANDARD_GRAVITY_MPS2, type ManeuverFix,
 } from "../../core/maneuvers/propulsion.ts";
 import { lowThrustGuidance, lunarTransferGuidance, qLawGuidance, type TransferGuidance } from "../../core/maneuvers/electric-guidance.ts";
@@ -61,12 +61,14 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
     const id = context.getSelection().satelliteId;
     return context.getMission().satellites.find(asset => asset.id === id);
   };
-  const replaceSatellite = (update: (asset: SatelliteAsset) => SatelliteAsset, message: string): void => {
-    const mission = context.getMission();
+  const replaceSatellite = (update: (asset: SatelliteAsset) => SatelliteAsset, message: string, fields?: readonly string[]): void => {
     const asset = selectedSatellite();
     if (!asset) throw new RangeError("Select a satellite first");
-    const updated = update(asset);
-    context.commitMission({ ...mission, satellites: mission.satellites.map(item => item.id === asset.id ? updated : item) }, message);
+    context.edits.edit(asset.id, update, message, fields);
+  };
+  const commitSatellite = (asset: SatelliteAsset, message: string): void => {
+    const mission = context.getMission();
+    context.commitMission({ ...mission, satellites: mission.satellites.map(item => item.id === asset.id ? asset : item) }, message);
   };
 
   // ---------------------------------------------------------------- form
@@ -238,27 +240,41 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
     scheduleGuidance();
   }
 
+  /** Commits the satellite with the fixes that make its maneuver fly, or shows why it still does not. */
+  function finishFix(failed: NonNullable<typeof failedAdd>, fix: ManeuverFix, most: number): void {
+    const result = resolveWithFixes(failed.candidate, failed.maneuverId, most);
+    const maneuver = result.satellite.maneuvers?.find(m => m.id === failed.maneuverId);
+    if (maneuver) fixIntoForm(result.applied.reduce<ManeuverFix>((acc, f) => ({ ...acc, ...f }), fix), maneuverStartUnixS(maneuver));
+    const changes = result.applied.map(f => f.summary).join("; then ");
+    if (result.resolved.status === "planned") {
+      failedAdd = null;
+      justPlanned = true;
+      showGuidance(null);
+      commitSatellite(result.satellite, `${result.resolved.name} planned after ${changes}: ${result.resolved.deltaVMps.toFixed(1)} m/s, ${result.resolved.propellantKg.toFixed(2)} kg propellant.`);
+      input("mnv-name").value = "";
+      return;
+    }
+    failedAdd = { base: failed.base, candidate: result.satellite, maneuverId: failed.maneuverId };
+    showGuidance("warn", `Tried ${changes}; still skipped: ${result.resolved.message}`, result.resolved.fix ?? null);
+  }
+
   function applyFix(): void {
     const fix = pendingFix;
     if (!fix) return;
     const failed = failedAdd;
     if (failed) {
-      const kind = failed.candidate.maneuvers?.find(m => m.id === failed.maneuverId)?.kind;
+      const { candidate, maneuverId } = failed;
       // Lunar transfers take seconds each: one fix per click. Others iterate until they fly.
-      const result = resolveWithFixes(failed.candidate, failed.maneuverId, kind === "lunarTransfer" ? 1 : 3);
-      const maneuver = result.satellite.maneuvers?.find(m => m.id === failed.maneuverId);
-      if (maneuver) fixIntoForm(result.applied.reduce<ManeuverFix>((acc, f) => ({ ...acc, ...f }), fix), maneuverStartUnixS(maneuver));
-      const changes = result.applied.map(f => f.summary).join("; then ");
-      if (result.resolved.status === "planned") {
-        failedAdd = null;
-        justPlanned = true;
-        showGuidance(null);
-        replaceSatellite(() => result.satellite, `${result.resolved.name} planned after ${changes}: ${result.resolved.deltaVMps.toFixed(1)} m/s, ${result.resolved.propellantKg.toFixed(2)} kg propellant.`);
-        input("mnv-name").value = "";
-        return;
-      }
-      failedAdd = { base: failed.base, candidate: result.satellite, maneuverId: failed.maneuverId };
-      showGuidance("warn", `Tried ${changes}; still skipped: ${result.resolved.message}`, result.resolved.fix ?? null);
+      const most = candidate.maneuvers?.find(m => m.id === maneuverId)?.kind === "lunarTransfer" ? 1 : 3;
+      context.edits.solve(candidate.id, function* () {
+        let next = candidate;
+        for (let k = 0; ; k += 1) {
+          yield next;
+          const { status, fix: more } = maneuverTimeline(next).maneuvers.find(m => m.id === maneuverId) ?? {};
+          if (k === most || status !== "skipped" || !more) return;
+          next = applyManeuverFix(next, maneuverId, more);
+        }
+      }, () => { if (failedAdd === failed) finishFix(failed, fix, most); });
       return;
     }
     // A pre-flight fix: change the propulsion now and put the rest into the form.
@@ -429,9 +445,16 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
     if (!asset) throw new RangeError("Select a satellite first");
     checkManeuverFields(select("mnv-kind").value);
     const maneuver = readManeuver(asset);
-    const candidate: SatelliteAsset = { ...asset, propulsion: asset.propulsion ?? createDefaultPropulsion(), maneuvers: [...(asset.maneuvers ?? []), maneuver] };
+    const withIt = (base: SatelliteAsset): SatelliteAsset => ({ ...base, propulsion: base.propulsion ?? createDefaultPropulsion(), maneuvers: [...(base.maneuvers ?? []), maneuver] });
+    context.edits.solve(asset.id, base => [withIt(base)], () => {
+      const base = context.getMission().satellites.find(item => item.id === asset.id)!;
+      commitManeuver(base, withIt(base), maneuver);
+    });
+  }
+
+  function commitManeuver(asset: SatelliteAsset, candidate: SatelliteAsset, maneuver: Maneuver): void {
     // Resolve before committing so an infeasible goal is reported instead of stored.
-    const resolved = new ManeuverTimeline(candidate).maneuvers.find(item => item.id === maneuver.id)!;
+    const resolved = maneuverTimeline(candidate).maneuvers.find(item => item.id === maneuver.id)!;
     if (resolved.status === "skipped") {
       if (resolved.fix) {
         clearTimeout(guidanceTimer);
@@ -442,7 +465,7 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
     }
     justPlanned = true;
     showGuidance(null);
-    replaceSatellite(() => candidate, `${maneuver.name} planned: ${resolved.deltaVMps.toFixed(1)} m/s, ${resolved.propellantKg.toFixed(2)} kg propellant${asset.propulsion ? "" : " (default propulsion added)"}`);
+    commitSatellite(candidate, `${maneuver.name} planned: ${resolved.deltaVMps.toFixed(1)} m/s, ${resolved.propellantKg.toFixed(2)} kg propellant${asset.propulsion ? "" : " (default propulsion added)"}`);
     input("mnv-name").value = "";
   }
 
@@ -491,8 +514,9 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
     try { action(); } catch (error) { context.report(errorText(error)); populate(); }
   };
   for (const id of ["prop-dry", "prop-propellant", "prop-chem-isp", "prop-ep-thrust", "prop-ep-isp", "prop-ep-power"]) {
-    element(id).addEventListener("change", () => attempt(() => replaceSatellite(asset => ({ ...asset, propulsion: readPropulsion() }), "Propulsion updated; maneuvers re-solved against the new mass and thrust.")), events);
+    element(id).addEventListener("change", () => attempt(() => { const propulsion = readPropulsion(); replaceSatellite(asset => ({ ...asset, propulsion }), "Propulsion updated; maneuvers re-solved against the new mass and thrust.", ["propulsion"]); }), events);
   }
+  context.edits.onFailure(populate);
   element("btn-mnv-use-j2").addEventListener("click", () => attempt(() => replaceSatellite(asset => ({ ...asset, propagator: "j2" }), "Propagator set to J2 so planned maneuvers are flown.")), events);
   // Insert → Propulsion & Maneuvers: add default propulsion to the selected satellite if it
   // has none, then bring the section into view.
@@ -517,20 +541,10 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
   }, "Propulsion and maneuvers removed")), events);
   element("mnv-kind").addEventListener("change", () => { failedAdd = null; justPlanned = false; showKindFields(); }, events);
   element("mnv-target").addEventListener("change", () => { failedAdd = null; justPlanned = false; showKindFields(); }, events);
-  element("btn-mnv-add").addEventListener("click", () => {
-    // Electric transfers take seconds to solve (longer when a miss is diagnosed): say so first.
-    if (select("mnv-kind").value !== "qLaw" && select("mnv-kind").value !== "lunarTransfer") { attempt(addManeuver); return; }
-    context.report("Solving the low-thrust transfer…");
-    requestAnimationFrame(() => setTimeout(() => attempt(addManeuver), 0));
-  }, events);
+  element("btn-mnv-add").addEventListener("click", () => attempt(addManeuver), events);
   element("btn-mnv-optimize").addEventListener("click", () => attempt(optimizeLambert), events);
   element("btn-mnv-find-duration").addEventListener("click", () => attempt(findLowThrustDuration), events);
-  element("btn-mnv-apply-fix").addEventListener("click", () => {
-    // Re-solving a skipped Q-law or lunar transfer takes a second or more: say so first.
-    if (!failedAdd) { attempt(applyFix); return; }
-    context.report("Trying the fix…");
-    requestAnimationFrame(() => setTimeout(() => attempt(applyFix), 0));
-  }, events);
+  element("btn-mnv-apply-fix").addEventListener("click", () => attempt(applyFix), events);
   element("mnv-editor").addEventListener("input", formEdited, events);
   element("prop-chart-span").addEventListener("change", () => { chartKey = ""; update(); }, events);
 

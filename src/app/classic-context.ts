@@ -1,10 +1,13 @@
 import type { PassOverlay } from "./viewer/viewer.ts";
 import type { WorkbenchContext } from "./context.ts";
+import type { SatelliteEdits } from "./satellite-edits.ts";
 import type { StudyView } from "../core/study/study.ts";
 import type { Mission } from "../core/types.ts";
 
 export interface ClassicContext extends WorkbenchContext {
   report(message: string): void;
+  /** Edits that may change a low-thrust flight go through here: it is planned away from the page. */
+  readonly edits: SatelliteEdits;
   showResults(title: string, body: string): void;
   registerAction(name: string, action: () => void): void;
   runAction(name: string): void;

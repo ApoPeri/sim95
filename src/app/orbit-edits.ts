@@ -7,9 +7,10 @@
 // in step so the constellation still describes its satellites.
 import { DEG_TO_RAD } from "../core/constants.ts";
 import { orbitEditLimits, shiftElements } from "../core/propagation/orbit-edit.ts";
-import type { ConstellationWalker, OrbitalElements, SatelliteAsset } from "../core/types.ts";
+import type { ConstellationWalker, Mission, OrbitalElements, SatelliteAsset } from "../core/types.ts";
 import type { WorkbenchContext } from "./context.ts";
 import { errorText } from "./dom.ts";
+import { planFlights, unplannedFlights } from "./flight-plans.ts";
 import type { OrbitEdit } from "./viewer/viewer.ts";
 
 export interface OrbitEditSink { push(edit: OrbitEdit): void }
@@ -20,17 +21,34 @@ const describe = (o: OrbitalElements): string =>
 // Elements now fly the satellite: a TLE would override them, so it goes.
 const withOrbit = (asset: SatelliteAsset, orbit: OrbitalElements): SatelliteAsset => { const { tle: _tle, ...rest } = asset; return { ...rest, orbit }; };
 
-export function orbitEditSink(context: Pick<WorkbenchContext, "getMission" | "commitMission">, report: (message: string) => void): OrbitEditSink {
+export function orbitEditSink(context: Pick<WorkbenchContext, "getMission" | "commitMission" | "signal">, report: (message: string) => void): OrbitEditSink {
   let pending: OrbitEdit | null = null;
   let frame = 0;
   // Each constellation gesture works from the members as they were when it began.
   let baseline: { gesture: string; orbits: Map<string, OrbitalElements>; walker: ConstellationWalker | undefined } | null = null;
 
+  let planning = false;
   const flush = (): void => {
     frame = 0;
+    // The latest edit waits its turn while a worker plans the low-thrust flight of the one before.
+    if (planning) return;
     const edit = pending;
     pending = null;
-    if (!edit) return;
+    if (edit) apply(edit);
+  };
+  /** Commits an edit once the low-thrust flights it changes are planned. */
+  const commit = (edit: OrbitEdit, next: Mission, message: string, waited: boolean): void => {
+    const flights = waited ? null : unplannedFlights(next);
+    if (!flights?.size) { context.commitMission(next, message, { coalesce: edit.gesture }); return; }
+    planning = true;
+    void planFlights(flights).then(() => {
+      planning = false;
+      if (context.signal.aborted) return;
+      apply(edit, true);
+      flush();
+    });
+  };
+  const apply = (edit: OrbitEdit, waited = false): void => {
     const mission = context.getMission();
     try {
       if (edit.group) {
@@ -53,16 +71,14 @@ export function orbitEditSink(context: Pick<WorkbenchContext, "getMission" | "co
         };
         const groups = walker ? mission.groups.map(item => item.id === groupId ? { ...item, walker } : item) : mission.groups;
         const reference = satellites.find(item => item.id === edit.satelliteId);
-        context.commitMission({ ...mission, groups, satellites },
-          `${group.name}: ${start.orbits.size} orbits moved together${reference ? ` (${reference.name}: ${describe(reference.orbit)})` : ""}`,
-          { coalesce: edit.gesture });
+        commit(edit, { ...mission, groups, satellites },
+          `${group.name}: ${start.orbits.size} orbits moved together${reference ? ` (${reference.name}: ${describe(reference.orbit)})` : ""}`, waited);
         return;
       }
       const asset = mission.satellites.find(item => item.id === edit.satelliteId);
       if (!asset || asset.ephemeris) return;
-      context.commitMission({ ...mission, satellites: mission.satellites.map(item => item.id === asset.id ? withOrbit(item, edit.orbit) : item) },
-        `${asset.name} orbit: ${describe(edit.orbit)}${asset.tle ? " (TLE replaced by these elements)" : ""}`,
-        { coalesce: edit.gesture });
+      commit(edit, { ...mission, satellites: mission.satellites.map(item => item.id === asset.id ? withOrbit(item, edit.orbit) : item) },
+        `${asset.name} orbit: ${describe(edit.orbit)}${asset.tle ? " (TLE replaced by these elements)" : ""}`, waited);
     } catch (error) { report(errorText(error)); }
   };
   return {

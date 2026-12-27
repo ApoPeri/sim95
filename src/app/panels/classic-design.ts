@@ -10,6 +10,7 @@ import { elementsFromState } from "../../core/propagation/orbit.ts";
 import { createDefaultConstellationNetwork, createDefaultSensorAdvanced, validateMission } from "../../core/scenario/mission.ts";
 import type { CentralBody, LightingRequirement, SensorConstraints, ConstellationGroup, GainPattern, ConstellationNetwork, Mission, MoverAsset, MoverWaypoint, NumericalForceModel, OrbitPropagator, SatelliteAsset, Sensor, SensorAdvanced, SensorGeometry, SensorPointing, SlewStep } from "../../core/types.ts";
 import type { ClassicContext } from "../classic-context.ts";
+import { changeTo } from "../satellite-edits.ts";
 import { download, element, errorText, format, input, options, readNumber, readUtc, select, text, utc } from "../dom.ts";
 import { COLOR_SCALES, gainPatternCsvTemplate, parseGainPatternCsv } from "../../core/network/rf.ts";
 import { quantizeUnit } from "../../core/sensors/footprint-fields.ts";
@@ -489,8 +490,10 @@ export function initClassicDesign(context: ClassicContext): void {
     expanded.set(moved.groupId ?? (body === "moon" ? "moon" : "root-ungrouped"), true);
   };
   const replaceSatellite = (asset: SatelliteAsset, message: string): void => {
-    const mission = context.getMission();
-    commit({ ...mission, satellites: mission.satellites.map(item => item.id === asset.id ? asset : item) }, message);
+    const before = context.getMission().satellites.find(item => item.id === asset.id);
+    if (!before) throw new RangeError("Select a satellite first");
+    const { update, fields } = changeTo(before, asset);
+    context.edits.edit(asset.id, update, message, fields);
   };
   const mover = (): MoverAsset => {
     const result = (context.getMission().movers ?? []).find(asset => selected?.type === "mover" && asset.id === selected.id);

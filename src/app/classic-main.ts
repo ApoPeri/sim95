@@ -32,6 +32,7 @@ import { initClassicReport } from "./panels/classic-report.ts";
 import { initClassicTle } from "./panels/classic-tle.ts";
 import { TLE_CONSTELLATIONS } from "./tle-catalog.ts";
 import { planFlights, unplannedFlights } from "./flight-plans.ts";
+import { satelliteEdits } from "./satellite-edits.ts";
 import { initClassicView } from "./panels/classic-view.ts";
 import { initSatelliteMenu } from "./panels/satellite-menu.ts";
 import { parseEmbedOptions, type EmbedOptions } from "./embed/embed-options.ts";
@@ -203,6 +204,7 @@ function showStudy(caseId: string | null, parameters: Readonly<Record<string, un
 }
 const context: ClassicContext = {
   signal: events.signal,
+  edits: satelliteEdits({ signal: events.signal, getMission: () => store.mission, commitMission: (mission, message) => context.commitMission(mission, message), report: shell.report }),
   report: shell.report, showResults: shell.showResults, registerAction: shell.registerAction, runAction: shell.runAction, showTab: shell.showTab,
   getMission: () => store.mission,
   getSnapshot: snapshot,

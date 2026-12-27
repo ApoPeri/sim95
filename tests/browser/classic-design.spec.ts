@@ -27,9 +27,11 @@ test.beforeEach(async ({ page }) => {
     const designPath = "/src/app/panels/classic-design.ts";
     const missionPath = "/src/core/scenario/mission.ts";
     const storePath = "/src/app/mission-store.ts";
+    const editsPath = "/src/app/satellite-edits.ts";
     const { initClassicDesign } = await import(designPath);
     const { createDefaultMission } = await import(missionPath);
     const { MissionStore } = await import(storePath);
+    const { satelliteEdits } = await import(editsPath);
     const store = new MissionStore(createDefaultMission(946728000));
     const abort = new AbortController();
     const listeners = new Set<(event: WorkbenchEvent) => void>();
@@ -38,6 +40,7 @@ test.beforeEach(async ({ page }) => {
     const emit = (event: WorkbenchEvent): void => { for (const listener of listeners) listener(event); };
     window.designHarness = { mission: () => store.mission, commit: mission => { store.commit(mission); emit("mission"); }, action: name => actions.get(name)!(), report: "", commits: 0, tick: () => emit("time"), abort: () => abort.abort() };
     const context: ClassicContext = {
+      get edits() { return edits; },
       signal: abort.signal, getMission: () => store.mission, getTimeUnixS: () => store.mission.epochUnixS,
       getSnapshot: () => { throw new Error("Design must not request a simulation snapshot"); },
       getSelection: () => selection,
@@ -52,6 +55,7 @@ test.beforeEach(async ({ page }) => {
       getFieldFootprintStats: () => null, setSimulationTime: () => {}, clockRunning: () => false, resumeClock: () => {}, setTargetPasses: () => {}, viewCentre: () => null,
       getStudyBase: () => store.mission, selectStudyCase: () => {}, getStudyParameters: () => ({}), setStudyParameter: () => {}, applyStudyView: () => {}, captureStudyView: () => ({}),
     };
+    const edits: ClassicContext["edits"] = satelliteEdits(context);
     initClassicDesign(context);
   });
 });
