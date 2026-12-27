@@ -45,7 +45,7 @@ export interface Aim {
   /** The picture takes in what the sensor sees, whatever sizeM says. */
   readonly sensorFov?: boolean;
 }
-export interface Ground { readonly kind: SceneKind | "map"; readonly seed: number; /** MapSceneOptions.yards. */ readonly yards?: number; /** MapSceneOptions.scrub. */ readonly scrub?: number; /** MapSceneOptions.greenness. */ readonly greenness?: number }
+export interface Ground { readonly kind: SceneKind | "map"; readonly seed: number; /** MapSceneOptions.yards. */ readonly yards?: number; /** MapSceneOptions.scrub. */ readonly scrub?: number; /** MapSceneOptions.snowM. */ readonly snowM?: number; /** MapSceneOptions.greenness. */ readonly greenness?: number }
 export interface OpticalShot {
   readonly settings: Pick<OpticalRenderOptions, "sensor" | "atmosphere" | "shadows">;
   readonly sun: { readonly elevationRad: number; readonly azimuthRad: number } | undefined;
@@ -183,7 +183,7 @@ export const radarView = ({ sensorLocalM }: Pick<OpticalView, "sensorLocalM">, {
 
 /** `marginCells`: for a picture laid out on the ground, what of the scene lies outside it. */
 export async function sceneOf(ground: Ground, place: Place, request: SceneRequest): Promise<{ source: SceneSource; note: string; marginCells: number }> {
-  const { sizeM: askedM, motion, view } = request, { kind, seed, yards = YARDS, scrub = SCRUB, greenness = 1 } = ground, { latitudeRad, longitudeRad, heightM } = place.position, center = { latitudeRad, longitudeRad, heightM };
+  const { sizeM: askedM, motion, view } = request, { kind, seed, yards = YARDS, scrub = SCRUB, greenness = 1, snowM = 0 } = ground, { latitudeRad, longitudeRad, heightM } = place.position, center = { latitudeRad, longitudeRad, heightM };
   let sizeM = askedM, cells = Math.min(request.mostCells, Math.max(64, Math.round(sizeM / request.cellM))), marginCells = 0;
   const wide = place.widthM && place.widthM > sizeM + 100 ? `Footprint ${format(place.widthM / 1000, 1)} km  scene ${format(sizeM / 1000, 1)} km` : "";
   // Synthetic scenes are the same wherever they stand, and nothing in them moves but the sea.
@@ -226,6 +226,6 @@ export async function sceneOf(ground: Ground, place: Place, request: SceneReques
   }
   cells = view?.frame ? Math.min(MAX_SCENE_CELLS, Math.round(cells * sizeM / askedM)) : cells + 2 * marginCells;
   const { ground: tiles, key: groundKey, note } = fetched;
-  const key = [latitudeRad, longitudeRad, heightM, groundKey, sizeM, seed, yards, scrub, greenness, cells, motion?.timeS ?? 0, motion?.anchorM.join() ?? "", groundM.join()].join("|");
-  return { source: { key, kind, center, sizeM, cells, seed, yards, scrub, greenness, ground: tiles, groundKey, groundM, ...(motion ? { timeS: motion.timeS, anchorM: motion.anchorM } : {}) }, note: [wide, note, `Map: ${MAP_ATTRIBUTION}`].filter(Boolean).join("\n"), marginCells };
+  const key = [latitudeRad, longitudeRad, heightM, groundKey, sizeM, seed, yards, scrub, greenness, snowM, cells, motion?.timeS ?? 0, motion?.anchorM.join() ?? "", groundM.join()].join("|");
+  return { source: { key, kind, center, sizeM, cells, seed, yards, scrub, greenness, snowM, ground: tiles, groundKey, groundM, ...(motion ? { timeS: motion.timeS, anchorM: motion.anchorM } : {}) }, note: [wide, note, `Map: ${MAP_ATTRIBUTION}`].filter(Boolean).join("\n"), marginCells };
 }

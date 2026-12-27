@@ -207,9 +207,9 @@ function clearHeights(blocks: Float32Array, side: number, dx: number, dy: number
   return clear;
 }
 
-/** Bare ground by its material: 1 where a step in height is a slope, however steep, and not a wall. */
-const NATURAL = Uint8Array.from({ length: Object.keys(MATERIAL).length }, (_, material) => material === MATERIAL.grass || material === MATERIAL.soil || material === MATERIAL.rock || material === MATERIAL.sand ? 1 : 0);
-const naturalGround = ({ material, surfaceM, terrainM }: SyntheticScene, index: number): boolean => NATURAL[material[index]!] === 1 && surfaceM[index]! - terrainM[index]! < 0.5;
+/** Which materials are bare ground: 1 where a step in height is a slope, however steep, and not a wall. */
+export const NATURAL = Uint8Array.from({ length: Object.keys(MATERIAL).length }, (_, material) => material === MATERIAL.grass || material === MATERIAL.soil || material === MATERIAL.rock || material === MATERIAL.sand ? 1 : 0);
+export const naturalGround = ({ material, surfaceM, terrainM }: SyntheticScene, index: number): boolean => NATURAL[material[index]!] === 1 && surfaceM[index]! - terrainM[index]! < 0.5;
 
 const WALL_SLOPE = 1.5;
 /**

@@ -2,7 +2,7 @@
 // from core/imaging/ground-tile.ts. The physics is the same, step for step; what is worked out
 // once a picture (the air, the exposure, the display curve) comes in as uniforms.
 import { BUILT_FLAG, HEADING_KNOWN, HEIGHT_STEP_M, LAMP_MOST, MOST_ROUGHNESS, TILE_BLOCKS, TILE_CELLS, TILE_RIM, WAREHOUSE } from "../../core/imaging/ground-tile.ts";
-import { HEIGHT_BLOCK_CELLS } from "../../core/imaging/geometry.ts";
+import { HEIGHT_BLOCK_CELLS, NATURAL } from "../../core/imaging/geometry.ts";
 import { AEROSOL_ASYMMETRY, AEROSOL_SINGLE_SCATTER_ALBEDO, BAY_M, FLOOR_M, FOAM_REFLECTANCE, GLASS, NIGHT_SKY_RATIO, ROOM_LIGHT, SKYGLOW, STREET_REFLECTANCE, SUNWARD_SKY, TWILIGHT_DECADES_PER_DEG, TWILIGHT_REFERENCE_DEG, WALL_COLOURS } from "../../core/imaging/optical.ts";
 import { HILL_WINDOW } from "../../core/imaging/hills.ts";
 import { DEEP_SEA, MATERIAL, MATERIAL_PROPERTIES } from "../../core/imaging/scene.ts";
@@ -101,6 +101,8 @@ const vec3 GLASS = ${colour(GLASS)}, STREET = ${colour(STREET_REFLECTANCE)};
 
 vec4 pageAt(ivec2 c) { return c.x < 0 || c.y < 0 || c.x >= SPAN || c.y >= SPAN ? vec4(-1.0, -1e9, -1.0, 0.0) : pages[(c.y / N) * ${WINDOW} + c.x / N]; }
 int layerAt(ivec2 c) { return int(pageAt(c).x); }
+/** Whether a cell is bare ground, where a step in height is a slope: naturalGround. */
+bool slope(ivec3 at) { int m = int(texelFetch(colourMap, at, 0).a * 255.0 + 0.5) & ${BUILT_FLAG - 1}; return (${[...NATURAL].flatMap((natural, material) => natural ? [`m == ${material}`] : []).join(" || ")}) && texelFetch(shapeMap, at, 0).z < 0.5; }
 float heightAt(ivec2 c) { int layer = layerAt(c); return layer < 0 ? -1e9 : texelFetch(heightMap, ivec3(c % N + ${TILE_RIM}, layer), 0).r; }
 
 ${NOISE}
@@ -230,7 +232,7 @@ vec4 seenAt(vec2 raster) {
       float h = texelFetch(heightMap, ivec3(c % N + ${TILE_RIM}, layer), 0).r;
       if (h >= p.z) {
         hit = p.xy; cell = c; z = h; found = true;
-        if (started && c != before && h > p.z + dz && h - heightAt(before) > 1.5 * cellM) {
+        if (started && c != before && h > p.z + dz && h - heightAt(before) > 1.5 * cellM && !slope(ivec3(c % N, layer))) {
           z = p.z; ivec2 back = before - c;
           if (back.x != 0 && (back.y == 0 || abs(lean.x) >= abs(lean.y))) face = ivec2(sign(back.x), 0); else face = ivec2(0, sign(back.y));
         }
@@ -274,14 +276,15 @@ vec4 seenAt(vec2 raster) {
 
   // A slope is stairs of flat cells: on one that climbs toward the light, start clear of the next stair.
   float facing = dot(normal, sun), lit = 0.0; vec2 from = hit + normal.xy * 0.3 / cellM;
+  float stair = water ? 0.0 : slope(at) ? 1.5 : 0.75;
   if (facing > 0.0 && sun.z > 0.0) {
-    float clearM = wall ? 0.0 : cellM * max(0.0, dot(shape.xy, normalize(sun.xy + 1e-9))) * (water ? 0.0 : 0.75);
+    float clearM = wall ? 0.0 : cellM * max(0.0, dot(shape.xy, normalize(sun.xy + 1e-9))) * stair;
     lit = shadows == 1 && blocked(from, z + clearM, sun) ? 0.0 : facing;
     if (lit > 0.0 && clouds > 0) lit *= 1.0 - 0.88 * cloudAt(fromCentre + sun.xy * (cloudHeightM - z + referenceM) / sun.z);
   }
   float moonLight = 0.0;
   if (moonlit == 1 && dot(normal, moon) > 0.0) {
-    float clearM = wall ? 0.0 : cellM * max(0.0, dot(shape.xy, normalize(moon.xy + 1e-9))) * (water ? 0.0 : 0.75);
+    float clearM = wall ? 0.0 : cellM * max(0.0, dot(shape.xy, normalize(moon.xy + 1e-9))) * stair;
     moonLight = shadows == 1 && blocked(from, z + clearM, moon) ? 0.0 : dot(normal, moon);
   }
   float open = wall ? built ? 0.26 + 0.24 * (1.0 - exp(-max(0.0, above) / 14.0)) : 0.45 : texelFetch(skyMap, at, 0).r;
@@ -579,7 +582,8 @@ void main() {
     soft = (soft / 25.0 - low) * balance;
     value = mix(value, soft + detail * dot(GREY, value - soft), quiet);
   }
-  value = max(vec3(0.0), value * exposure);
+  vec3 full = (maxDn - low) * balance;
+  value = max(vec3(0.0), min(value, min(full.r, min(full.g, full.b))) * exposure);
   value = value * (1.0 + value / (white * white)) / (1.0 + value);
   float grey = dot(GREY, value);
   shown = vec4(pow(clamp(grey + (value - grey) * 1.25, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);

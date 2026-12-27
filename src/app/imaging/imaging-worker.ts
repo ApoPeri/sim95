@@ -32,7 +32,7 @@ function build(source: SceneSource): SyntheticScene {
   if (!ground) throw new Error(NO_MAP_DATA);
   // A clip or a live view of one place builds its scene again for every frame, on the same map.
   const mapKey = [key, center.latitudeRad, center.longitudeRad, sizeM].join("|"), map = maps.get(mapKey) ?? maps.set(mapKey, groundMapFromTiles(ground, center, sizeM));
-  return generateMapScene(map, { sizeM, cells, seed, yards: source.yards ?? YARDS, scrub: source.scrub ?? SCRUB, greenness: source.greenness ?? 1, timeS: source.timeS ?? 0, anchorM: source.anchorM ?? [0, 0], groundM: source.groundM ?? [0, 0] });
+  return generateMapScene(map, { sizeM, cells, seed, yards: source.yards ?? YARDS, scrub: source.scrub ?? SCRUB, snowM: source.snowM ?? 0, greenness: source.greenness ?? 1, timeS: source.timeS ?? 0, anchorM: source.anchorM ?? [0, 0], groundM: source.groundM ?? [0, 0] });
 }
 
 /** Built again as the traffic moves on, on the same map. */

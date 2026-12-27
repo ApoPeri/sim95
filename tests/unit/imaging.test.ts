@@ -147,6 +147,7 @@ test("the imaging window starts with the tuned values", () => {
   assert.equal(Number(shown("img-yards")) / 100, YARDS);
   assert.equal(Number(shown("img-scrub")) / 100, SCRUB);
   assert.equal(Number(shown("img-greenness")), 100);
+  assert.equal(Number(shown("img-snow")), 0);
   const rgb = (id: string) => shown(id).split(",").map(part => Math.round(Number(part) * 1000) / 1e5);
   for (const [id, name] of [["white", "whiteTile"], ["black", "blackTile"], ["wing", "wingTop"], ["radiator", "radiator"], ["liner", "bayLiner"], ["cell", "solarCell"], ["array-frame", "arrayFrame"]] as const) assert.deepEqual(rgb(`img-nei-${id}`), [...NEI_MATERIALS[name].albedo], name);
   assert.deepEqual(rgb("img-nei-sea"), [...NEI_SEA]);

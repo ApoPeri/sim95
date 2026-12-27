@@ -21,6 +21,8 @@ export interface SceneSource {
   readonly yards?: number;
   /** For kind "map": MapSceneOptions.scrub. */
   readonly scrub?: number;
+  /** For kind "map": MapSceneOptions.snowM. */
+  readonly snowM?: number;
   /** For kind "map": MapSceneOptions.greenness. */
   readonly greenness?: number;
   /** For kind "map": the tiles, and a name for them, so a worker that has them is not sent them again. */

@@ -4,7 +4,7 @@ import type { Mission, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
 import {
   directionFromElevationAzimuth, ecefToLocal, elevationAzimuth, illuminatorsAt, localFrame, missionPlatform, normalize3,
-  HEIGHT_BLOCK_CELLS, shadowTracer, stepsInBlock, surfaceBlockMax, surfaceNormals,
+  HEIGHT_BLOCK_CELLS, naturalGround, shadowTracer, stepsInBlock, surfaceBlockMax, surfaceNormals,
 } from "./geometry.ts";
 import { waterField } from "./ocean.ts";
 import type { GroundElevation } from "./ground-map.ts";
@@ -670,7 +670,7 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
             if (k > 0) {
               const previousX = clamp(px - stepX), previousY = clamp(py - stepY), previousIndex = previousY * n + previousX;
               // Entered the cell through its side: a wall facing the sensor. Gentle terrain steps are not walls.
-              if (index !== previousIndex && height > z + dz && height - surface[previousIndex]! > wallStepM) {
+              if (index !== previousIndex && height > z + dz && height - surface[previousIndex]! > wallStepM && !naturalGround(scene, index)) {
                 hitZ = z;
                 const dxCells = previousX - index % n, dyCells = previousY - Math.floor(index / n);
                 if (dxCells !== 0 && (dyCells === 0 || Math.abs(kx) >= Math.abs(ky))) wallEast = Math.sign(dxCells);
@@ -706,10 +706,12 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
         nx = -sE / length; ny = -sN / length; nz = 1 / length;
       } else { nx = normals[hitIndex * 3]!; ny = normals[hitIndex * 3 + 1]!; nz = normals[hitIndex * 3 + 2]!; }
       const startE = hitE + nx * 0.3, startN = hitN + ny * 0.3;
+      // A slope is stairs of flat cells: on one that climbs toward the light, start clear of the next stair.
+      const stairs = !wall && naturalGround(scene, hitIndex), clearOf = (light: Vector3): number => stairs ? 0.3 + 0.75 * cell * Math.max(0, -(nx * light[0] + ny * light[1]) / (nz * Math.max(1e-6, Math.hypot(light[0], light[1])))) : 0.3;
       const cosIncidence = nx * sun[0] + ny * sun[1] + nz * sun[2];
       let sunLit = 0;
       if (sun[2] > 0 && cosIncidence > 0) {
-        sunLit = shadows && sunBlocked(startE, startN, hitZ, 0.3) ? 0 : cosIncidence;
+        sunLit = shadows && sunBlocked(startE, startN, hitZ, clearOf(sun)) ? 0 : cosIncidence;
         if (sunLit > 0 && threshold !== Infinity) {
           const lift = (atmosphere.cloudHeightM - hitZ) / sun[2];
           sunLit *= 1 - 0.88 * cloudDensity(hitE + sun[0] * lift + anchorE, hitN + sun[1] * lift + anchorN, threshold, cloudSeed);
@@ -718,7 +720,7 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
       let moonLight = 0;
       if (moonLit) {
         const cosMoon = nx * moon![0] + ny * moon![1] + nz * moon![2];
-        if (cosMoon > 0) moonLight = shadows && moonBlocked(startE, startN, hitZ, 0.3) ? 0 : cosMoon;
+        if (cosMoon > 0) moonLight = shadows && moonBlocked(startE, startN, hitZ, clearOf(moon!)) ? 0 : cosMoon;
       }
       const skyView = wall ? object ? 0.26 + 0.24 * (1 - Math.exp(-Math.max(0, hitZ - scene.terrainM[hitIndex]!) / 14)) : 0.45 : skyViewAt(scene, skyStore, hitIndex);
       // Roofs and what stands on them are weathered, not polished.
@@ -979,6 +981,9 @@ export type OpticalPicture = Pick<OpticalImage, "width" | "height" | "bits" | "d
  */
 export interface OpticalStretch { readonly low: readonly number[]; readonly scale: readonly number[]; readonly exposure: number; readonly white: number; readonly gain?: number }
 
+/** The balanced level at which the first of the bands is full. What is brighter shows as white: past it only some bands still rise, which would colour it. */
+const whiteLevel = (maxDn: number, low: readonly number[], scale: readonly number[]): number => Math.min(...low.map((level, band) => (maxDn - level) * scale[band]!));
+
 /** How far a picture's contrast stands out of the detector's noise: 0 for noise alone, as over open sea, 1 for a scene that shows clearly. */
 function contrastOverNoise({ dn, bits, width, height }: OpticalPicture): number {
   const pixels = width * height, maxDn = 2 ** bits - 1, { fullWellElectrons, readNoiseElectrons } = DEFAULT_OPTICAL_SENSOR, counts = new Uint32Array(maxDn + 1);
@@ -1019,10 +1024,10 @@ export function opticalStretch(image: OpticalPicture & { readonly mostHaze?: rea
   const grey = Math.min(...kept);
   for (let band = 0; band < 3; band += 1) low[band]! -= Math.sqrt(kept[band]! * grey) / scale[band]!;
   const stride = Math.max(1, Math.floor(pixels / 60_000));
-  const luminance = new Float32Array(Math.ceil(pixels / stride));
+  const luminance = new Float32Array(Math.ceil(pixels / stride)), full = whiteLevel(maxDn, low, scale);
   for (let sample = 0; sample < luminance.length; sample += 1) {
     const at = sample * stride * 3;
-    luminance[sample] = 0.3 * (dn[at]! - low[0]!) * scale[0]! + 0.59 * (dn[at + 1]! - low[1]!) * scale[1]! + 0.11 * (dn[at + 2]! - low[2]!) * scale[2]!;
+    luminance[sample] = 0.3 * Math.min(full, (dn[at]! - low[0]!) * scale[0]!) + 0.59 * Math.min(full, (dn[at + 1]! - low[1]!) * scale[1]!) + 0.11 * Math.min(full, (dn[at + 2]! - low[2]!) * scale[2]!);
   }
   luminance.sort();
   const middle = Math.max(1e-6, luminance[Math.floor(0.55 * (luminance.length - 1))]!), bright = Math.max(1, luminance[Math.floor(0.997 * (luminance.length - 1))]!);
@@ -1097,7 +1102,7 @@ export function opticalToRgba(image: OpticalPicture, stretch: "linear" | "auto" 
   // About sunset there is little left but noise, so the detail gives way too; at night it is lamps, and stays.
   const detail = 0.35 + 0.65 * Math.min(1, Math.abs(image.geometry.sunElevationRad) * 180 / Math.PI / 6);
   const [low0, low1, low2] = low as [number, number, number], [scale0, scale1, scale2] = scale as unknown as [number, number, number];
-  const curve = (level: number): number => { const value = Math.max(0, level * exposure); return value * (1 + value / (white * white)) / (1 + value); };
+  const full = whiteLevel(maxDn, low, scale), curve = (level: number): number => { const value = Math.max(0, Math.min(full, level) * exposure); return value * (1 + value / (white * white)) / (1 + value); };
   // Without smoothing a band's tone is a matter of its digital number alone.
   const tones = soft ? null : [0, 1, 2].map(band => Float64Array.from({ length: maxDn + 1 }, (_, level) => curve((level - low[band]!) * scale[band]!))), [reds, greens, blues] = tones ?? [];
   for (let index = 0; index < pixels; index += 1) {

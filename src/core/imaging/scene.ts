@@ -1068,13 +1068,28 @@ function noiseOver(share: number): number {
   return over + (NOISE_OVER[k]! - over) * (share - from) / (NOISE_SHARES[k]! - from);
 }
 
+/** Height that it is under. The noise is as often low as high. */
+const noiseUnder = (share: number): number => share > 0.5 ? noiseOver(1 - share) : 1 - noiseOver(share);
+
+/** Latitude, degrees, and the usual height there that snow lies above all year, m: highest in the dry subtropics, and sooner low in the south, which is mostly sea. */
+const SNOW_LINE: readonly (readonly [number, number])[] = [[-90, 0], [-70, 200], [-54, 1050], [-43, 2100], [-37, 2600], [-30, 5600], [-18, 5900], [0, 4900], [28, 5900], [36, 5200], [43, 3200], [47, 2900], [62, 1800], [67, 1300], [78, 450], [90, 0]];
+export function snowLineM(latitudeRad: number): number {
+  const latitude = Math.max(-90, Math.min(90, latitudeRad * 180 / Math.PI)), k = Math.max(1, SNOW_LINE.findIndex(([at]) => at >= latitude)), [from, low] = SNOW_LINE[k - 1]!, [to, high] = SNOW_LINE[k]!;
+  return low + (high - low) * (latitude - from) / (to - from);
+}
+/** Where trees end under a snow line, m: some 800 m lower in the Alps and 1200 m in the Himalaya, and at the shore on Svalbard. */
+export const treeLineM = (snowM: number): number => 0.87 * snowM - 420;
+
+/** Reflectance of bare stones. */
+const SCREE: Rgb = [0.17, 0.152, 0.13];
+
 /** Reflectance of dry grass and of green pasture. */
 const STRAW: Rgb = [0.15, 0.128, 0.078], PASTURE: Rgb = [0.062, 0.082, 0.038];
 /** Weathered asphalt, as yards are paved with, and the slabs one paving goes on for, m. */
 const WORN_ASPHALT: Rgb = [0.14, 0.128, 0.108], SLAB_M = [108, 68] as const, ASPHALT_SHARE = 0.38;
 
 /** Returns the map's height at the centre, which the terrain counts from. */
-function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, greenness: number, scrub: number): number {
+function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, greenness: number, scrub: number, snowM: number): number {
   const { n } = b;
   let datum = 0;
   // Reflectance from the region's colour seen from orbit: linear, less the haze that lifts it.
@@ -1130,9 +1145,25 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
   const patchAt = new RowNoise(b, 90, 61, 5), fineAt = new RowNoise(b, 7, 62, 3), scrubs = new Trees(6, b.seed + 63);
   const forested = region ? Math.max(0, Math.min(1, (region[1] / Math.max(region[0], 1e-3) - FARMLAND_GREEN) / (FOREST_GREEN - FARMLAND_GREEN))) : 0;
   const scrubFrom = noiseOver(scrub * (FARMLAND_SCRUB + (1 - FARMLAND_SCRUB) * forested) * lushness);
+  // High ground: no trees, then less and less grass between the stones, then snow wherever it is not too steep to lie.
+  const snowFrom = snowLineM(map.center.latitudeRad) + snowM, treesTo = treeLineM(snowFrom), high = dem !== null && dem.heightsM.some(height => height > treesTo);
+  const driftAt = new RowNoise(b, 140, 70, 5);
+  /** Whether the ground was too high for the lowland's cover, and is done. */
+  const highGround = (index: number, ix: number, iy: number, fine: number): boolean => {
+    const height = b.terrain[index]! + datum;
+    if (height <= treesTo) return false;
+    const drift = driftAt.at(ix, iy) - 0.5, slope = slopeAt(index, ix, iy);
+    // A radar sees through dry snow to the stones.
+    if (height + 900 * drift > snowFrom && slope < 1.2 + 2 * drift) setMaterial(b, index, "rock", 0.94 + 0.2 * drift, [0.8, 0.83, 0.86]);
+    else if (dry) return false;
+    else if (slope > 0.7 || drift + 0.5 < noiseUnder(Math.min(1, (height - treesTo) / Math.max(1, snowFrom - treesTo)))) setMaterial(b, index, "rock", fine, SCREE);
+    else setMaterial(b, index, "grass", fine, open);
+    return true;
+  };
   const openGround = (index: number, e: number, nn: number, ix: number, iy: number, mownDown = false) => {
     const patch = patchAt.at(ix, iy), fine = 0.8 + 0.4 * fineAt.at(ix, iy), steep = slopeAt(index, ix, iy) > 0.7;
     if (icy) setMaterial(b, index, "sand", 0.92 + 0.12 * patch, [0.8, 0.83, 0.86]);
+    else if (high && highGround(index, ix, iy, fine)) return;
     else if (steep) setMaterial(b, index, "rock", fine, dry ? desert : crag);
     else if (dry) setMaterial(b, index, patch > 0.62 ? "soil" : "sand", (0.55 + 0.45 * fine) * (0.86 + 0.28 * patch), desert);
     else {
@@ -1228,7 +1259,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
       case "farmland": return field;
       case "ice": return index => { bare(index); setMaterial(b, index, "sand", 1, [0.8, 0.83, 0.86]); };
       case "sand": return (index, _e, _nn, ix, iy) => { bare(index); setMaterial(b, index, "sand", 0.85 + 0.3 * sandAt.at(ix, iy)); };
-      case "rock": case "quarry": return (index, _e, _nn, ix, iy) => { bare(index); setMaterial(b, index, "rock", 0.75 + 0.5 * rockAt.at(ix, iy), [0.17, 0.152, 0.13]); };
+      case "rock": case "quarry": return (index, _e, _nn, ix, iy) => { bare(index); setMaterial(b, index, "rock", 0.75 + 0.5 * rockAt.at(ix, iy), SCREE); };
       case "residential": case "suburb": case "quarter": case "neighbourhood": return garden;
       case "industrial": case "railway": return yard(area);
       default: return PAVED_USE.has(area.kind) ? paved(area) : LAWN_USE.has(area.kind) ? lawn : null;
@@ -1473,6 +1504,8 @@ export interface MapSceneOptions extends Omit<SceneOptions, "kind" | "center"> {
   readonly scrub?: number;
   /** How green grass is beside what is usual there: 0 is a dry season, 1 the usual, more a wet one. */
   readonly greenness?: number;
+  /** How far above its usual height for the latitude the snow line lies, and the tree line with it, m. Default 0. */
+  readonly snowM?: number;
 }
 
 /**
@@ -1487,7 +1520,7 @@ export function generateMapScene(map: GroundMap, options: MapSceneOptions = {}):
   const [east, north] = options.anchorM ?? [0, 0], [groundE, groundN] = options.groundM ?? [0, 0];
   anchorE = groundE + east; anchorN = groundN + north;
   let datumM = 0;
-  try { datumM = buildMap(b, map, options.timeS ?? 0, options.yards ?? YARDS, options.greenness ?? 1, options.scrub ?? SCRUB); } finally { anchorE = 0; anchorN = 0; }
+  try { datumM = buildMap(b, map, options.timeS ?? 0, options.yards ?? YARDS, options.greenness ?? 1, options.scrub ?? SCRUB, options.snowM ?? 0); } finally { anchorE = 0; anchorN = 0; }
   return { ...finishScene(b, "map", map.center), anchorM: [east, north], datumM };
 }
 

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { directionFromElevationAzimuth, localFrame, type PlatformTrack } from "../../src/core/imaging/geometry.ts";
 import type { GroundElevation } from "../../src/core/imaging/ground-map.ts";
-import { opticalRaster, renderOptical, renderOpticalRows, sceneSideFor, sceneSideOver } from "../../src/core/imaging/optical.ts";
+import { type OpticalPicture, opticalRaster, opticalToRgba, renderOptical, renderOpticalRows, sceneSideFor, sceneSideOver } from "../../src/core/imaging/optical.ts";
 import { type SarCollectionOptions, sarSceneSide, simulateSar } from "../../src/core/imaging/sar.ts";
-import { generateScene } from "../../src/core/imaging/scene.ts";
+import { generateMapScene, generateScene, MATERIAL, snowLineM } from "../../src/core/imaging/scene.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 
 const RAD = Math.PI / 180;
@@ -70,4 +70,44 @@ test("a radar picture of the middle of a scene is the middle of the whole pictur
   }
   assert.ok(most > 0 && off < 1e-4 * most, `${off} of ${most}`);
   assert.throws(() => simulateSar(scene, { ...options, pictureM: 300 }), RangeError);
+});
+
+test("the snow line is highest in the dry subtropics and comes down to the sea at the poles", () => {
+  const at = (degrees: number) => snowLineM(degrees * RAD);
+  for (const [degrees, low, high] of [[28, 4800, 6000], [46, 2700, 3200], [78, 300, 600], [-3, 4600, 5600], [-43, 1600, 2700], [67, 1000, 1500]] as const) assert.ok(at(degrees) >= low && at(degrees) <= high, `${degrees}°: ${at(degrees)} m`);
+  assert.equal(at(90), 0);
+  assert.equal(at(-90), 0);
+});
+
+test("blank land high up is snow and stones, by latitude, and the rest is as it was", () => {
+  const cover = (degrees: number, heightM: number, options: { snowM?: number } = {}) => {
+    const scene = generateMapScene({ center: { latitudeRad: degrees * RAD, longitudeRad: 0, heightM: 0 }, areas: [], buildings: [], lines: [], elevation: ground(() => heightM), regionRgb: [0.2, 0.36, 0.26] }, { sizeM: 800, cells: 200, seed: 3, ...options });
+    const share = (of: (index: number) => boolean) => scene.material.reduce((sum, _value, index) => sum + (of(index) ? 1 : 0), 0) / scene.material.length;
+    return { snow: share(index => scene.albedo[index * 3 + 2]! > 0.6), trees: share(index => scene.material[index] === MATERIAL.forest), stones: share(index => scene.material[index] === MATERIAL.rock && scene.albedo[index * 3 + 2]! < 0.4) };
+  };
+  const summit = cover(28, 8000), slope = cover(28, 5200), valley = cover(28, 1500);
+  assert.deepEqual([summit.snow, summit.trees], [1, 0]);
+  assert.ok(slope.snow < 0.1 && slope.trees === 0 && slope.stones > 0.2 && slope.stones < 0.8, JSON.stringify(slope));
+  assert.ok(valley.snow === 0 && valley.stones === 0 && valley.trees > 0.1, JSON.stringify(valley));
+  assert.ok(cover(46, 4500).snow > 0.9 && cover(0, 4000).snow < 0.05);
+  assert.ok(cover(28, 5200, { snowM: -1500 }).snow > 0.9 && cover(28, 8000, { snowM: 3000 }).snow < 0.5);
+});
+
+test("a slope steeper than it is wide is evenly lit, with no walls or shadows drawn across it", () => {
+  // 60°, facing the sensor and away from a Sun higher than that.
+  for (const [azimuth, elevation] of [[180, 45], [0, 70]] as const) {
+    const scene = generateMapScene({ center: { latitudeRad: 0.8, longitudeRad: 0, heightM: 0 }, areas: [], buildings: [], lines: [], elevation: ground((_east, north) => 1000 + 1.7 * north), regionRgb: [0.45, 0.5, 0.35] }, { sizeM: 200, cells: 200, seed: 3, scrub: 0 });
+    const light = renderOpticalRows(scene, { sensorLocalM: from(80, 180), illumination: { sunLocal: directionFromElevationAzimuth(elevation * RAD, azimuth * RAD) } });
+    const row = (y: number) => { let sum = 0; for (let x = 40; x < 160; x += 1) sum += light[(y * 200 + x) * 3 + 1]!; return sum; };
+    let most = 0;
+    for (let y = 40; y < 160; y += 1) most = Math.max(most, Math.abs(Math.log(row(y) / row(y - 1))));
+    assert.ok(most < 0.12, `${most} with the Sun at ${azimuth}°`);
+  }
+});
+
+test("what is too bright for the sensor shows white, not the colour of its last band to fill", () => {
+  const pixels = 64 * 64, dn = new Uint16Array(pixels * 3);
+  for (let index = 0; index < pixels; index += 1) dn.set(index < pixels / 2 ? [600, 700, 650] : [2047, 2047, 2047], index * 3);
+  const rgba = opticalToRgba({ width: 64, height: 64, bits: 11, dn, whiteBalance: [1.1, 1, 0.8], geometry: { sunElevationRad: 1, viewZenithRad: 0 } } as unknown as OpticalPicture), last = [...rgba.slice(-4, -1)];
+  assert.ok(Math.max(...last) - Math.min(...last) <= 1, `${last}`);
 });
