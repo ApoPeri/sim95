@@ -3,13 +3,15 @@ import { getEarthOrientationModel } from "../../core/frames/frames.ts";
 import type { NeiImage, NeiRenderOptions } from "../../core/imaging/nei.ts";
 import { type OpticalImage, opticalRaster, type OpticalRenderOptions } from "../../core/imaging/optical.ts";
 import type { SpaceLook } from "../../core/imaging/space-view.ts";
-import type { SarImage } from "../../core/imaging/sar.ts";
+import type { SarImage, SarShare } from "../../core/imaging/sar.ts";
 import { NO_MAP_DATA } from "./imaging-protocol.ts";
 import type { GroundTile } from "../../core/imaging/ground-tile.ts";
 import type { GroundTileSource, ImagingJob, ImagingRequest, ImagingResponse, ImagingResults, LiveSarPicture, SarJob, SceneSource } from "./imaging-protocol.ts";
 
 /** Rows go out in more bands than workers, so one slow band does not hold up the rest. */
 const BANDS_PER_WORKER = 3;
+/** Shares a radar image is worked out in: always as many, so that it is the same image however many workers there are. */
+const RADAR_SHARES = 12;
 
 /** Splits `rows` into contiguous bands. */
 export function rowBands(rows: number, bands: number): { start: number; end: number }[] {
@@ -76,9 +78,14 @@ export class ImagingClient {
   }
 
   async sar(source: SceneSource, job: SarJob): Promise<SarImage> {
-    const slot = this.slot(0);
-    await this.load(slot, source);
-    return this.post(slot, { kind: "sar", sceneKey: source.key, job });
+    const shares: SarShare[] = [];
+    let next = 0;
+    await Promise.all(Array.from({ length: this.size }, async (_, index) => {
+      const slot = this.slot(index);
+      await this.load(slot, source);
+      for (let part = next++; part < RADAR_SHARES; part = next++) shares[part] = await this.post(slot, { kind: "sarShare", sceneKey: source.key, job, part, parts: RADAR_SHARES });
+    }));
+    return this.post(this.slot(0), { kind: "sarFinish", sceneKey: source.key, job, shares }, shares.flatMap(({ images }) => images.map(({ data }) => data.buffer as ArrayBuffer)));
   }
 
   nei(options: NeiRenderOptions): Promise<NeiImage> { return this.post(this.slot(0), { kind: "nei", options }); }

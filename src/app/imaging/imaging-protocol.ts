@@ -3,7 +3,7 @@ import type { GroundTiles, TileId } from "../../core/imaging/ground-map.ts";
 import type { GroundTile, GroundTileOptions } from "../../core/imaging/ground-tile.ts";
 import type { NeiImage, NeiRenderOptions } from "../../core/imaging/nei.ts";
 import type { OpticalImage, OpticalPatch, OpticalRenderOptions } from "../../core/imaging/optical.ts";
-import type { SarCollectionOptions, SarImage, SarReceiver, SarTransmitter } from "../../core/imaging/sar.ts";
+import type { SarCollectionOptions, SarImage, SarReceiver, SarShare, SarTransmitter } from "../../core/imaging/sar.ts";
 import type { SpaceLook } from "../../core/imaging/space-view.ts";
 import type { SceneKind } from "../../core/imaging/scene.ts";
 import type { GeodeticPosition, Mission } from "../../core/types.ts";
@@ -59,7 +59,8 @@ export type ImagingJob =
   | { readonly kind: "liveOptical"; readonly source: SceneSource; readonly options: OpticalRenderOptions }
   | { readonly kind: "groundTile"; readonly source: GroundTileSource }
   | { readonly kind: "liveSar"; readonly source: SceneSource; readonly job: SarJob; readonly minDb: number; readonly maxDb: number }
-  | { readonly kind: "sar"; readonly sceneKey: string; readonly job: SarJob }
+  | { readonly kind: "sarShare"; readonly sceneKey: string; readonly job: SarJob; readonly part: number; readonly parts: number }
+  | { readonly kind: "sarFinish"; readonly sceneKey: string; readonly job: SarJob; readonly shares: readonly SarShare[] }
   /** A sensor that points off the Earth. `textures` is where the globe's maps are. */
   | { readonly kind: "space"; readonly look: SpaceLook; readonly sizePx: number; readonly highPx: number; readonly textures: string }
   | { readonly kind: "nei"; readonly options: NeiRenderOptions };
@@ -75,7 +76,8 @@ export interface ImagingResults {
   liveOptical: OpticalImage;
   groundTile: GroundTile;
   liveSar: LiveSarPicture;
-  sar: SarImage;
+  sarShare: SarShare;
+  sarFinish: SarImage;
   space: Uint8ClampedArray;
   nei: NeiImage;
 }

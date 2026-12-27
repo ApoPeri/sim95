@@ -161,20 +161,71 @@ export function rayBlocked(scene: SyntheticScene, eastM: number, northM: number,
 }
 
 /**
+ * `rayBlocked` for many rays the same way: the same answers, and much sooner. For each block it is worked out
+ * beforehand how high a ray in it must be to clear everything that still lies ahead.
+ */
+export function shadowTracer(scene: SyntheticScene, direction: Vector3): (eastM: number, northM: number, heightM: number, startOffsetM: number) => boolean {
+  if (direction[2] <= 0) return () => true;
+  const horizontal = Math.hypot(direction[0], direction[1]);
+  if (horizontal < 1e-9) return () => false;
+  const { cells: n, surfaceM: surface, cellM, maxSurfaceM } = scene, half = scene.sizeM / 2, blocks = surfaceBlockMax(scene), side = Math.ceil(n / HEIGHT_BLOCK_CELLS);
+  const dx = 0.5 * direction[0] / horizontal, dy = 0.5 * direction[1] / horizontal, dz = 0.5 * cellM * direction[2] / horizontal;
+  const clear = clearHeights(blocks, side, dx, dy, dz);
+  return (eastM, northM, heightM, startOffsetM) => {
+    const x0 = (eastM + half) / cellM + dx * 0.5, y0 = (northM + half) / cellM + dy * 0.5, z0 = heightM + startOffsetM + dz * 0.5;
+    for (let k = 0; ;) {
+      const x = x0 + k * dx, y = y0 + k * dy, z = z0 + k * dz;
+      if (z > maxSurfaceM || x < 0 || y < 0 || x >= n || y >= n) return false;
+      const bx = x / HEIGHT_BLOCK_CELLS | 0, by = y / HEIGHT_BLOCK_CELLS | 0, block = by * side + bx;
+      if (z >= clear[block]!) return false;
+      if (z >= blocks[block]!) { k += Math.max(1, Math.min(stepsInBlock(x, bx, dx), stepsInBlock(y, by, dy))); continue; }
+      if (surface[(y | 0) * n + (x | 0)]! > z) return true;
+      k += 1;
+    }
+  };
+}
+
+/** For each block, a height at which a ray moving `dx`, `dy` cells and `dz` metres a step clears that block and all it can still come to. */
+function clearHeights(blocks: Float32Array, side: number, dx: number, dy: number, dz: number): Float32Array {
+  const clear = Float32Array.from(blocks), alongX = Math.abs(dx) >= Math.abs(dy), long = alongX ? dx : dy, lean = (alongX ? dy : dx) / Math.abs(long), sign = Math.sign(long);
+  const rise = dz * HEIGHT_BLOCK_CELLS / Math.abs(long);
+  let highest = -Infinity;
+  for (const height of blocks) if (height > highest) highest = height;
+  for (let across = 0; across < side; across += 1) for (let at = 0; at < side; at += 1) {
+    const index = alongX ? across * side + at : at * side + across;
+    let need = clear[index]!;
+    // A ray has crossed at least `on - 1` whole blocks when it enters the one `on` further, and at most `on + 1` when it leaves it.
+    for (let on = 0; highest - Math.max(0, on - 1) * rise > need; on += 1) {
+      const ahead = at + sign * on;
+      if (ahead < 0 || ahead >= side) break;
+      const near = lean * Math.max(0, on - 1), far = lean * (on + 1), low = Math.max(0, across + Math.floor(Math.min(near, far))), high = Math.min(side - 1, across + Math.floor(1 + Math.max(near, far)));
+      for (let beside = low; beside <= high; beside += 1) need = Math.max(need, blocks[alongX ? beside * side + ahead : ahead * side + beside]! - Math.max(0, on - 1) * rise);
+    }
+    // A little more, for rounding.
+    clear[index] = need + 1e-3;
+  }
+  return clear;
+}
+
+/** Bare ground by its material: 1 where a step in height is a slope, however steep, and not a wall. */
+const NATURAL = Uint8Array.from({ length: Object.keys(MATERIAL).length }, (_, material) => material === MATERIAL.grass || material === MATERIAL.soil || material === MATERIAL.rock || material === MATERIAL.sand ? 1 : 0);
+const naturalGround = ({ material, surfaceM, terrainM }: SyntheticScene, index: number): boolean => NATURAL[material[index]!] === 1 && surfaceM[index]! - terrainM[index]! < 0.5;
+
+/**
  * Per-cell surface normals from the DSM. Height steps steeper than `wallSlope` (walls of
  * buildings and hulls) are left out of the gradient, so roofs and decks stay flat; walls
- * are handled as separate facets by the renderers.
+ * are handled as separate facets by the renderers. Cliffs of bare ground keep their slope.
  */
 export function surfaceNormals(scene: SyntheticScene, wallSlope = 1.5): Float32Array {
   const n = scene.cells, h = scene.surfaceM, cell = scene.cellM;
   const normals = new Float32Array(n * n * 3);
   const limit = wallSlope * cell;
-  const diff = (a: number, b: number) => { const d = b - a; return Math.abs(d) > limit ? 0 : d; };
+  const diff = (from: number, to: number) => { const d = h[to]! - h[from]!; return Math.abs(d) > limit && !(naturalGround(scene, from) && naturalGround(scene, to)) ? 0 : d; };
   for (let iy = 0; iy < n; iy += 1) {
     for (let ix = 0; ix < n; ix += 1) {
-      const index = iy * n + ix, c = h[index]!;
-      const left = ix > 0 ? diff(h[index - 1]!, c) : 0, right = ix < n - 1 ? diff(c, h[index + 1]!) : 0;
-      const down = iy > 0 ? diff(h[index - n]!, c) : 0, up = iy < n - 1 ? diff(c, h[index + n]!) : 0;
+      const index = iy * n + ix;
+      const left = ix > 0 ? diff(index - 1, index) : 0, right = ix < n - 1 ? diff(index, index + 1) : 0;
+      const down = iy > 0 ? diff(index - n, index) : 0, up = iy < n - 1 ? diff(index, index + n) : 0;
       const gx = (left + right) / (2 * cell), gy = (down + up) / (2 * cell);
       const length = Math.hypot(gx, gy, 1);
       normals[index * 3] = -gx / length;
@@ -199,14 +250,14 @@ export interface WallFacet {
   readonly normalNorth: number;
 }
 
-/** Every vertical step higher than `minimumM` between 4-neighbours, as a wall facet. Tree crowns are not walls. */
+/** Every vertical step higher than `minimumM` between 4-neighbours, as a wall facet. Tree crowns and bare slopes are not walls. */
 export function wallFacets(scene: SyntheticScene, minimumM = 2.5): WallFacet[] {
   const n = scene.cells, h = scene.surfaceM, cell = scene.cellM, half = scene.sizeM / 2;
   const walls: WallFacet[] = [];
   for (let iy = 0; iy < n; iy += 1) {
     for (let ix = 0; ix < n; ix += 1) {
       const index = iy * n + ix, top = h[index]!;
-      if (scene.material[index] === MATERIAL.forest) continue;
+      if (scene.material[index] === MATERIAL.forest || naturalGround(scene, index)) continue;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const x = ix + dx, y = iy + dy;
         if (x < 0 || y < 0 || x >= n || y >= n) continue;

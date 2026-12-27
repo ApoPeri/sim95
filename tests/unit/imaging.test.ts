@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
-import { directionFromElevationAzimuth, elevationAzimuth, type PlatformTrack } from "../../src/core/imaging/geometry.ts";
+import { directionFromElevationAzimuth, elevationAzimuth, type PlatformTrack, rayBlocked, shadowTracer, surfaceNormals, wallFacets } from "../../src/core/imaging/geometry.ts";
 import { airMass, lightingRegime, renderOptical, opticalToRgba } from "../../src/core/imaging/optical.ts";
 import { NEI_MATERIALS } from "../../src/core/imaging/mesh.ts";
 import { NEI_BLACK_POINT, NEI_SEA, NEI_SELF_FILL } from "../../src/core/imaging/nei.ts";
-import { bistaticSigma0, SAR_CORNERS, SAR_WALLS, simulateSar, SPEED_OF_LIGHT_M_S, type SarCollectionOptions, type SarSurfaces } from "../../src/core/imaging/sar.ts";
-import { generateScene, MATERIAL, MATERIAL_PROPERTIES, SCENE_KINDS, type SyntheticScene, YARDS } from "../../src/core/imaging/scene.ts";
+import { bistaticSigma0, SAR_CORNERS, SAR_SHADOWS, SAR_WALLS, sarFromShares, sarShare, simulateSar, SPEED_OF_LIGHT_M_S, type SarCollectionOptions, type SarSurfaces } from "../../src/core/imaging/sar.ts";
+import { generateScene, MATERIAL, MATERIAL_PROPERTIES, SCENE_KINDS, seededRandom, type SyntheticScene, YARDS } from "../../src/core/imaging/scene.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 
 const DEG = Math.PI / 180;
@@ -129,7 +129,10 @@ test("SAR surfaces: brightness, walls and corners can be set, and what is left o
   for (let iy = 24; iy < 40; iy += 1) for (let ix = 24; ix < 40; ix += 1) { block.surfaceM[iy * 64 + ix] = 20; block.material[iy * 64 + ix] = MATERIAL.concrete; }
   assert.equal(mean(block, { walls: SAR_WALLS, corners: SAR_CORNERS }), mean(block));
   assert.ok(mean(block, { walls: 100 }) > mean(block) + 0.5 && mean(block, { corners: 0.5 }) > mean(block) + 0.5);
+  const tall = { ...block, maxSurfaceM: 20 };
+  assert.ok(mean(tall, { shadows: 1 }) > mean(tall, { shadows: 0 }));
   assert.throws(() => mean(grass, { corners: 2 }), /corners/);
+  assert.throws(() => mean(grass, { shadows: -1 }), /shadows/);
   assert.throws(() => mean(grass, { gammaDb: { grass: Number.NaN } }), /grass/);
 });
 
@@ -140,6 +143,7 @@ test("the imaging window starts with the tuned values", () => {
   assert.equal(Number(shown("img-sar-water-patch")), MATERIAL_PROPERTIES.water.radarTexture.patchDb);
   assert.equal(Number(shown("img-sar-walls")), SAR_WALLS);
   assert.equal(Number(shown("img-sar-corners")) / 100, SAR_CORNERS);
+  assert.equal(Number(shown("img-sar-shadows")) / 100, SAR_SHADOWS);
   assert.equal(Number(shown("img-yards")) / 100, YARDS);
   assert.equal(Number(shown("img-greenness")), 100);
   const rgb = (id: string) => shown(id).split(",").map(part => Math.round(Number(part) * 1000) / 1e5);
@@ -180,21 +184,58 @@ test("SAR NESZ follows the radar equation", () => {
   assert.ok(reference < -10 && reference > -35, `NESZ ${reference}`);
 });
 
+test("a radar image worked out in shares is the one worked out whole", () => {
+  const scene = generateScene({ kind: "port", center: { latitudeRad: 0, longitudeRad: 0, heightM: 0 }, sizeM: 240, cells: 150, seed: 5 }), options = { ...monostaticCase(), seed: 3 };
+  const whole = simulateSar(scene, options), parts = 7, shares = Array.from({ length: parts }, (_, part) => sarShare(scene, options, { part, parts })), image = sarFromShares(scene, options, shares);
+  assert.equal(image.scatterers, whole.scatterers);
+  const peak = whole.sigma0.reduce((most, value) => Math.max(most, value), 0);
+  for (let index = 0; index < whole.sigma0.length; index += 1) assert.ok(Math.abs(image.sigma0[index]! - whole.sigma0[index]!) < 1e-5 * peak);
+});
+
+test("the quick shadow test answers as the plain one does, whatever the direction and the place", () => {
+  const random = seededRandom(4);
+  for (const kind of ["port", "rural"] as const) {
+    const scene = generateScene({ kind, center: { latitudeRad: 0, longitudeRad: 0, heightM: 0 }, sizeM: 240, cells: 150, seed: 5 });
+    for (let turn = 0; turn < 12; turn += 1) {
+      const direction = directionFromElevationAzimuth((3 + 80 * random()) * DEG, 360 * random() * DEG), blocked = shadowTracer(scene, direction);
+      for (let k = 0; k < 800; k += 1) {
+        const e = (random() - 0.5) * 250, n = (random() - 0.5) * 250, z = random() * 1.1 * scene.maxSurfaceM;
+        assert.equal(blocked(e, n, z, 0.4), rayBlocked(scene, e, n, z, direction, 0.4));
+      }
+    }
+  }
+});
+
+test("a cliff of bare ground is a slope and not a wall, and a building is a wall", () => {
+  const cliff = (material: keyof typeof MATERIAL, isGround: boolean) => {
+    const scene = flatScene(material, 32, 64);
+    for (let iy = 0; iy < 32; iy += 1) for (let ix = 16; ix < 32; ix += 1) { scene.surfaceM[iy * 32 + ix] = 12; if (isGround) scene.terrainM[iy * 32 + ix] = 12; }
+    return scene;
+  };
+  const rock = cliff("rock", true), house = cliff("concrete", false), foot = (16 * 32 + 15) * 3;
+  assert.equal(wallFacets(rock).length, 0);
+  assert.ok(surfaceNormals(rock)[foot]! < -0.8, "the rock leans");
+  assert.equal(wallFacets(house).length, 32);
+  assert.equal(surfaceNormals(house)[foot + 2], 1, "the ground before a house is flat");
+});
+
 test("SAR shadows: a tall wall hides the ground behind it from the radar", () => {
   const scene = flatScene("grass", 96, 240);
   // A 40 m wall running north-south through the middle; the radar is to the west.
   const n = scene.cells;
   for (let iy = 0; iy < n; iy += 1) for (let ix = 48; ix < 51; ix += 1) { scene.surfaceM[iy * n + ix] = 40; scene.material[iy * n + ix] = MATERIAL.concrete; }
   const tall = { ...scene, maxSurfaceM: 40 };
-  const image = simulateSar(tall, { ...monostaticCase(), seed: 3 });
+  const image = simulateSar(tall, { ...monostaticCase(), seed: 3, surfaces: { shadows: 0 } }), usual = simulateSar(tall, { ...monostaticCase(), seed: 3 });
   const column = (eastM: number) => Math.floor((eastM + 120) / image.pixelM);
-  const meanAt = (eastM: number) => {
+  const meanAt = (eastM: number, { sigma0 } = image) => {
     let sum = 0;
-    for (let row = image.height / 4; row < image.height * 3 / 4; row += 1) sum += image.sigma0[row * image.width + column(eastM)]!;
+    for (let row = image.height / 4; row < image.height * 3 / 4; row += 1) sum += sigma0[row * image.width + column(eastM)]!;
     return sum / (image.height / 2);
   };
   // Behind the wall (east), out to 40 m × tan(θ) = 32 m, is radar shadow.
   assert.ok(meanAt(20) < meanAt(-80) / 20, `shadow ${meanAt(20)} vs open ${meanAt(-80)}`);
+  const over = (from: number, image?: typeof usual) => [0, 3, 6, 9, 12].reduce((sum, step) => sum + meanAt(from + step, image), 0) / 5, share = (over(10, usual) - over(10)) / over(-90);
+  assert.ok(share > SAR_SHADOWS / 2 && share < SAR_SHADOWS * 2, `a shadow gives ${share} of open ground`);
   assert.ok(elevationAzimuth([1, 0, 0]).azimuthRad > 0);
 });
 

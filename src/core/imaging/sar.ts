@@ -1,6 +1,6 @@
 import type { Mission, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
-import { ecefToLocal, localFrame, missionPlatform, normalize3, rayBlocked, surfaceNormals, wallFacets, type PlatformTrack } from "./geometry.ts";
+import { ecefToLocal, localFrame, missionPlatform, normalize3, shadowTracer, surfaceNormals, type WallFacet, wallFacets, type PlatformTrack } from "./geometry.ts";
 import { gaussianSource } from "./optical.ts";
 import { MATERIAL, MATERIAL_NAMES, MATERIAL_PROPERTIES, type MaterialName, seededRandom, valueNoise, type SyntheticScene } from "./scene.ts";
 import { waterField, type WaterField } from "./ocean.ts";
@@ -91,9 +91,11 @@ export interface SarSurfaces {
   readonly walls?: number;
   /** Share of a perfect corner's echo where a wall meets the ground. */
   readonly corners?: number;
+  /** Share of its echo that ground in shadow still gives, by way of what stands round it. Walls in shadow give none. */
+  readonly shadows?: number;
 }
 /** Set against real images, like the brightness of the materials. */
-export const SAR_WALLS = 2, SAR_CORNERS = 0.02;
+export const SAR_WALLS = 2, SAR_CORNERS = 0.02, SAR_SHADOWS = 0.1;
 
 export interface SarCollectionOptions {
   readonly surfaces?: SarSurfaces;
@@ -310,7 +312,7 @@ const SURFACE = 0, FACADE = 1, DIHEDRAL = 2;
  * (unit mean power: strength −ln u, phase 2πv), and, for a dihedral, the height of its wall. They run to a million
  * and more, so none is kept, and nothing is worked out for those the radar does not see.
  */
-type ScattererSink = (kind: number, e: number, n: number, z: number, h: number, nx: number, ny: number, nz: number, material: number, areaM2: number, strength: number, u: number, v: number, wallM: number) => void;
+type ScattererSink = (kind: number, e: number, n: number, z: number, h: number, nx: number, ny: number, nz: number, material: number, areaM2: number, strength: number, u: number, v: number, wallM: number, cell: number) => void;
 
 /** Diffuse strength of water against wind speed, relative to the table's 3.5 m/s, by the usual steps from calm (−35 dB) over light (−28) to fresh winds (−20). */
 export function windClutterDb(windSpeedMS: number): number {
@@ -346,16 +348,32 @@ function clutterTexture(scene: SyntheticScene, seed: number, waterPatchDb: numbe
   return texture;
 }
 
-/** Hands every scatterer of the scene to `add`, always in the same order, and counts them. */
-function eachScatterer(scene: SyntheticScene, focus: "datum" | "terrain", seed: number, perCell: number, water: WaterField | null, texture: Float32Array | null, walls: number, add: ScattererSink): number {
-  const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2, { surfaceM, material } = scene;
-  const normals = surfaceNormals(scene);
-  const random = seededRandom(seed);
-  const draw = seededRandom(seed + 1);
+/** What every share of a scene needs worked out first. */
+interface Ground { readonly normals: Float32Array; readonly facets: readonly WallFacet[]; readonly texture: Float32Array | null; readonly water: WaterField | null }
+
+/** The last of these made for a scene, so that a worker with several shares makes it once. */
+const grounds = new WeakMap<SyntheticScene, { readonly key: string; readonly ground: Ground }>();
+function groundOf(scene: SyntheticScene, key: string, make: () => Ground): Ground {
+  const last = grounds.get(scene);
+  if (last?.key === key) return last.ground;
+  const ground = make();
+  grounds.set(scene, { key, ground });
+  return ground;
+}
+
+/** One of several equal shares of a scene's scatterers. */
+interface Share { readonly part: number; readonly parts: number }
+
+/** Hands a share of the scene's scatterers to `add`, always in the same order, and counts them. A scatterer is the same whatever the shares. */
+function eachScatterer({ part, parts }: Share, scene: SyntheticScene, focus: "datum" | "terrain", seed: number, perCell: number, { normals, facets, texture, water }: Ground, walls: number, add: ScattererSink): number {
+  const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2, { surfaceM, terrainM, material } = scene;
   const reference = (index: number) => focus === "terrain" ? scene.terrainM[index]! : 0;
   const sub = Math.max(1, Math.round(Math.sqrt(perCell))), areaM2 = cell * cell / (sub * sub);
-  let count = n * n * sub * sub;
-  for (let iy = 0; iy < n; iy += 1) {
+  const from = Math.floor(n * part / parts), to = Math.floor(n * (part + 1) / parts);
+  let count = (to - from) * n * sub * sub;
+  // Two numbers of each kind a scatterer, so any row's are known without the rows before it.
+  const random = seededRandom(seed, 2 * from * n * sub * sub), draw = seededRandom(seed + 1, 2 * from * n * sub * sub);
+  for (let iy = from; iy < to; iy += 1) {
     for (let ix = 0; ix < n; ix += 1) {
       const index = iy * n + ix;
       let nx = normals[index * 3]!, ny = normals[index * 3 + 1]!, nz = normals[index * 3 + 2]!;
@@ -366,28 +384,41 @@ function eachScatterer(scene: SyntheticScene, focus: "datum" | "terrain", seed: 
         nx = -sE / length; ny = -sN / length; nz = 1 / length;
         strength *= water.roughness[index]! ** 2 + 6 * water.foam[index]!;
       }
-      const z = surfaceM[index]!, h = z - reference(index);
+      // Points follow the slope inside their cell: at one height, those of a steep slope would lie in lines far apart in the image.
+      let riseE = 0, riseN = 0;
+      if (material[index] === MATERIAL.forest) {
+        // Between crowns the steps are the trees'. The hill is what the wood stands on.
+        const west = ix > 0 ? index - 1 : index, east = ix < n - 1 ? index + 1 : index, south = iy > 0 ? index - n : index, north = iy < n - 1 ? index + n : index;
+        riseE = (terrainM[east]! - terrainM[west]!) / ((ix > 0 && ix < n - 1 ? 2 : 1) * cell); riseN = (terrainM[north]! - terrainM[south]!) / ((iy > 0 && iy < n - 1 ? 2 : 1) * cell);
+      } else if (material[index] !== MATERIAL.water) { riseE = -nx / nz; riseN = -ny / nz; }
+      const middleE = (ix + 0.5) * cell - half, middleN = (iy + 0.5) * cell - half, ground = reference(index);
       for (let sy = 0; sy < sub; sy += 1) {
         for (let sx = 0; sx < sub; sx += 1) {
           const e = (ix + (sx + random()) / sub) * cell - half, nn = (iy + (sy + random()) / sub) * cell - half;
-          add(SURFACE, e, nn, z, h, nx, ny, nz, material[index]!, areaM2, strength, draw(), draw(), 0);
+          const rise = riseE * (e - middleE) + riseN * (nn - middleN), z = surfaceM[index]! + rise;
+          add(SURFACE, e, nn, z, focus === "terrain" ? z - ground - rise : z, nx, ny, nz, material[index]!, areaM2, strength, draw(), draw(), 0, index);
         }
       }
     }
   }
   // Facades: scatterers up each wall (they lay over toward the radar), and a dihedral at each foot.
-  for (const wall of wallFacets(scene)) {
-    const { normalEast, normalNorth } = wall, heightM = wall.topM - wall.baseM;
-    const levels = Math.max(1, Math.round(heightM / cell));
+  const levelsOf = (wall: WallFacet) => Math.max(1, Math.round((wall.topM - wall.baseM) / cell));
+  const first = Math.floor(facets.length * part / parts), last = Math.floor(facets.length * (part + 1) / parts);
+  let before = 0;
+  for (let k = 0; k < first; k += 1) before += levelsOf(facets[k]!);
+  const wallRandom = seededRandom(seed, 2 * (n * n * sub * sub + before)), wallDraw = seededRandom(seed + 1, 2 * (n * n * sub * sub + before + first));
+  for (let k = first; k < last; k += 1) {
+    const wall = facets[k]!, { normalEast, normalNorth } = wall, heightM = wall.topM - wall.baseM;
+    const levels = levelsOf(wall);
     const footIndex = Math.min(n * n - 1, Math.max(0, wall.highIndex + normalEast + normalNorth * n));
     for (let level = 0; level < levels; level += 1) {
-      const z = wall.baseM + (level + random()) * heightM / levels;
-      const along = (random() - 0.5) * cell;
+      const z = wall.baseM + (level + wallRandom()) * heightM / levels;
+      const along = (wallRandom() - 0.5) * cell;
       const e = wall.eastM + (normalNorth !== 0 ? along : 0), nn = wall.northM + (normalEast !== 0 ? along : 0);
-      add(FACADE, e, nn, z, z - reference(footIndex), normalEast, normalNorth, 0, material[wall.highIndex]!, cell * heightM / levels, walls, draw(), draw(), 0);
+      add(FACADE, e, nn, z, z - reference(footIndex), normalEast, normalNorth, 0, material[wall.highIndex]!, cell * heightM / levels, walls, wallDraw(), wallDraw(), 0, -1);
     }
     add(DIHEDRAL, wall.eastM + normalEast * 0.05, wall.northM + normalNorth * 0.05, wall.baseM, wall.baseM - reference(footIndex),
-      normalEast, normalNorth, 0, material[footIndex]!, cell, 1, draw(), draw(), heightM);
+      normalEast, normalNorth, 0, material[footIndex]!, cell, 1, wallDraw(), wallDraw(), heightM, -1);
     count += levels + 1;
   }
   return count;
@@ -455,31 +486,8 @@ function splat(image: Float32Array, side: number, table: Float32Array, colRe: Fl
   }
 }
 
-/** Remembers whole numbers against whole numbers of at least 1 in flat arrays: a Map of a million entries is slow. */
-class IntTable {
-  private keys = new Float64Array(1 << 12);
-  private values = new Uint8Array(1 << 12);
-  private used = 0;
-  /** 0 if the key is not there. */
-  get(key: number): number {
-    const mask = this.keys.length - 1;
-    for (let at = Math.imul(key | 0, 0x9e3779b1) >>> 8 & mask; ; at = at + 1 & mask) { const value = this.values[at]!; if (value === 0 || this.keys[at] === key) return value; }
-  }
-  set(key: number, value: number): void {
-    if (this.used * 2 > this.keys.length) {
-      const { keys, values } = this;
-      this.keys = new Float64Array(keys.length * 4); this.values = new Uint8Array(keys.length * 4); this.used = 0;
-      for (let at = 0; at < keys.length; at += 1) if (values[at]! > 0) this.set(keys[at]!, values[at]!);
-    }
-    const mask = this.keys.length - 1;
-    let at = Math.imul(key | 0, 0x9e3779b1) >>> 8 & mask;
-    while (this.values[at]! > 0) at = at + 1 & mask;
-    this.keys[at] = key; this.values[at] = value; this.used += 1;
-  }
-}
-
-/** Simulates a (multi)static SAR collection of a scene. */
-export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions): SarImage {
+/** What a collection's options come to for a scene, checked. */
+function sarPlan(scene: SyntheticScene, options: SarCollectionOptions) {
   finite(options.timeUnixS, "timeUnixS");
   const tx: SarTransmitter = { ...DEFAULT_SAR_TRANSMITTER, ...options.transmitterSystem };
   inRange(tx.centerFrequencyHz, 1e8, 1e11, "centerFrequencyHz");
@@ -490,9 +498,10 @@ export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions
   if (options.receivers.length === 0) throw new RangeError("A SAR collection needs at least one receiver");
   if (options.receivers.length > 8) throw new RangeError("At most 8 receivers");
   if (options.crossRangeResolutionM !== undefined) inRange(options.crossRangeResolutionM, 0.1, 100, "crossRangeResolutionM");
-  const surfaces = options.surfaces ?? {}, { walls = SAR_WALLS, corners = SAR_CORNERS } = surfaces;
+  const surfaces = options.surfaces ?? {}, { walls = SAR_WALLS, corners = SAR_CORNERS, shadows = SAR_SHADOWS } = surfaces;
   inRange(walls, 0, 100, "walls");
   inRange(corners, 0, 1, "corners");
+  inRange(shadows, 0, 1, "shadows");
   if (surfaces.waterPatchDb !== undefined) inRange(surfaces.waterPatchDb, 0, 20, "waterPatchDb");
   // Diffuse brightness against the table's.
   const brightness = MATERIAL_NAMES.map(name => {
@@ -515,16 +524,32 @@ export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions
   const perCell = Math.min(4, Math.max(1, Math.round((scene.cellM / finest) ** 2 * 2)));
   const windSpeedMS = options.windSpeedMS ?? 3.5;
   inRange(windSpeedMS, 0, 60, "windSpeedMS");
+  // Integrated |response|² over the ground of each pair: converts image power to sigma-nought.
+  const responseAreas = models.map(({ a1, a2 }) => 4 * Math.PI * Math.PI / Math.abs(a1[0] * a2[1] - a1[1] * a2[0]) * energy * energy);
+  return { surfaces, walls, corners, shadows, brightness, focus, combine, seed, lambda, table, models, pixelM, side, half, perCell, windSpeedMS, responseAreas };
+}
+
+/** What a share of a scene's scatterers adds to each pair's complex image: the rows it reaches, from `row` on. */
+export interface SarShare { readonly images: readonly { readonly row: number; readonly data: Float32Array }[]; readonly scatterers: number }
+
+/**
+ * Focuses one of `parts` equal shares of the scene's scatterers. An image is the sum of its shares, so they can be
+ * worked out side by side; how many there are changes only the last digits.
+ */
+export function sarShare(scene: SyntheticScene, options: SarCollectionOptions, share: Share = { part: 0, parts: 1 }): SarShare {
+  const { surfaces, walls, corners, shadows, brightness, focus, seed, lambda, table, models, pixelM, side, half, perCell, windSpeedMS } = sarPlan(scene, options);
   const waterScale = 10 ** (windClutterDb(windSpeedMS) / 10);
-  const water = waterField(scene, { windSpeedMS, windFromRad: options.windFromRad, timeS: ((options.timeUnixS % 86400) + 86400) % 86400 });
+  const timeS = ((options.timeUnixS % 86400) + 86400) % 86400, textured = options.texture ?? true, make = (): Ground => ({
+    normals: surfaceNormals(scene), facets: wallFacets(scene), water: waterField(scene, { windSpeedMS, windFromRad: options.windFromRad, timeS }),
+    texture: textured ? clutterTexture(scene, seed + 31, surfaces.waterPatchDb) : null,
+  });
+  const ground = share.parts === 1 ? make() : groundOf(scene, [windSpeedMS, options.windFromRad, timeS, textured, seed, surfaces.waterPatchDb].join("|"), make);
   const radar = MATERIAL_NAMES.map(name => MATERIAL_PROPERTIES[name].radar);
   const gammas = Float64Array.from(radar, item => item.gamma), fresnels = Float64Array.from(radar, item => item.fresnel), slopeVariances = Float64Array.from(radar, item => item.slopeVariance);
 
   /** One pair's image, and what adds a scatterer to it. */
   const pictures = models.map(model => {
     const { a1, a2, kc, uT, uR, layover } = model, [uTx, uTy, uTz] = uT, [uRx, uRy, uRz] = uR, { monostatic } = model.geometry;
-    // Integrated |response|² over the ground: converts image power to sigma-nought.
-    const responseArea = 4 * Math.PI * Math.PI / Math.abs(a1[0] * a2[1] - a1[1] * a2[0]) * energy * energy;
     const image = new Float32Array(side * side * 2);
     // Separable carrier tables: e^{j k·p} = e^{j kx x} · e^{j ky y}.
     const colRe = new Float64Array(side), colIm = new Float64Array(side), rowRe = new Float64Array(side), rowIm = new Float64Array(side);
@@ -540,9 +565,13 @@ export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions
     const s1x = a1[0] * pixelM / (2 * Math.PI), s1y = -a1[1] * pixelM / (2 * Math.PI);
     const s2x = a2[0] * pixelM / (2 * Math.PI), s2y = -a2[1] * pixelM / (2 * Math.PI);
     const [halfE, halfN, halfU] = normalize3([uTx + uRx, uTy + uRy, uTz + uRz]), { cellM } = scene;
-    // Shadow: 1 if either end is out of sight of the point, 2 if both see it.
-    const seen = new IntTable();
-    const add: ScattererSink = (kind, e, n, z, h, nx, ny, nz, material, areaM2, strength, u, v, wallM) => {
+    const shadowT = shadowTracer(scene, uT), shadowR = monostatic ? shadowT : shadowTracer(scene, uR), { cells } = scene;
+    const lit = (e: number, n: number, z: number) => !shadowT(e, n, z, 0.4) && (monostatic || !shadowR(e, n, z, 0.4));
+    const dim = gammas.map((gamma, material) => shadows * facetSigma0(gamma, fresnels[material]!, slopeVariances[material]!, uTz, uRz, halfU, brightness[material]! * (material === MATERIAL.water ? waterScale : 1)));
+    let top = side, bottom = -1;
+    // The points of one cell come one after another, and are in sight of both ends or not as its middle is.
+    let cellSeen = -1, cellLit = false;
+    const add: ScattererSink = (kind, e, n, z, h, nx, ny, nz, material, areaM2, strength, u, v, wallM, cell) => {
       let sigma: number;
       if (kind === DIHEDRAL) sigma = dihedralRcs(nx, ny, material, wallM, areaM2, uT, uR, lambda, corners);
       else {
@@ -551,35 +580,51 @@ export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions
         const scale = material === MATERIAL.water ? brightness[material]! * waterScale * Math.min(6, Math.max(0, (cosI + cosS) / (uTz + uRz)) ** 5) : brightness[material]!;
         sigma = facetSigma0(gammas[material]!, fresnels[material]!, slopeVariances[material]!, cosI, cosS, nx * halfE + ny * halfN + nz * halfU, scale) * areaM2 * strength;
       }
-      if (!(sigma > 0)) return;
-      const key = Math.round((e + half) / cellM) * 100003 + Math.round((n + half) / cellM) * 7 + Math.round(z);
-      let sight = seen.get(key);
-      if (sight === 0) {
-        const offE = e + nx * 0.4, offN = n + ny * 0.4;
-        sight = !rayBlocked(scene, offE, offN, z, uT, 0.4) && (monostatic || !rayBlocked(scene, offE, offN, z, uR, 0.4)) ? 2 : 1;
-        seen.set(key, sight);
+      if (cell < 0) { if (!(sigma > 0) || !lit(e + nx * 0.4, n + ny * 0.4, z)) return; }
+      else {
+        if (cell !== cellSeen) { cellSeen = cell; cellLit = lit((cell % cells + 0.5) * cellM - half, (Math.floor(cell / cells) + 0.5) * cellM - half, scene.surfaceM[cell]!); }
+        // What reaches a shadow comes from all round, so how the ground tilts does not matter there.
+        if (!cellLit || !(sigma > 0)) sigma = dim[material]! * areaM2 * strength;
       }
-      if (sight === 1) return;
+      if (!(sigma > 0)) return;
       const pe = e + h * layover[0], pn = n + h * layover[1];
       const col0 = Math.max(0, Math.floor((pe - reachE + half) / pixelM)), col1 = Math.min(side - 1, Math.ceil((pe + reachE + half) / pixelM));
       const row0 = Math.max(0, Math.floor((half - pn - reachN) / pixelM)), row1 = Math.min(side - 1, Math.ceil((half - pn + reachN) / pixelM));
       if (col0 > col1 || row0 > row1) return;
+      if (row0 < top) top = row0;
+      if (row1 > bottom) bottom = row1;
       // Phase of the scatterer: its own random phase, less the carrier at its true 3D position.
       const phase = 2 * Math.PI * v - (kc[0] * e + kc[1] * n + kc[2] * z), amplitude = Math.sqrt(-sigma * Math.log(Math.max(1e-12, u)));
       const dx0 = (col0 + 0.5) * pixelM - half - pe, dy0 = half - (row0 + 0.5) * pixelM - pn;
       splat(image, side, table, colRe, colIm, rowRe, rowIm, row0, row1, col0, col1,
         (a1[0] * dx0 + a1[1] * dy0) / (2 * Math.PI), (a2[0] * dx0 + a2[1] * dy0) / (2 * Math.PI), s1x, s1y, s2x, s2y, amplitude * Math.cos(phase), amplitude * Math.sin(phase));
     };
-    return { model, image, responseArea, add };
+    // A whole image is handed on as it is. A share's is mostly empty.
+    const reached = () => share.parts === 1 ? { row: 0, data: image } : top > bottom ? { row: 0, data: new Float32Array(0) } : { row: top, data: image.slice(top * side * 2, (bottom + 1) * side * 2) };
+    return { add, reached };
   });
   const sinks = pictures.map(picture => picture.add), only = sinks.length === 1 ? sinks[0]! : null;
-  const scatterers = eachScatterer(scene, focus, seed + 11, perCell, water, options.texture ?? true ? clutterTexture(scene, seed + 31, surfaces.waterPatchDb) : null, walls,
+  const scatterers = eachScatterer(share, scene, focus, seed + 11, perCell, ground, walls,
     only ?? ((...of) => { for (const add of sinks) add(...of); }));
+  return { images: pictures.map(picture => picture.reached()), scatterers };
+}
+
+/** The image of a collection from all the shares of its scatterers. A single share's arrays become the image's. */
+export function sarFromShares(scene: SyntheticScene, options: SarCollectionOptions, shares: readonly SarShare[]): SarImage {
+  const { combine, seed, lambda, models, pixelM, side, responseAreas } = sarPlan(scene, options);
+  const sums = models.map((_, pair) => {
+    const first = shares[0]!.images[pair]!.data;
+    if (shares.length === 1 && first.length === side * side * 2) return first;
+    const sum = new Float32Array(side * side * 2);
+    for (const { images } of shares) { const { row, data } = images[pair]!, from = row * side * 2; for (let index = 0; index < data.length; index += 1) sum[from + index]! += data[index]!; }
+    return sum;
+  });
 
   const gaussian = gaussianSource(seed + 23);
   const pairImages: Float32Array[] = [];
   const complexImages: Float32Array[] = [];
-  for (const { model, image, responseArea } of pictures) {
+  for (const [pair, model] of models.entries()) {
+    const image = sums[pair]!, responseArea = responseAreas[pair]!;
     // Receiver noise at the pair's NESZ (in image power units: NESZ × response area).
     if (options.thermalNoise ?? true) {
       const noiseSigma = Math.sqrt(model.neszLinear * responseArea / 2);
@@ -604,8 +649,11 @@ export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions
       sigma0[index] = (re * re + im * im) / complexImages.length;
     }
   }
-  return { width: side, height: side, pixelM, sigma0, pairImages, pairs: models.map(model => model.geometry), combine, wavelengthM: lambda, scatterers };
+  return { width: side, height: side, pixelM, sigma0, pairImages, pairs: models.map(model => model.geometry), combine, wavelengthM: lambda, scatterers: shares.reduce((sum, item) => sum + item.scatterers, 0) };
 }
+
+/** Simulates a (multi)static SAR collection of a scene. */
+export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions): SarImage { return sarFromShares(scene, options, [sarShare(scene, options)]); }
 
 /** Grey display bytes for a sigma-nought image over a dB window. */
 export function sarToRgba(sigma0: Float32Array, width: number, height: number, minDb = -25, maxDb = 5): Uint8ClampedArray {

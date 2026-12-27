@@ -553,7 +553,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
         combine: select("img-sar-combine").value as "incoherent" | "coherent", thermalNoise: input("img-sar-noise").checked,
         surfaces: {
           gammaDb: { water: readNumber("img-sar-water"), soil: readNumber("img-sar-soil"), rock: readNumber("img-sar-rock"), asphalt: readNumber("img-sar-asphalt"), concrete: readNumber("img-sar-concrete") },
-          waterPatchDb: readNumber("img-sar-water-patch"), walls: readNumber("img-sar-walls"), corners: readNumber("img-sar-corners") / 100,
+          waterPatchDb: readNumber("img-sar-water-patch"), walls: readNumber("img-sar-walls"), corners: readNumber("img-sar-corners") / 100, shadows: readNumber("img-sar-shadows") / 100,
         },
       },
       minDb: readNumber("img-sar-min"), maxDb: readNumber("img-sar-max"),

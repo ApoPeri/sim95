@@ -115,8 +115,9 @@ export const MAX_SCENE_CELLS = 1536;
 // --- Deterministic noise -------------------------------------------------------------------
 
 /** mulberry32: a small seeded PRNG returning [0, 1). */
-export function seededRandom(seed: number): () => number {
-  let state = (seed >>> 0) || 0x9e3779b9;
+/** `skip` leaves out so many of the first numbers, at no cost. */
+export function seededRandom(seed: number, skip = 0): () => number {
+  let state = ((seed >>> 0 || 0x9e3779b9) + Math.imul(skip, 0x6d2b79f5)) >>> 0;
   return () => {
     state = (state + 0x6d2b79f5) >>> 0;
     let t = state;

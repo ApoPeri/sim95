@@ -4,7 +4,7 @@ import type { Mission, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
 import {
   directionFromElevationAzimuth, ecefToLocal, elevationAzimuth, illuminatorsAt, localFrame, missionPlatform, normalize3,
-  HEIGHT_BLOCK_CELLS, rayBlocked, stepsInBlock, surfaceBlockMax, surfaceNormals,
+  HEIGHT_BLOCK_CELLS, shadowTracer, stepsInBlock, surfaceBlockMax, surfaceNormals,
 } from "./geometry.ts";
 import { waterField } from "./ocean.ts";
 import { fbm, lattice, MATERIAL, MATERIAL_PROPERTIES, MATERIAL_NAMES, type SceneObject, seededRandom, type SyntheticScene } from "./scene.ts";
@@ -556,6 +556,7 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
   const normals = surfaceNormals(scene), skyStore = skyViewStore(scene);
   const blocks = surfaceBlockMax(scene), blockSide = Math.ceil(n / HEIGHT_BLOCK_CELLS);
   const threshold = cloudThreshold(atmosphere.cloudCover, seed + 50);
+  const never = () => false, sunBlocked = shadows ? shadowTracer(scene, sun) : never, moonBlocked = shadows && moon ? shadowTracer(scene, moon) : never;
   const cloudSeed = seed + 50, [anchorE, anchorN] = scene.anchorM ?? [0, 0];
   const water = waterField(scene, { windSpeedMS: atmosphere.windSpeedMS, windFromRad: atmosphere.windFromRad, fetchM: atmosphere.fetchM, timeS: options.waterTimeS });
   const waterSlopeVariance = unresolvedSlopeVariance(atmosphere.windSpeedMS, water?.resolvedSlopeVariance ?? 0);
@@ -651,7 +652,7 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
       const cosIncidence = nx * sun[0] + ny * sun[1] + nz * sun[2];
       let sunLit = 0;
       if (sun[2] > 0 && cosIncidence > 0) {
-        sunLit = shadows && rayBlocked(scene, startE, startN, hitZ, sun) ? 0 : cosIncidence;
+        sunLit = shadows && sunBlocked(startE, startN, hitZ, 0.3) ? 0 : cosIncidence;
         if (sunLit > 0 && threshold !== Infinity) {
           const lift = (atmosphere.cloudHeightM - hitZ) / sun[2];
           sunLit *= 1 - 0.88 * cloudDensity(hitE + sun[0] * lift + anchorE, hitN + sun[1] * lift + anchorN, threshold, cloudSeed);
@@ -660,7 +661,7 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
       let moonLight = 0;
       if (moonLit) {
         const cosMoon = nx * moon![0] + ny * moon![1] + nz * moon![2];
-        if (cosMoon > 0) moonLight = shadows && rayBlocked(scene, startE, startN, hitZ, moon!) ? 0 : cosMoon;
+        if (cosMoon > 0) moonLight = shadows && moonBlocked(startE, startN, hitZ, 0.3) ? 0 : cosMoon;
       }
       const skyView = wall ? object ? 0.26 + 0.24 * (1 - Math.exp(-Math.max(0, hitZ - scene.terrainM[hitIndex]!) / 14)) : 0.45 : skyViewAt(scene, skyStore, hitIndex);
       // Roofs and what stands on them are weathered, not polished.
