@@ -430,7 +430,6 @@ initDesktop(shell, events.signal);
 let demoLayers = false;
 function setDemoLayers(on: boolean): void {
   demoLayers = on;
-  input("show-sensors").checked = !on;
   input("coord-show-eci-trail").checked = on;
   input("coord-trail-scope").value = on ? "all" : "selected";
 }
