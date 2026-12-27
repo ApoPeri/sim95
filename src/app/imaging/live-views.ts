@@ -505,7 +505,7 @@ export class LiveViews {
   }
   private pictureOf(view: Running, { place, sizeM, frame, looking, timeS, skim }: Look, scale: number): GpuPicture {
     const { shot } = view;
-    return { shot: shot.optical!, settings: cameraAt(shot.optical!, looking), seed: shot.ground.seed, yards: shot.ground.yards, greenness: shot.ground.greenness, looking, sharers: this.views.length, mostPx: this.acrossPx(view, frame, scale), center: place.position, sizeM, frame, timeS, anchorM: this.anchor(view, place), skim };
+    return { shot: shot.optical!, settings: cameraAt(shot.optical!, looking), seed: shot.ground.seed, yards: shot.ground.yards, scrub: shot.ground.scrub, greenness: shot.ground.greenness, looking, sharers: this.views.length, mostPx: this.acrossPx(view, frame, scale), center: place.position, sizeM, frame, timeS, anchorM: this.anchor(view, place), skim };
   }
   private gpuTakes(view: Running, timeUnixS: number): boolean { return this.gpuSight(view, timeUnixS) !== null || this.gpuLook(view, timeUnixS) !== null; }
   /** What a sensor sees where that is more than can be built, if the chip can draw it. */

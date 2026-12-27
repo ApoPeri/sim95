@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { directionFromElevationAzimuth } from "../../src/core/imaging/geometry.ts";
 import { groundAnchor } from "../../src/core/imaging/ground-tile.ts";
 import { decodeVectorTile, groundElevation, groundFeatures, tilePosition, tilesAround, type GroundMap } from "../../src/core/imaging/ground-map.ts";
+import { opticalToRgba, renderOptical } from "../../src/core/imaging/optical.ts";
 import { generateMapScene, MATERIAL } from "../../src/core/imaging/scene.ts";
 import { encodeVectorTile } from "./vector-tile-fixture.ts";
 
@@ -145,6 +147,43 @@ test("open grass is as bright as grass wherever it grows, greener in greener cou
   const hue = ([red, green]: [number, number, number]) => green / red;
   assert.ok(hue(grass([0.41, 0.58, 0.43])) > hue(grass([0.59, 0.6, 0.48])));
   assert.ok(hue(grass([0.51, 0.57, 0.4], 0)) < 0.9 && hue(grass([0.59, 0.6, 0.48], 2)) > hue(grass([0.59, 0.6, 0.48])));
+});
+
+test("blank land the colour of crops is mostly open, and blank land as green as forest has more scrub", () => {
+  const trees = (regionRgb: [number, number, number], scrub?: number) => {
+    const { material } = generateMapScene({ center, areas: [], buildings: [], lines: [], elevation: null, regionRgb }, { sizeM: 1600, cells: 400, seed: 3, ...(scrub === undefined ? {} : { scrub }) });
+    return material.reduce((sum, value) => sum + (value === MATERIAL.forest ? 1 : 0), 0) / material.length;
+  };
+  const crops: [number, number, number] = [0.45, 0.5, 0.35], forest: [number, number, number] = [0.2, 0.36, 0.26];
+  assert.ok(trees(crops) > 0.005 && trees(crops) < 0.09, `${trees(crops)}`);
+  assert.ok(trees(forest) > 3 * trees(crops) && trees(forest) < 0.45, `${trees(forest)}`);
+  assert.equal(trees(forest, 0), 0);
+  assert.ok(trees(crops, 1) > 2 * trees(crops));
+});
+
+test("grass keeps its colour in a photo with nothing dark in it: it is not taken for haze", () => {
+  const ring = (e: number, n: number) => new Float32Array([-e, -n, e, -n, e, n, -e, n, -e, -n]);
+  const areas = [{ layer: "aeroway", kind: "aerodrome", rings: [ring(500, 500)] }, { layer: "aeroway", kind: "apron", rings: [ring(300, 25)] }] as unknown as GroundMap["areas"];
+  const scene = generateMapScene({ center, areas, buildings: [], lines: [], elevation: null, regionRgb: [0.3, 0.42, 0.3] }, { sizeM: 400, cells: 200, seed: 3 });
+  const image = renderOptical(scene, { sensorLocalM: [0, 0, 6e5], illumination: { sunLocal: directionFromElevationAzimuth(Math.PI / 4, 2.4) }, sensor: { ifovRad: 3e-6 }, maxPixels: 128 });
+  assert.ok(image.mostHaze.every(level => level > 0 && level < 2 ** image.bits / 4), `${image.mostHaze}`);
+  // The top fifth is grass alone, in the scene and in the picture.
+  const mean = (values: ArrayLike<number>, stride: number, count: number, of = (value: number) => value) => [0, 1, 2].map(band => { let sum = 0; for (let index = 0; index < count; index += 1) sum += of(values[index * stride + band]!); return sum / count; }) as [number, number, number];
+  const truth = mean(scene.albedo, 3, 200 * 40), linear = (value: number) => ((value / 255 + 0.055) / 1.055) ** 2.4;
+  const off = (picture: Parameters<typeof opticalToRgba>[0]) => { const [red, green, blue] = mean(opticalToRgba(picture), 4, image.width * Math.floor(image.height / 5), linear); return Math.hypot(Math.log(red / green / (truth[0] / truth[1])), Math.log(blue / green / (truth[2] / truth[1]))); };
+  assert.ok(off(image) < 0.25, `${off(image)}`);
+  const { mostHaze: _known, ...unknown } = image;
+  assert.ok(off(unknown) > 2 * off(image), `${off(unknown)} with the haze unknown, ${off(image)} known`);
+});
+
+test("nothing tall grows on an airfield, and what is mapped there still shows", () => {
+  const ring = (half: number) => new Float32Array([-half, -half, half, -half, half, half, -half, half, -half, -half]);
+  const made = (areas: GroundMap["areas"]) => generateMapScene({ center, areas, buildings: [], lines: [], elevation: null, regionRgb: [0.2, 0.36, 0.26] }, { sizeM: 800, cells: 200, seed: 3 }).material;
+  const count = (material: ArrayLike<number>, kind: number) => Array.from(material).filter(value => value === kind).length;
+  const field = { layer: "aeroway", kind: "aerodrome", rings: [ring(500)] } as GroundMap["areas"][number], apron = { layer: "aeroway", kind: "apron", rings: [ring(100)] } as GroundMap["areas"][number];
+  assert.ok(count(made([]), MATERIAL.forest) > 1000);
+  assert.equal(count(made([field]), MATERIAL.forest), 0);
+  assert.equal(count(made([apron, field]), MATERIAL.concrete), count(made([apron]), MATERIAL.concrete));
 });
 
 test("pale desert is sand, and only what is bluish on the day map is ice", () => {

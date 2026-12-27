@@ -1047,6 +1047,8 @@ const ROAD_WIDTH_M: Readonly<Record<string, number>> = { motorway: 15, trunk: 13
 const ROAD_RANK = ["path", "track", "service", "minor", "busway", "bus_guideway", "raceway", "tertiary", "secondary", "primary", "trunk", "motorway"];
 const RAIL = new Set(["rail", "transit"]);
 const PAVED_USE = new Set(["commercial", "industrial", "retail", "railway", "garages", "bus_station", "military"]);
+/** The whole grounds, kept clear of anything that grows tall. */
+const AIRFIELD = new Set(["aerodrome", "heliport"]);
 const LAWN_USE = new Set(["cemetery", "pitch", "playground", "stadium", "school", "university", "college", "hospital", "kindergarten", "library", "zoo", "theme_park"]);
 
 /** Yards fill up between so many buildings a km² and so many more, or so many km of service road: a mine is tagged industrial too, but stands empty, and a container port has hardly a building. */
@@ -1054,13 +1056,24 @@ const YARD_FROM_PER_KM2 = 30, YARD_OVER_PER_KM2 = 90, YARD_FROM_SERVICE_KM = 3, 
 /** Default share of lots in use. */
 export const YARDS = 0.85;
 
+/** Default share of the ground a map leaves blank that is under scrub, where the country is as green as forest. */
+export const SCRUB = 0.4;
+/** Blank land the colour of crops is mostly fields nobody has mapped, with this part of the scrub; from there it grows with how much greener than red the region is. */
+const FARMLAND_SCRUB = 0.2, FARMLAND_GREEN = 1.4, FOREST_GREEN = 2.2;
+/** Height of five octaves of noise that each of these shares of the ground is over. */
+const NOISE_SHARES = [0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1], NOISE_OVER = [1, 0.778, 0.752, 0.709, 0.668, 0.614, 0.573, 0.5, 0];
+function noiseOver(share: number): number {
+  const k = Math.max(1, NOISE_SHARES.findIndex(value => value >= share)), from = NOISE_SHARES[k - 1]!, over = NOISE_OVER[k - 1]!;
+  return over + (NOISE_OVER[k]! - over) * (share - from) / (NOISE_SHARES[k]! - from);
+}
+
 /** Reflectance of dry grass and of green pasture. */
 const STRAW: Rgb = [0.15, 0.128, 0.078], PASTURE: Rgb = [0.062, 0.082, 0.038];
 /** Weathered asphalt, as yards are paved with, and the slabs one paving goes on for, m. */
 const WORN_ASPHALT: Rgb = [0.14, 0.128, 0.108], SLAB_M = [108, 68] as const, ASPHALT_SHARE = 0.38;
 
 /** Returns the map's height at the centre, which the terrain counts from. */
-function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, greenness: number): number {
+function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, greenness: number, scrub: number): number {
   const { n } = b;
   let datum = 0;
   // Reflectance from the region's colour seen from orbit: linear, less the haze that lifts it.
@@ -1114,13 +1127,15 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
     b.terrain[index + (ix < n - 1 ? 1 : 0)]! - b.terrain[index - (ix > 0 ? 1 : 0)]!,
     b.terrain[index + (iy < n - 1 ? n : 0)]! - b.terrain[index - (iy > 0 ? n : 0)]!) / (2 * b.cellM);
   const patchAt = new RowNoise(b, 90, 61, 5), fineAt = new RowNoise(b, 7, 62, 3), scrubs = new Trees(6, b.seed + 63);
-  const openGround = (index: number, e: number, nn: number, ix: number, iy: number) => {
+  const forested = region ? Math.max(0, Math.min(1, (region[1] / Math.max(region[0], 1e-3) - FARMLAND_GREEN) / (FOREST_GREEN - FARMLAND_GREEN))) : 0;
+  const scrubFrom = noiseOver(scrub * (FARMLAND_SCRUB + (1 - FARMLAND_SCRUB) * forested) * lushness);
+  const openGround = (index: number, e: number, nn: number, ix: number, iy: number, mownDown = false) => {
     const patch = patchAt.at(ix, iy), fine = 0.8 + 0.4 * fineAt.at(ix, iy), steep = slopeAt(index, ix, iy) > 0.7;
     if (icy) setMaterial(b, index, "sand", 0.92 + 0.12 * patch, [0.8, 0.83, 0.86]);
     else if (steep) setMaterial(b, index, "rock", fine, dry ? desert : crag);
     else if (dry) setMaterial(b, index, patch > 0.62 ? "soil" : "sand", (0.55 + 0.45 * fine) * (0.86 + 0.28 * patch), desert);
     else {
-      const crown = lushness > 0.35 && patch > 0.66 - 0.12 * lushness ? scrubs.over(e, nn) : null;
+      const crown = !mownDown && patch > scrubFrom ? scrubs.over(e, nn) : null;
       if (crown && crown.height > 0.35) treeCell(b, index, e, nn, 2 + 6 * crown.height, crown);
       else setMaterial(b, index, "grass", fine * (0.75 + 0.5 * patch), open);
     }
@@ -1201,6 +1216,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
   };
   const stripAt = new RowNoise(b, 30, 68, 3), sandAt = new RowNoise(b, 20, 69, 4), rockAt = new RowNoise(b, 10, 69, 4);
   const areaPainter = (area: GroundArea): ((index: number, e: number, nn: number, ix: number, iy: number) => void) | null => {
+    if (AIRFIELD.has(area.kind) && area.layer === "aeroway") return (index, e, nn, ix, iy) => { bare(index); openGround(index, e, nn, ix, iy, true); };
     if (area.layer === "aeroway") return area.kind === "helipad" || area.kind === "apron" || area.kind === "runway" || area.kind === "taxiway"
       ? (index, _e, _nn, ix, iy) => { bare(index); setMaterial(b, index, area.kind === "runway" ? "runway" : "concrete", 0.8 + 0.2 * stripAt.at(ix, iy), area.kind === "runway" ? [0.11, 0.11, 0.11] : [0.24, 0.235, 0.22]); } : null;
     if (area.layer === "transportation") return (index, e, nn) => { bare(index); setMaterial(b, index, "concrete", 0.85 + 0.25 * grain(b, e, nn, 1.5, 12), [0.24, 0.23, 0.215]); };
@@ -1217,7 +1233,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
       default: return PAVED_USE.has(area.kind) ? paved(area) : LAWN_USE.has(area.kind) ? lawn : null;
     }
   };
-  const order = (area: GroundArea) => area.layer === "landuse" ? (area.kind === "pitch" || area.kind === "playground" ? 3 : 0) : area.layer === "landcover" ? 1 : 4;
+  const order = (area: GroundArea) => area.layer === "aeroway" && AIRFIELD.has(area.kind) ? -1 : area.layer === "landuse" ? (area.kind === "pitch" || area.kind === "playground" ? 3 : 0) : area.layer === "landcover" ? 1 : 4;
   const painters: ((index: number, e: number, nn: number, ix: number, iy: number) => void)[] = [openGround], coat = new Uint32Array(n * n);
   for (const area of [...map.areas].filter(item => item.layer !== "water").sort((p, q) => order(p) - order(q))) {
     const painter = areaPainter(area);
@@ -1449,6 +1465,8 @@ export interface MapSceneOptions extends Omit<SceneOptions, "kind" | "center"> {
   readonly groundM?: readonly [number, number];
   /** Share of the lots in busy industrial and railway land with goods or vehicles on them, 0–1. Default YARDS. */
   readonly yards?: number;
+  /** Share of the ground the map leaves blank that is under scrub, where the country is as green as forest; a fifth of it on land the colour of crops, 0–1. Default SCRUB. */
+  readonly scrub?: number;
   /** How green grass is beside what is usual there: 0 is a dry season, 1 the usual, more a wet one. */
   readonly greenness?: number;
 }
@@ -1465,7 +1483,7 @@ export function generateMapScene(map: GroundMap, options: MapSceneOptions = {}):
   const [east, north] = options.anchorM ?? [0, 0], [groundE, groundN] = options.groundM ?? [0, 0];
   anchorE = groundE + east; anchorN = groundN + north;
   let datumM = 0;
-  try { datumM = buildMap(b, map, options.timeS ?? 0, options.yards ?? YARDS, options.greenness ?? 1); } finally { anchorE = 0; anchorN = 0; }
+  try { datumM = buildMap(b, map, options.timeS ?? 0, options.yards ?? YARDS, options.greenness ?? 1, options.scrub ?? SCRUB); } finally { anchorE = 0; anchorN = 0; }
   return { ...finishScene(b, "map", map.center), anchorM: [east, north], datumM };
 }
 

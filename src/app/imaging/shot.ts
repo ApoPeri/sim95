@@ -4,7 +4,7 @@ import { DEG_TO_RAD } from "../../core/constants.ts";
 import type { NeiModel, NeiRenderOptions } from "../../core/imaging/nei.ts";
 import { groundAnchor } from "../../core/imaging/ground-tile.ts";
 import { type OpticalFrame, type OpticalRenderOptions, opticalViewFromMission, sceneSideFor } from "../../core/imaging/optical.ts";
-import { MAX_SCENE_CELLS, type SceneKind, YARDS } from "../../core/imaging/scene.ts";
+import { MAX_SCENE_CELLS, type SceneKind, SCRUB, YARDS } from "../../core/imaging/scene.ts";
 import { sensorGroundView } from "../../core/imaging/sensor-view.ts";
 import { type SpaceLook, spaceLook } from "../../core/imaging/space-view.ts";
 import type { GeodeticPosition, GroundAsset, Mission, Vector3 } from "../../core/types.ts";
@@ -43,7 +43,7 @@ export interface Aim {
   /** The picture takes in what the sensor sees, whatever sizeM says. */
   readonly sensorFov?: boolean;
 }
-export interface Ground { readonly kind: SceneKind | "map"; readonly seed: number; /** MapSceneOptions.yards. */ readonly yards?: number; /** MapSceneOptions.greenness. */ readonly greenness?: number }
+export interface Ground { readonly kind: SceneKind | "map"; readonly seed: number; /** MapSceneOptions.yards. */ readonly yards?: number; /** MapSceneOptions.scrub. */ readonly scrub?: number; /** MapSceneOptions.greenness. */ readonly greenness?: number }
 export interface OpticalShot {
   readonly settings: Pick<OpticalRenderOptions, "sensor" | "atmosphere" | "shadows">;
   readonly sun: { readonly elevationRad: number; readonly azimuthRad: number } | undefined;
@@ -168,13 +168,13 @@ export interface SceneRequest {
 }
 
 export async function sceneOf(ground: Ground, place: Place, request: SceneRequest): Promise<{ source: SceneSource; note: string }> {
-  const { sizeM, motion } = request, { kind, seed, yards = YARDS, greenness = 1 } = ground, { latitudeRad, longitudeRad, heightM } = place.position, center = { latitudeRad, longitudeRad, heightM };
+  const { sizeM, motion } = request, { kind, seed, yards = YARDS, scrub = SCRUB, greenness = 1 } = ground, { latitudeRad, longitudeRad, heightM } = place.position, center = { latitudeRad, longitudeRad, heightM };
   const cells = Math.min(request.mostCells, Math.max(64, Math.round(sizeM / request.cellM)));
   const wide = place.widthM && place.widthM > sizeM + 100 ? `Footprint ${format(place.widthM / 1000, 1)} km  scene ${format(sizeM / 1000, 1)} km` : "";
   // Synthetic scenes are the same wherever they stand, and nothing in them moves but the sea.
   if (kind !== "map") return { source: { key: [latitudeRad, longitudeRad, heightM, kind, sizeM, seed, cells].join("|"), kind, center, sizeM, cells, seed }, note: wide };
   const groundM = groundAnchor(motion?.from ?? center);
   const { ground: tiles, key: groundKey, note } = await fetchGround(center, sizeM, request.signal, request.mostTiles);
-  const key = [latitudeRad, longitudeRad, heightM, groundKey, sizeM, seed, yards, greenness, cells, motion?.timeS ?? 0, motion?.anchorM.join() ?? "", groundM.join()].join("|");
-  return { source: { key, kind, center, sizeM, cells, seed, yards, greenness, ground: tiles, groundKey, groundM, ...(motion ? { timeS: motion.timeS, anchorM: motion.anchorM } : {}) }, note: [wide, note, `Map: ${MAP_ATTRIBUTION}`].filter(Boolean).join("\n") };
+  const key = [latitudeRad, longitudeRad, heightM, groundKey, sizeM, seed, yards, scrub, greenness, cells, motion?.timeS ?? 0, motion?.anchorM.join() ?? "", groundM.join()].join("|");
+  return { source: { key, kind, center, sizeM, cells, seed, yards, scrub, greenness, ground: tiles, groundKey, groundM, ...(motion ? { timeS: motion.timeS, anchorM: motion.anchorM } : {}) }, note: [wide, note, `Map: ${MAP_ATTRIBUTION}`].filter(Boolean).join("\n") };
 }

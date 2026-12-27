@@ -7,7 +7,7 @@ import { exposeOptical, opticalPart, renderOptical } from "../../core/imaging/op
 import { sarCollectionFromMission, type SarCollectionOptions, sarFromShares, sarShare, sarToRgba, simulateSar } from "../../core/imaging/sar.ts";
 import { type GroundMap, groundMapFromTiles, type GroundTiles } from "../../core/imaging/ground-map.ts";
 import { type EarthMap, renderSpaceView } from "../../core/imaging/space-view.ts";
-import { generateMapScene, generateScene, type SyntheticScene, YARDS } from "../../core/imaging/scene.ts";
+import { generateMapScene, generateScene, SCRUB, type SyntheticScene, YARDS } from "../../core/imaging/scene.ts";
 import { buildGroundTile, squareMap, tileFrame, tileSceneSideM } from "../../core/imaging/ground-tile.ts";
 import { NO_MAP_DATA } from "./imaging-protocol.ts";
 import type { GroundTileSource, ImagingJob, ImagingRequest, ImagingResults, SarJob, SceneSource } from "./imaging-protocol.ts";
@@ -32,7 +32,7 @@ function build(source: SceneSource): SyntheticScene {
   if (!ground) throw new Error(NO_MAP_DATA);
   // A clip or a live view of one place builds its scene again for every frame, on the same map.
   const mapKey = [key, center.latitudeRad, center.longitudeRad, sizeM].join("|"), map = maps.get(mapKey) ?? maps.set(mapKey, groundMapFromTiles(ground, center, sizeM));
-  return generateMapScene(map, { sizeM, cells, seed, yards: source.yards ?? YARDS, greenness: source.greenness ?? 1, timeS: source.timeS ?? 0, anchorM: source.anchorM ?? [0, 0], groundM: source.groundM ?? [0, 0] });
+  return generateMapScene(map, { sizeM, cells, seed, yards: source.yards ?? YARDS, scrub: source.scrub ?? SCRUB, greenness: source.greenness ?? 1, timeS: source.timeS ?? 0, anchorM: source.anchorM ?? [0, 0], groundM: source.groundM ?? [0, 0] });
 }
 
 /** Built again as the traffic moves on, on the same map. */
