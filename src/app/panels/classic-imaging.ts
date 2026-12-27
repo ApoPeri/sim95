@@ -710,10 +710,10 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     }
   };
 
-  /** Renders shortly, once the changes stop coming. */
-  const schedule = (): void => {
+  /** Renders once the changes stop coming, as of a slider or the wheel; or at once, for a change that comes alone. */
+  const schedule = (waitMs = 200): void => {
     if (pendingTimer) clearTimeout(pendingTimer);
-    pendingTimer = setTimeout(() => { pendingTimer = null; if (element("imaging-modal").style.display !== "none" && !clipping) void run(); }, 200);
+    pendingTimer = setTimeout(() => { pendingTimer = null; if (element("imaging-modal").style.display !== "none" && !clipping) void run(); }, waitMs);
   };
 
   const setMode = (next: Mode): void => {
@@ -810,7 +810,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     showPlaceRow();
     seek = false;
     firstToPass();
-    schedule();
+    schedule(0);
   };
 
   const nextPass = (): void => {
@@ -882,7 +882,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     populate();
     setMode(mode);
     openModal("imaging-modal");
-    schedule();
+    schedule(0);
   };
 
   // Every field of the window by id, but the video's and what only changes the picture's display.
@@ -1017,7 +1017,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     select("img-target").value = ANY_PLACE;
     input("img-place").value = `${latitude.toFixed(5)}, ${(((longitude + 180) % 360 + 360) % 360 - 180).toFixed(5)}`;
     showPlaceRow();
-    schedule();
+    schedule(0);
   }), eventOptions);
   picture.addEventListener("wheel", event => {
     if (!movable()) return;
@@ -1036,7 +1036,8 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const node = event.target;
     if (node instanceof HTMLElement && !/^img-(video-|frame$|nei-upsample|nei-obj-file|nei-max-range|opt-stretch|sar-(show|min|max)$)/.test(node.id)) {
       if (/^img-(opt-sat|sar-tx|target|place)$/.test(node.id)) seekPass();
-      schedule();
+      // Arrow keys and the wheel step a number many times.
+      schedule(node instanceof HTMLInputElement && node.type === "number" ? undefined : 0);
     }
   }, eventOptions);
 
@@ -1072,11 +1073,11 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     }
     setMode(next);
     populateReceivers();
-    schedule();
+    schedule(0);
   };
   on("img-tab-optical", "click", () => toGround("optical"));
   on("img-tab-sar", "click", () => toGround("sar"));
-  on("img-tab-nei", "click", () => { setMode("nei"); schedule(); });
+  on("img-tab-nei", "click", () => { setMode("nei"); schedule(0); });
   on("img-nei-observer", "change", populateNei);
   on("img-nei-target", "change", defaultNeiModel);
   on("img-nei-model", "change", showObjRow);
@@ -1098,7 +1099,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   on("img-place", "change", markPlaces);
   on("img-target", "change", () => { populateReceivers(); showPlaceRow(); });
   on("img-scene", "change", showPlaceRow);
-  input("img-place").addEventListener("keydown", event => { if (event.key === "Enter") { seekPass(); schedule(); } }, eventOptions);
+  input("img-place").addEventListener("keydown", event => { if (event.key === "Enter") { seekPass(); schedule(0); } }, eventOptions);
   on("img-sar-show", "change", drawSar);
   on("img-sar-min", "change", drawSar);
   on("img-sar-max", "change", drawSar);

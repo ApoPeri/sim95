@@ -945,8 +945,10 @@ export interface OpticalStretch { readonly low: readonly number[]; readonly scal
 
 /** How far a picture's contrast stands out of the detector's noise: 0 for noise alone, as over open sea, 1 for a scene that shows clearly. */
 function contrastOverNoise({ dn, bits, width, height }: OpticalPicture): number {
-  const pixels = width * height, maxDn = 2 ** bits - 1, { fullWellElectrons, readNoiseElectrons } = DEFAULT_OPTICAL_SENSOR, greens = Float32Array.from({ length: pixels }, (_, index) => dn[index * 3 + 1]!).sort();
-  const at = (share: number) => greens[Math.floor(share * (pixels - 1))]!, electrons = at(0.5) / maxDn * fullWellElectrons, noise = Math.hypot(Math.sqrt(electrons + readNoiseElectrons ** 2) / fullWellElectrons * maxDn, 0.3);
+  const pixels = width * height, maxDn = 2 ** bits - 1, { fullWellElectrons, readNoiseElectrons } = DEFAULT_OPTICAL_SENSOR, counts = new Uint32Array(maxDn + 1);
+  for (let index = 1; index < pixels * 3; index += 3) counts[dn[index]!]! += 1;
+  /** The green that this share of the pixels is no brighter than. */
+  const at = (share: number): number => { let left = Math.floor(share * (pixels - 1)), level = 0; while ((left -= counts[level]!) >= 0) level += 1; return level; }, electrons = at(0.5) / maxDn * fullWellElectrons, noise = Math.hypot(Math.sqrt(electrons + readNoiseElectrons ** 2) / fullWellElectrons * maxDn, 0.3);
   // Noise alone spreads its middle four fifths over 2.56 deviations.
   return Math.max(0, Math.min(1, ((at(0.9) - at(0.1)) / (2.56 * noise) - 1.05) / 0.15));
 }
@@ -1011,20 +1013,26 @@ export function meanStretch(items: readonly OpticalStretch[]): OpticalStretch {
 
 /** Three interleaved bands, each averaged over 5 × 5 pixels. */
 function smoothed(dn: ArrayLike<number>, width: number, height: number): Float32Array {
-  const across = new Float32Array(width * height * 3), out = new Float32Array(width * height * 3);
-  const pass = (from: ArrayLike<number>, to: Float32Array, lines: number, length: number, line: number, step: number): void => {
-    for (let k = 0; k < lines; k += 1) for (let band = 0; band < 3; band += 1) {
-      const start = k * line + band, last = length - 1;
-      let sum = 0;
-      for (let d = -2; d <= 2; d += 1) sum += from[start + Math.min(last, Math.max(0, d)) * step]!;
-      for (let i = 0; i < length; i += 1) {
-        to[start + i * step] = sum / 5;
-        sum += from[start + Math.min(last, i + 3) * step]! - from[start + Math.max(0, i - 2) * step]!;
-      }
+  const values = width * 3, across = new Float32Array(values * height), out = new Float32Array(values * height);
+  for (let row = 0; row < height; row += 1) for (let band = 0; band < 3; band += 1) {
+    const start = row * values + band, end = start + (width - 1) * 3;
+    let sum = 0;
+    for (let d = -2; d <= 2; d += 1) sum += dn[Math.min(end, Math.max(start, start + d * 3))]!;
+    for (let at = start; at <= end; at += 3) {
+      across[at] = sum / 5;
+      sum += dn[at + 9 <= end ? at + 9 : end]! - dn[at - 6 >= start ? at - 6 : start]!;
     }
-  };
-  pass(dn, across, height, width, width * 3, 3);
-  pass(across, out, width, height, 3, width * 3);
+  }
+  // Down all the columns together, as the rows lie in memory.
+  const sums = new Float64Array(values), last = height - 1;
+  for (let d = -2; d <= 2; d += 1) for (let at = 0, from = Math.min(last, Math.max(0, d)) * values; at < values; at += 1) sums[at]! += across[from + at]!;
+  for (let row = 0; row < height; row += 1) {
+    const to = row * values, next = Math.min(last, row + 3) * values, gone = Math.max(0, row - 2) * values;
+    for (let at = 0; at < values; at += 1) {
+      out[to + at] = sums[at]! / 5;
+      sums[at]! += across[next + at]! - across[gone + at]!;
+    }
+  }
   return out;
 }
 
@@ -1052,20 +1060,19 @@ export function opticalToRgba(image: OpticalPicture, stretch: "linear" | "auto" 
   const quiet = Math.max(0, Math.min(1, (exposure * maxDn - 6) / 8)), { width, height } = image, soft = quiet > 0 ? smoothed(dn, width, height) : null;
   // About sunset there is little left but noise, so the detail gives way too; at night it is lamps, and stays.
   const detail = 0.35 + 0.65 * Math.min(1, Math.abs(image.geometry.sunElevationRad) * 180 / Math.PI / 6);
-  const value3 = [0, 0, 0];
+  const [low0, low1, low2] = low as [number, number, number], [scale0, scale1, scale2] = scale as unknown as [number, number, number];
+  const curve = (level: number): number => { const value = Math.max(0, level * exposure); return value * (1 + value / (white * white)) / (1 + value); };
+  // Without smoothing a band's tone is a matter of its digital number alone.
+  const tones = soft ? null : [0, 1, 2].map(band => Float64Array.from({ length: maxDn + 1 }, (_, level) => curve((level - low[band]!) * scale[band]!))), [reds, greens, blues] = tones ?? [];
   for (let index = 0; index < pixels; index += 1) {
+    const at = index * 3;
     let r = 0, g = 0, b = 0;
-    for (let band = 0; band < 3; band += 1) value3[band] = (dn[index * 3 + band]! - low[band]!) * scale[band]!;
     if (soft) {
-      const s0 = (soft[index * 3]! - low[0]!) * scale[0]!, s1 = (soft[index * 3 + 1]! - low[1]!) * scale[1]!, s2 = (soft[index * 3 + 2]! - low[2]!) * scale[2]!;
-      const light = detail * (0.3 * (value3[0]! - s0) + 0.59 * (value3[1]! - s1) + 0.11 * (value3[2]! - s2));
-      value3[0]! += quiet * (s0 + light - value3[0]!); value3[1]! += quiet * (s1 + light - value3[1]!); value3[2]! += quiet * (s2 + light - value3[2]!);
-    }
-    for (let band = 0; band < 3; band += 1) {
-      const value = Math.max(0, value3[band]! * exposure);
-      const mapped = value * (1 + value / (white * white)) / (1 + value);
-      if (band === 0) r = mapped; else if (band === 1) g = mapped; else b = mapped;
-    }
+      const v0 = (dn[at]! - low0) * scale0, v1 = (dn[at + 1]! - low1) * scale1, v2 = (dn[at + 2]! - low2) * scale2;
+      const s0 = (soft[at]! - low0) * scale0, s1 = (soft[at + 1]! - low1) * scale1, s2 = (soft[at + 2]! - low2) * scale2;
+      const light = detail * (0.3 * (v0 - s0) + 0.59 * (v1 - s1) + 0.11 * (v2 - s2));
+      r = curve(v0 + quiet * (s0 + light - v0)); g = curve(v1 + quiet * (s1 + light - v1)); b = curve(v2 + quiet * (s2 + light - v2));
+    } else { r = reds![dn[at]!]!; g = greens![dn[at + 1]!]!; b = blues![dn[at + 2]!]!; }
     // The curve mutes colour; put back what it took.
     const grey = 0.3 * r + 0.59 * g + 0.11 * b;
     out[index * 4] = gamma[Math.round(4096 * Math.max(0, Math.min(1, grey + (r - grey) * 1.25)))]!;
