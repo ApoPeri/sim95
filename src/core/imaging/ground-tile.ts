@@ -4,7 +4,7 @@ import { HEIGHT_BLOCK_CELLS, surfaceNormals } from "./geometry.ts";
 import { type GroundMap, type LocalPath, type TileId, tilePosition, tileToGeodetic } from "./ground-map.ts";
 import { waterField } from "./ocean.ts";
 import { wallHeading, wallId } from "./optical.ts";
-import { generateMapScene, MATERIAL, YARDS } from "./scene.ts";
+import { generateMapScene, lattice, MATERIAL, YARDS } from "./scene.ts";
 
 /**
  * Real ground in pieces that fit together, for a view that slides over it.
@@ -36,6 +36,8 @@ const lampByte = (radiance: number): number => Math.round(255 * Math.min(1, radi
 
 /** How far round a point its patterns are fixed to one origin, degrees. */
 const REGION_DEG = 0.25;
+/** How far apart regions may start in the pattern, m. */
+const REGION_APART_M = 4e6;
 
 export interface TileFrame {
   readonly center: GeodeticPosition;
@@ -56,9 +58,10 @@ export function tileSideM(latitudeRad: number, z: number): number {
 
 /** East and north of a place from the origin its ground's patterns are fixed to, m. */
 export function groundAnchor({ latitudeRad, longitudeRad }: Pick<GeodeticPosition, "latitudeRad" | "longitudeRad">): [number, number] {
-  const region = (angleRad: number) => (Math.floor(angleRad / RAD / REGION_DEG) + 0.5) * REGION_DEG * RAD;
-  const from = region(latitudeRad), at = tilePosition(latitudeRad, longitudeRad, 0), origin = tilePosition(from, region(longitudeRad), 0), side = tileSideM(from, 0);
-  return [(at.x - origin.x) * side, (origin.y - at.y) * side];
+  const region = (angleRad: number) => Math.floor(angleRad / RAD / REGION_DEG), middle = (index: number) => (index + 0.5) * REGION_DEG * RAD;
+  const row = region(latitudeRad), column = region(longitudeRad), from = middle(row), at = tilePosition(latitudeRad, longitudeRad, 0), origin = tilePosition(from, middle(column), 0), side = tileSideM(from, 0);
+  // Each region starts somewhere else in the pattern, or it would come round again in the next.
+  return [(at.x - origin.x) * side + Math.floor(lattice(column, row, 81) * REGION_APART_M), (origin.y - at.y) * side + Math.floor(lattice(column, row, 82) * REGION_APART_M)];
 }
 
 export function tileFrame({ x, y, z }: TileId): TileFrame {

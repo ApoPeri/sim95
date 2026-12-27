@@ -104,7 +104,8 @@ test("a clip's ground holds still as the view moves over it, and its traffic dri
 test("what is made up about the ground belongs to the place: it stays there when the picture is centred elsewhere, and differs from place to place", () => {
   const east = (shiftM: number) => ({ ...center, longitudeRad: center.longitudeRad + shiftM / (6_378_137 * 1.00206 * Math.cos(center.latitudeRad)) });
   const at = (shiftM: number) => generateMapScene({ center: east(shiftM), areas: [], buildings: [], lines: [], elevation: null, regionRgb: [0.11, 0.24, 0.12] }, { sizeM: 400, cells: 200, seed: 3, groundM: groundAnchor(east(shiftM)) });
-  const here = at(0), beside = at(40), far = at(5_000);
+  // A quarter of a degree on is the same spot of the next region that patterns are laid out in.
+  const here = at(0), beside = at(40), far = at(5_000), region = generateMapScene({ center: { ...center, longitudeRad: center.longitudeRad + 0.25 * Math.PI / 180 }, areas: [], buildings: [], lines: [], elevation: null, regionRgb: [0.11, 0.24, 0.12] }, { sizeM: 400, cells: 200, seed: 3, groundM: groundAnchor({ ...center, longitudeRad: center.longitudeRad + 0.25 * Math.PI / 180 }) });
   const share = (other: typeof here, columns: number) => {
     let same = 0, all = 0;
     for (let iy = 10; iy < 190; iy += 1) for (let ix = 30; ix < 190; ix += 1) { all += 1; if (here.material[iy * 200 + ix] === other.material[iy * 200 + ix - columns]) same += 1; }
@@ -113,6 +114,7 @@ test("what is made up about the ground belongs to the place: it stays there when
   assert.ok(new Set(here.material).size > 1, "grass and trees");
   assert.ok(share(beside, 20) > 0.97, `${(100 * share(beside, 20)).toFixed(1)} % holds still`);
   assert.ok(share(far, 0) < 0.8, `${(100 * share(far, 0)).toFixed(1)} % is alike 5 km away`);
+  assert.ok(share(region, 0) < 0.8, `${(100 * share(region, 0)).toFixed(1)} % is alike a region on`);
 });
 
 test("water cut at a tile's edge lies at one level, whatever the terrain under each piece", () => {
