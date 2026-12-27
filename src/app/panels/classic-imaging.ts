@@ -17,7 +17,7 @@ import { PHOTO_CREDIT, TERRAIN_CREDIT, tileCount } from "../imaging/map-source.t
 import { GPU_LEAST_SUN_RAD, GPU_MOST_PX, type GpuViewState, newGpuViewState } from "../imaging/gpu-live.ts";
 import { outlined, type Sight, sightOf } from "../imaging/sight.ts";
 import { widerSight } from "../../core/imaging/sensor-view.ts";
-import { type Aim, ANY_PLACE, NIGHT_GAIN, BORESIGHT, cameraAt, framedCells, framedAcross, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, ownView, type Place, placeOf, type SarShot, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "../imaging/shot.ts";
+import { type Aim, ANY_PLACE, NIGHT_GAIN, BORESIGHT, cameraAt, framedCells, framedAcross, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, ownView, type Place, placeOf, type SarShot, sceneOf, type SceneRequest, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "../imaging/shot.ts";
 import { DETAIL_LEVEL_EVENT, isSimple } from "../detail-level.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { download, element, errorText, format, input, options, readNumber, select, text, utc } from "../dom.ts";
@@ -335,9 +335,9 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       status("Rendering…");
       await client.clip(count, async index => {
         const place = places[index]!, [east, north] = ecefToLocal(origin, geodeticToEcef(place.position));
-        const built = await sceneOf(under, place, { sizeM, cellM: 0.8, mostCells: framed ? framedCells(512, sizeM, widthM) : 512, signal, motion: { timeS: times[index]!, anchorM: [east, north], from: places[0]!.position } });
+        const built = await sceneOf(under, place, { sizeM, cellM: 0.8, mostCells: framed ? framedCells(512, sizeM, widthM) : 512, view: { ...views[index]!, frame: framed?.frame }, signal, motion: { timeS: times[index]!, anchorM: [east, north], from: places[0]!.position } });
         note = built.note;
-        return { source: built.source, options: { ...views[index]!, ...cameraAt(lens, views[index]!), seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: framed ? framedAcross(512, framed.frame) : 512, ...(framed ? { frame: framed.frame } : {}) } };
+        return { source: built.source, options: { ...views[index]!, ...cameraAt(lens, views[index]!), seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: framed ? framedAcross(512, framed.frame) : 512, ...(framed ? { frame: framed.frame } : { marginCells: built.marginCells }) } };
       }, (index, image) => {
         waiting.set(index, { width: image.width, height: image.height, bits: image.bits, dn: image.dn, whiteBalance: image.whiteBalance, geometry: image.geometry });
         if (linear) { develop(index, "linear"); return; }
@@ -396,10 +396,10 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   };
 
   /** The scene of a still, saying so while its map is fetched. */
-  const still = async (at: Aim, place: Place, cellM: number, mostCells: number, sizeM = sceneSizeM(at, place)) => {
+  const still = async (at: Aim, place: Place, cellM: number, mostCells: number, sizeM = sceneSizeM(at, place), view?: SceneRequest["view"]) => {
     const under = ground();
     if (under.kind === "map") status("Fetching the map…");
-    const made = await sceneOf(under, place, { sizeM, cellM, mostCells, signal: context.signal });
+    const made = await sceneOf(under, place, { sizeM, cellM, mostCells, signal: context.signal, ...(view ? { view } : {}) });
     status(at.mode === "sar" ? "Simulating SAR collection…" : "Rendering…");
     return made;
   };
@@ -444,8 +444,8 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const place = placeOf(mission(), at, time), view = viewOf(mission(), at, place, time, sun);
     if (at.sensorFov && ground().kind === "map" && place.widthM && place.widthM > WIDEST_BUILT_M && await renderWide(at, place, view, lens, time)) return;
     const own = ownView(at, [place]), framed = frameOf(lens, [view], sceneSizeM(at, place), own);
-    const { source, note } = await still(at, place, 0.8, framed ? MAX_SCENE_CELLS : 1024, framed?.sideM), settings = cameraAt(lens, view);
-    const image = await client.optical(source, { ...view, ...settings, maxPixels: framed ? framedAcross(1024, framed.frame) : 1024, ...(framed ? { frame: framed.frame } : {}) }, stretchOf());
+    const { source, note, marginCells } = await still(at, place, 0.8, framed ? MAX_SCENE_CELLS : 1024, framed?.sideM, { ...view, frame: framed?.frame }), settings = cameraAt(lens, view);
+    const image = await client.optical(source, { ...view, ...settings, maxPixels: framed ? framedAcross(1024, framed.frame) : 1024, ...(framed ? { frame: framed.frame } : { marginCells }) }, stretchOf());
     lastOptical = image;
     wideShown = false;
     opticalLook = framed ? view.sensorLocalM : null;

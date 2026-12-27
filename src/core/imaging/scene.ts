@@ -95,6 +95,7 @@ export interface SyntheticScene {
   readonly openSea?: Float32Array;
   readonly objects: readonly SceneObject[];
   readonly maxSurfaceM: number;
+  /** Mean height of the ground in the middle ninth, where a sensor is aimed. */
   readonly meanTerrainM: number;
   /** Real ground: what the heights count from, m above the map's own zero. */
   readonly datumM?: number;
@@ -1442,17 +1443,20 @@ function newBuilder(sizeM: number, n: number, seed: number): Builder {
   };
 }
 
+/** Whether one of `count` places in a row is in its middle third. */
+export const inMiddle = (index: number, count: number): boolean => 3 * index + 3 > count && 3 * index < 2 * count;
+
 function finishScene(b: Builder, kind: SyntheticScene["kind"], center: GeodeticPosition): SyntheticScene {
   const { n } = b;
-  let maxSurfaceM = -Infinity, terrainSum = 0;
+  let maxSurfaceM = -Infinity, terrainSum = 0, middle = 0;
   for (let index = 0; index < n * n; index += 1) {
     maxSurfaceM = Math.max(maxSurfaceM, b.surface[index]!);
-    terrainSum += b.terrain[index]!;
+    if (inMiddle(index % n, n) && inMiddle(Math.floor(index / n), n)) { terrainSum += b.terrain[index]!; middle += 1; }
   }
   return {
     kind, seed: b.seed, center, sizeM: b.sizeM, cells: n, cellM: b.cellM,
     terrainM: b.terrain, surfaceM: b.surface, material: b.material, albedo: b.albedo, lights: b.lights, windows: b.windows, built: b.built, ...(b.openSea ? { openSea: b.openSea } : {}),
-    objects: b.objects, maxSurfaceM, meanTerrainM: terrainSum / (n * n),
+    objects: b.objects, maxSurfaceM, meanTerrainM: terrainSum / middle,
   };
 }
 

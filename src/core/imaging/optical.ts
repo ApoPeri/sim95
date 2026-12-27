@@ -7,7 +7,8 @@ import {
   HEIGHT_BLOCK_CELLS, shadowTracer, stepsInBlock, surfaceBlockMax, surfaceNormals,
 } from "./geometry.ts";
 import { waterField } from "./ocean.ts";
-import { fbm, lattice, MATERIAL, MATERIAL_PROPERTIES, MATERIAL_NAMES, type SceneObject, seededRandom, type SyntheticScene } from "./scene.ts";
+import type { GroundElevation } from "./ground-map.ts";
+import { fbm, inMiddle, lattice, MATERIAL, MATERIAL_PROPERTIES, MATERIAL_NAMES, type SceneObject, seededRandom, type SyntheticScene } from "./scene.ts";
 
 /**
  * Synthetic optical (visible, RGB) imagery of a scene.
@@ -107,6 +108,8 @@ export interface OpticalRenderOptions {
   readonly maxPixels?: number;
   /** Pictures the scene as the camera sees it, this wide and high square to the line of sight, instead of laid out on the ground. See sceneSideFor. */
   readonly frame?: OpticalFrame;
+  /** Cells along each edge of the scene that a picture laid out on the ground leaves out: ground that only leans into it. See sceneSideOver. */
+  readonly marginCells?: number;
 }
 
 /** Size of a picture taken in the camera's own plane, m. */
@@ -432,7 +435,11 @@ const MOST_SAMPLES = 1400;
 /** The grid `renderOpticalRows` fills, row by row from the bottom: the scene's own cells, or the image plane of a frame. */
 export function opticalRaster(patch: OpticalPatch, options: OpticalRenderOptions): OpticalRaster {
   const { frame } = options;
-  if (!frame) return { columns: patch.cells, rows: patch.cells, stepM: patch.cellM };
+  if (!frame) {
+    const cells = patch.cells - 2 * (options.marginCells ?? 0);
+    if (!Number.isInteger(cells) || cells < 1 || cells > patch.cells) throw new RangeError("marginCells must leave some of the scene");
+    return { columns: cells, rows: cells, stepM: patch.cellM };
+  }
   positive(frame.widthM, "frame.widthM"); positive(frame.heightM, "frame.heightM");
   const pixelM = Math.hypot(...options.sensorLocalM) * (options.sensor?.ifovRad ?? DEFAULT_OPTICAL_SENSOR.ifovRad);
   const across = Math.min(options.maxPixels ?? 1024, Math.max(16, Math.round(frame.widthM / pixelM)));
@@ -451,6 +458,35 @@ export function framedGround(sensorLocalM: Vector3, rightM: number, upM: number)
 export function sceneSideFor(sensorLocalM: Vector3, { widthM, heightM }: OpticalFrame): number {
   return 2.04 * Math.max(...[1, -1].flatMap(side => framedGround(sensorLocalM, side * widthM / 2, heightM / 2).map(Math.abs)));
 }
+
+/**
+ * Side of the square scene a picture needs over hilly ground, m: a frame, or this wide laid out
+ * on the ground. Its edges meet high ground nearer the sensor than level ground, and low ground
+ * farther off. `elevation` should reach as far as the answer; past its edge the ground goes on level.
+ */
+export function sceneSideOver(sensorLocalM: Vector3, picture: OpticalFrame | number, { heightsM, side, spanM }: GroundElevation): number {
+  const view = normalize3(sensorLocalM), leanE = view[0] / view[2], leanN = view[1] / view[2], lean = Math.hypot(leanE, leanN), postM = spanM / (side - 1);
+  const place = (m: number) => Math.min(side - 1, Math.max(0, Math.round((m + spanM / 2) / postM))), heightAt = (e: number, n: number) => heightsM[place(n) * side + place(e)]!;
+  const { widthM, heightM } = typeof picture === "number" ? { widthM: picture, heightM: picture } : picture;
+  let highM = -Infinity, lowM = Infinity, sum = 0, count = 0, reachM = 0;
+  heightsM.forEach((height, k) => {
+    highM = Math.max(highM, height); lowM = Math.min(lowM, height);
+    if (inMiddle(k % side, side) && inMiddle(Math.floor(k / side), side)) { sum += height; count += 1; }
+  });
+  const aimedM = sum / count, stepM = Math.max(0.5, postM / 2 / Math.max(lean, 1e-6));
+  for (let k = 0; k < 4 * EDGE_RAYS; k += 1) {
+    const along = (k % EDGE_RAYS + 0.5) / EDGE_RAYS - 0.5, edge = k < 2 * EDGE_RAYS ? 0.5 : -0.5, [right, up] = Math.floor(k / EDGE_RAYS) % 2 === 0 ? [along * widthM, edge * heightM] : [edge * widthM, along * heightM];
+    const [east, north] = typeof picture === "number" ? [right, up] : framedGround(sensorLocalM, right, up);
+    for (let z = highM; ; z -= stepM) {
+      const e = east + (z - aimedM) * leanE, n = north + (z - aimedM) * leanN;
+      if (z > lowM && heightAt(e, n) < z) continue;
+      reachM = Math.max(reachM, Math.abs(e), Math.abs(n));
+      break;
+    }
+  }
+  return 2 * reachM;
+}
+const EDGE_RAYS = 48;
 
 // --- Walls by day ------------------------------------------------------------------------------
 
@@ -589,7 +625,7 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
   // Ground radiance at scene resolution, from parallel view rays through each cell.
   const kx = view[0] / view[2], ky = view[1] / view[2];
   const horizontalPerMetre = Math.hypot(kx, ky);
-  const reference = scene.meanTerrainM;
+  const reference = scene.meanTerrainM, margin = options.marginCells ?? 0;
   const dz = horizontalPerMetre > 1e-6 ? Math.min(cell * 0.5 / horizontalPerMetre, 1) : 0;
   // One step down the view ray, in cells.
   const stepX = -dz * kx / cell, stepY = -dz * ky / cell;
@@ -606,14 +642,14 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
   for (let iy = rowStart; iy < rowEnd; iy += 1) {
     for (let ix = 0; ix < columns; ix += 1) {
       const right = ix + 0.5 - columns / 2, above = iy + 0.5 - rows / 2;
-      const x = framed ? right * rightE + above * upE : (ix + 0.5) * cell - half, y = framed ? right * rightN + above * upN : (iy + 0.5) * cell - half;
+      const x = framed ? right * rightE + above * upE : (ix + margin + 0.5) * cell - half, y = framed ? right * rightN + above * upN : (iy + margin + 0.5) * cell - half;
       // March down the view ray from above the tallest object to the first surface hit.
-      const under = framed ? clamp((y + half) / cell) * n + clamp((x + half) / cell) : iy * n + ix;
+      const under = framed ? clamp((y + half) / cell) * n + clamp((x + half) / cell) : (iy + margin) * n + ix + margin;
       let hitIndex = under, hitE = x, hitN = y, hitZ = surface[hitIndex]!;
       let wallEast = 0, wallNorth = 0;
       if (dz > 0) {
         const top = scene.maxSurfaceM + 0.01;
-        const x0 = (framed ? (x + half) / cell : ix + 0.5) + (top - reference) * kx / cell, y0 = (framed ? (y + half) / cell : iy + 0.5) + (top - reference) * ky / cell;
+        const x0 = (framed ? (x + half) / cell : ix + margin + 0.5) + (top - reference) * kx / cell, y0 = (framed ? (y + half) / cell : iy + margin + 0.5) + (top - reference) * ky / cell;
         // A slanting ray may start far outside the scene, over ground with nothing on it.
         let first = 0;
         if (framed) {
