@@ -73,13 +73,16 @@ test("meshes: spaceplane, vehicle shapes, OBJ round trip and ray queries", () =>
   validateMesh(plane);
   const { min, max } = meshBounds(plane);
   assert.ok(max[0] - min[0] > 8.9 && max[0] - min[0] < 9.6, `length ${max[0] - min[0]}`);
-  // Wings reach 2.25 m to starboard; the 2.8 m array reaches about 4.35 m to port.
+  // Wings reach 2.25 m to starboard; the 2.8 m array reaches about 3.85 m to port, or 4.35 m hung by its edge.
   assert.ok(min[1] < -2.2 && min[1] > -2.4, `starboard ${min[1]}`);
-  assert.ok(max[1] > 4.2 && max[1] < 4.5, `port ${max[1]}`);
-  for (const name of ["whiteTile", "blackTile", "solarCell", "goldFoil", "radiator"]) assert.ok(plane.materials.some(material => material.name === name), name);
+  assert.ok(max[1] > 3.7 && max[1] < 4, `port ${max[1]}`);
+  const other = spaceplaneMesh({ arrayBoom: "edge", payloadFinish: "foil" }), reach = meshBounds(other).max[1];
+  assert.ok(reach > 4.2 && reach < 4.5, `port by the edge ${reach}`);
+  assert.ok(other.materials.some(material => material.name === "goldFoil") && !plane.materials.some(material => material.name === "goldFoil"), "foil only when asked for");
+  for (const name of ["whiteTile", "blackTile", "solarCell", "bayLiner", "radiator"]) assert.ok(plane.materials.some(material => material.name === name), name);
   // Seen from outside, its solids are closed and face outward, whichever side the array is on. A few
   // rays may slip past an edge or under the cells, which float a few millimetres off their panel.
-  for (const options of [{}, { arraySide: -1 as const, arrayRotationRad: 1 }, { doorOpenRad: 0 }]) {
+  for (const options of [{}, { arrayBoom: "edge" as const }, { arraySide: -1 as const, arrayRotationRad: 1 }, { doorOpenRad: 0 }]) {
     const mesh = spaceplaneMesh(options), tree = buildBvh(mesh);
     const corner = (triangle: number, k: number) => [0, 1, 2].map(axis => mesh.positions[mesh.indices[triangle * 3 + k]! * 3 + axis]!);
     let hits = 0, behind = 0;
@@ -99,9 +102,9 @@ test("meshes: spaceplane, vehicle shapes, OBJ round trip and ray queries", () =>
   }
   for (const kind of ["rocket", "cylinder", "box"] as const) validateMesh(vehicleShapeMesh({ kind, lengthM: 6, diameterM: 1.2 }));
 
-  const again = parseObj(meshToObj(plane), { centre: false });
-  assert.equal(again.indices.length, plane.indices.length);
-  assert.deepEqual(meshBounds(again).max.map(value => value.toFixed(3)), max.map(value => value.toFixed(3)));
+  const again = parseObj(meshToObj(other), { centre: false });
+  assert.equal(again.indices.length, other.indices.length);
+  assert.deepEqual(meshBounds(again).max.map(value => value.toFixed(3)), meshBounds(other).max.map(value => value.toFixed(3)));
   assert.ok(again.materials.some(material => material.name === "goldFoil"));
 
   // Axes: a model built nose along -Y, Z up (Blender's habit) comes in nose along +x.

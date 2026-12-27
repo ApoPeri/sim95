@@ -37,18 +37,18 @@ export interface NeiMaterial {
 const material = (name: string, albedo: [number, number, number], specular: number, roughness: number, extra: Partial<NeiMaterial> = {}): NeiMaterial =>
   ({ name, albedo, specular, roughness, ...extra });
 
-/** Spacecraft surface finishes. Reflectances are typical, not measured for any vehicle. */
+/** Spacecraft surface finishes. Reflectances are typical; the spaceplane's were tuned against a real 12 cm satellite photo of one. */
 export const NEI_MATERIALS = {
-  whiteTile: material("whiteTile", [0.76, 0.70, 0.64], 0.04, 0.55, { mottle: 0.12, tileM: 0.2 }),
-  blackTile: material("blackTile", [0.02, 0.022, 0.026], 0.02, 0.5, { mottle: 0.25, tileM: 0.15 }),
-  wingTop: material("wingTop", [0.012, 0.013, 0.016], 0.03, 0.45, { mottle: 0.1, tileM: 0.15 }),
+  whiteTile: material("whiteTile", [0.74, 0.66, 0.57], 0.04, 0.55, { mottle: 0.12, tileM: 0.2 }),
+  blackTile: material("blackTile", [0.019, 0.034, 0.045], 0.02, 0.5, { mottle: 0.25, tileM: 0.15 }),
+  wingTop: material("wingTop", [0.013, 0.018, 0.022], 0.03, 0.45, { mottle: 0.1, tileM: 0.15 }),
   carbon: material("carbon", [0.045, 0.047, 0.055], 0.03, 0.45),
-  radiator: material("radiator", [0.70, 0.69, 0.64], 0.2, 0.25, { mottle: 0.08, tileM: 0.3 }),
-  bayLiner: material("bayLiner", [0.40, 0.33, 0.25], 0.03, 0.7),
+  radiator: material("radiator", [0.79, 0.72, 0.61], 0.2, 0.25, { mottle: 0.08, tileM: 0.3 }),
+  bayLiner: material("bayLiner", [0.20, 0.15, 0.065], 0.03, 0.7),
   goldFoil: material("goldFoil", [0.80, 0.56, 0.20], 0.9, 0.22, { metallic: true, crinkle: 0.18 }),
   silverFoil: material("silverFoil", [0.88, 0.88, 0.90], 0.9, 0.22, { metallic: true, crinkle: 0.18 }),
-  solarCell: material("solarCell", [0.006, 0.007, 0.010], 0.008, 0.6),
-  arrayFrame: material("arrayFrame", [0.07, 0.07, 0.07], 0.05, 0.4),
+  solarCell: material("solarCell", [0.003, 0.0035, 0.004], 0.008, 0.6),
+  arrayFrame: material("arrayFrame", [0.025, 0.025, 0.027], 0.05, 0.4),
   arrayBack: material("arrayBack", [0.55, 0.53, 0.48], 0.03, 0.6),
   metal: material("metal", [0.55, 0.55, 0.56], 0.6, 0.3, { metallic: true }),
   darkMetal: material("darkMetal", [0.12, 0.12, 0.12], 0.3, 0.35, { metallic: true }),
@@ -190,11 +190,11 @@ export interface SpaceplaneOptions {
   readonly arraySide?: 1 | -1;
   /** Solar array side length, m (square). */
   readonly arraySizeM?: number;
-  /** Where the array hangs from its boom: by its aft edge (default), or by its middle. */
+  /** Where the array hangs from its boom: by its middle (default), or by its aft edge. */
   readonly arrayBoom?: "edge" | "middle";
   /** Swing of the boom and its array forward (+) or aft about the mast, rad. */
   readonly arraySweepRad?: number;
-  /** What wraps the payload in the bay: gold foil (default), or matte brown blankets. */
+  /** What wraps the payload in the bay: matte brown blankets (default), or gold foil. */
   readonly payloadFinish?: "foil" | "matte";
   /** Length of the dark cap on the nose, m. */
   readonly noseCapM?: number;
@@ -300,7 +300,7 @@ export function spaceplaneMesh(options: SpaceplaneOptions = {}): TriangleMesh {
   const arrayRotation = options.arrayRotationRad ?? 0;
   const side = options.arraySide ?? 1;
   const arraySize = options.arraySizeM ?? 2.8;
-  const middle = options.arrayBoom === "middle", noseCapM = options.noseCapM ?? 0.4;
+  const middle = options.arrayBoom !== "edge", noseCapM = options.noseCapM ?? 0.9;
   const b = new MeshBuilder();
   const range = (from: number, to: number, steps: number) => Array.from({ length: steps + 1 }, (_, i) => mix(from, to, i / steps));
 
@@ -395,7 +395,7 @@ export function spaceplaneMesh(options: SpaceplaneOptions = {}): TriangleMesh {
 
   // Payload: a foil-wrapped bus on a cradle aft in the bay, with an antenna dish, a pressurant tank and an instrument ahead of it.
   const floorZ = sillZ - depth + 0.035;
-  chamferedBox(b, [3.72, -0.36, floorZ + 0.12], [4.78, 0.36, 0.42], 0.05, options.payloadFinish === "matte" ? "bayLiner" : "goldFoil");
+  chamferedBox(b, [3.72, -0.36, floorZ + 0.12], [4.78, 0.36, 0.42], 0.05, options.payloadFinish === "foil" ? "goldFoil" : "bayLiner");
   for (const x of [3.9, 4.55]) box(b, [x, -0.46, floorZ], [x + 0.06, 0.46, floorZ + 0.13], "metal");
   lathe(b, [4.25, 0, 0.42], [0, 0, 1], [[0, 0], [0, 0.03], ...range(0, 1, 6).map(f => [0.07 + 0.09 * f * f, 0.03 + 0.23 * f] as const), ...range(1, 0, 6).map(f => [0.082 + 0.09 * f * f, 0.23 * f] as const)], "whiteTile", 28);
   lathe(b, [5.06, -0.18, floorZ + 0.03], [0, 0, 1], range(0, Math.PI, 12).map(a => [0.17 * (1 - Math.cos(a)), 0.17 * Math.sin(a)] as const), "silverFoil", 20);

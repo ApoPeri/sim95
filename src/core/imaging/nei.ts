@@ -170,13 +170,15 @@ const E0 = SOLAR_BAND_IRRADIANCE_1AU;
 const EARTH_ALBEDO_CLEAR = [0.06, 0.09, 0.16] as const;
 const CLOUD_ALBEDO = 0.75;
 const BACKGROUND_VISIBILITY_KM = 25;
-const OCEAN_REFLECTANCE = [0.004, 0.014, 0.045] as const;
+const OCEAN_REFLECTANCE = [0.0026, 0.0148, 0.073] as const;
 /** Exposure reference: a white surface of this albedo facing the Sun. */
 const WHITE_REFERENCE_ALBEDO = 0.75;
 /** Most extra gain for a target in Earth's shadow (lit by Earth-shine and the limb only). */
 const MAX_NIGHT_GAIN = 2000;
 /** Fill from interreflection between the vehicle's own surfaces, as a fraction of sunlight. */
-const SELF_FILL = 0.035;
+const SELF_FILL = 0.02;
+/** The product's black point, as a fraction of white: delivered pictures clip the darkest tones. */
+const BLACK_POINT = 0.002;
 
 const dot3 = (a: Vector3, b: Vector3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub3 = (a: Vector3, b: Vector3): Vector3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -547,7 +549,7 @@ export function renderNei(options: NeiRenderOptions): NeiImage {
   const white = sensor.exposureLevel * maxDn * 1.15;
   const rgb = new Uint8ClampedArray(pixels * 3);
   for (let index = 0; index < pixels * 3; index += 1) {
-    const linear = clamp(dn[index]! / white, 0, 1);
+    const linear = clamp((dn[index]! / white - BLACK_POINT) / (1 - BLACK_POINT), 0, 1);
     rgb[index] = Math.round(255 * (linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055));
   }
   const product = sensor.jpegQuality > 0 ? jpegRoundTrip(rgb, frame, frame, sensor.jpegQuality, sensor.bands === "pan") : rgb;
