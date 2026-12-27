@@ -20,9 +20,9 @@ test("classic shell loads only the modular controller, without legacy runtime or
   assert.ok(original.includes('src="spacesim95-engine.js"'));
 });
 
-test("the tutorial toolbar icon uses the original earthy.png when present and a local SVG fallback otherwise", () => {
-  assert.ok(classicTemplate(original, { hasTutorialIcon: true }).includes('src="textures/earthy.png"'));
+test("the tutorial toolbar icon uses the original picture when present and a local SVG fallback otherwise", () => {
+  assert.ok(classicTemplate(original, { hasTutorialIcon: true }).includes('src="textures/earthy-256.webp"'));
   const fallback = classicTemplate(original);
-  assert.ok(!fallback.includes("earthy.png"));
+  assert.ok(!fallback.includes("earthy"));
   assert.ok(fallback.includes('src="data:image/svg+xml,'));
 });

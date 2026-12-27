@@ -5,7 +5,7 @@ import { defineConfig, type Plugin } from "vite";
 import { classicTemplate } from "./src/app/classic-template.ts";
 
 const originalLayout = fileURLToPath(new URL("./web/layout.html", import.meta.url));
-const tutorialIcon = fileURLToPath(new URL("./web/public/textures/earthy.png", import.meta.url));
+const tutorialIcon = fileURLToPath(new URL("./web/public/textures/earthy-256.webp", import.meta.url));
 const examplesDir = fileURLToPath(new URL("./examples/", import.meta.url));
 
 /** Private study files: listed while developing, never written into a build unless SIM95_PRIVATE=1. */

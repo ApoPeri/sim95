@@ -32,7 +32,8 @@ ones are encoded from the JPEG masters as above, with `-resize <width> <height>`
 the full maps resized with `sips -Z <width> -s format jpeg -s formatOptions 88` (90 for the normal
 map). The full maps replace them when the camera comes close.
 
-`earthy.png` is unrelated original artwork for the tutorial toolbar button.
+`earthy.png` is unrelated original artwork for the tutorial toolbar button; the page shows
+`earthy-256.webp`, the same picture 256 pixels wide.
 
 ## Moon
 
