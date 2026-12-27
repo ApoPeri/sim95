@@ -5,14 +5,18 @@ import { BufferAttribute, BufferGeometry, DynamicDrawUsage } from "three";
 
 /** Most rings a cap is cut into. */
 export const MOST_CAP_RINGS = 12;
-/** The widest a cell may be at the centre of its body, rad. Its middle lies 1 part in 1250 of the radius below its corners: caps float five times higher. */
-const WIDEST_CELL_RAD = 0.08;
+/** The widest a cell may be at the centre of its body, rad. Its middle lies 1 part in 5000 of the radius below its corners: caps float twenty times higher. */
+const WIDEST_CELL_RAD = 0.04;
+/** Among this many cones and more, cells may be twice as wide: 1 part in 1250, and no cap is looked at closely. */
+const MANY_CONES = 100;
+/** The widest cell for a picture with so many cones, rad. */
+export const widestCellRad = (cones: number): number => cones >= MANY_CONES ? 2 * WIDEST_CELL_RAD : WIDEST_CELL_RAD;
 
 /** Rings for a cap whose widest cell measured `widestRad` when it was cut into `rings`. Fewer only when well within the limit, so that it does not flicker between two numbers. */
-export function ringsFor(rings: number, widestRad: number): number {
-  const needed = Math.ceil(rings * widestRad / WIDEST_CELL_RAD);
+export function ringsFor(rings: number, widestRad: number, limitRad = WIDEST_CELL_RAD): number {
+  const needed = Math.ceil(rings * widestRad / limitRad);
   if (needed > rings) return Math.min(MOST_CAP_RINGS, needed);
-  return Math.min(rings, Math.max(1, Math.ceil(1.3 * rings * widestRad / WIDEST_CELL_RAD)));
+  return Math.min(rings, Math.max(1, Math.ceil(1.3 * rings * widestRad / limitRad)));
 }
 
 const verticesOf = (rings: number, samples: number): number => 2 + rings * samples;

@@ -58,7 +58,7 @@ import { type CoverageRegion, RegionHandles, type RegionShape } from "./region-h
 import { SensorHandles } from "./sensor-handles.ts";
 import type { ViewEdit } from "./view-edit.ts";
 import { WaypointHandles } from "./waypoint-handles.ts";
-import { type CapEdge, CapLayout, closedCapEdge, createCapGeometry, MOST_CAP_RINGS, newCapEdge, ringsFor } from "./sensor-caps.ts";
+import { type CapEdge, CapLayout, closedCapEdge, createCapGeometry, MOST_CAP_RINGS, newCapEdge, ringsFor, widestCellRad } from "./sensor-caps.ts";
 import { capGrid, castCapRays, RAY_EARTH, RAY_MOON, RAY_SPACE } from "../../core/sensors/cap-rays.ts";
 import { boundaryDirection, intersectEarthRay, mountedSensors, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, sensorRayEnd, type SensorSurfaces, type SensorTargetResolver } from "../../core/sensors/sensors.ts";
 import { buildCoverageSurface, type CoverageSurface } from "../../core/access/coverage-surface.ts";
@@ -3301,6 +3301,7 @@ export class OrbitViewer {
     const ringColors = this.footprintRings.geometry.getAttribute("color") as BufferAttribute;
     const ringSags = sagAttribute(this.footprintRings.geometry);
     this.ringRuns = [];
+    const cellRad = widestCellRad(this.capEdgeCount);
     this.capEdgeCount = 0;
     const moonAt: [number, number, number] = [0, 0, 0];
     let ringVertex = 0;
@@ -3367,7 +3368,7 @@ export class OrbitViewer {
           const widestOut = Math.acos(Math.max(-1, widestOutCos));
           // The height is that of a cap cut finely, so that it stays put when the number of rings changes.
           widest = Math.max(Math.acos(Math.max(-1, widestCos)), widestOut * rings / MOST_CAP_RINGS);
-          const wanted = finest || !whole ? MOST_CAP_RINGS : ringsFor(rings, widestOut);
+          const wanted = finest || !whole ? MOST_CAP_RINGS : ringsFor(rings, widestOut, cellRad);
           if (wanted === rings || wanted < rings && tries > 0) break;
           rings = wanted;
         }
