@@ -17,8 +17,9 @@ const SCENARIO_BUTTON = /^.*<button\b[^>]*\bdata-action="(?:scenario|start):([\w
 const SCENARIO_ICON = /^ *\{ name: .*\baction: "scenario:([\w.-]+)".*\},?\n/gm;
 
 /**
- * The scenario files in examples/: the Scenarios menu (virtual:scenario-library) and plain
- * files at scenarios/<name>.json, so a page can open one with ?scenario=scenarios/<name>.json.
+ * The scenario files in examples/: their names for the Scenarios menu (virtual:scenario-library)
+ * and plain files at scenarios/<name>.json, which the menu fetches when one is opened and a page
+ * can open with ?scenario=scenarios/<name>.json.
  * A build made without some of them also leaves out the buttons and icons that open them.
  */
 function scenarioFiles(): Plugin {
@@ -38,7 +39,9 @@ function scenarioFiles(): Plugin {
       if (id !== `\0${LIBRARY_ID}`) return undefined;
       const entries = files().map(file => {
         this.addWatchFile(examplesDir + file);
-        return [file, readFileSync(examplesDir + file, "utf8")];
+        let name = file.replace(/\.json$/, "");
+        try { name = String((JSON.parse(readFileSync(examplesDir + file, "utf8")) as { name?: unknown }).name ?? name); } catch { /* listed by file name; opening it reports the error */ }
+        return [file, name];
       });
       return `export default ${JSON.stringify(Object.fromEntries(entries))};`;
     },

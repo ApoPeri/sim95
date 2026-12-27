@@ -4,7 +4,7 @@ import { SimulationClock, startOfCurrentDayUnixS } from "../core/frames/clock.ts
 import { DEG_TO_RAD } from "../core/constants.ts";
 import { earthOrientationVersion } from "../core/frames/frames.ts";
 import type { CoverageResult } from "../core/access/coverage.ts";
-import { SCENARIO_LIBRARY } from "./scenario-library.ts";
+import { SCENARIO_LIBRARY, scenarioText } from "./scenario-library.ts";
 import { createDefaultMission, MAX_MISSION_JSON_LENGTH, parseMission, serializeMission, simulateMission, validateMission } from "../core/scenario/mission.ts";
 import type { NetworkEdge } from "../core/network/network.ts";
 import { observeGroundStation } from "../core/environment/observation.ts";
@@ -759,13 +759,18 @@ const STARTERS: Readonly<Record<string, () => void>> = {
       item.click();
     }, { signal: events.signal });
     menu.append(item);
-    const open = (): boolean => {
-      try { return openScenario(parseMission(scenario.text), `${scenario.name} opened`, store.revision, scenario.text); }
-      catch (error) { shell.report(`Scenario rejected: ${errorText(error)}`); return false; }
+    const open = async (then?: () => void): Promise<void> => {
+      const generation = ++importGeneration;
+      try {
+        const text = await scenarioText(scenario.file);
+        // Another one may have been chosen meanwhile.
+        if (disposed || generation !== importGeneration) return;
+        if (openScenario(parseMission(text), `${scenario.name} opened`, store.revision, text)) then?.();
+      } catch (error) { if (!disposed) shell.report(`Scenario not opened: ${errorText(error)}`); }
     };
-    shell.registerAction(item.dataset.action, open);
+    shell.registerAction(item.dataset.action, () => void open());
     const start = STARTERS[scenario.file];
-    if (start) shell.registerAction(`start:${scenario.file}`, () => { if (open()) start(); });
+    if (start) shell.registerAction(`start:${scenario.file}`, () => void open(start));
   }
 }
 document.addEventListener("visibilitychange", () => {
