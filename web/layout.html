@@ -562,164 +562,6 @@
         margin-left: 4px;
       }
 
-      .repl-note {
-        background: white;
-        border: 2px inset var(--win95-bg);
-        padding: 6px;
-        font-size: 10px;
-        line-height: 1.4;
-        margin-bottom: 8px;
-      }
-      .repl-toolbar {
-        display: flex;
-        gap: 4px;
-        margin: 6px 0;
-      }
-      .repl-input {
-        width: 100%;
-        min-height: 72px;
-        resize: vertical;
-        background: white;
-        border: 2px inset var(--win95-bg);
-        padding: 6px;
-        font-family: "Courier New", monospace;
-        font-size: 11px;
-      }
-      .repl-output {
-        min-height: 0;
-        flex: 1 1 auto;
-        white-space: pre-wrap;
-        overflow: auto;
-      }
-      .repl-example-list {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 4px;
-        margin-top: 6px;
-      }
-      .repl-example-btn {
-        text-align: left;
-        padding: 4px 6px;
-        font-size: 10px;
-      }
-      .repl-example-btn code {
-        display: block;
-        font-family: "Courier New", monospace;
-        font-size: 10px;
-        margin-top: 2px;
-      }
-      .repl-folder {
-        margin-top: 6px;
-        border: 1px solid #808080;
-        background: #efefef;
-      }
-      .repl-folder summary {
-        cursor: pointer;
-        padding: 4px 6px;
-        font-weight: bold;
-        list-style: none;
-      }
-      .repl-folder summary::-webkit-details-marker {
-        display: none;
-      }
-      .repl-folder summary::before {
-        content: "";
-        display: inline-block;
-        width: 16px;
-        height: 16px;
-        margin-right: 4px;
-        vertical-align: middle;
-        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.5 4.5V13.5H14.5V5.5H7.5L6 3.5H2.5z' fill='%23ffe680' stroke='%23806600' stroke-linejoin='round'/%3E%3Cpath d='M1.5 6.5H14.5' stroke='%23806600'/%3E%3C/svg%3E") no-repeat;
-      }
-      .repl-folder[open] summary::before {
-        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.5 4.5V13.5H12.5L14.5 7.5H4.5L1.5 13.5' fill='%23ffe680' stroke='%23806600' stroke-linejoin='round'/%3E%3Cpath d='M1.5 13.5V3.5H5.5L7 5H12.5V7.5' fill='none' stroke='%23806600' stroke-linejoin='round'/%3E%3C/svg%3E");
-      }
-      .repl-folder-body {
-        display: grid;
-        gap: 4px;
-        padding: 6px;
-        background: #f7f7f7;
-        border-top: 1px solid #c0c0c0;
-      }
-      .repl-folder .repl-example-btn {
-        width: 100%;
-      }
-      .repl-editor-shell {
-        position: relative;
-        min-height: 140px;
-        height: 180px;
-      }
-      .repl-highlight,
-      .repl-textarea {
-        position: absolute;
-        inset: 0;
-        margin: 0;
-        padding: 6px;
-        overflow: auto;
-        white-space: pre-wrap;
-        word-break: break-word;
-        font-family: "Courier New", monospace;
-        font-size: 11px;
-        line-height: 1.45;
-      }
-      .repl-highlight {
-        background: white;
-        border: 2px inset var(--win95-bg);
-        pointer-events: none;
-        color: #000;
-      }
-      .repl-textarea {
-        resize: none;
-        background: transparent;
-        border: none;
-        color: transparent;
-        caret-color: #000;
-        outline: none;
-      }
-      .repl-textarea::selection {
-        background: rgba(0, 0, 128, 0.25);
-      }
-      .repl-token-fn {
-        color: #000080;
-        font-weight: bold;
-      }
-      .repl-token-string {
-        color: #008000;
-      }
-      .repl-token-number {
-        color: #8b4513;
-      }
-      .repl-token-boolean {
-        color: #800080;
-        font-weight: bold;
-      }
-      .repl-drawer {
-        position: fixed;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        height: 0;
-        overflow: hidden;
-        background: var(--win95-bg);
-        border-top: 2px solid;
-        border-color: var(--win95-light) var(--win95-darker) var(--win95-darker)
-          var(--win95-light);
-        z-index: 40;
-        transition: height 0.18s ease-out;
-        box-sizing: border-box;
-      }
-      .repl-drawer.open {
-        height: min(58vh, calc(100vh - 120px));
-      }
-      .repl-drawer-inner {
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        padding: 8px;
-        overflow-y: auto;
-        min-height: 0;
-      }
       .camera-drawer {
         position: relative;
         flex: 0 0 auto;
@@ -786,54 +628,6 @@
       }
       .camera-workspace label {
         font-size: 10px;
-      }
-      .repl-drawer-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-      }
-      .repl-drawer-title {
-        font-weight: bold;
-      }
-      .repl-workspace {
-        display: flex;
-        gap: 8px;
-        flex: 1 1 auto;
-        min-height: 0;
-      }
-      .repl-panel {
-        flex: 1 1 0;
-        min-width: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        min-height: 0;
-      }
-      .repl-panel-title {
-        font-size: 10px;
-        font-weight: bold;
-        color: #404040;
-        text-transform: uppercase;
-        letter-spacing: 0.4px;
-      }
-      .repl-output-shell {
-        display: flex;
-        flex-direction: column;
-        min-height: 0;
-        flex: 1 1 auto;
-      }
-      .repl-examples-section {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        flex: 0 0 auto;
-        min-height: 0;
-      }
-      .repl-examples-scroll {
-        max-height: 160px;
-        overflow-y: auto;
-        padding-right: 2px;
       }
       .form-group {
         margin-bottom: 8px;
@@ -1567,6 +1361,7 @@
           <div class="menu-dropdown">
             <div class="menu-dropdown-item" data-action="getting-started">Getting Started</div>
             <div class="menu-dropdown-item" data-action="tour">Guided Tour</div>
+            <div class="menu-dropdown-item" data-action="connect-assistant">Connect an AI Assistant...</div>
             <div class="menu-dropdown-item" data-action="help-shortcuts">Keyboard Shortcuts<span class="shortcut">F1</span></div>
             <div class="menu-dropdown-separator"></div>
             <div class="menu-dropdown-item" data-action="help-about">About</div>
@@ -1703,24 +1498,6 @@
         </div>
         </div>
         <div class="toolbar-separator"></div>
-        <div
-          class="toolbar-btn"
-          id="btn-contact-analysis"
-          title="Analysis"
-        >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-          >
-            <line x1="18" y1="20" x2="18" y2="10" />
-            <line x1="12" y1="20" x2="12" y2="4" />
-            <line x1="6" y1="20" x2="6" y2="14" />
-          </svg>
-        </div>
         <button class="toolbar-text-btn" id="btn-imagery" data-action="open-imaging" title="Synthetic imagery: what a satellite sees">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M0 4h4V2h5v2h7v10H0z"/><path fill="#c0c0c0" d="M1 5h14v8H1z"/>
@@ -1761,7 +1538,7 @@
           </svg>
           Fit All
         </button>
-        <button class="toolbar-text-btn" id="btn-focus" data-action="view-focus" aria-pressed="false" title="Hide panels (F)">Focus</button>
+        <button class="toolbar-text-btn" id="btn-focus" data-action="view-focus" title="Show panels (Esc)">Exit Focus</button>
         <div
           class="toolbar-btn"
           id="btn-camera-fullscreen" data-advanced
@@ -5001,51 +4778,43 @@ radialAccelMps2</textarea
           </div>
         </div>
       </div>
-      <div id="repl-drawer" class="repl-drawer">
-        <div class="repl-drawer-inner">
-          <div class="repl-drawer-header">
-            <div class="repl-drawer-title">REPL</div>
-            <button class="btn" id="repl-close-btn" style="padding: 2px 8px">
-              Hide
-            </button>
+      <section id="repl-drawer" class="repl-drawer" aria-label="REPL">
+        <div class="window-titlebar">REPL
+          <button class="window-btn" id="repl-close-btn" type="button" aria-label="Close">&times;</button>
+        </div>
+        <div class="repl-bar">
+          <div id="repl-examples" role="group" aria-label="Examples"></div>
+          <button class="btn" id="repl-csv-btn" type="button" title="The last table" disabled>CSV</button>
+          <button class="btn" id="repl-clear-btn" type="button">Clear</button>
+          <button class="btn" id="repl-connect-btn" type="button" aria-controls="repl-connect" aria-expanded="false"><i class="repl-lamp"></i>Connect AI</button>
+        </div>
+        <div class="repl-body">
+          <div class="repl-screen">
+            <div id="repl-output" role="log" aria-label="Results" tabindex="0"></div>
+            <label class="repl-line"><span aria-hidden="true">&gt;</span><textarea id="repl-input" aria-label="Command" rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="help()"></textarea></label>
           </div>
-          <div class="repl-workspace">
-            <div class="repl-panel">
-              <div class="repl-panel-title">Input</div>
-              <div class="repl-editor-shell">
-                <pre
-                  id="repl-highlight"
-                  class="repl-highlight"
-                  aria-hidden="true"
-                ></pre>
-                <textarea id="repl-input" aria-label="Input" class="repl-input repl-textarea">
-help()</textarea
-                >
-              </div>
-              <div class="repl-toolbar" style="margin: 0">
-                <button class="btn" id="repl-run-btn" style="flex: 1">
-                  Run
-                </button>
-                <button class="btn" id="repl-clear-btn">Clear</button>
-              </div>
-            </div>
-            <div class="repl-panel repl-output-shell">
-              <div class="repl-panel-title">Output</div>
-              <div
-                class="analysis-results repl-output"
-                id="repl-output"
-                style="flex: 1 1 auto; min-height: 0"
-              >
-                Ready.
-              </div>
-            </div>
-          </div>
-          <div class="repl-examples-section">
-            <div class="repl-panel-title">Examples</div>
-            <div id="repl-example-folders" class="repl-examples-scroll"></div>
+          <div id="repl-connect" hidden>
+            <fieldset>
+              <legend>1. Download</legend>
+              <a class="btn" href="sim95-connector.mjs" download="sim95-connector.mjs">Download connector</a> Needs Node.js. Keep it in Downloads.
+            </fieldset>
+            <fieldset>
+              <legend>2. Add to your tool</legend>
+              <div id="repl-tools" role="group" aria-label="Tool"></div>
+              <div id="repl-where"></div>
+              <pre id="repl-command" tabindex="0"></pre>
+              <button class="btn" id="repl-copy-btn" type="button">Copy</button>
+              <a class="btn" id="repl-add" hidden></a>
+            </fieldset>
+            <fieldset id="repl-link">
+              <legend>3. Connect</legend>
+              <button class="btn" id="repl-link-btn" type="button">Connect</button>
+              <span role="status"><i class="repl-lamp"></i><span id="repl-link-state"></span></span>
+              <label><input type="checkbox" id="repl-allow" /> Allow changes</label>
+            </fieldset>
           </div>
         </div>
-      </div>
+      </section>
     </div>
     <!-- Advanced Analysis modal removed — GSD and RF Link Budget are now per-sensor advanced properties -->
     <!-- Results Modal (Win95 Theme) -->

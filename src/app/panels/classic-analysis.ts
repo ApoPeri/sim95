@@ -820,7 +820,6 @@ export function initClassicAnalysis(context: ClassicContext): void {
     element("prop-sensor-adv-gsd-panel").style.display = input("prop-sensor-adv-gsd-use-pixels").checked ? "block" : "none";
   }, eventOptions);
 
-  bind("btn-contact-analysis", () => context.showTab("analysis"));
   bind("btn-run-analysis", runContacts);
   bind("btn-pass-trails", runPassTrails);
   bind("btn-run-coverage", runCoverage);

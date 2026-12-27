@@ -35,13 +35,13 @@ body.camera-fullscreen #main-window { border: 0; }
 .start-content .btn { padding: 4px; }
 .mnv-list button { padding: 1px 5px; }
 .btn:active:not(:disabled), .toolbar-btn:active, .toolbar-text-btn:active, .window-btn:active, .properties-panel button:not([class]):active:not(:disabled),
-.toolbar-btn.active, .toolbar-btn[aria-pressed="true"], .toolbar-text-btn[aria-expanded="true"], #btn-focus[aria-pressed="true"], .tle-mode-tab.active {
+.toolbar-btn.active, .toolbar-btn[aria-pressed="true"], .toolbar-text-btn[aria-expanded="true"], .tle-mode-tab.active {
   border-color: #000 #fff #fff #000; box-shadow: var(--edge-pressed);
 }
 /* Latched buttons show the dithered face; the panel toggles are latched while their panel is open. */
 .toolbar-btn.active, .toolbar-btn[aria-pressed="true"], .toolbar-btn[aria-expanded="true"] { background: var(--checkerboard); }
 /* Under a text label the dither would fight the letters, so those take its average. */
-#btn-focus[aria-pressed="true"], .tle-mode-tab.active { background: #dfdfdf; }
+.tle-mode-tab.active { background: #dfdfdf; }
 .toolbar-btn[aria-expanded="true"] { border-color: #000 #fff #fff #000; box-shadow: var(--edge-pressed); }
 .toolbar-btn[aria-expanded="false"] { background: var(--win95-bg); border-color: #fff #000 #000 #fff; box-shadow: var(--edge-raised); }
 #btn-pause.paused { background: #800000; color: #fff; border-color: #000 #fff #fff #000; box-shadow: var(--edge-pressed); }
@@ -88,13 +88,12 @@ body.maximized #main-window { inset: 0; }
 #btn-add-constellation { color: #007070; }
 #btn-add-ground-target { color: #b00000; }
 #btn-add-mover { color: #000080; }
-#btn-contact-analysis { color: #006000; }
 #speed-display { padding: 3px 2px; font-weight: bold; background: #fff; border: 1px solid; border-color: var(--win95-dark) #fff #fff var(--win95-dark); }
 
 /* Sunken wells */
 input[type="text"], input[type="number"], input[type="search"], input[type="date"], input[type="datetime-local"], input:not([type]), select, textarea, #object-search,
 .tree-container, .analysis-results, .analysis-picker, .sf-panel, .time-display, .viewport,
-.tle-constellation-list, .tle-table-wrap, .tle-textarea, .tle-dropzone, .control-loop-report, .route-diagram, #net-metrics-rt-summary.route-diagram, .repl-highlight, .repl-note {
+.tle-constellation-list, .tle-table-wrap, .tle-textarea, .tle-dropzone, .control-loop-report, .route-diagram, #net-metrics-rt-summary.route-diagram {
   border: 1px solid; border-color: var(--win95-dark) #fff #fff var(--win95-dark); border-radius: 0; box-shadow: var(--edge-sunken);
 }
 /* The canvas would cover an inset shadow, so the 3D view keeps a two-pixel border. */

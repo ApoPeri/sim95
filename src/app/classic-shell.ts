@@ -76,11 +76,7 @@ export function createClassicShell(signal: AbortSignal) {
   }
   const focusMode = (on: boolean): void => {
     document.body.classList.toggle("focus-mode", on);
-    const button = element("btn-focus");
-    button.setAttribute("aria-pressed", String(on));
-    button.textContent = on ? "Exit Focus" : "Focus";
-    button.title = on ? "Show panels (Esc)" : "Hide panels (F)";
-    if (on) button.focus();
+    if (on) element("btn-focus").focus();
   };
   registerAction("view-focus", () => focusMode(!document.body.classList.contains("focus-mode")));
   // The title-bar buttons: minimize clears the workbench away, maximize drops the desktop margin.
@@ -349,7 +345,6 @@ export function createClassicShell(signal: AbortSignal) {
     { selector: "#viewport-pane", title: "3D view", body: "Drag to rotate, scroll to zoom. Right-click the globe to add something there.", placement: "top" },
     { selector: "#props-pane", title: "Properties", body: "Edits to the selected object apply as you make them.", placement: "left" },
     { selector: ".panel-tabs", title: "Tabs", body: "Links, analysis, trails and reports.", placement: "left", advanced: true },
-    { selector: "#btn-focus", title: "Focus", body: "Hides the panels (F). Esc brings them back.", placement: "bottom" },
   ] as const;
   let tourSteps: readonly (typeof allTourSteps)[number][] = allTourSteps;
   let tourStep = -1;

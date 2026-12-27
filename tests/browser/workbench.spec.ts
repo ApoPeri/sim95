@@ -248,7 +248,7 @@ test("search reaches collapsed objects and focus mode restores the chosen panes"
   await search.press("Escape");
   await expect(search).toHaveValue("");
   await page.locator("#btn-toggle-properties").click();
-  await page.locator("#btn-focus").click();
+  await page.keyboard.press("f");
   await expect(page.locator("#sidebar-pane")).toBeHidden();
   await page.locator("#btn-play").click();
   await expect(page.locator("#playback-state")).toHaveText("Playing");

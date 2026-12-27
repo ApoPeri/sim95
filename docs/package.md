@@ -67,6 +67,22 @@ installed, and a prompt to start from. Point the assistant at those files and as
 Files made by `sim95 new` carry a `$schema` path to the installed schema, so editors complete and
 document every field.
 
+## Connect an AI coding tool to the open page
+
+Claude Code, Cursor, VS Code, Codex and other tools that speak the Model Context Protocol can work on
+the scenario open in your browser. In the simulator choose **Help > Connect an AI Assistant**:
+1. Download the connector, one file that needs Node.js and nothing else.
+2. Add it to your tool, with the button or the command shown.
+3. Press **Connect**. The browser may ask whether the page may reach this computer; allow it.
+   Safari lets no secure page do so: use Chrome, Edge or Firefox.
+
+The tool can then run the REPL's commands and read the scenario. It can replace the scenario only
+while **Allow changes** is ticked, and Undo takes that back. The REPL shows all it does.
+
+The connector (`web/public/sim95-connector.mjs`) listens at 127.0.0.1 only, on the first free port
+from 47895 to 47899, and answers only pages of the site it was set up for. What the tool reads goes
+to whatever AI service that tool uses.
+
 ## Commands
 
 | Command | What it does |

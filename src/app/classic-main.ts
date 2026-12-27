@@ -480,7 +480,17 @@ shell.registerAction("orbit-handles-group", () => {
   shell.report(`Orbit handles: all of ${group.name}`);
 });
 initClassicAnalysis(context);
-initClassicRepl(context);
+initClassicRepl(context, {
+  get: () => serializeMission(fileMission(store.mission)),
+  async set(content) {
+    const next = parseMission(content), { revision } = store;
+    await planAhead(next, next.name);
+    if (disposed) return;
+    if (store.revision !== revision) throw new Error("The scenario was changed meanwhile. Get it again.");
+    replaceScenario(next, "Scenario changed by the AI assistant", next.epochUnixS !== store.mission.epochUnixS);
+    planCases();
+  },
+});
 initClassicReport(context);
 view = initClassicView(context, () => viewer);
 initSatelliteMenu(context, () => viewer);
@@ -676,13 +686,17 @@ function planCases(): void {
   }
   void planFlights(flights, 1);
 }
-function openScenario(next: Mission, message: string, revision = store.revision, text?: string): boolean {
-  if ((store.revision !== revision || unsaved()) && !confirm("Discard unsaved changes?")) return false;
+/** Puts a scenario in the open one's place, with its active case applied; Undo takes it back. */
+function replaceScenario(next: Mission, message: string, resetTime: boolean): void {
   const active = activeCase(next);
   const previous = { studyBaseline, studyParameters };
   studyBaseline = active ? studyCaseBaseline(next, active) : {};
   studyParameters = {};
-  try { context.commitMission(active ? applyStudyCase(next, active) : next, message, { resetTime: true }); } catch (error) { ({ studyBaseline, studyParameters } = previous); throw error; }
+  try { context.commitMission(active ? applyStudyCase(next, active) : next, message, { resetTime }); } catch (error) { ({ studyBaseline, studyParameters } = previous); throw error; }
+}
+function openScenario(next: Mission, message: string, revision = store.revision, text?: string): boolean {
+  if ((store.revision !== revision || unsaved()) && !confirm("Discard unsaved changes?")) return false;
+  replaceScenario(next, message, true);
   savedMission = store.mission;
   updateTitle();
   if (next.view) {
