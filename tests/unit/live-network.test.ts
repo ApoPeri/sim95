@@ -47,6 +47,15 @@ test("cached ISL pairs never cut through the Earth", () => {
   }
 });
 
+test("a plan kept from before a satellite was deleted or moved in the list is not used", () => {
+  const mission = fixture(), cache: LiveTopologyCache = new Map();
+  assert.ok(liveNetworkEdges(mission, simulateMission(mission, epoch), cache, all).some(edge => edge.kind === "space"));
+  for (const satellites of [mission.satellites.slice(1), [...mission.satellites].reverse(), mission.satellites]) {
+    const edited = { ...mission, satellites }, snapshot = simulateMission(edited, epoch + 1);
+    assert.deepEqual(liveNetworkEdges(edited, snapshot, cache, all), liveNetworkEdges(edited, snapshot, new Map(), all));
+  }
+});
+
 test("links-disabled groups draw nothing and filters and minimum range apply", () => {
   const disabled = fixture({ linksEnabled: false });
   assert.equal(liveNetworkEdges(disabled, simulateMission(disabled, epoch), new Map(), all).length, 0);

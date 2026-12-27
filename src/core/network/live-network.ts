@@ -13,7 +13,10 @@ export const MOVER_LINK_COLOR = "#ffa500";
 
 export interface LiveTopologyEntry {
   readonly key: string;
-  readonly pairs: readonly (readonly [string, string])[];
+  /** The satellites it was planned for, in order. */
+  readonly memberIds: readonly string[];
+  /** Both ends of each link, as places in memberIds. */
+  readonly ends: Uint32Array;
 }
 
 export type LiveTopologyCache = Map<string, LiveTopologyEntry>;
@@ -32,24 +35,39 @@ export function groupNetwork(group: ConstellationGroup): ConstellationNetwork {
   return group.network ?? createDefaultConstellationNetwork();
 }
 
-function topologyPairs(mission: Mission, snapshot: MissionSnapshot, group: ConstellationGroup, network: ConstellationNetwork, members: readonly SatelliteSnapshot[], cache: LiveTopologyCache): readonly (readonly [string, string])[] {
+interface Memberships { readonly groupOf: ReadonlyMap<string, string | null>; /** The group of each satellite in turn. */ readonly inOrder: readonly (readonly [string, string | null])[] }
+/** Who is in which group, kept while the mission's satellites are the same ones. */
+const memberships = new WeakMap<Mission["satellites"], Memberships>();
+function membershipsOf(satellites: Mission["satellites"]): Memberships {
+  let made = Object.isFrozen(satellites) ? memberships.get(satellites) : undefined;
+  if (!made) {
+    const inOrder = satellites.map(satellite => [satellite.id, satellite.groupId] as const);
+    made = { groupOf: new Map(inOrder), inOrder };
+    if (Object.isFrozen(satellites)) memberships.set(satellites, made);
+  }
+  return made;
+}
+
+function topologyPairs(mission: Mission, snapshot: MissionSnapshot, group: ConstellationGroup, network: ConstellationNetwork, members: readonly SatelliteSnapshot[], cache: LiveTopologyCache): Uint32Array {
   const bucket = Math.floor(snapshot.timeUnixS / Math.max(1, network.updateRateS));
-  const key = [bucket, network.topology, network.maxIslPerSatellite, network.maximumRangeM, network.role, members.map(satellite => satellite.id).join(",")].join("|");
+  const key = [bucket, network.topology, network.maxIslPerSatellite, network.maximumRangeM, network.role].join("|");
   const cached = cache.get(group.id);
-  if (cached?.key === key) return cached.pairs;
-  let pairs: (readonly [string, string])[] = [];
+  if (cached?.key === key && cached.memberIds.length === members.length && members.every((satellite, index) => satellite.id === cached.memberIds[index])) return cached.ends;
+  const memberIds = members.map(satellite => satellite.id);
+  let ends = new Uint32Array(0);
   if (network.topology !== "none" && network.maxIslPerSatellite > 0 && members.length > 1) {
     const ids = new Set(members.map(satellite => satellite.id));
     const satellites = mission.satellites.filter(satellite => ids.has(satellite.id));
     const scopedMission: Mission = { ...mission, satellites, stations: [], movers: [] };
     const scopedSnapshot: MissionSnapshot = { ...snapshot, satellites: members, stations: [], movers: [] };
-    pairs = buildNetwork(scopedMission, scopedSnapshot, {
+    const place = new Map(memberIds.map((id, index) => [id, index]));
+    ends = Uint32Array.from(buildNetwork(scopedMission, scopedSnapshot, {
       maxRangeM: network.maximumRangeM, maxLinksPerSatellite: Math.min(64, Math.max(1, Math.round(network.maxIslPerSatellite))), processingDelayS: 0,
       topology: network.topology as NetworkTopology, role: network.role,
-    }).filter(item => item.kind === "space").map(item => [item.fromId, item.toId] as const);
+    }).filter(item => item.kind === "space").flatMap(item => [place.get(item.fromId)!, place.get(item.toId)!]));
   }
-  cache.set(group.id, { key, pairs });
-  return pairs;
+  cache.set(group.id, { key, memberIds, ends });
+  return ends;
 }
 
 /**
@@ -61,12 +79,14 @@ function topologyPairs(mission: Mission, snapshot: MissionSnapshot, group: Const
 export function liveNetworkEdges(mission: Mission, snapshot: MissionSnapshot, cache: LiveTopologyCache, filter: LiveNetworkFilter): readonly NetworkEdge[] {
   const positionById = new Map<string, Vector3>();
   for (const satellite of snapshot.satellites) positionById.set(satellite.id, satellite.ecef.positionM);
-  const groupIdBySatellite = new Map(mission.satellites.map(satellite => [satellite.id, satellite.groupId]));
+  const { groupOf: groupIdBySatellite, inOrder } = membershipsOf(mission.satellites);
   const groupIds = new Set(mission.groups.map(group => group.id));
   for (const id of cache.keys()) if (!groupIds.has(id)) cache.delete(id);
   const membersByGroup = new Map<string, SatelliteSnapshot[]>();
-  for (const satellite of snapshot.satellites) {
-    const groupId = groupIdBySatellite.get(satellite.id);
+  for (let index = 0; index < snapshot.satellites.length; index += 1) {
+    // A snapshot lists satellites in the mission's order unless it was narrowed.
+    const satellite = snapshot.satellites[index]!, listed = inOrder[index];
+    const groupId = listed?.[0] === satellite.id ? listed[1] : groupIdBySatellite.get(satellite.id);
     if (groupId === null || groupId === undefined) continue;
     const members = membersByGroup.get(groupId);
     if (members) members.push(satellite); else membersByGroup.set(groupId, [satellite]);
@@ -79,10 +99,9 @@ export function liveNetworkEdges(mission: Mission, snapshot: MissionSnapshot, ca
     const members = membersByGroup.get(group.id);
     if (!members || members.length === 0) continue;
     if (filter.showIsl) {
-      for (const [fromId, toId] of topologyPairs(mission, snapshot, group, network, members, cache)) {
-        const from = positionById.get(fromId);
-        const to = positionById.get(toId);
-        if (!from || !to) continue;
+      const ends = topologyPairs(mission, snapshot, group, network, members, cache);
+      for (let index = 0; index < ends.length; index += 2) {
+        const { id: fromId, ecef: { positionM: from } } = members[ends[index]!]!, { id: toId, ecef: { positionM: to } } = members[ends[index + 1]!]!;
         const rangeM = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
         if (rangeM < network.minimumRangeM || rangeM > network.maximumRangeM || !hasEarthLineOfSight(from, to)) continue;
         edges.push(edge(fromId, toId, rangeM, "space", network.linkColor));
@@ -143,6 +162,9 @@ function withoutMoonOcclusion(edges: NetworkEdge[], snapshot: MissionSnapshot, s
   const moon = eciVectorToEcef(moonPositionEciM(snapshot.timeUnixS), snapshot.timeUnixS);
   const moonDistanceM = Math.hypot(moon[0], moon[1], moon[2]);
   const reachM = moonDistanceM - 2 * MOON_RADIUS_M;
+  // Squared lengths with a margin rule out most missions without looking at a single link.
+  const nearM2 = (0.999 * reachM) ** 2, near = ([x, y, z]: Vector3) => x * x + y * y + z * z < nearM2;
+  if (snapshot.satellites.every(satellite => near(satellites.get(satellite.id)!)) && snapshot.stations.every(station => near(station.ecefPositionM)) && snapshot.movers.every(mover => near(mover.ecefPositionM))) return edges;
   const movers = new Map(snapshot.movers.map(mover => [mover.id, mover.ecefPositionM]));
   const at = (id: string): Vector3 | undefined => satellites.get(id) ?? stations.get(id) ?? movers.get(id);
   return edges.filter(item => {
