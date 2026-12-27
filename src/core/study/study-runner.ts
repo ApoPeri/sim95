@@ -100,12 +100,14 @@ export interface StudyRunOptions {
 export function* runStudy(base: Mission, options: StudyRunOptions = {}): Generator<StudyProgress, StudyRun, void> {
   const plan = studyRunPlan(base, options.caseIds);
   const results: StudyAnalysisResult[] = [];
+  const variants = new Map<ResolvedCase, Mission>();
   for (const [index, { analysis, item }] of plan.entries()) {
     const title = analysisTitle(analysis);
     const caseName = item?.name ?? "Base scenario";
     yield { completed: index, total: plan.length, label: `${title} — ${caseName}` };
     try {
-      const variant = item ? applyStudyCase(base, item) : base;
+      let variant = item ? variants.get(item) : base;
+      if (!variant) { variant = applyStudyCase(base, item!); variants.set(item!, variant); }
       results.push({ analysisId: analysis.id, kind: analysis.kind, title, caseId: item?.id ?? null, caseName, ...runAnalysis(variant, analysis, options.coverageKernel) });
     } catch (error) {
       results.push({ analysisId: analysis.id, kind: analysis.kind, title, caseId: item?.id ?? null, caseName, summary: [], table: { headers: [], rows: [] }, error: error instanceof Error ? error.message : String(error) });

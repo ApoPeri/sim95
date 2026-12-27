@@ -12,7 +12,8 @@ export function pointMassAccelerationInto(r: ArrayLike<number>, moonM: Vector3, 
   const rx = r[0]!, ry = r[1]!, rz = r[2]!;
   const r3 = Math.hypot(rx, ry, rz) ** 3;
   let ax = -EARTH_MU_M3_S2 * rx / r3, ay = -EARTH_MU_M3_S2 * ry / r3, az = -EARTH_MU_M3_S2 * rz / r3;
-  for (const [body, gm] of [[moonM, MOON_GM_M3_S2], [sunM, SUN_GM_M3_S2]] as const) {
+  for (let index = 0; index < 2; index += 1) {
+    const body = index === 0 ? moonM : sunM, gm = index === 0 ? MOON_GM_M3_S2 : SUN_GM_M3_S2;
     const dx = body[0] - rx, dy = body[1] - ry, dz = body[2] - rz;
     const d3 = Math.hypot(dx, dy, dz) ** 3;
     const b3 = Math.hypot(body[0], body[1], body[2]) ** 3;

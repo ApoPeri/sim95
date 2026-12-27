@@ -21,5 +21,5 @@ export function cross(a: Vector3, b: Vector3): Vector3 {
 }
 
 export function magnitude(v: Vector3): number {
-  return Math.hypot(...v);
+  return Math.hypot(v[0], v[1], v[2]);
 }

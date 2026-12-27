@@ -33,9 +33,13 @@ function validateState(state: CartesianState<Frame>, expectedFrame: Frame): void
   finiteVector(state.velocityMps, "velocityMps");
 }
 
+// Every satellite in a frame turns by the same angle: keep its sine and cosine.
+let lastAngleRad = Number.NaN, lastCosine = 1, lastSine = 0;
+
 function rotateAboutZ(vector: Vector3, angleRad: number): Vector3 {
-  const cosine = Math.cos(angleRad);
-  const sine = Math.sin(angleRad);
+  if (angleRad !== lastAngleRad) { lastAngleRad = angleRad; lastCosine = Math.cos(angleRad); lastSine = Math.sin(angleRad); }
+  const cosine = lastCosine;
+  const sine = lastSine;
   const rotated: Vector3 = [
     cosine * vector[0] - sine * vector[1],
     sine * vector[0] + cosine * vector[1],

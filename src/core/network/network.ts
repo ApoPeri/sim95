@@ -453,6 +453,11 @@ class StepHeap {
 export function routeNetwork(edges: readonly NetworkEdge[], fromId: string, toId: string): NetworkRoute | null {
   validateId(fromId, "fromId");
   validateId(toId, "toId");
+  return networkRouter(edges)(fromId, toId);
+}
+
+/** Checks and indexes a set of links once; the function returned finds the best route between any two nodes. */
+export function networkRouter(edges: readonly NetworkEdge[]): (fromId: string, toId: string) => NetworkRoute | null {
   const adjacency = new Map<string, Map<string, NetworkEdge>>();
   for (const edge of edges) {
     validateId(edge.fromId, "edge.fromId");
@@ -469,6 +474,10 @@ export function routeNetwork(edges: readonly NetworkEdge[], fromId: string, toId
     adjacency.set(edge.fromId, fromNeighbors);
     adjacency.set(edge.toId, toNeighbors);
   }
+  return (fromId, toId) => bestRoute(adjacency, fromId, toId);
+}
+
+function bestRoute(adjacency: ReadonlyMap<string, ReadonlyMap<string, NetworkEdge>>, fromId: string, toId: string): NetworkRoute | null {
   if (fromId === toId) return { nodeIds: [fromId], edgeCount: 0, rangeM: 0, latencyS: 0 };
   if (!adjacency.has(fromId) || !adjacency.has(toId)) return null;
   const best = new Map<string, RouteStep>();

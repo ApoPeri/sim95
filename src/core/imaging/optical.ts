@@ -1,3 +1,4 @@
+import { convolveBand } from "./blur.ts";
 import { ASTRONOMICAL_UNIT_M } from "../environment/sun.ts";
 import type { Mission, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
@@ -375,23 +376,7 @@ function gaussianBlur(data: Float32Array, width: number, height: number, sigmaPx
   let sum = 0;
   for (let k = -radius; k <= radius; k += 1) { kernel[k + radius] = Math.exp(-k * k / (2 * sigmaPx * sigmaPx)); sum += kernel[k + radius]!; }
   for (let k = 0; k < kernel.length; k += 1) kernel[k]! /= sum;
-  const line = new Float32Array(Math.max(width, height));
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) line[x] = data[(y * width + x) * 3 + band]!;
-    for (let x = 0; x < width; x += 1) {
-      let value = 0;
-      for (let k = -radius; k <= radius; k += 1) value += kernel[k + radius]! * line[Math.min(width - 1, Math.max(0, x + k))]!;
-      data[(y * width + x) * 3 + band] = value;
-    }
-  }
-  for (let x = 0; x < width; x += 1) {
-    for (let y = 0; y < height; y += 1) line[y] = data[(y * width + x) * 3 + band]!;
-    for (let y = 0; y < height; y += 1) {
-      let value = 0;
-      for (let k = -radius; k <= radius; k += 1) value += kernel[k + radius]! * line[Math.min(height - 1, Math.max(0, y + k))]!;
-      data[(y * width + x) * 3 + band] = value;
-    }
-  }
+  convolveBand(data, width, height, band, kernel);
 }
 
 export function gaussianSource(seed: number): () => number {

@@ -1,6 +1,6 @@
 import { DEG_TO_RAD } from "../constants.ts";
 import { meanObliquity1980 } from "../frames/earth-orientation.ts";
-import { meanOfDateVectorToEci } from "../frames/frames.ts";
+import { earthOrientationVersion, meanOfDateVectorToEci } from "../frames/frames.ts";
 import { centuriesSinceJ2000Tt } from "../frames/time-scales.ts";
 import { MOON_DISTANCE_MEAN_M, MOON_DISTANCE_TERMS, MOON_LATITUDE_EXTRA, MOON_LATITUDE_TERMS, MOON_LONGITUDE_EXTRA, MOON_LONGITUDE_TERMS } from "./ephemeris-series.ts";
 import type { CartesianState, Vector3 } from "../types.ts";
@@ -23,7 +23,9 @@ const VELOCITY_DIFFERENCE_S = 30;
  */
 export function moonPositionEciM(timeUnixS: number): Vector3 {
   finite(timeUnixS, "timeUnixS");
-  if (timeUnixS === lastMoonTime) return lastMoonPosition;
+  const version = earthOrientationVersion();
+  if (version !== recentVersion) { recentTimes.fill(Number.NaN); recentVersion = version; }
+  for (let index = 0; index < RECENT; index += 1) if (recentTimes[index] === timeUnixS) return recentPositions[index]!;
   const t = centuriesSinceJ2000Tt(timeUnixS);
   const t2 = t * t, t3 = t2 * t, t4 = t3 * t;
   const deg = DEG_TO_RAD;
@@ -39,9 +41,9 @@ export function moonPositionEciM(timeUnixS: number): Vector3 {
   fillPowers(mpPowers, mp);
   fillPowers(fPowers, f);
   const eFactor = [1, e, e * e];
-  const longitudeTerms = sumTerms(MOON_LONGITUDE_TERMS, eFactor, true);
-  const latitudeTerms = sumTerms(MOON_LATITUDE_TERMS, eFactor, true);
-  const distanceTerms = sumTerms(MOON_DISTANCE_TERMS, eFactor, false);
+  const longitudeTerms = sumTerms(LONGITUDE_SERIES, eFactor, true);
+  const latitudeTerms = sumTerms(LATITUDE_SERIES, eFactor, true);
+  const distanceTerms = sumTerms(DISTANCE_SERIES, eFactor, false);
   const [c0, c1, c2, sA1, cA1, sLF, cLF, sA2, cA2] = MOON_LONGITUDE_EXTRA;
   const longitudeArcsec = longitudeTerms + c0 + c1 * t + c2 * t2 + sA1 * Math.sin(a1) + cA1 * Math.cos(a1)
     + sLF * Math.sin(lp - f) + cLF * Math.cos(lp - f) + sA2 * Math.sin(a2) + cA2 * Math.cos(a2);
@@ -58,9 +60,11 @@ export function moonPositionEciM(timeUnixS: number): Vector3 {
   const ze = distanceM * Math.sin(latitudeRad);
   const ce = Math.cos(obliquityRad);
   const se = Math.sin(obliquityRad);
-  lastMoonPosition = meanOfDateVectorToEci([xe, ce * ye - se * ze, se * ye + ce * ze], timeUnixS);
-  lastMoonTime = timeUnixS;
-  return lastMoonPosition;
+  const position = meanOfDateVectorToEci([xe, ce * ye - se * ze, se * ye + ce * ze], timeUnixS);
+  recentTimes[recentNext] = timeUnixS;
+  recentPositions[recentNext] = position;
+  recentNext = (recentNext + 1) % RECENT;
+  return position;
 }
 
 const ARCSEC_TO_RAD = DEG_TO_RAD / 3600;
@@ -71,8 +75,12 @@ const dPowers = new Float64Array(2 * POWERS);
 const mPowers = new Float64Array(2 * POWERS);
 const mpPowers = new Float64Array(2 * POWERS);
 const fPowers = new Float64Array(2 * POWERS);
-let lastMoonTime = Number.NaN;
-let lastMoonPosition: Vector3 = [0, 0, 0];
+// The last few times asked for: a Moon velocity needs three, and a frame asks for the same ones often.
+const RECENT = 8;
+const recentTimes = new Float64Array(RECENT).fill(Number.NaN);
+const recentPositions: Vector3[] = new Array<Vector3>(RECENT).fill([0, 0, 0]);
+let recentNext = 0;
+let recentVersion = -1;
 
 function fillPowers(out: Float64Array, angle: number): void {
   const c = Math.cos(angle), s = Math.sin(angle);
@@ -88,19 +96,34 @@ function fillPowers(out: Float64Array, angle: number): void {
   }
 }
 
+/** A series table as typed arrays: where each term's four powers sit in the tables, |m|, and its amplitude. */
+interface Series { readonly at: Int32Array; readonly amplitude: Float64Array }
+
+function series(terms: readonly number[]): Series {
+  const count = terms.length / 5;
+  const at = new Int32Array(count * 5), amplitude = new Float64Array(count);
+  for (let i = 0; i < count; i += 1) {
+    for (let k = 0; k < 4; k += 1) at[5 * i + k] = 2 * (MAX_MULTIPLE + terms[5 * i + k]!);
+    at[5 * i + 4] = Math.abs(terms[5 * i + 1]!);
+    amplitude[i] = terms[5 * i + 4]!;
+  }
+  return { at, amplitude };
+}
+
+const LONGITUDE_SERIES = series(MOON_LONGITUDE_TERMS), LATITUDE_SERIES = series(MOON_LATITUDE_TERMS), DISTANCE_SERIES = series(MOON_DISTANCE_TERMS);
+
 /** Σ amplitude · E^|m| · sin (or cos) of (d·D + m·M + mp·M' + f·F), from the four power tables. */
-function sumTerms(terms: readonly number[], eFactor: readonly number[], sine: boolean): number {
+function sumTerms({ at, amplitude }: Series, eFactor: readonly number[], sine: boolean): number {
   let sum = 0;
-  for (let i = 0; i < terms.length; i += 5) {
-    const id = 2 * (MAX_MULTIPLE + terms[i]!), im = 2 * (MAX_MULTIPLE + terms[i + 1]!);
-    const imp = 2 * (MAX_MULTIPLE + terms[i + 2]!), iff = 2 * (MAX_MULTIPLE + terms[i + 3]!);
+  for (let term = 0, i = 0; term < amplitude.length; term += 1, i += 5) {
+    const id = at[i]!, im = at[i + 1]!, imp = at[i + 2]!, iff = at[i + 3]!;
     // (a)(b) and (c)(d) as complex products, then their product.
     const abRe = dPowers[id]! * mPowers[im]! - dPowers[id + 1]! * mPowers[im + 1]!;
     const abIm = dPowers[id]! * mPowers[im + 1]! + dPowers[id + 1]! * mPowers[im]!;
     const cdRe = mpPowers[imp]! * fPowers[iff]! - mpPowers[imp + 1]! * fPowers[iff + 1]!;
     const cdIm = mpPowers[imp]! * fPowers[iff + 1]! + mpPowers[imp + 1]! * fPowers[iff]!;
     const value = sine ? abRe * cdIm + abIm * cdRe : abRe * cdRe - abIm * cdIm;
-    sum += terms[i + 4]! * eFactor[Math.abs(terms[i + 1]!)]! * value;
+    sum += amplitude[term]! * eFactor[at[i + 4]!]! * value;
   }
   return sum;
 }

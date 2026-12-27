@@ -1,13 +1,13 @@
 // Evaluates a "metric" analysis (metric.ts) over a time window.
 import { lunarSiteState, siteBody, sitePosition } from "../scenario/ground-sites.ts";
 import { solarIlluminationFractionEarthMoon } from "../environment/eclipse.ts";
-import { ecefVectorToEci, eciToEcef } from "../frames/frames.ts";
+import { earthOrientationVersion, ecefVectorToEci, eciToEcef } from "../frames/frames.ts";
 import { ecefToGeodetic } from "../frames/geodesy.ts";
 import { compileMetric, type MetricFields, type MetricQuantity } from "./metric.ts";
 import { liveNetworkEdges, type LiveTopologyCache } from "../network/live-network.ts";
 import { simulateMission } from "../scenario/mission.ts";
 import { MOON_RADIUS_M, moonPositionEciM } from "../environment/moon.ts";
-import { routeNetwork, type NetworkEdge, type NetworkRoute } from "../network/network.ts";
+import { networkRouter, type NetworkRoute } from "../network/network.ts";
 import { moverPosition } from "../propagation/movers.ts";
 import { hasEarthLineOfSight } from "../environment/observation.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
@@ -66,22 +66,35 @@ function locator(mission: Mission) {
  * Routes through the live network, built once per time step and shared by every route quantity
  * at that step (the same network the Network tab draws and the network analysis uses).
  */
-function router(mission: Mission) {
+function router(mission: Mission, span: MetricSpan) {
+  // Link plans depend on the instants visited, so only a metric over the same instants shares them.
+  const key = `${span.startUnixS}|${span.durationS}|${span.stepS}|${earthOrientationVersion()}`;
+  const kept = routers.get(mission);
+  if (kept?.key === key) return kept.route;
   const cache: LiveTopologyCache = new Map();
-  let time = NaN;
-  let edges: readonly NetworkEdge[] = [];
-  const routes = new Map<string, NetworkRoute | null>();
-  return (fromId: string, toId: string, timeUnixS: number): NetworkRoute | null => {
-    if (timeUnixS !== time) {
-      time = timeUnixS;
-      edges = liveNetworkEdges(mission, simulateMission(mission, timeUnixS), cache, { showIsl: true, showDownlinks: true, showMovers: true });
-      routes.clear();
+  const steps = new Map<number, { readonly find: ReturnType<typeof networkRouter>; readonly routes: Map<string, NetworkRoute | null> }>();
+  let links = 0;
+  const route = (fromId: string, toId: string, timeUnixS: number): NetworkRoute | null => {
+    let step = steps.get(timeUnixS);
+    if (!step) {
+      const edges = liveNetworkEdges(mission, simulateMission(mission, timeUnixS), cache, { showIsl: true, showDownlinks: true, showMovers: true });
+      step = { find: networkRouter(edges), routes: new Map() };
+      links += edges.length;
+      // Too big to keep for the next metric: hold only the instant at hand, and start afresh next time.
+      if (links > MAX_KEPT_LINKS) { steps.clear(); routers.delete(mission); }
+      steps.set(timeUnixS, step);
     }
-    const key = `${fromId}\n${toId}`;
-    if (!routes.has(key)) routes.set(key, routeNetwork(edges, fromId, toId));
-    return routes.get(key)!;
+    const pair = `${fromId}\n${toId}`;
+    let found = step.routes.get(pair);
+    if (found === undefined) { found = step.find(fromId, toId); step.routes.set(pair, found); }
+    return found;
   };
+  routers.set(mission, { key, route });
+  return route;
 }
+
+const MAX_KEPT_LINKS = 400_000;
+const routers = new WeakMap<Mission, { readonly key: string; readonly route: (fromId: string, toId: string, timeUnixS: number) => NetworkRoute | null }>();
 
 function quantityValue(quantity: MetricQuantity, timeUnixS: number, where: ReturnType<typeof locator>, route: ReturnType<typeof router>): number {
   const at = (id: string, time = timeUnixS): Vector3 => where.position(id, time);
@@ -145,7 +158,7 @@ const MAX_INTERVAL_ROWS = 500;
 export function runMetric(mission: Mission, metric: MetricFields, span: MetricSpan): MetricResult {
   const compiled = compileMetric(metric);
   const where = locator(mission);
-  const route = router(mission);
+  const route = router(mission, span);
   const quantities = compiled.names.map(name => metric.quantities[name]!);
   const values = new Float64Array(compiled.names.length + 1);
   const steps = Math.max(1, Math.round(span.durationS / span.stepS));

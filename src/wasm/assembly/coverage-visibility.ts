@@ -62,6 +62,11 @@ function hasEarthLineOfSight(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f6
   return Math.sqrt(cx * cx + cy * cy + cz * cz) >= 1.0 - closestRadiusRoundoff;
 }
 
+const SINE_MARGIN: f64 = 1e-9;
+const NEAR_RANGE_SQUARED_M2: f64 = 1e8;
+let clearSine2: f64 = 0.0;
+let blockedSine2: f64 = 0.0;
+
 function clearsElevationMask(grid: usize, point: i32, sx: f64, sy: f64, sz: f64, minimumElevationRad: f64): bool {
   const base = point * GRID_POINT_STRIDE;
   const px = readF64(grid, base);
@@ -73,8 +78,16 @@ function clearsElevationMask(grid: usize, point: i32, sx: f64, sy: f64, sz: f64,
   // Below the point's horizon plane by more than a metre: the elevation is negative, and masks are
   // never below zero, so the full test (and its line-of-sight check) can be skipped. Round-off in
   // the full test is far below a metre, so this changes no result.
-  if (dx * readF64(grid, base + 3) + dy * readF64(grid, base + 4) + dz * readF64(grid, base + 5) < -1.0) return false;
-  const rangeM = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  const above = dx * readF64(grid, base + 3) + dy * readF64(grid, base + 4) + dz * readF64(grid, base + 5);
+  if (above < -1.0) return false;
+  // Settled by the sine of the elevation alone unless it is within a hair of the mask (see
+  // SINE_MARGIN in src/core/access/coverage.ts); above the horizon plane the line is clear.
+  const range2 = dx * dx + dy * dy + dz * dz;
+  if (range2 > NEAR_RANGE_SQUARED_M2 && above > 0.0) {
+    if (above * above < blockedSine2 * range2) return false;
+    if (above * above > clearSine2 * range2) return true;
+  }
+  const rangeM = Math.sqrt(range2);
   if (!(rangeM > 0.0)) return false;
   const nx = dx / rangeM;
   const ny = dy / rangeM;
@@ -149,15 +162,32 @@ function sensorCoversPoint(grid: usize, point: i32, sensors: usize, sensor: i32,
 }
 
 export function evaluate(grid: usize, pointCount: i32, satellites: usize, satelliteCount: i32, sensors: usize, covered: usize, minimumElevationRad: f64, useSensors: bool): void {
+  const sineMask = Math.sin(minimumElevationRad);
+  clearSine2 = (sineMask + SINE_MARGIN) * (sineMask + SINE_MARGIN);
+  const blocked = Math.max(0.0, sineMask - SINE_MARGIN);
+  blockedSine2 = blocked * blocked;
+  // No satellite is nearer to the ground than the lowest one is high, so a satellite must stand at
+  // least this far above a point's horizon plane to clear the mask. Settles most pairs at once.
+  let lowestM: f64 = Infinity;
+  for (let satellite = 0; satellite < satelliteCount; satellite++) {
+    const offset = satellite * SATELLITE_STRIDE;
+    const sx = readF64(satellites, offset), sy = readF64(satellites, offset + 1), sz = readF64(satellites, offset + 2);
+    lowestM = Math.min(lowestM, Math.sqrt(sx * sx + sy * sy + sz * sz) - bodyEquatorialM - 1.0);
+  }
+  const leastAboveM = lowestM > 0.0 ? blocked * lowestM - 1.0 : -1.0;
   for (let point = 0; point < pointCount; point++) {
     let visible = false;
+    const base = point * GRID_POINT_STRIDE;
+    const ux = readF64(grid, base + 3), uy = readF64(grid, base + 4), uz = readF64(grid, base + 5);
+    const least = leastAboveM + readF64(grid, base) * ux + readF64(grid, base + 1) * uy + readF64(grid, base + 2) * uz;
     for (let satellite = 0; satellite < satelliteCount && !visible; satellite++) {
       const offset = satellite * SATELLITE_STRIDE;
-      const sensorCount = <i32>readF64(satellites, offset + 4);
-      if (useSensors && sensorCount == 0) continue;
       const sx = readF64(satellites, offset);
       const sy = readF64(satellites, offset + 1);
       const sz = readF64(satellites, offset + 2);
+      if (sx * ux + sy * uy + sz * uz < least) continue;
+      const sensorCount = <i32>readF64(satellites, offset + 4);
+      if (useSensors && sensorCount == 0) continue;
       if (!clearsElevationMask(grid, point, sx, sy, sz, minimumElevationRad)) continue;
       if (!useSensors) {
         visible = true;

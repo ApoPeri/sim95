@@ -414,12 +414,15 @@ export function simulateMission(mission: Mission, timeUnixS: number): MissionSna
 // Resolves a "track" pointing targetId to its ECI position by propagating the
 // mission at the requested time. Returns null for unknown targets.
 export function missionTargetResolver(mission: Mission): SensorTargetResolver {
+  const satellites = new Map(mission.satellites.map(asset => [asset.id, asset]));
+  const stations = new Map(mission.stations.map(asset => [asset.id, asset]));
+  const movers = new Map((mission.movers ?? []).map(asset => [asset.id, asset]));
   return (targetId, timeUnixS) => {
-    const satellite = mission.satellites.find(asset => asset.id === targetId);
+    const satellite = satellites.get(targetId);
     if (satellite) return propagateSatellite(satellite, timeUnixS).positionM;
-    const station = mission.stations.find(asset => asset.id === targetId);
+    const station = stations.get(targetId);
     if (station) return sitePosition(station.position, siteBody(station), timeUnixS).eciPositionM;
-    const mover = (mission.movers ?? []).find(asset => asset.id === targetId);
+    const mover = movers.get(targetId);
     if (mover) return sitePosition(moverPosition(mover, timeUnixS).position, siteBody(mover), timeUnixS).eciPositionM;
     return null;
   };

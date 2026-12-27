@@ -3,13 +3,13 @@ import { MOON_RADIUS_M } from "../environment/moon.ts";
 import { selenographicToMoonFixed } from "../environment/moon-orientation.ts";
 import { moonSurface } from "../frames/body-surface.ts";
 import { evaluateSweptCoverage } from "./coverage-sweep.ts";
-import { packCoverageGrid, packCoverageSample, type CoverageSampleBuffers, type CoverageVisibilityKernel } from "./coverage-kernel.ts";
+import { GRID_POINT_STRIDE, packCoverageGrid, packCoverageSample, type CoverageSampleBuffers, type CoverageVisibilityKernel } from "./coverage-kernel.ts";
 import { ecefToEci, eciToEcef } from "../frames/frames.ts";
 import { geodeticToEcef } from "../frames/geodesy.ts";
 import { missionTargetResolver, validateMission } from "../scenario/mission.ts";
 import { hasEarthLineOfSight } from "../environment/observation.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
-import { hasExtendedConstraints, mountedSensors, sensorCoversTarget } from "../sensors/sensors.ts";
+import { hasExtendedConstraints, mountedSensors, sensorBasis, sensorCoversTarget } from "../sensors/sensors.ts";
 import type { CartesianState, Mission, SatelliteAsset, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
 import { dot, magnitude, subtract } from "../vector.ts";
@@ -169,6 +169,16 @@ function clearsElevationMask(point: GridPoint, satelliteEcefM: Vector3, minimumE
   return elevationRad >= minimumElevationRad && (sphere || hasEarthLineOfSight(point.positionEcefM, satelliteEcefM));
 }
 
+/**
+ * Settles the elevation test from the sine of the elevation alone, on packed numbers, for pairs
+ * where that is certain: 1 clear, 0 not, -1 too close to call (the full test then decides). The
+ * margin on the sine is a million times the round-off of the full test. A satellite above the
+ * horizon plane of a point on the body's surface always has a clear line to it (the body is convex).
+ * The kernel's clearsElevationMask does the same.
+ */
+const SINE_MARGIN = 1e-9;
+const NEAR_RANGE_SQUARED_M2 = 1e8;
+
 export function* analyzeCoverage(mission: Mission, options: CoverageOptions, kernel?: CoverageVisibilityKernel): Generator<AnalysisProgress, CoverageResult, void> {
   if (!options || typeof options !== "object" || Array.isArray(options)) throw new RangeError("coverage options must be an object");
   const settings = { ...options, ...(options.polygon ? { polygon: options.polygon.map(vertex => [vertex[0], vertex[1]] as const) } : {}) };
@@ -263,7 +273,9 @@ export function* analyzeCoverage(mission: Mission, options: CoverageOptions, ker
   // A lunar grid runs in the kernel too, told the Moon's sphere for its line-of-sight test (a
   // module built before setBodyRadii existed only knows the Earth).
   if (lunar && !kernel?.setBodyRadii) kernel = undefined;
-  const packedGrid = swept && !kernel ? packCoverageGrid(points) : null;
+  const packedGrid = !kernel ? packCoverageGrid(points) : null;
+  const sineMask = Math.sin(minimumElevationRad);
+  const clearSine2 = (sineMask + SINE_MARGIN) ** 2, blockedSine2 = Math.max(0, sineMask - SINE_MARGIN) ** 2;
   if (kernel) {
     kernel.setBodyRadii?.(lunar ? MOON_RADIUS_M : WGS84_SEMI_MAJOR_AXIS_M, lunar ? MOON_RADIUS_M : WGS84_SEMI_MINOR_AXIS_M);
     kernel.prepareGrid(packCoverageGrid(points), points.length);
@@ -306,19 +318,43 @@ export function* analyzeCoverage(mission: Mission, options: CoverageOptions, ker
     } else if (kernel) {
       kernel.evaluate(pack(satelliteStates), minimumElevationRad, useSensors, covered);
     } else {
-      points.forEach((point, index) => {
+      const grid = packedGrid!;
+      const candidates = useSensors ? satelliteStates.filter(({ satellite }) => satellite.sensors.length > 0) : satelliteStates;
+      const fixed = new Float64Array(candidates.length * 3);
+      candidates.forEach(({ fixedM }, index) => fixed.set(fixedM, index * 3));
+      // No satellite is nearer to the ground than the lowest one is high, so a satellite must stand
+      // at least this far above a point's horizon plane to clear the mask. Settles most pairs at once.
+      const lowestM = candidates.reduce((low, { fixedM }) => Math.min(low, magnitude(fixedM) - bodyRadiusM - 1), Infinity);
+      const leastAboveM = lowestM > 0 ? Math.max(0, sineMask - SINE_MARGIN) * lowestM - 1 : -1;
+      // A sensor's axes depend on the satellite and the time, not on the point.
+      const sensors = candidates.map(({ satellite, eci }) => useSensors ? mountedSensors(satellite).map(sensor => ({ sensor, eci, basis: null as ReturnType<typeof sensorBasis> | null })) : []);
+      for (let index = 0; index < points.length; index += 1) {
+        const base = index * GRID_POINT_STRIDE;
+        const px = grid[base]!, py = grid[base + 1]!, pz = grid[base + 2]!, ux = grid[base + 3]!, uy = grid[base + 4]!, uz = grid[base + 5]!;
         let targetPositionEciM: Vector3 | null = null;
-        covered[index] = satelliteStates.some(({ satellite, eci, fixedM }) => {
-          if (useSensors && satellite.sensors.length === 0) return false;
-          if (!clearsElevationMask(point, fixedM, minimumElevationRad, lunar)) return false;
-          if (!useSensors) return true;
-          targetPositionEciM ??= toEci(point.positionEcefM, timeUnixS);
-          return mountedSensors(satellite).some(sensor => sensorCoversTarget(sensor, eci, targetPositionEciM!, resolveTarget));
-        }) ? 1 : 0;
-      });
+        let seen = false;
+        for (let candidate = 0; candidate < candidates.length && !seen; candidate += 1) {
+          const dx = fixed[3 * candidate]! - px, dy = fixed[3 * candidate + 1]! - py, dz = fixed[3 * candidate + 2]! - pz;
+          const above = dx * ux + dy * uy + dz * uz;
+          if (above < leastAboveM) continue;
+          const range2 = dx * dx + dy * dy + dz * dz;
+          if (range2 > NEAR_RANGE_SQUARED_M2 && above > 0 && above * above < blockedSine2 * range2) continue;
+          const certain = range2 > NEAR_RANGE_SQUARED_M2 && above > 0 && above * above > clearSine2 * range2;
+          if (!certain && !clearsElevationMask(points[index]!, candidates[candidate]!.fixedM, minimumElevationRad, lunar)) continue;
+          if (!useSensors) { seen = true; break; }
+          targetPositionEciM ??= toEci(points[index]!.positionEcefM, timeUnixS);
+          for (const item of sensors[candidate]!) {
+            item.basis ??= sensorBasis(item.sensor, item.eci, resolveTarget);
+            if (sensorCoversTarget(item.sensor, item.eci, targetPositionEciM, resolveTarget, undefined, item.basis)) { seen = true; break; }
+          }
+        }
+        covered[index] = seen ? 1 : 0;
+      }
     }
-    points.forEach((point, index) => {
+    for (let index = 0; index < points.length; index += 1) {
       const isCovered = covered[index] === 1;
+      const point = points[index]!;
+      if (!isCovered && !point.previouslyCovered) continue;
       if (isCovered) {
         point.accessCount += 1;
         if (!point.previouslyCovered) {
@@ -336,7 +372,7 @@ export function* analyzeCoverage(mission: Mission, options: CoverageOptions, ker
         point.lastAccessOffsetS = offsetS;
       }
       point.previouslyCovered = isCovered;
-    });
+    }
     yield { completed: sampleIndex + 1, total: sampleCount };
   }
   const cells = points.map(point => ({

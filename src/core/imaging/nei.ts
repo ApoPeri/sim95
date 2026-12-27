@@ -1,3 +1,4 @@
+import { convolveBand } from "./blur.ts";
 import { WGS84_SEMI_MAJOR_AXIS_M, WGS84_SEMI_MINOR_AXIS_M } from "../constants.ts";
 import { ASTRONOMICAL_UNIT_M, sunPositionEciM } from "../environment/sun.ts";
 import { eciToEcefMatrix } from "../frames/frames.ts";
@@ -748,14 +749,21 @@ function smearBackground(data: Float32Array, size: number, dx: number, dy: numbe
   const sx = dx * scaleDown, sy = dy * scaleDown;
   const samples = Math.ceil(Math.hypot(sx, sy)) + 1;
   const out = new Float32Array(data.length);
+  // Where each sample along the smear falls: columns depend on i alone, rows on j alone.
+  const column = new Int32Array(size * samples), row = new Int32Array(size * samples), columnPart = new Float64Array(size * samples), rowPart = new Float64Array(size * samples);
+  for (let i = 0; i < size; i += 1) {
+    for (let k = 0; k < samples; k += 1) {
+      const f = k / (samples - 1) - 0.5, x = clamp(i + f * sx, 0, size - 1), y = clamp(i + f * sy, 0, size - 1);
+      column[i * samples + k] = Math.floor(x); columnPart[i * samples + k] = x - Math.floor(x);
+      row[i * samples + k] = Math.floor(y); rowPart[i * samples + k] = y - Math.floor(y);
+    }
+  }
   for (let j = 0; j < size; j += 1) {
     for (let i = 0; i < size; i += 1) {
       let r = 0, g = 0, b = 0;
       for (let k = 0; k < samples; k += 1) {
-        const f = k / (samples - 1) - 0.5;
-        const x = clamp(i + f * sx, 0, size - 1), y = clamp(j + f * sy, 0, size - 1);
-        const x0 = Math.floor(x), y0 = Math.floor(y), x1 = Math.min(size - 1, x0 + 1), y1 = Math.min(size - 1, y0 + 1);
-        const tx = x - x0, ty = y - y0;
+        const x0 = column[i * samples + k]!, y0 = row[j * samples + k]!, x1 = Math.min(size - 1, x0 + 1), y1 = Math.min(size - 1, y0 + 1);
+        const tx = columnPart[i * samples + k]!, ty = rowPart[j * samples + k]!;
         const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
         const a = (y0 * size + x0) * 3, bb = (y0 * size + x1) * 3, c = (y1 * size + x0) * 3, d = (y1 * size + x1) * 3;
         r += w00 * data[a]! + w10 * data[bb]! + w01 * data[c]! + w11 * data[d]!;
@@ -776,23 +784,7 @@ function blurBand(data: Float32Array, width: number, height: number, sigma: numb
   let sum = 0;
   for (let k = -radius; k <= radius; k += 1) { kernel[k + radius] = Math.exp(-k * k / (2 * sigma * sigma)); sum += kernel[k + radius]!; }
   for (let k = 0; k < kernel.length; k += 1) kernel[k]! /= sum;
-  const line = new Float64Array(Math.max(width, height));
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) line[x] = data[(y * width + x) * 3 + band]!;
-    for (let x = 0; x < width; x += 1) {
-      let value = 0;
-      for (let k = -radius; k <= radius; k += 1) value += kernel[k + radius]! * line[clamp(x + k, 0, width - 1)]!;
-      data[(y * width + x) * 3 + band] = value;
-    }
-  }
-  for (let x = 0; x < width; x += 1) {
-    for (let y = 0; y < height; y += 1) line[y] = data[(y * width + x) * 3 + band]!;
-    for (let y = 0; y < height; y += 1) {
-      let value = 0;
-      for (let k = -radius; k <= radius; k += 1) value += kernel[k + radius]! * line[clamp(y + k, 0, height - 1)]!;
-      data[(y * width + x) * 3 + band] = value;
-    }
-  }
+  convolveBand(data, width, height, band, kernel);
 }
 
 // --- Compression and display -----------------------------------------------------------------

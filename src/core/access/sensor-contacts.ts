@@ -1,9 +1,9 @@
 import type { AnalysisProgress } from "./coverage.ts";
 import { missionTargetResolver, validateMission } from "../scenario/mission.ts";
 import { propagateSatellite } from "../propagation/orbit.ts";
-import { hasExtendedConstraints, mountedSensors, sensorCoversTarget } from "../sensors/sensors.ts";
+import { hasExtendedConstraints, mountedSensors, sensorBasis, sensorCoversTarget, type SensorTargetResolver } from "../sensors/sensors.ts";
 import { scale, subtract } from "../vector.ts";
-import type { Mission } from "../types.ts";
+import type { CartesianState, Mission, SatelliteAsset, Sensor, Vector3 } from "../types.ts";
 import { finite, positive } from "../validation.ts";
 
 export type ContactTargetKind = "satellite" | "station" | "mover";
@@ -55,7 +55,23 @@ export function* findSensorContacts(mission: Mission, observerIds: readonly stri
     if (!satellite) throw new RangeError(`Unknown observer satellite ${id}`);
     return satellite;
   });
-  const resolveTarget = missionTargetResolver(mission);
+  const resolve = missionTargetResolver(mission);
+  // Every pair is tested at the same instants, so positions and sensor axes are kept per instant.
+  let instantS = Number.NaN;
+  const targetAt = new Map<string, Vector3 | null>();
+  const stateAt = new Map<SatelliteAsset, CartesianState<"ECI">>();
+  const basisAt = new Map<Sensor, ReturnType<typeof sensorBasis>>();
+  const setInstant = (timeUnixS: number): void => {
+    if (timeUnixS === instantS) return;
+    instantS = timeUnixS;
+    targetAt.clear(); stateAt.clear(); basisAt.clear();
+  };
+  const resolveTarget: SensorTargetResolver = (id, timeUnixS) => {
+    if (timeUnixS !== instantS) return resolve(id, timeUnixS);
+    let position = targetAt.get(id);
+    if (position === undefined) { position = resolve(id, timeUnixS); targetAt.set(id, position); }
+    return position;
+  };
   for (const target of targets) {
     const known = target.kind === "satellite" ? mission.satellites : target.kind === "station" ? mission.stations : mission.movers ?? [];
     if (!known.some(asset => asset.id === target.id)) throw new RangeError(`Unknown ${target.kind} target ${target.id}`);
@@ -66,6 +82,7 @@ export function* findSensorContacts(mission: Mission, observerIds: readonly stri
   const pairs = targets.flatMap(target => observers.filter(observer => observer.id !== target.id)
     .flatMap(observer => mountedSensors(observer).map(sensor => ({ target, observer, sensor }))));
   const covered = (pair: (typeof pairs)[number], timeUnixS: number): boolean => {
+    setInstant(timeUnixS);
     const targetEci = resolveTarget(pair.target.id, timeUnixS);
     if (targetEci === null) return false;
     // The angular-rate limit and expression gate need the target's velocity; take it
@@ -76,7 +93,11 @@ export function* findSensorContacts(mission: Mission, observerIds: readonly stri
       const after = resolveTarget(pair.target.id, timeUnixS + velocityStepS);
       if (before && after) targetVelocity = scale(subtract(after, before), 1 / (2 * velocityStepS));
     }
-    return sensorCoversTarget(pair.sensor, propagateSatellite(pair.observer, timeUnixS), targetEci, resolveTarget, targetVelocity);
+    let state = stateAt.get(pair.observer);
+    if (!state) { state = propagateSatellite(pair.observer, timeUnixS); stateAt.set(pair.observer, state); }
+    let basis = basisAt.get(pair.sensor);
+    if (!basis) { basis = sensorBasis(pair.sensor, state, resolveTarget); basisAt.set(pair.sensor, basis); }
+    return sensorCoversTarget(pair.sensor, state, targetEci, resolveTarget, targetVelocity, basis);
   };
   const refine = (pair: (typeof pairs)[number], beforeS: number, afterS: number, beforeValue: boolean): number => {
     let low = beforeS;

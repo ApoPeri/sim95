@@ -17,8 +17,12 @@ const SECONDS_PER_DAY = 86400;
 // propagation (t/error bookkeeping) but the emitted state is deterministic for a
 // given (TLE, time), so sharing one record per TLE is the intended usage.
 const satrecCache = new Map<string, SatRec>();
+// The same records by TLE object, which saves joining the two lines on every propagation.
+const satrecByTle = new WeakMap<TleElements, { readonly line1: string; readonly line2: string; readonly satrec: SatRec }>();
 
 export function satrecFromTle(tle: TleElements): SatRec {
+  const known = satrecByTle.get(tle);
+  if (known && known.line1 === tle.line1 && known.line2 === tle.line2) return known.satrec;
   const key = `${tle.line1}\n${tle.line2}`;
   let satrec = satrecCache.get(key);
   if (satrec === undefined) {
@@ -26,6 +30,7 @@ export function satrecFromTle(tle: TleElements): SatRec {
     if (satrec.error !== 0) throw new RangeError(`Invalid TLE (SGP4 init error ${satrec.error})`);
     satrecCache.set(key, satrec);
   }
+  satrecByTle.set(tle, { line1: tle.line1, line2: tle.line2, satrec });
   return satrec;
 }
 
