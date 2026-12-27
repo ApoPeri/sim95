@@ -58,7 +58,7 @@ Both renderers take any `SyntheticScene`, so you can also fill one from your own
 
 ### Water
 
-Water carries a wind-driven sea: a JONSWAP spectrum for the wind speed and the open water upwind, summed as Fourier tiles of several sizes, with whitecaps as the wind rises. Over a real map the sea's depth, from one coarse elevation tile, sets its colour (turquoise shallows, deep blue beyond) and how open it is: open water gets the waves of a long fetch, a background swell, gust streaks down the wind and breakers in groups. Ships under way leave Kelvin wakes, a foam trail and a smoothed strip behind them. Waves the grid resolves tilt the surface in both the optical and the radar image; finer ones go into its roughness. The wind setting drives both sensors. The model is ported from Truth Tracks ([notices](third-party-notices.md)).
+Water carries a wind-driven sea: a JONSWAP spectrum for the wind speed and the open water upwind, summed as Fourier tiles of several sizes, with whitecaps as the wind rises. Over a real map the sea's depth, from one coarse elevation tile, sets its colour (turquoise shallows, deep blue beyond; a river at the sea's level has the colour of its shore, so no line shows at the mouth) and how open it is: open water gets the waves of a long fetch, a background swell, gust streaks down the wind and breakers in groups. Ships under way leave Kelvin wakes, a foam trail and a smoothed strip behind them. Waves the grid resolves tilt the surface in both the optical and the radar image; finer ones go into its roughness. The wind setting drives both sensors. The model is ported from Truth Tracks ([notices](third-party-notices.md)).
 
 ## Optical imagery and lighting
 

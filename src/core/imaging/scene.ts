@@ -1043,6 +1043,8 @@ function orientedBox(ring: LocalPath): { eastM: number; northM: number; lengthM:
 /** Carriageway widths by OpenMapTiles road class, m. */
 /** Reflectance of water: a river's, the deep sea's, and what a coast's plankton and the bed under the shallows add. */
 export const DEEP_SEA = [0.004, 0.014, 0.034] as const, COASTAL_SEA = [0.004, 0.015, 0.01], SEA_BED = [0.022, 0.042, 0.03], INLAND_WATER = [0.022, 0.036, 0.04];
+/** Least depth the sea counts as, m. A river at the sea's level has the colour of sea so deep: satellite photos show no line where the two meet. */
+const SHORE_DEPTH_M = 8;
 const ramp = (from: number, to: number, value: number): number => { const t = Math.max(0, Math.min(1, (value - from) / (to - from))); return t * t * (3 - 2 * t); };
 const ROAD_WIDTH_M: Readonly<Record<string, number>> = { motorway: 15, trunk: 13, primary: 12, secondary: 10, tertiary: 8.5, minor: 7, service: 4, track: 3, path: 2, raceway: 10, busway: 7, bus_guideway: 7 };
 const ROAD_RANK = ["path", "track", "service", "minor", "busway", "bus_guideway", "raceway", "tertiary", "secondary", "primary", "trunk", "motorway"];
@@ -1289,9 +1291,10 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
     for (let k = 0; k < cells.length; k += step) heights.push(b.terrain[cells[k]!]!);
     heights.sort((p, q) => p - q);
     const level = heights[Math.floor(heights.length * 0.2)]!;
+    const tidal = 1 - ramp(1, 8, level + datum);
     for (const index of cells) {
       // Shallows show their bed, and the deep is blue. Within a coarse cell of the shore the depth is a guess.
-      const depthM = salt[index] === 1 ? Math.hypot(8, Math.max(0, bedDepthM(index)) * (0.5 + fbm(eastOf(b, index % n), northOf(b, Math.floor(index / n)), 240, b.seed + 31, 4))) : 0, sea = ramp(1, 6, depthM), bed = Math.exp(-depthM / 9), green = Math.exp(-depthM / 60);
+      const depthM = salt[index] === 1 ? Math.hypot(SHORE_DEPTH_M, Math.max(0, bedDepthM(index)) * (0.5 + fbm(eastOf(b, index % n), northOf(b, Math.floor(index / n)), 240, b.seed + 31, 4))) : SHORE_DEPTH_M, sea = salt[index] === 1 ? 1 : tidal, bed = Math.exp(-depthM / 9), green = Math.exp(-depthM / 60);
       b.terrain[index] = b.surface[index] = level;
       const colour = [0, 1, 2].map(band => INLAND_WATER[band]! * (1 - sea) + sea * (DEEP_SEA[band]! + COASTAL_SEA[band]! * green + SEA_BED[band]! * bed)) as [number, number, number];
       setMaterial(b, index, "water", 0.9 + 0.2 * e(index), colour);

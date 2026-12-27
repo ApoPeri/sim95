@@ -129,6 +129,19 @@ test("water cut at a tile's edge lies at one level, whatever the terrain under e
   assert.equal(levels.size, 1);
 });
 
+test("a river at the sea's level has the colour of the sea it meets, and one high up its own", () => {
+  const side = 41, ring = (e0: number, e1: number) => new Float32Array([e0, -150, e1, -150, e1, 150, e0, 150, e0, -150]);
+  const step = (heightM: number) => {
+    const area = (kind: string, e0: number, e1: number) => ({ layer: "water", kind, rings: [ring(e0, e1)] }) as GroundMap["areas"][number], cells = 200;
+    const scene = generateMapScene({ center, areas: [area("ocean", -150, 0), area("river", 0, 150)], buildings: [], lines: [], elevation: { heightsM: new Float32Array(side * side).fill(heightM), side, spanM: 440 }, regionRgb: null }, { sizeM: 400, cells, seed: 3 });
+    // The hue, which the murk leaves alone: blue to red either side of the mouth.
+    const hue = (ix: number) => { const at = (100 * cells + ix) * 3; return scene.albedo[at + 2]! / scene.albedo[at]!; };
+    return hue(95) / hue(105);
+  };
+  assert.ok(Math.abs(step(0) - 1) < 0.02, `${step(0)}`);
+  assert.ok(step(300) > 1.3, `${step(300)}`);
+});
+
 test("open grass is as bright as grass wherever it grows, greener in greener country and in a wetter season", () => {
   const grass = (regionRgb: [number, number, number] | null, greenness?: number) => {
     const scene = generateMapScene({ center, areas: [], buildings: [], lines: [], elevation: null, regionRgb }, { sizeM: 400, cells: 120, seed: 3, ...(greenness === undefined ? {} : { greenness }) });
