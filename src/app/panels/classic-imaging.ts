@@ -17,7 +17,7 @@ import { PHOTO_CREDIT, TERRAIN_CREDIT, tileCount } from "../imaging/map-source.t
 import { GPU_LEAST_SUN_RAD, GPU_MOST_PX, type GpuViewState, newGpuViewState } from "../imaging/gpu-live.ts";
 import { outlined, type Sight, sightOf } from "../imaging/sight.ts";
 import { widerSight } from "../../core/imaging/sensor-view.ts";
-import { type Aim, ANY_PLACE, NIGHT_GAIN, BORESIGHT, cameraAt, framedCells, framedAcross, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, ownView, type Place, placeOf, type SarShot, sceneOf, type SceneRequest, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "../imaging/shot.ts";
+import { type Aim, ANY_PLACE, NIGHT_GAIN, BORESIGHT, cameraAt, framedCells, framedAcross, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, ownView, type Place, placeOf, type SarShot, sceneOf, radarView, type SceneRequest, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "../imaging/shot.ts";
 import { DETAIL_LEVEL_EVENT, isSimple } from "../detail-level.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { download, element, errorText, format, input, options, readNumber, select, text, utc } from "../dom.ts";
@@ -567,11 +567,11 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     if (!at.satelliteId) throw new Error("Add a satellite to carry the radar.");
     const { receiverIds, systems, options } = sarShot(), time = context.getTimeUnixS();
     const flown = mission(), place = placeOf(flown, at, time);
-    const [east, north, up] = viewOf(flown, at, place, time).sensorLocalM;
+    const looking = viewOf(flown, at, place, time), [east, north, up] = looking.sensorLocalM;
     // Just picked: wait for a pass that is not nearly overhead, where range smears out.
     if (seek && !at.targetId.startsWith(BORESIGHT) && Math.atan2(up, Math.hypot(east, north)) > MOST_SAR_ELEVATION_RAD) throw new NotInView(`${at.satelliteName} is nearly overhead.`, "Too high");
-    const { source, note } = await still(at, place, 1.6, 640);
-    const image = await client.sar(source, { mission: flown, transmitterId: at.satelliteId, receiverIds, timeUnixS: time, systems, options });
+    const { source, note } = await still(at, place, 1.6, 640, undefined, radarView(looking, options, 2.4)?.view);
+    const image = await client.sar(source, { mission: flown, transmitterId: at.satelliteId, receiverIds, timeUnixS: time, systems, options: { ...options, pictureM: sceneSizeM(at, place) } });
     lastSar = image;
     const show = select("img-sar-show");
     const previous = show.value;

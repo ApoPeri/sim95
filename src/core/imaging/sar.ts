@@ -1,6 +1,7 @@
 import type { Mission, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
 import { ecefToLocal, fillNormals, forWalls, localFrame, missionPlatform, normalize3, shadowTracer, wallFacets, type PlatformTrack } from "./geometry.ts";
+import type { GroundElevation } from "./ground-map.ts";
 import { gaussianSource } from "./optical.ts";
 import { MATERIAL, MATERIAL_NAMES, MATERIAL_PROPERTIES, type MaterialName, seededRandom, valueNoise, type SyntheticScene } from "./scene.ts";
 import { waterField, type WaterField } from "./ocean.ts";
@@ -123,6 +124,8 @@ export interface SarCollectionOptions {
   /** Output pixel size; default half the finest resolution, but no finer than half a scene cell. */
   readonly pixelM?: number;
   readonly maxPixels?: number;
+  /** Side of the picture, m: the middle of the scene, or by default all of it. High ground round it still lays over into it: see sarSceneSide. */
+  readonly pictureM?: number;
   /** Longest aperture allowed, s. */
   readonly maxApertureS?: number;
 }
@@ -265,7 +268,8 @@ function pairModel(scene: SyntheticScene, options: SarCollectionOptions, receive
   const rangeRes = 2 * Math.PI / Math.hypot(...a1), dopplerRes = 2 * Math.PI / Math.hypot(...a2);
   // A geostationary radar, say, hardly moves against the ground: each echo would smear over all of the scene.
   const coarsest = Math.max(rangeRes, dopplerRes);
-  if (coarsest > scene.sizeM / 4) throw new RangeError(`${receiver.track.name} resolves only ${coarsest < 10_000 ? `${Math.round(coarsest)} m` : `${Math.round(coarsest / 1000)} km`} from here: too coarse for a scene of ${Math.round(scene.sizeM)} m`);
+  const sizeM = options.pictureM ?? scene.sizeM;
+  if (coarsest > sizeM / 4) throw new RangeError(`${receiver.track.name} resolves only ${coarsest < 10_000 ? `${Math.round(coarsest)} m` : `${Math.round(coarsest / 1000)} km`} from here: too coarse for a scene of ${Math.round(sizeM)} m`);
   const cosGradient = (a1[0] * a2[0] + a1[1] * a2[1]) / (Math.hypot(...a1) * Math.hypot(...a2));
   // Layover: u·d = u_z and w·d = w_z, with d the ground shift per metre of height.
   const layover = solve2(u[0], u[1], w[0], w[1], u[2], w[2]);
@@ -458,6 +462,23 @@ export function bistaticSigma0(material: number, normal: Vector3, uT: Vector3, u
   return facetSigma0(gamma, fresnel, slopeVariance, dot3(normal, uT), dot3(normal, uR), normal[0] * hx + normal[1] * hy + normal[2] * hz, diffuseScale);
 }
 
+/**
+ * Side of the square scene a radar picture this wide needs, m. High ground shows nearer the radar
+ * than it lies and low ground farther, so some from outside the picture falls in it. `toRadar`
+ * points from the ground to the radar, or between a pair of them.
+ */
+export function sarSceneSide(toRadar: Vector3, pictureM: number, { heightsM, side, spanM }: GroundElevation): number {
+  const level = Math.hypot(toRadar[0], toRadar[1]);
+  if (level < 1e-6 * toRadar[2]) return pictureM;
+  const shiftE = toRadar[0] * toRadar[2] / level ** 2, shiftN = toRadar[1] * toRadar[2] / level ** 2, middleM = heightsM[(side >> 1) * (side + 1)]!;
+  let reachM = pictureM / 2;
+  heightsM.forEach((height, k) => {
+    const east = (k % side / (side - 1) - 0.5) * spanM, north = (Math.floor(k / side) / (side - 1) - 0.5) * spanM, up = height - middleM;
+    if (Math.max(Math.abs(east + up * shiftE), Math.abs(north + up * shiftN)) <= pictureM / 2) reachM = Math.max(reachM, Math.abs(east), Math.abs(north));
+  });
+  return 2 * reachM;
+}
+
 /** The same from the cosines between the facet's normal and the transmitter, the receiver and the direction halfway between them. */
 function facetSigma0(gamma: number, fresnel: number, slopeVariance: number, cosI: number, cosS: number, cosB: number, diffuseScale: number): number {
   if (cosI <= 0 || cosS <= 0) return 0;
@@ -559,9 +580,11 @@ function sarPlan(scene: SyntheticScene, options: SarCollectionOptions) {
   const models = options.receivers.map(receiver => pairModel(scene, options, receiver, tx));
   const finest = Math.min(...models.map(model => Math.min(model.geometry.rangeResolutionM, model.geometry.dopplerResolutionM)));
   const maxPixels = options.maxPixels ?? 768;
-  const pixelM = Math.max(options.pixelM ?? finest / 2, scene.cellM / 2, scene.sizeM / maxPixels);
-  const side = Math.round(scene.sizeM / pixelM);
-  const half = scene.sizeM / 2;
+  const pictureM = options.pictureM ?? scene.sizeM;
+  if (!(pictureM > 0 && pictureM <= scene.sizeM * (1 + 1e-9))) throw new RangeError("pictureM must be within the scene");
+  const pixelM = Math.max(options.pixelM ?? finest / 2, scene.cellM / 2, pictureM / maxPixels);
+  const side = Math.round(pictureM / pixelM);
+  const half = pictureM / 2;
   const perCell = Math.min(4, Math.max(1, Math.round((scene.cellM / finest) ** 2 * 2)));
   const windSpeedMS = options.windSpeedMS ?? 3.5;
   inRange(windSpeedMS, 0, 60, "windSpeedMS");
@@ -612,7 +635,7 @@ export function sarShare(scene: SyntheticScene, options: SarCollectionOptions, s
       }
       if (cell < 0) { if (!(sigma > 0) || !lit(e + nx * 0.4, n + ny * 0.4, z)) return; }
       else {
-        if (cell !== cellSeen) { cellSeen = cell; cellLit = lit((cell % cells + 0.5) * cellM - half, (Math.floor(cell / cells) + 0.5) * cellM - half, scene.surfaceM[cell]!); }
+        if (cell !== cellSeen) { cellSeen = cell; cellLit = lit((cell % cells + 0.5) * cellM - scene.sizeM / 2, (Math.floor(cell / cells) + 0.5) * cellM - scene.sizeM / 2, scene.surfaceM[cell]!); }
         // What reaches a shadow comes from all round, so how the ground tilts does not matter there.
         if (!cellLit || !(sigma > 0)) sigma = dim[material]! * areaM2 * strength;
       }

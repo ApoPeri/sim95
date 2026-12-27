@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { directionFromElevationAzimuth } from "../../src/core/imaging/geometry.ts";
+import { directionFromElevationAzimuth, localFrame, type PlatformTrack } from "../../src/core/imaging/geometry.ts";
 import type { GroundElevation } from "../../src/core/imaging/ground-map.ts";
 import { opticalRaster, renderOptical, renderOpticalRows, sceneSideFor, sceneSideOver } from "../../src/core/imaging/optical.ts";
+import { type SarCollectionOptions, sarSceneSide, simulateSar } from "../../src/core/imaging/sar.ts";
 import { generateScene } from "../../src/core/imaging/scene.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 
@@ -45,4 +46,28 @@ test("the cells round a photo's edge are left out of it and still lean into it",
   const image = renderOptical(scene, { ...options, marginCells });
   near(image.width * image.pixelM, inner * scene.cellM, 1e-6);
   assert.throws(() => renderOptical(scene, { ...options, marginCells: 100 }), RangeError);
+});
+
+test("a radar picture needs the high ground beyond it that shows inside it, and the low ground before it", () => {
+  // A radar in the east at 45°: 300 m up shows 300 m nearer it, 300 m down as much farther.
+  const radar = from(45, 90);
+  near(sarSceneSide(radar, 1000, ground(() => 700)), 1000, 1);
+  near(sarSceneSide(radar, 1000, ground(east => east < -450 ? 300 : 0)), 1600, 40);
+  near(sarSceneSide(radar, 1000, ground(east => east > 450 ? -300 : 0)), 1600, 40);
+  assert.equal(sarSceneSide([0, 0, 1], 1000, ground(east => east)), 1000);
+});
+
+test("a radar picture of the middle of a scene is the middle of the whole picture", () => {
+  const center = { latitudeRad: 0.5, longitudeRad: 0.5, heightM: 0 }, scene = generateScene({ kind: "urban", center, sizeM: 256, cells: 256, seed: 3 }), frame = localFrame(center), look = from(50, 90);
+  const track: PlatformTrack = { id: "radar", name: "Radar", kind: "satellite", positionEcefM: t => [0, 1, 2].map(k => frame.originEcefM[k]! + look[0] * frame.east[k]! + (look[1] + 7500 * t) * frame.north[k]! + look[2] * frame.up[k]!) as unknown as Vector3 };
+  const options: SarCollectionOptions = { timeUnixS: 0, transmitter: track, transmitterSystem: { bandwidthHz: 100e6 }, receivers: [{ track }], crossRangeResolutionM: 2, pixelM: 1, thermalNoise: false };
+  const whole = simulateSar(scene, options), middle = simulateSar(scene, { ...options, pictureM: 128 });
+  assert.deepEqual([whole.width, middle.width], [256, 128]);
+  let most = 0, off = 0;
+  for (let row = 0; row < 128; row += 1) for (let col = 0; col < 128; col += 1) {
+    const a = whole.sigma0[(row + 64) * 256 + col + 64]!, b = middle.sigma0[row * 128 + col]!;
+    most = Math.max(most, a); off = Math.max(off, Math.abs(a - b));
+  }
+  assert.ok(most > 0 && off < 1e-4 * most, `${off} of ${most}`);
+  assert.throws(() => simulateSar(scene, { ...options, pictureM: 300 }), RangeError);
 });

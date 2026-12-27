@@ -13,7 +13,7 @@ import { FEATURE_ZOOM, missingTiles, PHOTO_CREDIT, PHOTO_LEAST_ZOOM, PHOTO_MOST_
 import { type Patch, patchSideM, RadarStrip } from "./radar-strip.ts";
 import { Skim, type SkimTrack, type Stretch, WIDTHS_PER_S } from "./skim.ts";
 import { drawOutline, outlined, type Sight, sightOf } from "./sight.ts";
-import { BORESIGHT, cameraAt, framedAcross, framedCells, frameOf, NoPicture, ownView, type Place, placeOf, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "./shot.ts";
+import { BORESIGHT, cameraAt, framedAcross, framedCells, frameOf, NoPicture, ownView, type Place, placeOf, radarView, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "./shot.ts";
 
 export const MAX_LIVE_VIEWS = 6;
 /** Picture sizes, px: they follow the window's, between these. */
@@ -616,9 +616,9 @@ export class LiveViews {
     if (mapped && !this.spend(missingTiles(place.position, sideM, FRAME_TILES))) return null;
     const base = { sizeM: sideM, mostCells: framed ? framedCells(cells, sideM, sizeM) : cells, mostTiles: FRAME_TILES, signal };
     if (shot.sar) {
-      const { source } = await sceneOf(shot.ground, place, { ...base, cellM: 1.6 });
       const { receiverIds, systems, options, minDb, maxDb } = shot.sar;
-      return { ...await this.client.liveSar(lane, source, { mission, transmitterId: shot.satelliteId, receiverIds, timeUnixS, systems, options }, minDb, maxDb), caption: "", mapped };
+      const { source } = await sceneOf(shot.ground, place, { ...base, cellM: 1.6, ...radarView(looking, options, 1.6) });
+      return { ...await this.client.liveSar(lane, source, { mission, transmitterId: shot.satelliteId, receiverIds, timeUnixS, systems, options: { ...options, pictureM: sizeM } }, minDb, maxDb), caption: "", mapped };
     }
     const { stretch } = shot.optical!, settings = cameraAt(shot.optical!, looking);
     const anchorM = this.anchor(view, place);

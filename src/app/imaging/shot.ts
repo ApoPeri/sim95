@@ -5,6 +5,7 @@ import type { NeiModel, NeiRenderOptions } from "../../core/imaging/nei.ts";
 import { groundElevation } from "../../core/imaging/ground-map.ts";
 import { groundAnchor } from "../../core/imaging/ground-tile.ts";
 import { type OpticalFrame, type OpticalRenderOptions, opticalViewFromMission, sceneSideFor, sceneSideOver } from "../../core/imaging/optical.ts";
+import { sarSceneSide } from "../../core/imaging/sar.ts";
 import { MAX_SCENE_CELLS, type SceneKind, SCRUB, YARDS } from "../../core/imaging/scene.ts";
 import { radarLooksAside, radarSideView, sensorGroundView } from "../../core/imaging/sensor-view.ts";
 import { type SpaceLook, spaceLook } from "../../core/imaging/space-view.ts";
@@ -170,13 +171,17 @@ export interface SceneRequest {
   readonly motion?: { readonly timeS: number; readonly anchorM: readonly [number, number]; readonly from: GeodeticPosition };
   readonly mostTiles?: number;
   /** How a photo of it looks: over hills the ground is built wider, for what leans in at the photo's edges. */
-  readonly view?: { readonly sensorLocalM: Vector3; readonly frame?: OpticalFrame | undefined };
+  readonly view?: { readonly sensorLocalM: Vector3; readonly frame?: OpticalFrame | undefined; /** For a radar: at most this many times as wide. */ readonly radarWidest?: number };
 }
 
 /** What stands on the ground may lean into a photo from outside it too, m. */
 const TALL_M = 30;
 
-/** `marginCells`: for a photo laid out on the ground, what of the scene lies outside it. */
+/** How a radar looks at the ground, for sceneOf, unless its focus allows for the hills already. */
+export const radarView = ({ sensorLocalM }: Pick<OpticalView, "sensorLocalM">, { focus }: SarJob["options"], radarWidest: number): { view: NonNullable<SceneRequest["view"]> } | undefined =>
+  focus === "terrain" ? undefined : { view: { sensorLocalM, radarWidest } };
+
+/** `marginCells`: for a picture laid out on the ground, what of the scene lies outside it. */
 export async function sceneOf(ground: Ground, place: Place, request: SceneRequest): Promise<{ source: SceneSource; note: string; marginCells: number }> {
   const { sizeM: askedM, motion, view } = request, { kind, seed, yards = YARDS, scrub = SCRUB, greenness = 1 } = ground, { latitudeRad, longitudeRad, heightM } = place.position, center = { latitudeRad, longitudeRad, heightM };
   let sizeM = askedM, cells = Math.min(request.mostCells, Math.max(64, Math.round(sizeM / request.cellM))), marginCells = 0;
@@ -184,27 +189,40 @@ export async function sceneOf(ground: Ground, place: Place, request: SceneReques
   // Synthetic scenes are the same wherever they stand, and nothing in them moves but the sea.
   if (kind !== "map") return { source: { key: [latitudeRad, longitudeRad, heightM, kind, sizeM, seed, cells].join("|"), kind, center, sizeM, cells, seed }, note: wide, marginCells };
   const groundM = groundAnchor(motion?.from ?? center);
-  let fetched = await fetchGround(center, sizeM, request.signal, request.mostTiles);
+  const groundOver = (sideM: number) => fetchGround(center, sideM, request.signal, request.mostTiles);
+  let fetched = await groundOver(sizeM);
+  /** What a radar needs: looks farther out for as long as ground at the edge of what it knows still falls in the picture. */
+  const radarNeedM = async (toRadar: Vector3, widest: number): Promise<number> => {
+    for (let knownM = askedM, known = fetched; ; known = await groundOver(knownM)) {
+      const heights = groundElevation(known.ground.elevation, center, knownM);
+      if (!heights) return askedM;
+      const needM = sarSceneSide(toRadar, askedM, heights);
+      if (needM < 0.97 * heights.spanM || knownM >= widest) return Math.min(widest, needM);
+      knownM = Math.min(widest, 1.5 * knownM);
+    }
+  };
   // Wider ground may be higher or lower again: a second look settles it.
   for (let look = 0; view && look < 2; look += 1) {
     const heights = groundElevation(fetched.ground.elevation, center, sizeM);
     if (!heights) break;
-    const { sensorLocalM: [east, north, up], frame } = view;
+    const { sensorLocalM: [east, north, up], frame, radarWidest } = view;
     if (frame) {
       const needM = Math.min(WIDEST_BUILT_M, 1.02 * sceneSideOver(view.sensorLocalM, frame, heights));
       if (needM <= sizeM) break;
       // In steps, so that a moving picture's ground is not cut into other cells every frame.
       sizeM = Math.min(WIDEST_BUILT_M, askedM * 1.05 ** Math.ceil(Math.log(needM / askedM) / Math.log(1.05)));
     } else {
-      const needM = 1.01 * sceneSideOver(view.sensorLocalM, askedM, heights) + 2 * TALL_M * Math.hypot(east, north) / up;
+      const needM = radarWidest ? await radarNeedM(view.sensorLocalM, Math.min(WIDEST_BUILT_M, radarWidest * askedM))
+        : 1.01 * sceneSideOver(view.sensorLocalM, askedM, heights) + 2 * TALL_M * Math.hypot(east, north) / up;
       if (needM <= sizeM) break;
-      // The photo's own cells stay as they are, unless there would be too many in all.
+      // The picture's own cells stay as they are, unless there would be too many in all.
       const within = Math.min(cells, 2 * Math.floor(MAX_SCENE_CELLS * askedM / needM / 2));
       marginCells = Math.min(Math.floor((MAX_SCENE_CELLS - within) / 2), Math.ceil((needM / askedM - 1) * within / 2));
       cells = within;
       sizeM = askedM * (1 + 2 * marginCells / within);
     }
-    fetched = await fetchGround(center, sizeM, request.signal, request.mostTiles);
+    fetched = await groundOver(sizeM);
+    if (radarWidest) break;
   }
   cells = view?.frame ? Math.min(MAX_SCENE_CELLS, Math.round(cells * sizeM / askedM)) : cells + 2 * marginCells;
   const { ground: tiles, key: groundKey, note } = fetched;
