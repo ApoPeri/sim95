@@ -30,6 +30,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Umbra open data
+
+The brightness of the radar's surfaces in `src/core/imaging/scene.ts` and `sar.ts` was set by comparison with images from the [Umbra Synthetic Aperture Radar (SAR) Open Data](https://registry.opendata.aws/umbra-open-data/) (© Umbra Lab, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). No image or part of one is in this repository.
+
 ## Map data
 
 The imagery window's **Real map** scenes fetch these when one is rendered. Nothing is bundled.

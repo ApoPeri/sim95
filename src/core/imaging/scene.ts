@@ -18,7 +18,7 @@ export type SceneKind = typeof SCENE_KINDS[number];
 
 /** Material codes stored per cell. */
 export const MATERIAL = {
-  water: 0, grass: 1, forest: 2, soil: 3, sand: 4, asphalt: 5, concrete: 6, roof: 7, metal: 8, rock: 9,
+  water: 0, grass: 1, forest: 2, soil: 3, sand: 4, asphalt: 5, concrete: 6, roof: 7, metal: 8, rock: 9, runway: 10,
 } as const;
 export type MaterialName = keyof typeof MATERIAL;
 export const MATERIAL_NAMES = Object.keys(MATERIAL) as MaterialName[];
@@ -35,18 +35,21 @@ export interface MaterialProperties {
 }
 
 // Radar texture figures follow Truth Tracks' material library (radar/rfecho/materials.py, MIT; see docs/third-party-notices.md),
-// itself built from published X-band clutter statistics and, for built surfaces, estimates.
+// itself built from published X-band clutter statistics and, for built surfaces, estimates. How bright water, soil, asphalt,
+// concrete and rock are was then set against real X-band images of 55 places and checked on 29 others (docs/synthetic-imagery.md).
 export const MATERIAL_PROPERTIES: Readonly<Record<MaterialName, MaterialProperties>> = {
-  water: { reflectanceRgb: [0.02, 0.035, 0.05], opticalSpecular: { slopeVariance: 0.02, fresnel: 0.02 }, radar: { gamma: 0.0015, slopeVariance: 0.02, fresnel: 0.64 }, radarTexture: { patchDb: 2.5, patchM: 150, shape: 2 } },
+  water: { reflectanceRgb: [0.02, 0.035, 0.05], opticalSpecular: { slopeVariance: 0.02, fresnel: 0.02 }, radar: { gamma: 0.0038, slopeVariance: 0.02, fresnel: 0.64 }, radarTexture: { patchDb: 4, patchM: 150, shape: 2 } },
   grass: { reflectanceRgb: [0.05, 0.11, 0.04], opticalSpecular: null, radar: { gamma: 0.08, slopeVariance: 0, fresnel: 0.1 }, radarTexture: { patchDb: 1.5, patchM: 20, shape: 20 } },
   forest: { reflectanceRgb: [0.03, 0.07, 0.025], opticalSpecular: null, radar: { gamma: 0.2, slopeVariance: 0, fresnel: 0.1 }, radarTexture: { patchDb: 1.5, patchM: 10, shape: 4 } },
-  soil: { reflectanceRgb: [0.2, 0.15, 0.1], opticalSpecular: null, radar: { gamma: 0.05, slopeVariance: 0.15, fresnel: 0.15 }, radarTexture: { patchDb: 1.5, patchM: 30, shape: 30 } },
+  soil: { reflectanceRgb: [0.2, 0.15, 0.1], opticalSpecular: null, radar: { gamma: 0.04, slopeVariance: 0.15, fresnel: 0.045 }, radarTexture: { patchDb: 1.5, patchM: 30, shape: 30 } },
   sand: { reflectanceRgb: [0.42, 0.34, 0.24], opticalSpecular: null, radar: { gamma: 0.015, slopeVariance: 0.08, fresnel: 0.1 }, radarTexture: { patchDb: 1.5, patchM: 50, shape: 40 } },
-  asphalt: { reflectanceRgb: [0.08, 0.08, 0.085], opticalSpecular: null, radar: { gamma: 0.006, slopeVariance: 0.01, fresnel: 0.2 }, radarTexture: { patchDb: 1.5, patchM: 25, shape: 30 } },
-  concrete: { reflectanceRgb: [0.3, 0.29, 0.27], opticalSpecular: null, radar: { gamma: 0.04, slopeVariance: 0.02, fresnel: 0.25 }, radarTexture: { patchDb: 1.5, patchM: 50, shape: 12 } },
+  asphalt: { reflectanceRgb: [0.08, 0.08, 0.085], opticalSpecular: null, radar: { gamma: 0.019, slopeVariance: 0.01, fresnel: 0.2 }, radarTexture: { patchDb: 1.5, patchM: 25, shape: 30 } },
+  concrete: { reflectanceRgb: [0.3, 0.29, 0.27], opticalSpecular: null, radar: { gamma: 0.063, slopeVariance: 0.02, fresnel: 0.25 }, radarTexture: { patchDb: 1.5, patchM: 50, shape: 12 } },
   roof: { reflectanceRgb: [0.24, 0.2, 0.18], opticalSpecular: null, radar: { gamma: 0.12, slopeVariance: 0.03, fresnel: 0.3 }, radarTexture: { patchDb: 2, patchM: 30, shape: 3 } },
   metal: { reflectanceRgb: [0.35, 0.33, 0.32], opticalSpecular: { slopeVariance: 0.05, fresnel: 0.05 }, radar: { gamma: 0.35, slopeVariance: 0.01, fresnel: 1 }, radarTexture: { patchDb: 3, patchM: 12, shape: 0.7 } },
-  rock: { reflectanceRgb: [0.24, 0.21, 0.18], opticalSpecular: null, radar: { gamma: 0.1, slopeVariance: 0.2, fresnel: 0.2 }, radarTexture: { patchDb: 2, patchM: 10, shape: 1.5 } },
+  rock: { reflectanceRgb: [0.24, 0.21, 0.18], opticalSpecular: null, radar: { gamma: 0.063, slopeVariance: 0.2, fresnel: 0.12 }, radarTexture: { patchDb: 2, patchM: 10, shape: 1.5 } },
+  // Swept and smooth, so darker to a radar than a road or a yard with its kerbs, joints and things left standing.
+  runway: { reflectanceRgb: [0.08, 0.08, 0.085], opticalSpecular: null, radar: { gamma: 0.006, slopeVariance: 0.01, fresnel: 0.2 }, radarTexture: { patchDb: 1.5, patchM: 25, shape: 30 } },
 };
 
 export interface SceneObject {
@@ -935,8 +938,13 @@ const RAIL = new Set(["rail", "transit"]);
 const PAVED_USE = new Set(["commercial", "industrial", "retail", "railway", "garages", "bus_station", "military"]);
 const LAWN_USE = new Set(["cemetery", "pitch", "playground", "stadium", "school", "university", "college", "hospital", "kindergarten", "library", "zoo", "theme_park"]);
 
+/** Yards fill up between so many buildings a km² and so many more: a mine is tagged industrial too, but stands empty. */
+const YARD_FROM_PER_KM2 = 30, YARD_OVER_PER_KM2 = 90, LOT_M = [54, 34] as const;
+/** Default share of lots in use. */
+export const YARDS = 0.75;
+
 /** Returns the map's height at the centre, which the terrain counts from. */
-function buildMap(b: Builder, map: GroundMap, timeS: number): number {
+function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number): number {
   const { n } = b;
   let datum = 0;
   // Reflectance from the region's colour seen from orbit: linear, less the haze that lifts it.
@@ -1006,6 +1014,26 @@ function buildMap(b: Builder, map: GroundMap, timeS: number): number {
     if (fbm(e, nn, 70, b.seed + 65, 2) > 0.52) setMaterial(b, index, "asphalt", 0.95 + 0.45 * fbm(e, nn, 18, b.seed + 13, 3));
     else setMaterial(b, index, "concrete", 0.68 + 0.35 * fbm(e, nn, 16, b.seed + 6, 3), [0.21, 0.2, 0.185]);
   };
+  /** Working yards where many buildings stand: lots with stacks of boxes and parked vehicles, and lanes between them. */
+  const yard = (area: GroundArea) => {
+    const fill = yards * Math.max(0, Math.min(1, ((area.buildingsPerKm2 ?? 0) - YARD_FROM_PER_KM2) / YARD_OVER_PER_KM2));
+    return (index: number, e: number, nn: number) => {
+      paved(index, e, nn);
+      const turn = 0.35, ge = e + anchorE, gn = nn + anchorN, wx = ge * Math.cos(turn) - gn * Math.sin(turn), wy = ge * Math.sin(turn) + gn * Math.cos(turn);
+      const fx = Math.floor(wx / LOT_M[0]), fy = Math.floor(wy / LOT_M[1]), u = wx - fx * LOT_M[0], v = wy - fy * LOT_M[1], use = lattice(fx, fy, b.seed + 90);
+      if (use >= fill || u > LOT_M[0] - 7 || v > LOT_M[1] - 9) return;
+      const bay = Math.floor(u / 12.6), row = Math.floor(v / 2.7), one = lattice(fx * 5 + bay, fy * 13 + row, b.seed + 91);
+      if (u - bay * 12.6 > 12.1) return;
+      if (use < 0.6 * fill) {
+        if (one < 0.15) return;
+        b.surface[index] = b.terrain[index]! + 2.6 * (1 + Math.floor(2 * one));
+        setMaterial(b, index, "metal", 0.8 + 0.4 * one, CONTAINER_COLOURS[Math.floor(lattice(fx * 5 + bay, fy * 13 + row, b.seed + 92) * CONTAINER_COLOURS.length)]!);
+      } else if (row % 2 === 0 && one > 0.35) {
+        b.surface[index] = b.terrain[index]! + 1.5;
+        setMaterial(b, index, "metal", 1, VEHICLE_COLOURS[Math.floor(one * VEHICLE_COLOURS.length) % VEHICLE_COLOURS.length]!);
+      }
+    };
+  };
   const garden = (index: number, e: number, nn: number) => {
     // Gardens and yards: lawn, trees, drives.
     const crown = crowns(e, nn, 9, b.seed + 66), kind = lattice(Math.floor((e + anchorE) / 14), Math.floor((nn + anchorN) / 14), b.seed + 67);
@@ -1015,7 +1043,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number): number {
   };
   const areaPainter = (area: GroundArea): ((index: number, e: number, nn: number) => void) | null => {
     if (area.layer === "aeroway") return area.kind === "helipad" || area.kind === "apron" || area.kind === "runway" || area.kind === "taxiway"
-      ? (index, e, nn) => { bare(index); setMaterial(b, index, area.kind === "runway" ? "asphalt" : "concrete", 0.8 + 0.2 * fbm(e, nn, 30, b.seed + 68, 3), area.kind === "runway" ? [0.11, 0.11, 0.11] : [0.24, 0.235, 0.22]); } : null;
+      ? (index, e, nn) => { bare(index); setMaterial(b, index, area.kind === "runway" ? "runway" : "concrete", 0.8 + 0.2 * fbm(e, nn, 30, b.seed + 68, 3), area.kind === "runway" ? [0.11, 0.11, 0.11] : [0.24, 0.235, 0.22]); } : null;
     if (area.layer === "transportation") return (index, e, nn) => { bare(index); setMaterial(b, index, "concrete", 0.85 + 0.25 * grain(b, e, nn, 1.5, 12), [0.24, 0.23, 0.215]); };
     if (area.layer === "park") return null; // a boundary, not a surface: what grows there is in landcover
     switch (area.kind) {
@@ -1026,6 +1054,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number): number {
       case "sand": return (index, e, nn) => { bare(index); setMaterial(b, index, "sand", 0.85 + 0.3 * fbm(e, nn, 20, b.seed + 69, 4)); };
       case "rock": case "quarry": return (index, e, nn) => { bare(index); setMaterial(b, index, "rock", 0.75 + 0.5 * fbm(e, nn, 10, b.seed + 69, 4), [0.17, 0.152, 0.13]); };
       case "residential": case "suburb": case "quarter": case "neighbourhood": return garden;
+      case "industrial": case "railway": return yard(area);
       default: return PAVED_USE.has(area.kind) ? paved : LAWN_USE.has(area.kind) ? lawn : null;
     }
   };
@@ -1101,7 +1130,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number): number {
     const runway = line.kind === "runway", widthM = runway ? 45 : 18;
     if (runway || line.kind === "taxiway") segments(line.path, (e, nn, lengthM, headingRad, start) => forBox(b, e, nn, lengthM + 1, widthM, headingRad, (index, along, across, ce, cn) => {
       bare(index);
-      setMaterial(b, index, "asphalt", 0.9 + 0.3 * fbm(ce, cn, 25, b.seed + 68, 3) - (runway && Math.abs(across) < 6 ? 0.2 : 0), [0.12, 0.12, 0.12]);
+      setMaterial(b, index, "runway", 0.9 + 0.3 * fbm(ce, cn, 25, b.seed + 68, 3) - (runway && Math.abs(across) < 6 ? 0.2 : 0), [0.12, 0.12, 0.12]);
       if (runway && (Math.abs(across) < 0.5 && (start + along + lengthM / 2) % 50 < 30 || Math.abs(Math.abs(across) - widthM / 2 + 1.5) < 0.5)) paint(b, index, ROAD_PAINT, Math.min(1, 0.9 / b.cellM));
     }));
   }
@@ -1248,6 +1277,8 @@ export interface MapSceneOptions extends Omit<SceneOptions, "kind" | "center"> {
   readonly timeS?: number;
   /** See SyntheticScene.anchorM. */
   readonly anchorM?: readonly [number, number];
+  /** Share of the lots in busy industrial and railway land with goods or vehicles on them, 0–1. Default YARDS. */
+  readonly yards?: number;
 }
 
 /**
@@ -1262,7 +1293,7 @@ export function generateMapScene(map: GroundMap, options: MapSceneOptions = {}):
   const [east, north] = options.anchorM ?? [0, 0];
   anchorE = east; anchorN = north;
   let datumM = 0;
-  try { datumM = buildMap(b, map, options.timeS ?? 0); } finally { anchorE = 0; anchorN = 0; }
+  try { datumM = buildMap(b, map, options.timeS ?? 0, options.yards ?? YARDS); } finally { anchorE = 0; anchorN = 0; }
   return { ...finishScene(b, "map", map.center), anchorM: [east, north], datumM };
 }
 

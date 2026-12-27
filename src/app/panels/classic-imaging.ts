@@ -132,7 +132,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     targetId: select(targetField()).value, targetName: select(targetField()).value === ANY_PLACE ? PLACES.find(item => item.place === input("img-place").value.trim())?.name ?? input("img-place").value.trim() : nameIn(targetField()),
     place: input("img-place").value, sizeM: readNumber("img-size"), sensorFov: matchable() && input("img-sensor-fov").checked,
   });
-  const ground = (): Ground => ({ kind: select("img-scene").value as Ground["kind"], seed: Math.round(readNumber("img-seed")) });
+  const ground = (): Ground => ({ kind: select("img-scene").value as Ground["kind"], seed: Math.round(readNumber("img-seed")), yards: readNumber("img-yards") / 100 });
 
   let txSeen = "";
   const populateReceivers = (): void => {
@@ -178,11 +178,23 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     showObjRow();
   };
 
-  const showObjRow = (): void => { element("img-nei-obj-row").style.display = select("img-nei-model").value === "obj" ? "block" : "none"; };
+  const showObjRow = (): void => { element("img-nei-obj-row").style.display = select("img-nei-model").value === "obj" ? "block" : "none"; element("img-nei-finish").style.display = select("img-nei-model").value === "spaceplane" ? "" : "none"; };
+
+  /** Three shares of light, red, green and blue, given in percent. */
+  const readRgb = (id: string): [number, number, number] => {
+    const parts = input(id).value.split(/[\s,;]+/).filter(Boolean).map(Number);
+    if (parts.length !== 3 || !parts.every(part => part >= 0 && part <= 100)) throw new Error(`${input(id).labels?.[0]?.textContent?.replace(/:$/, "") ?? id}: three numbers from 0 to 100.`);
+    return parts.map(part => part / 100) as [number, number, number];
+  };
 
   const neiModel = (): NeiModel => {
     const choice = select("img-nei-model").value;
-    if (choice === "spaceplane") return { kind: "spaceplane" };
+    if (choice === "spaceplane") return {
+      kind: "spaceplane", options: {
+        finishes: { whiteTile: readRgb("img-nei-white"), blackTile: readRgb("img-nei-black"), wingTop: readRgb("img-nei-wing"), radiator: readRgb("img-nei-radiator"), bayLiner: readRgb("img-nei-liner"), solarCell: readRgb("img-nei-cell"), arrayFrame: readRgb("img-nei-array-frame") },
+        arrayBoom: select("img-nei-boom").value as "edge" | "middle", payloadFinish: select("img-nei-payload").value as "foil" | "matte", noseCapM: readNumber("img-nei-nose"),
+      },
+    };
     const target = earthSatellites().find(satellite => satellite.id === select("img-nei-target").value);
     if (choice === "shape") {
       if (!target?.shape) throw new Error(`${target?.name ?? "The target"} has no vehicle shape in the scenario. Pick another model.`);
@@ -459,7 +471,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const chip = await views.chipSoon();
     if (!chip) return false;
     status("Fetching the satellite photo…");
-    const made = await chip.still({ shot: lens, settings: cameraAt(lens, view), seed: ground().seed, center: place.position, looking: view, sizeM, mostPx: GPU_MOST_PX, timeS: time, anchorM: [0, 0] });
+    const made = await chip.still({ shot: lens, settings: cameraAt(lens, view), seed: ground().seed, yards: ground().yards, center: place.position, looking: view, sizeM, mostPx: GPU_MOST_PX, timeS: time, anchorM: [0, 0] });
     if (!made) return false;
     const { picture } = made;
     lastOptical = null;
@@ -491,6 +503,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     seed: Math.round(readNumber("img-nei-seed")),
     shadows: input("img-nei-shadows").checked,
     earthShine: input("img-nei-earthshine").checked,
+    seaReflectance: readRgb("img-nei-sea"), selfFill: readNumber("img-nei-fill") / 100, blackPoint: readNumber("img-nei-black-point") / 100,
   });
 
   const drawNei = (): void => {
@@ -538,6 +551,10 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
         windSpeedMS: readNumber("img-opt-wind"), crossRangeResolutionM: readNumber("img-sar-res"),
         weighting: select("img-sar-weighting").value as "hann" | "uniform", focus: select("img-sar-focus").value as "datum" | "terrain",
         combine: select("img-sar-combine").value as "incoherent" | "coherent", thermalNoise: input("img-sar-noise").checked,
+        surfaces: {
+          gammaDb: { water: readNumber("img-sar-water"), soil: readNumber("img-sar-soil"), rock: readNumber("img-sar-rock"), asphalt: readNumber("img-sar-asphalt"), concrete: readNumber("img-sar-concrete") },
+          waterPatchDb: readNumber("img-sar-water-patch"), walls: readNumber("img-sar-walls"), corners: readNumber("img-sar-corners") / 100,
+        },
       },
       minDb: readNumber("img-sar-min"), maxDb: readNumber("img-sar-max"),
     };

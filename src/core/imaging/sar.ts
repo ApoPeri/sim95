@@ -2,7 +2,7 @@ import type { Mission, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
 import { ecefToLocal, localFrame, missionPlatform, normalize3, rayBlocked, surfaceNormals, wallFacets, type PlatformTrack } from "./geometry.ts";
 import { gaussianSource } from "./optical.ts";
-import { MATERIAL, MATERIAL_NAMES, MATERIAL_PROPERTIES, seededRandom, valueNoise, type SyntheticScene } from "./scene.ts";
+import { MATERIAL, MATERIAL_NAMES, MATERIAL_PROPERTIES, type MaterialName, seededRandom, valueNoise, type SyntheticScene } from "./scene.ts";
 import { waterField, type WaterField } from "./ocean.ts";
 
 /**
@@ -81,7 +81,22 @@ export const SAR_BANDS = {
 
 export type SarCombine = "incoherent" | "coherent";
 
+/** How strongly the ground answers the radar. What is left out keeps its default. */
+export interface SarSurfaces {
+  /** Diffuse brightness of a material, gamma-naught, dB. Default: the material table's. */
+  readonly gammaDb?: Partial<Record<MaterialName, number>>;
+  /** Spread of the bright and dark patches on water, dB. Default: the material table's. */
+  readonly waterPatchDb?: number;
+  /** Strength of building walls: windows, ledges and balconies over a plain wall. */
+  readonly walls?: number;
+  /** Share of a perfect corner's echo where a wall meets the ground. */
+  readonly corners?: number;
+}
+/** Set against real images, like the brightness of the materials. */
+export const SAR_WALLS = 2, SAR_CORNERS = 0.02;
+
 export interface SarCollectionOptions {
+  readonly surfaces?: SarSurfaces;
   /** Wind at 10 m, m/s and clockwise from north: raises waves and sea clutter. */
   readonly windSpeedMS?: number;
   readonly windFromRad?: number;
@@ -307,7 +322,7 @@ interface Scatterer {
   readonly wallM: number;
 }
 
-/** Diffuse strength of water against wind speed, relative to the table's 3.5 m/s: −35, −28 and −20 dB at 40° for calm, light and fresh winds. */
+/** Diffuse strength of water against wind speed, relative to the table's 3.5 m/s, by the usual steps from calm (−35 dB) over light (−28) to fresh winds (−20). */
 export function windClutterDb(windSpeedMS: number): number {
   const points = [[1.5, -35], [3.5, -28], [8.5, -20], [15, -16]] as const;
   if (windSpeedMS <= points[0][0]) return points[0][1] + 28;
@@ -323,9 +338,9 @@ export function windClutterDb(windSpeedMS: number): number {
  * metres across, and gamma-distributed texture from cell to cell, so clutter times speckle is
  * K-distributed. The scheme and figures follow Truth Tracks' rfecho (MIT; docs/third-party-notices.md).
  */
-function clutterTexture(scene: SyntheticScene, seed: number): Float32Array {
+function clutterTexture(scene: SyntheticScene, seed: number, waterPatchDb: number | undefined): Float32Array {
   const n = scene.cells, texture = new Float32Array(n * n), gaussian = gaussianSource(seed), random = seededRandom(seed + 1);
-  const properties = MATERIAL_NAMES.map(name => MATERIAL_PROPERTIES[name].radarTexture);
+  const properties = MATERIAL_NAMES.map(name => ({ ...MATERIAL_PROPERTIES[name].radarTexture, ...(name === "water" && waterPatchDb !== undefined ? { patchDb: waterPatchDb } : {}) }));
   for (let iy = 0; iy < n; iy += 1) {
     for (let ix = 0; ix < n; ix += 1) {
       const index = iy * n + ix, material = scene.material[index]!, { patchDb, patchM, shape } = properties[material]!;
@@ -341,7 +356,7 @@ function clutterTexture(scene: SyntheticScene, seed: number): Float32Array {
   return texture;
 }
 
-function buildScatterers(scene: SyntheticScene, focus: "datum" | "terrain", seed: number, perCell: number, water: WaterField | null, texture: Float32Array | null): Scatterer[] {
+function buildScatterers(scene: SyntheticScene, focus: "datum" | "terrain", seed: number, perCell: number, water: WaterField | null, texture: Float32Array | null, walls: number): Scatterer[] {
   const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2;
   const normals = surfaceNormals(scene);
   const random = seededRandom(seed);
@@ -380,7 +395,7 @@ function buildScatterers(scene: SyntheticScene, focus: "datum" | "terrain", seed
       const z = wall.baseM + (level + random()) * heightM / levels;
       const along = (random() - 0.5) * cell;
       const e = wall.eastM + (wall.normalNorth !== 0 ? along : 0), nn = wall.northM + (wall.normalEast !== 0 ? along : 0);
-      scatterers.push({ e, n: nn, z, h: z - reference(footIndex), normal, material: scene.material[wall.highIndex]!, areaM2: cell * heightM / levels, strength: 1, ...unitComplex(), kind: "facade", wallM: 0 });
+      scatterers.push({ e, n: nn, z, h: z - reference(footIndex), normal, material: scene.material[wall.highIndex]!, areaM2: cell * heightM / levels, strength: walls, ...unitComplex(), kind: "facade", wallM: 0 });
     }
     scatterers.push({
       e: wall.eastM + wall.normalEast * 0.05, n: wall.northM + wall.normalNorth * 0.05, z: wall.baseM, h: wall.baseM - reference(footIndex),
@@ -414,7 +429,7 @@ function waterTilt(normal: Vector3, uT: Vector3, uR: Vector3): number {
 }
 
 /** Radar cross-section of a wall–ground dihedral per metre of wall, for a pair. */
-function dihedralRcs(scatterer: Scatterer, uT: Vector3, uR: Vector3, lambda: number): number {
+function dihedralRcs(scatterer: Scatterer, uT: Vector3, uR: Vector3, lambda: number, corners: number): number {
   const hT = Math.hypot(uT[0], uT[1]), hR = Math.hypot(uR[0], uR[1]);
   if (hT < 1e-6 || hR < 1e-6) return 0;
   // Both ends must be on the wall's open side, and the horizontal bisector near the wall normal.
@@ -429,7 +444,7 @@ function dihedralRcs(scatterer: Scatterer, uT: Vector3, uR: Vector3, lambda: num
   const radar = MATERIAL_PROPERTIES[MATERIAL_NAMES[scatterer.material]!].radar;
   // Peak per-metre RCS of a dihedral ~ 2π h² / λ · Fresnel, with an azimuth lobe a few degrees wide (rough walls).
   const lobe = Math.exp(-((offRad / (4 * DEG)) ** 2));
-  return Math.min(1e4, 2 * Math.PI * scatterer.wallM ** 2 / lambda * radar.fresnel * 0.05) * lobe * scatterer.areaM2;
+  return Math.min(1e4, 2 * Math.PI * scatterer.wallM ** 2 / lambda * radar.fresnel * corners) * lobe * scatterer.areaM2;
 }
 
 /** Adds one scatterer's point response, with carrier, over a pixel window. Kept small so the engine optimises it early. */
@@ -462,6 +477,16 @@ export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions
   if (options.receivers.length === 0) throw new RangeError("A SAR collection needs at least one receiver");
   if (options.receivers.length > 8) throw new RangeError("At most 8 receivers");
   if (options.crossRangeResolutionM !== undefined) inRange(options.crossRangeResolutionM, 0.1, 100, "crossRangeResolutionM");
+  const surfaces = options.surfaces ?? {}, { walls = SAR_WALLS, corners = SAR_CORNERS } = surfaces;
+  inRange(walls, 0, 100, "walls");
+  inRange(corners, 0, 1, "corners");
+  if (surfaces.waterPatchDb !== undefined) inRange(surfaces.waterPatchDb, 0, 20, "waterPatchDb");
+  // Diffuse brightness against the table's.
+  const brightness = MATERIAL_NAMES.map(name => {
+    const gammaDb = surfaces.gammaDb?.[name];
+    if (gammaDb !== undefined) inRange(gammaDb, -80, 20, `gammaDb of ${name}`);
+    return gammaDb === undefined ? 1 : 10 ** (gammaDb / 10) / MATERIAL_PROPERTIES[name].radar.gamma;
+  });
   const weighting = options.weighting ?? "hann";
   const focus = options.focus ?? "datum";
   const combine = options.combine ?? "incoherent";
@@ -479,7 +504,7 @@ export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions
   inRange(windSpeedMS, 0, 60, "windSpeedMS");
   const waterScale = 10 ** (windClutterDb(windSpeedMS) / 10);
   const water = waterField(scene, { windSpeedMS, windFromRad: options.windFromRad, timeS: ((options.timeUnixS % 86400) + 86400) % 86400 });
-  const scatterers = buildScatterers(scene, focus, seed + 11, perCell, water, options.texture ?? true ? clutterTexture(scene, seed + 31) : null);
+  const scatterers = buildScatterers(scene, focus, seed + 11, perCell, water, options.texture ?? true ? clutterTexture(scene, seed + 31, surfaces.waterPatchDb) : null, walls);
   const gaussian = gaussianSource(seed + 23);
   const pairImages: Float32Array[] = [];
   const complexImages: Float32Array[] = [];
@@ -505,9 +530,9 @@ export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions
     const visibleCache = new Map<number, boolean>();
     for (const s of scatterers) {
       let sigma: number;
-      if (s.kind === "dihedral") sigma = dihedralRcs(s, uT, uR, lambda);
-      else if (s.material === MATERIAL.water) sigma = bistaticSigma0(s.material, s.normal, uT, uR, waterScale * waterTilt(s.normal, uT, uR)) * s.areaM2 * s.strength;
-      else sigma = bistaticSigma0(s.material, s.normal, uT, uR) * s.areaM2 * s.strength;
+      if (s.kind === "dihedral") sigma = dihedralRcs(s, uT, uR, lambda, corners);
+      else if (s.material === MATERIAL.water) sigma = bistaticSigma0(s.material, s.normal, uT, uR, brightness[s.material]! * waterScale * waterTilt(s.normal, uT, uR)) * s.areaM2 * s.strength;
+      else sigma = bistaticSigma0(s.material, s.normal, uT, uR, brightness[s.material]!) * s.areaM2 * s.strength;
       if (!(sigma > 0)) continue;
       // Shadow: both the transmitter and the receiver must see the point.
       const key = Math.round((s.e + half) / scene.cellM) * 100003 + Math.round((s.n + half) / scene.cellM) * 7 + Math.round(s.z);

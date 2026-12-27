@@ -4,7 +4,7 @@ import { HEIGHT_BLOCK_CELLS, surfaceNormals } from "./geometry.ts";
 import { type GroundMap, type LocalPath, type TileId, tilePosition, tileToGeodetic } from "./ground-map.ts";
 import { waterField } from "./ocean.ts";
 import { wallHeading, wallId } from "./optical.ts";
-import { generateMapScene, MATERIAL } from "./scene.ts";
+import { generateMapScene, MATERIAL, YARDS } from "./scene.ts";
 
 /**
  * Real ground in pieces that fit together, for a view that slides over it.
@@ -74,6 +74,8 @@ export function tileZoomFor(latitudeRad: number, cellM: number, least = 6, most 
 
 export interface GroundTileOptions {
   readonly seed: number;
+  /** MapSceneOptions.yards. */
+  readonly yards?: number;
   /** Moves the traffic and the waves along, s. */
   readonly timeS: number;
   readonly windSpeedMS: number;
@@ -121,7 +123,7 @@ export const tileSceneSideM = (frame: TileFrame): number => frame.sizeM * TILE_S
 
 /** `map` covers tileSceneSideM about the tile's centre and has been through squareMap. */
 export function buildGroundTile(map: GroundMap, frame: TileFrame, options: GroundTileOptions): GroundTile {
-  const scene = generateMapScene(map, { sizeM: tileSceneSideM(frame), cells: TILE_SPAN, seed: options.seed, timeS: options.timeS, anchorM: frame.anchorM });
+  const scene = generateMapScene(map, { sizeM: tileSceneSideM(frame), cells: TILE_SPAN, seed: options.seed, yards: options.yards ?? YARDS, timeS: options.timeS, anchorM: frame.anchorM });
   const datum = scene.datumM ?? 0, normals = surfaceNormals(scene), n = TILE_CELLS;
   const water = waterField(scene, { windSpeedMS: options.windSpeedMS, windFromRad: options.windFromRad, fetchM: options.fetchM, timeS: options.timeS });
   const colour = new Uint8Array(n * n * 4), shape = new Float32Array(n * n * 4), made = new Uint16Array(n * n * 4), lamps = new Uint8Array(n * n * 4), heightM = new Float32Array(TILE_SPAN * TILE_SPAN);

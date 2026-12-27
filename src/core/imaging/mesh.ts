@@ -54,6 +54,8 @@ export const NEI_MATERIALS = {
   darkMetal: material("darkMetal", [0.12, 0.12, 0.12], 0.3, 0.35, { metallic: true }),
 } as const satisfies Record<string, NeiMaterial>;
 export type NeiMaterialName = keyof typeof NEI_MATERIALS;
+/** Diffuse reflectance of named materials, 0–1 in red, green and blue. */
+export type Finishes = Partial<Record<NeiMaterialName, readonly [number, number, number]>>;
 
 export interface TriangleMesh {
   /** Vertex positions, x, y, z interleaved, body frame, m. */
@@ -73,9 +75,15 @@ export class MeshBuilder {
   private readonly front: number[] = [];
   private readonly back: number[] = [];
   private readonly materials: NeiMaterial[] = [];
+  private readonly named: Readonly<Record<NeiMaterialName, NeiMaterial>>;
+
+  /** `finishes`: other colours for named materials. */
+  constructor(finishes: Finishes = {}) {
+    this.named = { ...NEI_MATERIALS, ...Object.fromEntries(Object.entries(finishes).map(([name, albedo]) => [name, { ...NEI_MATERIALS[name as NeiMaterialName], albedo }])) };
+  }
 
   material(value: NeiMaterial | NeiMaterialName): number {
-    const resolved = typeof value === "string" ? NEI_MATERIALS[value] : value;
+    const resolved = typeof value === "string" ? this.named[value] : value;
     let index = this.materials.indexOf(resolved);
     if (index < 0) {
       if (this.materials.length >= 255) throw new RangeError("A mesh may use at most 255 materials");
@@ -182,6 +190,7 @@ export function validateMesh(mesh: TriangleMesh, where = "mesh"): void {
 // --- Procedural spaceplane -------------------------------------------------------------------
 
 export interface SpaceplaneOptions {
+  readonly finishes?: Finishes;
   /** Payload-bay door opening, rad from closed (π: folded flat outward). */
   readonly doorOpenRad?: number;
   /** Rotation of the solar array about its boom (the body y axis), rad: 0 faces +z. */
@@ -301,7 +310,7 @@ export function spaceplaneMesh(options: SpaceplaneOptions = {}): TriangleMesh {
   const side = options.arraySide ?? 1;
   const arraySize = options.arraySizeM ?? 2.8;
   const middle = options.arrayBoom !== "edge", noseCapM = options.noseCapM ?? 0.9;
-  const b = new MeshBuilder();
+  const b = new MeshBuilder(options.finishes);
   const range = (from: number, to: number, steps: number) => Array.from({ length: steps + 1 }, (_, i) => mix(from, to, i / steps));
 
   // Fuselage skin, with stations bunched toward the round of the nose.

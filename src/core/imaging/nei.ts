@@ -130,6 +130,12 @@ export interface NeiRenderOptions {
   readonly windSpeedMS?: number;
   readonly shadows?: boolean;
   readonly earthShine?: boolean;
+  /** Reflectance of deep water in red, green and blue. Default NEI_SEA. */
+  readonly seaReflectance?: readonly [number, number, number];
+  /** Fill from interreflection between the vehicle's own surfaces, as a fraction of sunlight. Default NEI_SELF_FILL. */
+  readonly selfFill?: number;
+  /** The product's black point, as a fraction of white: delivered pictures clip the darkest tones. Default NEI_BLACK_POINT. */
+  readonly blackPoint?: number;
   readonly seed?: number;
   /** Detector noise alone. Default: seed. */
   readonly noiseSeed?: number;
@@ -170,15 +176,15 @@ const E0 = SOLAR_BAND_IRRADIANCE_1AU;
 const EARTH_ALBEDO_CLEAR = [0.06, 0.09, 0.16] as const;
 const CLOUD_ALBEDO = 0.75;
 const BACKGROUND_VISIBILITY_KM = 25;
-const OCEAN_REFLECTANCE = [0.0026, 0.0148, 0.073] as const;
+export const NEI_SEA = [0.0026, 0.0148, 0.073] as const;
 /** Exposure reference: a white surface of this albedo facing the Sun. */
 const WHITE_REFERENCE_ALBEDO = 0.75;
 /** Most extra gain for a target in Earth's shadow (lit by Earth-shine and the limb only). */
 const MAX_NIGHT_GAIN = 2000;
 /** Fill from interreflection between the vehicle's own surfaces, as a fraction of sunlight. */
-const SELF_FILL = 0.02;
+export const NEI_SELF_FILL = 0.02;
 /** The product's black point, as a fraction of white: delivered pictures clip the darkest tones. */
-const BLACK_POINT = 0.002;
+export const NEI_BLACK_POINT = 0.002;
 
 const dot3 = (a: Vector3, b: Vector3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub3 = (a: Vector3, b: Vector3): Vector3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -411,6 +417,10 @@ export function renderNei(options: NeiRenderOptions): NeiImage {
   inRange(cloudCover, 0, 1, "cloudCover");
   const wind = options.windSpeedMS ?? 6;
   inRange(wind, 0, 40, "windSpeedMS");
+  const { seaReflectance = NEI_SEA, selfFill = NEI_SELF_FILL, blackPoint = NEI_BLACK_POINT } = options;
+  for (const value of seaReflectance) inRange(value, 0, 1, "seaReflectance");
+  inRange(selfFill, 0, 1, "selfFill");
+  inRange(blackPoint, 0, 0.5, "blackPoint");
   const seed = options.seed ?? 1;
   const shadows = options.shadows ?? true;
   const earthShineOn = options.earthShine ?? true;
@@ -473,7 +483,7 @@ export function renderNei(options: NeiRenderOptions): NeiImage {
       const facingFront = dot3(hit.normal, db) < 0;
       const material = mesh.materials[(facingFront ? mesh.front : mesh.back)[hit.triangle]!]!;
       const geometric: Vector3 = facingFront ? hit.normal : scale3(hit.normal, -1);
-      shadeSurface(material, geometric, p, scale3(db, -1), sunBody, nadirBody, irradiance, earthShine, targetLit, shadows ? bvh : null, seed, shade);
+      shadeSurface(material, geometric, p, scale3(db, -1), sunBody, nadirBody, irradiance, earthShine, targetLit, shadows ? bvh : null, seed, selfFill, shade);
       const o = (j * S + i) * 3;
       target[o] = shade[0]!; target[o + 1] = shade[1]!; target[o + 2] = shade[2]!;
       mask[j * S + i] = 1;
@@ -481,7 +491,7 @@ export function renderNei(options: NeiRenderOptions): NeiImage {
   }
 
   // Background behind the target, then its smear during the exposure.
-  const background = renderBackground(S, directionFor, O, sunDir, irradiance, scene.timeUnixS, cloudCover, wind, seed);
+  const background = renderBackground(S, directionFor, O, sunDir, irradiance, scene.timeUnixS, cloudCover, wind, seed, seaReflectance);
   const smear = backgroundSmear(scene, forward, right, up, sensor.exposureS, subIfov);
   const smeared = smearBackground(background.radiance, S, smear[0], smear[1]);
   const composite = new Float32Array(S * S * 3);
@@ -549,7 +559,7 @@ export function renderNei(options: NeiRenderOptions): NeiImage {
   const white = sensor.exposureLevel * maxDn * 1.15;
   const rgb = new Uint8ClampedArray(pixels * 3);
   for (let index = 0; index < pixels * 3; index += 1) {
-    const linear = clamp((dn[index]! / white - BLACK_POINT) / (1 - BLACK_POINT), 0, 1);
+    const linear = clamp((dn[index]! / white - blackPoint) / (1 - blackPoint), 0, 1);
     rgb[index] = Math.round(255 * (linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055));
   }
   const product = sensor.jpegQuality > 0 ? jpegRoundTrip(rgb, frame, frame, sensor.jpegQuality, sensor.bands === "pan") : rgb;
@@ -581,7 +591,7 @@ export function renderNei(options: NeiRenderOptions): NeiImage {
 /** At-sensor radiance (r, g, b) of a target surface point, body frame. */
 function shadeSurface(
   material: TriangleMesh["materials"][number], geometric: Vector3, point: Vector3, view: Vector3, sun: Vector3, nadir: Vector3,
-  irradiance: readonly number[], earthShine: readonly number[], lit: boolean, bvh: MeshBvh | null, seed: number, out: Float64Array,
+  irradiance: readonly number[], earthShine: readonly number[], lit: boolean, bvh: MeshBvh | null, seed: number, selfFill: number, out: Float64Array,
 ): void {
   let normal = geometric;
   if (material.crinkle) {
@@ -631,14 +641,14 @@ function shadeSurface(
     // Earth-shine is broad: diffuse plus a dull share of the specular reflectance.
     const fill = earthShine[band]! * earthWeight * (diffuse + (material.metallic ? 0.5 * albedo : 0)) / Math.PI
       // Light scattered off the vehicle's own sunlit surfaces, as a weak uniform fill.
-      + (lit ? irradiance[band]! * SELF_FILL * (diffuse + (material.metallic ? 0.3 * albedo : 0)) / Math.PI : 0);
+      + (lit ? irradiance[band]! * selfFill * (diffuse + (material.metallic ? 0.3 * albedo : 0)) / Math.PI : 0);
     out[band] = direct + fill;
   }
 }
 
 function renderBackground(
   size: number, directionFor: (i: number, j: number) => Vector3, origin: Vector3, sun: Vector3, irradiance: readonly number[],
-  timeUnixS: number, cloudCover: number, windSpeedMS: number, seed: number,
+  timeUnixS: number, cloudCover: number, windSpeedMS: number, seed: number, seaReflectance: readonly number[],
 ): Background {
   const radiance = new Float32Array(size * size * 3);
   const kind = new Uint8Array(size * size);
@@ -704,7 +714,7 @@ function renderBackground(
         const e0 = irradiance[band]!;
         const beam = muS > 0 ? e0 * Math.exp(-tau[band]! * airMass(Math.asin(muS))) : 0;
         const sky = e0 * effective * (1 - Math.exp(-scattering[band]! * sunMass)) * 0.5 * twilight;
-        const ocean = OCEAN_REFLECTANCE[band]! * sea / Math.PI * (beam * Math.max(0, muS) + sky) + glint * beam + 0.02 * sky / Math.PI;
+        const ocean = seaReflectance[band]! * sea / Math.PI * (beam * Math.max(0, muS) + sky) + glint * beam + 0.02 * sky / Math.PI;
         const cloudTop = CLOUD_ALBEDO * cloudTexture / Math.PI * (e0 * Math.max(0, muS) * Math.exp(-0.3 * tau[band]! * sunMass) + 2 * sky);
         const surface = ocean * (1 - cloud) + cloudTop * cloud;
         const phaseAlbedo = (rayleigh[band]! * rayleighPhase + 0.9 * aerosol[band]! * aerosolPhase) / tau[band]!;

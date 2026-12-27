@@ -109,3 +109,23 @@ test("water cut at a tile's edge lies at one level, whatever the terrain under e
   for (let index = 0; index < scene.material.length; index += 1) if (scene.material[index] === MATERIAL.water) levels.add(scene.surfaceM[index]!);
   assert.equal(levels.size, 1);
 });
+
+test("busy industrial land has goods and vehicles in its yards, empty industrial land and mines have none, and runways are smooth", () => {
+  const made = (buildings: number, yards?: number) => {
+    // Small buildings in a far corner of the tile, out of the scene: they only say how busy the place is.
+    const features = groundFeatures(encodeVectorTile([
+      { layer: "landuse", type: 3, tags: { class: "industrial" }, paths: [box(0, 0, 190)] },
+      { layer: "aeroway", type: 3, tags: { class: "runway" }, paths: [box(170, 170, 15)] },
+      { layer: "building", type: 3, tags: { render_height: 6 }, paths: Array.from({ length: buildings }, (_, k) => box(-1000 + 12 * (k % 40), 800 + 12 * Math.floor(k / 40), 4)) },
+    ]), tile, center, 400);
+    return generateMapScene(level(features), { sizeM: 400, cells: 400, seed: 3, ...(yards === undefined ? {} : { yards }) });
+  };
+  const metal = (scene: ReturnType<typeof made>) => scene.material.reduce((sum, value) => sum + (value === MATERIAL.metal ? 1 : 0), 0) / scene.material.length;
+  const busy = made(400), km2 = (metresPerUnit * 4096 / 1000) ** 2;
+  assert.ok(400 / km2 > 120 / 2 && metal(busy) > 0.1, `metal over ${(100 * metal(busy)).toFixed(1)}% of a busy place`);
+  assert.ok(metal(made(Math.floor(29 * km2))) < 0.01, "too few buildings for a yard");
+  assert.equal(metal(made(400, 0)), 0, "switched off");
+  assert.ok(metal(made(400, 1)) > metal(busy));
+  assert.equal(busy.material[Math.floor(370 * 400 + 370)], MATERIAL.runway);
+  for (let index = 0; index < busy.surfaceM.length; index += 1) if (busy.material[index] === MATERIAL.metal) assert.ok(busy.surfaceM[index]! - busy.terrainM[index]! < 5.3, "stacks of at most two");
+});

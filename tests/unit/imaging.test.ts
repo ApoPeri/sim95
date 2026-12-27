@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
 import { directionFromElevationAzimuth, elevationAzimuth, type PlatformTrack } from "../../src/core/imaging/geometry.ts";
 import { airMass, lightingRegime, renderOptical, opticalToRgba } from "../../src/core/imaging/optical.ts";
-import { bistaticSigma0, simulateSar, SPEED_OF_LIGHT_M_S, type SarCollectionOptions } from "../../src/core/imaging/sar.ts";
-import { generateScene, MATERIAL, SCENE_KINDS, type SyntheticScene } from "../../src/core/imaging/scene.ts";
+import { NEI_MATERIALS } from "../../src/core/imaging/mesh.ts";
+import { NEI_BLACK_POINT, NEI_SEA, NEI_SELF_FILL } from "../../src/core/imaging/nei.ts";
+import { bistaticSigma0, SAR_CORNERS, SAR_WALLS, simulateSar, SPEED_OF_LIGHT_M_S, type SarCollectionOptions, type SarSurfaces } from "../../src/core/imaging/sar.ts";
+import { generateScene, MATERIAL, MATERIAL_PROPERTIES, SCENE_KINDS, type SyntheticScene, YARDS } from "../../src/core/imaging/scene.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 
 const DEG = Math.PI / 180;
@@ -111,6 +114,38 @@ test("SAR image is calibrated in sigma-nought", () => {
   }
   const measured = sum / count;
   assert.ok(Math.abs(10 * Math.log10(measured / expected)) < 1, `measured ${measured}, expected ${expected}`);
+});
+
+test("SAR surfaces: brightness, walls and corners can be set, and what is left out keeps its default", () => {
+  const mean = (scene: SyntheticScene, surfaces?: SarSurfaces) => {
+    const { sigma0 } = simulateSar(scene, { ...monostaticCase(), seed: 9, ...(surfaces ? { surfaces } : {}) });
+    return 10 * Math.log10(sigma0.reduce((sum, value) => sum + value, 0) / sigma0.length);
+  };
+  const grass = flatScene("grass", 64, 160), table = 10 * Math.log10(MATERIAL_PROPERTIES.grass.radar.gamma);
+  assert.ok(Math.abs(mean(grass, { gammaDb: { grass: table } }) - mean(grass)) < 1e-6);
+  assert.ok(Math.abs(mean(grass, { gammaDb: { grass: table + 6 } }) - mean(grass) - 6) < 0.01);
+  assert.equal(mean(grass, { gammaDb: { water: 0 } }), mean(grass), "other materials stay as they are");
+  const block = flatScene("grass", 64, 160);
+  for (let iy = 24; iy < 40; iy += 1) for (let ix = 24; ix < 40; ix += 1) { block.surfaceM[iy * 64 + ix] = 20; block.material[iy * 64 + ix] = MATERIAL.concrete; }
+  assert.equal(mean(block, { walls: SAR_WALLS, corners: SAR_CORNERS }), mean(block));
+  assert.ok(mean(block, { walls: 100 }) > mean(block) + 0.5 && mean(block, { corners: 0.5 }) > mean(block) + 0.5);
+  assert.throws(() => mean(grass, { corners: 2 }), /corners/);
+  assert.throws(() => mean(grass, { gammaDb: { grass: Number.NaN } }), /grass/);
+});
+
+test("the imaging window starts with the tuned values", () => {
+  const page = readFileSync(new URL("../../web/layout.html", import.meta.url), "utf8");
+  const shown = (id: string) => { const tag = page.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))?.[0]; assert.ok(tag, id); return tag.match(/ value="([^"]*)"/)![1]!; };
+  for (const name of ["water", "soil", "rock", "asphalt", "concrete"] as const) assert.ok(Math.abs(Number(shown(`img-sar-${name}`)) - 10 * Math.log10(MATERIAL_PROPERTIES[name].radar.gamma)) < 0.03, name);
+  assert.equal(Number(shown("img-sar-water-patch")), MATERIAL_PROPERTIES.water.radarTexture.patchDb);
+  assert.equal(Number(shown("img-sar-walls")), SAR_WALLS);
+  assert.equal(Number(shown("img-sar-corners")) / 100, SAR_CORNERS);
+  assert.equal(Number(shown("img-yards")) / 100, YARDS);
+  const rgb = (id: string) => shown(id).split(",").map(part => Math.round(Number(part) * 1000) / 1e5);
+  for (const [id, name] of [["white", "whiteTile"], ["black", "blackTile"], ["wing", "wingTop"], ["radiator", "radiator"], ["liner", "bayLiner"], ["cell", "solarCell"], ["array-frame", "arrayFrame"]] as const) assert.deepEqual(rgb(`img-nei-${id}`), [...NEI_MATERIALS[name].albedo], name);
+  assert.deepEqual(rgb("img-nei-sea"), [...NEI_SEA]);
+  assert.equal(Number(shown("img-nei-fill")) / 100, NEI_SELF_FILL);
+  assert.equal(Number(shown("img-nei-black-point")) / 100, NEI_BLACK_POINT);
 });
 
 test("SAR bistatic and multistatic geometry", () => {

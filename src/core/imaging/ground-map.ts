@@ -12,7 +12,7 @@ import { ecefToLocal, localFrame } from "./geometry.ts";
 /** Rings or lines as flat east, north pairs, m. */
 export type LocalPath = Float32Array;
 
-export interface GroundArea { readonly layer: "water" | "landcover" | "landuse" | "park" | "aeroway" | "transportation"; readonly kind: string; readonly rings: readonly LocalPath[] }
+export interface GroundArea { readonly layer: "water" | "landcover" | "landuse" | "park" | "aeroway" | "transportation"; readonly kind: string; readonly rings: readonly LocalPath[]; /** Buildings of the whole map tile it came in, per km². */ readonly buildingsPerKm2?: number }
 /** `key` is the same for a feature wherever the scene is centred, so what is made up about it stays put. */
 export interface GroundBuilding { readonly key: number; readonly rings: readonly LocalPath[]; readonly heightM: number; readonly baseM: number }
 export interface GroundLine { readonly key: number; readonly layer: "transportation" | "waterway" | "aeroway"; readonly kind: string; readonly minor: boolean; readonly bridge: boolean; readonly path: LocalPath }
@@ -237,7 +237,9 @@ export function groundFeatures(bytes: Uint8Array, tile: TileId, center: Geodetic
   };
   const areas: GroundArea[] = [], buildings: GroundBuilding[] = [], lines: GroundLine[] = [];
   const number = (value: TagValue | undefined, fallback: number) => typeof value === "number" && Number.isFinite(value) ? value : fallback;
-  for (const feature of decodeVectorTile(bytes, MAP_LAYERS)) {
+  const features = decodeVectorTile(bytes, MAP_LAYERS), sideKm = 40075 * Math.cos(center.latitudeRad) / 2 ** tile.z;
+  const buildingsPerKm2 = features.reduce((sum, item) => sum + (item.type === 3 && item.layer === "building" ? item.paths.length : 0), 0) / sideKm ** 2;
+  for (const feature of features) {
     const { layer, tags } = feature;
     if (feature.type === 1 || tags.brunnel === "tunnel" || tags.indoor === 1) continue;
     if (feature.type === 3 && layer === "building") {
@@ -254,7 +256,7 @@ export function groundFeatures(bytes: Uint8Array, tile: TileId, center: Geodetic
     if (paths.length === 0) continue;
     const kind = String(tags.subclass && layer === "landcover" ? tags.class ?? tags.subclass : tags.class ?? "");
     if (feature.type === 3) {
-      if (layer !== "waterway") areas.push({ layer: layer as GroundArea["layer"], kind, rings: paths });
+      if (layer !== "waterway") areas.push({ layer: layer as GroundArea["layer"], kind, rings: paths, buildingsPerKm2 });
     } else if (layer === "transportation" || layer === "waterway" || layer === "aeroway") {
       for (const { key, path } of kept) lines.push({ key, layer, kind, minor: tags.ramp === 1 || tags.service !== undefined, bridge: tags.brunnel === "bridge", path });
     }

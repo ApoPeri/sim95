@@ -5620,9 +5620,36 @@ help()</textarea
                   <div class="form-group" style="flex: 1"><label>Seed:</label><input type="number" id="img-nei-seed" value="1" min="1" max="9999" step="1" /></div>
                   <div class="form-group" style="flex: 1"><label>Max range (km):</label><input type="number" id="img-nei-max-range" value="300" min="5" max="5000" step="10" title="Next Opportunity looks for the target within this range, sunlit and seen from its lit side" /></div>
                 </div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Sea (R, G, B %):</label><input type="text" id="img-nei-sea" value="0.26, 1.48, 7.3" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label>Fill light (%):</label><input type="number" id="img-nei-fill" value="2" min="0" max="100" step="0.5" /></div>
+                  <div class="form-group" style="flex: 1"><label>Black point (%):</label><input type="number" id="img-nei-black-point" value="0.2" min="0" max="50" step="0.1" /></div>
+                </div>
                 <label><input type="checkbox" id="img-nei-shadows" checked /> Shadows</label>
                 <label style="margin-left: 6px"><input type="checkbox" id="img-nei-earthshine" checked /> Earth-shine</label>
                 <button class="btn" id="btn-img-nei-obj" type="button" style="margin-left: 6px; font-size: 10px" title="Download the target model as OBJ, e.g. to edit it in Blender">Model OBJ...</button>
+              </fieldset>
+              <fieldset id="img-nei-finish" data-more>
+                <legend>Spaceplane finish (R, G, B %)</legend>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>White tiles:</label><input type="text" id="img-nei-white" value="74, 66, 57" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label>Black tiles:</label><input type="text" id="img-nei-black" value="1.9, 3.4, 4.5" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label>Wing tops:</label><input type="text" id="img-nei-wing" value="1.3, 1.8, 2.2" style="width: 100%" /></div>
+                </div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Radiators:</label><input type="text" id="img-nei-radiator" value="79, 72, 61" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label>Bay lining:</label><input type="text" id="img-nei-liner" value="20, 15, 6.5" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label>Solar cells:</label><input type="text" id="img-nei-cell" value="0.3, 0.35, 0.4" style="width: 100%" /></div>
+                </div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Array frame:</label><input type="text" id="img-nei-array-frame" value="2.5, 2.5, 2.7" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label>Array boom:</label><select id="img-nei-boom" style="width: 100%"><option value="middle" selected>Middle</option><option value="edge">Edge</option></select></div>
+                  <div class="form-group" style="flex: 1"><label>Payload:</label><select id="img-nei-payload" style="width: 100%"><option value="matte" selected>Matte</option><option value="foil">Gold foil</option></select></div>
+                </div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Nose cap (m):</label><input type="number" id="img-nei-nose" value="0.9" min="0" max="3" step="0.1" /></div>
+                  <div style="flex: 2"></div>
+                </div>
               </fieldset>
             </div>
             <div id="img-optical-controls">
@@ -5722,11 +5749,29 @@ help()</textarea
                 </div>
                 <label><input type="checkbox" id="img-sar-noise" checked /> Receiver noise (NESZ)</label>
               </fieldset>
+              <fieldset data-more>
+                <legend>Surfaces</legend>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Water (dB):</label><input type="number" id="img-sar-water" value="-24.2" min="-60" max="10" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label>Patches (dB):</label><input type="number" id="img-sar-water-patch" value="4" min="0" max="15" step="0.5" /></div>
+                  <div class="form-group" style="flex: 1"><label>Soil (dB):</label><input type="number" id="img-sar-soil" value="-14" min="-60" max="10" step="0.1" /></div>
+                </div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Rock (dB):</label><input type="number" id="img-sar-rock" value="-12" min="-60" max="10" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label>Asphalt (dB):</label><input type="number" id="img-sar-asphalt" value="-17.2" min="-60" max="10" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label>Concrete (dB):</label><input type="number" id="img-sar-concrete" value="-12" min="-60" max="10" step="0.1" /></div>
+                </div>
+                <div style="display: flex; gap: 4px">
+                  <div class="form-group" style="flex: 1"><label>Walls (×):</label><input type="number" id="img-sar-walls" value="2" min="0" max="20" step="0.5" /></div>
+                  <div class="form-group" style="flex: 1"><label>Corners (%):</label><input type="number" id="img-sar-corners" value="2" min="0" max="100" step="0.5" /></div>
+                </div>
+              </fieldset>
             </div>
             <fieldset id="img-extent" data-more>
               <legend>Scene</legend>
               <div style="display: flex; gap: 4px">
                 <div class="form-group" style="flex: 1"><label>Seed:</label><input type="number" id="img-seed" value="1" min="1" max="9999" step="1" /></div>
+                <div class="form-group" style="flex: 1"><label>Yards in use (%):</label><input type="number" id="img-yards" value="75" min="0" max="100" step="5" /></div>
               </div>
             </fieldset>
             <fieldset id="img-video-options" data-more>

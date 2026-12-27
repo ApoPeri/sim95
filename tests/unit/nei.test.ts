@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { WGS84_SEMI_MAJOR_AXIS_M } from "../../src/core/constants.ts";
 import {
-  buildBvh, intersectBvh, meshBounds, meshToObj, parseObj, spaceplaneMesh, validateMesh, vehicleShapeMesh,
+  buildBvh, intersectBvh, meshBounds, meshToObj, NEI_MATERIALS, parseObj, spaceplaneMesh, validateMesh, vehicleShapeMesh,
 } from "../../src/core/imaging/mesh.ts";
 import {
-  findNeiOpportunity, inEarthShadow, jpegRoundTrip, neiGeometry, neiSceneFromMission, neiToRgba, renderNei, targetBodyAxes,
+  findNeiOpportunity, inEarthShadow, jpegRoundTrip, NEI_BLACK_POINT, NEI_SEA, NEI_SELF_FILL, neiGeometry, neiSceneFromMission, neiToRgba, renderNei, targetBodyAxes,
   WORLDVIEW_CLASS_SENSOR, type NeiScene,
 } from "../../src/core/imaging/nei.ts";
 import { parseMission } from "../../src/core/scenario/mission.ts";
@@ -162,6 +162,18 @@ test("NEI render: deterministic, target centred, Earth behind, no text", () => {
   assert.equal(rgba.width, 192);
   assert.equal(rgba.rgba.length, 192 * 192 * 4);
   assert.throws(() => renderNei({ ...options, sensor: { ...WORLDVIEW_CLASS_SENSOR, bits: 4 } }), /bits/);
+});
+
+test("NEI finishes, sea, fill light and black point can be set, and change nothing where they repeat the defaults", () => {
+  const render = (options: Partial<Parameters<typeof renderNei>[0]> = {}) => renderNei({ scene: overhead(), model: { kind: "spaceplane" }, frameSizePx: 48, oversample: 1, sensor: { noise: false }, cloudCover: 0, ...options });
+  const plain = render(), sum = (image: typeof plain, on: boolean) => image.rgb.reduce((total, value, index) => total + ((image.coverage[Math.floor(index / 3)]! > 0.5) === on ? value : 0), 0);
+  const same = render({ model: { kind: "spaceplane", options: { finishes: { whiteTile: NEI_MATERIALS.whiteTile.albedo } } }, seaReflectance: NEI_SEA, selfFill: NEI_SELF_FILL, blackPoint: NEI_BLACK_POINT });
+  assert.deepEqual(same.rgb, plain.rgb);
+  const dark = render({ model: { kind: "spaceplane", options: { finishes: { whiteTile: [0, 0, 0], radiator: [0, 0, 0] } } } });
+  assert.ok(sum(dark, true) < sum(plain, true));
+  assert.ok(sum(render({ seaReflectance: [0.2, 0.2, 0.2] }), false) > sum(plain, false));
+  assert.ok(sum(render({ blackPoint: 0.1 }), true) < sum(plain, true));
+  assert.throws(() => render({ selfFill: 2 }), /selfFill/);
 });
 
 test("JPEG-style compression: quality 100 is near lossless, flat areas stay flat", () => {
