@@ -211,6 +211,7 @@ body.simple [data-advanced]:not(.panel-tab.active), .fewer-options [data-more] {
 body.embed .live-view { display: none; }
 
 #img-places { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 6px 0 4px; }
+#img-places[hidden] { display: none; }
 #img-places .btn { width: 100%; }
 #img-places [aria-pressed="true"] { font-weight: bold; border-color: #000 #fff #fff #000; box-shadow: inset 1px 1px var(--win95-dark); background: var(--checkerboard); }
 #img-canvas { touch-action: none; }
@@ -218,6 +219,12 @@ body.embed .live-view { display: none; }
 #img-canvas.movable:active { cursor: grabbing; }
 #img-layout { display: flex; gap: 8px; padding: 8px; background: var(--win95-bg); color: #000; font-size: 11px; }
 #img-setup { width: 290px; flex: none; }
+[aria-modal="true"] .window-titlebar { touch-action: none; user-select: none; }
+@media (min-width: 721px) and (min-height: 600px) {
+  /* The picture stays in sight while the settings scroll. */
+  #imaging-modal .window-titlebar { position: sticky; top: 0; z-index: 2; }
+  #img-setup + div { position: sticky; top: 28px; align-self: flex-start; }
+}
 @media (max-width: 720px) {
   /* The picture first, its settings under it. */
   #img-layout { flex-direction: column-reverse; }

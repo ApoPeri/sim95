@@ -713,6 +713,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     mode = next;
     element("img-scene-controls").style.display = next === "nei" ? "none" : "block";
     for (const row of element("imaging-modal").querySelectorAll<HTMLElement>("[data-mode]")) row.hidden = row.dataset.mode !== next;
+    element("img-places").hidden = next === "nei";
     element("img-optical-controls").style.display = next === "optical" ? "block" : "none";
     element("img-sar-controls").style.display = next === "sar" ? "block" : "none";
     element("img-nei-controls").style.display = next === "nei" ? "block" : "none";

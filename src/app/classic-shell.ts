@@ -1,4 +1,5 @@
 import { isSimple } from "./detail-level.ts";
+import { createDialogs } from "./dialogs.ts";
 import { download, element, errorText, text } from "./dom.ts";
 
 export function createClassicShell(signal: AbortSignal) {
@@ -41,12 +42,9 @@ export function createClassicShell(signal: AbortSignal) {
     node.dataset.parity = "ready";
     node.addEventListener("click", () => attempt(action), eventOptions);
   };
+  const dialogs = createDialogs(eventOptions.signal);
   const openModal = (id: string): void => {
-    const modal = element(id);
-    modal.style.display = "flex";
-    modal.setAttribute("role", "dialog");
-    modal.setAttribute("aria-modal", "true");
-    modal.querySelector<HTMLElement>("button, textarea, input, [tabindex]")?.focus();
+    dialogs.open(element(id));
   };
   const closeMenus = (): void => {
     for (const menu of document.querySelectorAll<HTMLElement>(".menu-item.open")) {
@@ -132,6 +130,30 @@ export function createClassicShell(signal: AbortSignal) {
       node.click();
     }, eventOptions);
   }
+  // Arrow keys go along the menu bar, a menu and the tabs.
+  document.addEventListener("keydown", event => {
+    const node = event.target instanceof Element ? event.target.closest<HTMLElement>(".menu-item, .menu-dropdown-item, .context-menu-item, .panel-tab") : null;
+    if (!node || event.ctrlKey || event.metaKey || event.altKey || !/^(Arrow(Up|Down|Left|Right)|Home|End)$/.test(event.key)) return;
+    const seen = (nodes: Iterable<HTMLElement>) => [...nodes].filter(item => item.getClientRects().length > 0 && !item.classList.contains("disabled") && item.getAttribute("aria-disabled") !== "true");
+    const step = (nodes: readonly HTMLElement[], from: HTMLElement, by: number) => nodes[(nodes.indexOf(from) + by + nodes.length) % nodes.length];
+    const along = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0, down = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    const bar = node.closest<HTMLElement>(".menu-item"), open = (menu: HTMLElement) => { closeMenus(); menu.classList.add("open"); menu.setAttribute("aria-expanded", "true"); };
+    if (node.matches(".panel-tab")) {
+      const tab = along ? step(seen(document.querySelectorAll<HTMLElement>(".panel-tab")), node, along) : undefined;
+      if (!tab) return;
+      tab.click(); tab.focus();
+    } else if (bar && along) {
+      const next = step(seen(document.querySelectorAll<HTMLElement>(".menu-item")), bar, along)!;
+      if (bar.classList.contains("open")) open(next);
+      (node === bar ? next : seen(next.querySelectorAll<HTMLElement>(".menu-dropdown-item"))[0] ?? next).focus();
+    } else if (!along) {
+      if (node === bar && down) open(bar);
+      const items = seen((node.closest(".context-menu") ?? bar!).querySelectorAll<HTMLElement>(".menu-dropdown-item, .context-menu-item"));
+      (event.key === "Home" || node === bar && down > 0 ? items[0] : event.key === "End" || node === bar ? items.at(-1) : step(items, node, down))?.focus();
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, eventOptions);
   for (const node of document.querySelectorAll<HTMLElement>(".menu-item")) {
     node.setAttribute("aria-haspopup", "true");
     node.setAttribute("aria-expanded", "false");
@@ -171,10 +193,13 @@ export function createClassicShell(signal: AbortSignal) {
   const shortcuts: Record<string, string> = { o: "open", s: "save", d: "duplicate", z: "undo", y: "redo", a: "selectall" };
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") {
-      if (document.body.classList.contains("focus-mode")) focusMode(false);
+      // One thing at a time, the newest first.
+      const menu = document.querySelector<HTMLElement>(".menu-item.open"), menus = menu !== null || [...document.querySelectorAll<HTMLElement>(".context-menu")].some(node => node.style.display === "block");
       closeMenus();
-      for (const modal of document.querySelectorAll<HTMLElement>('[aria-modal="true"]')) modal.style.display = "none";
-      hideTour();
+      if (menu?.contains(document.activeElement)) menu.focus();
+      if (menus || dialogs.closeTop()) { event.stopImmediatePropagation(); return; }
+      if (tourStep >= 0) hideTour();
+      else if (document.body.classList.contains("focus-mode")) focusMode(false);
       return;
     }
     const editing = event.target instanceof Element && Boolean(event.target.closest("input, textarea, select, [contenteditable=true]"));
@@ -213,7 +238,10 @@ export function createClassicShell(signal: AbortSignal) {
     ["sweep-modal", ["sweep-modal-close"]],
   ] as const) {
     for (const close of targets) bind(close, () => { element(id).style.display = "none"; });
-    element(id).addEventListener("click", event => { if (event.target === element(id)) element(id).style.display = "none"; }, eventOptions);
+    // A click beside the window, but not the end of a drag that began in it.
+    let beside = false;
+    element(id).addEventListener("pointerdown", event => { beside = event.target === element(id); }, eventOptions);
+    element(id).addEventListener("click", event => { if (beside && event.target === element(id)) element(id).style.display = "none"; }, eventOptions);
   }
   bind("results-expand-btn", () => { text("results-modal-output", element("analysis-output").textContent ?? ""); openModal("results-modal"); });
   // Every boxed group (fieldset) in the side-panel tabs folds from its title. The state is
