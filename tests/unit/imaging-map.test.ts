@@ -157,13 +157,25 @@ test("pale desert is sand, and only what is bluish on the day map is ice", () =>
   for (const region of [[0.84, 0.89, 0.94], [0.94, 0.95, 0.96], [0.86, 0.87, 0.9]] as [number, number, number][]) { const [red, , blue] = mean(region); assert.ok(blue > red && red > 0.6, `${red} ${blue}`); }
 });
 
+test("yards line up with their buildings, lanes and fences, wherever the scene is centred", () => {
+  const turned = (deg: number, half: number, wide: number) => ([[-half, wide], [half, wide], [half, -wide], [-half, -wide], [-half, wide]] as const).map(([x, y]) => unit(x * Math.cos(deg * DEG) - y * Math.sin(deg * DEG), x * Math.sin(deg * DEG) + y * Math.cos(deg * DEG)));
+  const along = (deg: number, shiftE = 0) => groundFeatures(encodeVectorTile([
+    { layer: "landuse", type: 3, tags: { class: "industrial" }, paths: [box(0, 0, 60)] }, { layer: "building", type: 3, tags: { render_height: 9 }, paths: [turned(deg, 150, 40)] },
+  ]), tile, { ...center, longitudeRad: center.longitudeRad + shiftE / 4e6 }, 900).areas[0]!.alongRad! / DEG;
+  // Clockwise, and square is as good as along.
+  for (const deg of [0, 20, -35]) assert.ok(Math.abs(along(deg) + deg) < 6, `${deg}: ${along(deg)}`);
+  assert.ok(Math.abs(along(110) + 20) < 6);
+  assert.equal(along(20, 150), along(20));
+});
+
 test("busy industrial land has goods and vehicles in its yards, empty industrial land and mines have none, and runways are smooth", () => {
-  const made = (buildings: number, yards?: number) => {
+  const made = (buildings: number, yards?: number, roadKm = 0) => {
     // Small buildings in a far corner of the tile, out of the scene: they only say how busy the place is.
     const features = groundFeatures(encodeVectorTile([
       { layer: "landuse", type: 3, tags: { class: "industrial" }, paths: [box(0, 0, 190)] },
       { layer: "aeroway", type: 3, tags: { class: "runway" }, paths: [box(170, 170, 15)] },
       { layer: "building", type: 3, tags: { render_height: 6 }, paths: Array.from({ length: buildings }, (_, k) => box(-1000 + 12 * (k % 40), 800 + 12 * Math.floor(k / 40), 4)) },
+      { layer: "transportation", type: 2, tags: { class: "service" }, paths: Array.from({ length: roadKm }, (_, k) => [unit(-500, -600 - 2 * k), unit(500, -600 - 2 * k)]) },
     ]), tile, center, 400);
     return generateMapScene(level(features), { sizeM: 400, cells: 400, seed: 3, ...(yards === undefined ? {} : { yards }) });
   };
@@ -171,6 +183,8 @@ test("busy industrial land has goods and vehicles in its yards, empty industrial
   const busy = made(400), km2 = (metresPerUnit * 4096 / 1000) ** 2;
   assert.ok(400 / km2 > 120 / 2 && metal(busy) > 0.1, `metal over ${(100 * metal(busy)).toFixed(1)}% of a busy place`);
   assert.ok(metal(made(Math.floor(29 * km2))) < 0.01, "too few buildings for a yard");
+  assert.ok(metal(made(0, undefined, Math.ceil(7 * km2))) > 0.1, "a port: hardly a building, and service roads everywhere");
+  assert.ok(metal(made(0, undefined, Math.floor(2.9 * km2))) < 0.01, "a mine and its few roads");
   assert.equal(metal(made(400, 0)), 0, "switched off");
   assert.ok(metal(made(400, 1)) > metal(busy));
   assert.equal(busy.material[Math.floor(370 * 400 + 370)], MATERIAL.runway);

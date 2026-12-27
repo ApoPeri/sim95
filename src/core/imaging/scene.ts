@@ -1049,10 +1049,10 @@ const RAIL = new Set(["rail", "transit"]);
 const PAVED_USE = new Set(["commercial", "industrial", "retail", "railway", "garages", "bus_station", "military"]);
 const LAWN_USE = new Set(["cemetery", "pitch", "playground", "stadium", "school", "university", "college", "hospital", "kindergarten", "library", "zoo", "theme_park"]);
 
-/** Yards fill up between so many buildings a km² and so many more: a mine is tagged industrial too, but stands empty. */
-const YARD_FROM_PER_KM2 = 30, YARD_OVER_PER_KM2 = 90, LOT_M = [54, 34] as const;
+/** Yards fill up between so many buildings a km² and so many more, or so many km of service road: a mine is tagged industrial too, but stands empty, and a container port has hardly a building. */
+const YARD_FROM_PER_KM2 = 30, YARD_OVER_PER_KM2 = 90, YARD_FROM_SERVICE_KM = 3, YARD_OVER_SERVICE_KM = 4, LOT_M = [54, 34] as const;
 /** Default share of lots in use. */
-export const YARDS = 0.75;
+export const YARDS = 0.85;
 
 /** Reflectance of dry grass and of green pasture. */
 const STRAW: Rgb = [0.15, 0.128, 0.078], PASTURE: Rgb = [0.062, 0.082, 0.038];
@@ -1146,20 +1146,25 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
     const row = lattice(fx, fy, b.seed + 40) < 0.5 ? wx : wy;
     setMaterial(b, index, crop.material, 0.78 + 0.45 * growthAt.at(ix, iy) + 0.05 * Math.sin(2 * Math.PI * row / Math.max(3, 3 * b.cellM)), crop.rgb);
   };
-  const paved = (index: number, e: number, nn: number, ix: number, iy: number) => {
+  /** Paving at a point `wx`, `wy` of an area's own axes, piece by piece, each its own age. */
+  const pave = (index: number, wx: number, wy: number, ix: number, iy: number) => {
     bare(index);
-    // Paved piece by piece, each its own age.
-    const turn = 0.35, ge = e + anchorE, gn = nn + anchorN, wx = ge * Math.cos(turn) - gn * Math.sin(turn), wy = ge * Math.sin(turn) + gn * Math.cos(turn);
     const row = Math.floor(wy / SLAB_M[1]), piece = Math.floor(wx / (SLAB_M[0] * (0.7 + 0.9 * lattice(row, 0, b.seed + 67))) + lattice(row, 1, b.seed + 67)), kind = lattice(piece, row, b.seed + 65), age = 0.92 + 0.16 * lattice(piece, row, b.seed + 66);
     if (kind < ASPHALT_SHARE) setMaterial(b, index, "asphalt", age * (0.8 + 0.4 * asphaltAt.at(ix, iy)), WORN_ASPHALT);
     else setMaterial(b, index, "concrete", age * (0.68 + 0.35 * slabAt.at(ix, iy)), [0.21, 0.2, 0.185]);
   };
-  /** Working yards where many buildings stand: lots with stacks of boxes and parked vehicles, and lanes between them. */
+  const paved = ({ alongRad = 0 }: GroundArea) => {
+    const c = Math.cos(alongRad), s = Math.sin(alongRad);
+    return (index: number, e: number, nn: number, ix: number, iy: number) => pave(index, (e + anchorE) * c - (nn + anchorN) * s, (e + anchorE) * s + (nn + anchorN) * c, ix, iy);
+  };
+  /** Working yards where many buildings or service roads are: lots with stacks of boxes and parked vehicles, and lanes between them. */
   const yard = (area: GroundArea) => {
-    const fill = yards * Math.max(0, Math.min(1, ((area.buildingsPerKm2 ?? 0) - YARD_FROM_PER_KM2) / YARD_OVER_PER_KM2));
+    const share = (value = 0, from: number, over: number) => Math.max(0, Math.min(1, (value - from) / over));
+    const fill = yards * Math.min(1, share(area.buildingsPerKm2, YARD_FROM_PER_KM2, YARD_OVER_PER_KM2) + share(area.serviceKmPerKm2, YARD_FROM_SERVICE_KM, YARD_OVER_SERVICE_KM));
+    const { alongRad = 0 } = area, c = Math.cos(alongRad), s = Math.sin(alongRad);
     return (index: number, e: number, nn: number, ix: number, iy: number) => {
-      paved(index, e, nn, ix, iy);
-      const turn = 0.35, ge = e + anchorE, gn = nn + anchorN, wx = ge * Math.cos(turn) - gn * Math.sin(turn), wy = ge * Math.sin(turn) + gn * Math.cos(turn);
+      const ge = e + anchorE, gn = nn + anchorN, wx = ge * c - gn * s, wy = ge * s + gn * c;
+      pave(index, wx, wy, ix, iy);
       const fx = Math.floor(wx / LOT_M[0]), fy = Math.floor(wy / LOT_M[1]), u = wx - fx * LOT_M[0], v = wy - fy * LOT_M[1], use = lattice(fx, fy, b.seed + 90);
       if (use >= fill || u > LOT_M[0] - 7 || v > LOT_M[1] - 9) return;
       const bay = Math.floor(u / 12.6), row = Math.floor(v / 2.7), one = lattice(fx * 5 + bay, fy * 13 + row, b.seed + 91);
@@ -1209,7 +1214,7 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
       case "rock": case "quarry": return (index, _e, _nn, ix, iy) => { bare(index); setMaterial(b, index, "rock", 0.75 + 0.5 * rockAt.at(ix, iy), [0.17, 0.152, 0.13]); };
       case "residential": case "suburb": case "quarter": case "neighbourhood": return garden;
       case "industrial": case "railway": return yard(area);
-      default: return PAVED_USE.has(area.kind) ? paved : LAWN_USE.has(area.kind) ? lawn : null;
+      default: return PAVED_USE.has(area.kind) ? paved(area) : LAWN_USE.has(area.kind) ? lawn : null;
     }
   };
   const order = (area: GroundArea) => area.layer === "landuse" ? (area.kind === "pitch" || area.kind === "playground" ? 3 : 0) : area.layer === "landcover" ? 1 : 4;

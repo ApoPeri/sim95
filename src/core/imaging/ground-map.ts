@@ -12,7 +12,7 @@ import { ecefToLocal, localFrame } from "./geometry.ts";
 /** Rings or lines as flat east, north pairs, m. */
 export type LocalPath = Float32Array;
 
-export interface GroundArea { readonly layer: "water" | "landcover" | "landuse" | "park" | "aeroway" | "transportation"; readonly kind: string; readonly rings: readonly LocalPath[]; /** Buildings of the whole map tile it came in, per km². */ readonly buildingsPerKm2?: number }
+export interface GroundArea { readonly layer: "water" | "landcover" | "landuse" | "park" | "aeroway" | "transportation"; readonly kind: string; readonly rings: readonly LocalPath[]; /** Buildings of the whole map tile it came in, per km². */ readonly buildingsPerKm2?: number; /** Service roads of that tile, km per km². */ readonly serviceKmPerKm2?: number; /** Way its sides and the buildings and service roads of that tile run, or square to it, clockwise from east, rad. */ readonly alongRad?: number }
 /** `key` is the same for a feature wherever the scene is centred, so what is made up about it stays put. */
 export interface GroundBuilding { readonly key: number; readonly rings: readonly LocalPath[]; readonly heightM: number; readonly baseM: number }
 export interface GroundLine { readonly key: number; readonly layer: "transportation" | "waterway" | "aeroway"; readonly kind: string; readonly minor: boolean; readonly bridge: boolean; readonly path: LocalPath }
@@ -215,6 +215,18 @@ function splitPolygons(rings: readonly Float64Array[]): Float64Array[][] {
 
 const MAP_LAYERS: ReadonlySet<string> = new Set(["water", "landcover", "landuse", "park", "aeroway", "transportation", "waterway", "building"]);
 
+/** Adds the ways the sides of some paths run to `to`, long ones first: a sum of their directions turned four times over, so that sides square to each other agree. In tile units, so it is the same wherever the scene is centred. */
+function addSides(to: [number, number], paths: readonly Float64Array[], closed: boolean): void {
+  for (const path of paths) for (let k = closed ? 0 : 2; k < path.length; k += 2) {
+    const from = k === 0 ? path.length - 2 : k - 2, u = path[k]!, v = path[k + 1]!, du = u - path[from]!, dv = v - path[from + 1]!;
+    // Where the tile's edge cuts an outline is no side of it.
+    if ((du === 0 && (u <= 0 || u >= 1)) || (dv === 0 && (v <= 0 || v >= 1))) continue;
+    const c = du * du - dv * dv, s = 2 * du * dv, square = du * du + dv * dv;
+    if (square === 0) continue;
+    to[0] += (c * c - s * s) / square; to[1] += 2 * c * s / square;
+  }
+}
+
 /** Features of one vector tile in local metres, leaving out what lies beyond the scene. */
 export function groundFeatures(bytes: Uint8Array, tile: TileId, center: GeodeticPosition, sizeM: number): Pick<GroundMap, "areas" | "buildings" | "lines"> {
   const frame = localFrame(center), reach = sizeM / 2 + 40;
@@ -239,6 +251,15 @@ export function groundFeatures(bytes: Uint8Array, tile: TileId, center: Geodetic
   const number = (value: TagValue | undefined, fallback: number) => typeof value === "number" && Number.isFinite(value) ? value : fallback;
   const features = decodeVectorTile(bytes, MAP_LAYERS), sideKm = 40075 * Math.cos(center.latitudeRad) / 2 ** tile.z;
   const buildingsPerKm2 = features.reduce((sum, item) => sum + (item.type === 3 && item.layer === "building" ? item.paths.length : 0), 0) / sideKm ** 2;
+  let serviceSides = 0;
+  const sides: [number, number] = [0, 0];
+  for (const { type, layer, tags, paths } of features) {
+    if (type === 3 && layer === "building") addSides(sides, paths, true);
+    if (type !== 2 || layer !== "transportation" || tags.class !== "service") continue;
+    addSides(sides, paths, false);
+    for (const path of paths) for (let k = 2; k < path.length; k += 2) serviceSides += Math.hypot(path[k]! - path[k - 2]!, path[k + 1]! - path[k - 1]!);
+  }
+  const serviceKmPerKm2 = serviceSides / sideKm;
   for (const feature of features) {
     const { layer, tags } = feature;
     if (feature.type === 1 || tags.brunnel === "tunnel" || tags.indoor === 1) continue;
@@ -256,7 +277,9 @@ export function groundFeatures(bytes: Uint8Array, tile: TileId, center: Geodetic
     if (paths.length === 0) continue;
     const kind = String(tags.subclass && layer === "landcover" ? tags.class ?? tags.subclass : tags.class ?? "");
     if (feature.type === 3) {
-      if (layer !== "waterway") areas.push({ layer: layer as GroundArea["layer"], kind, rings: paths, buildingsPerKm2 });
+      const along: [number, number] = [...sides];
+      addSides(along, feature.paths, true);
+      if (layer !== "waterway") areas.push({ layer: layer as GroundArea["layer"], kind, rings: paths, buildingsPerKm2, serviceKmPerKm2, alongRad: Math.atan2(along[1], along[0]) / 4 });
     } else if (layer === "transportation" || layer === "waterway" || layer === "aeroway") {
       for (const { key, path } of kept) lines.push({ key, layer, kind, minor: tags.ramp === 1 || tags.service !== undefined, bridge: tags.brunnel === "bridge", path });
     }
