@@ -67,3 +67,15 @@ test("a polygon over the ±180° meridian keeps the surface triangles centred in
 });
 
 function surfaceX(surface: ReturnType<typeof buildCoverageSurface>, vertex: number): number { return surface.positionsEcefM[vertex * 3]!; }
+
+test("every point of the surface takes the nearest cell of all", () => {
+  const cells = Array.from({ length: 36 }, (_, row) => Array.from({ length: 1 + Math.round(70 * Math.cos((row * 5 - 87.5) * DEG_TO_RAD)) }, (_, k, count = 1 + Math.round(70 * Math.cos((row * 5 - 87.5) * DEG_TO_RAD))) => ({ latitudeDeg: row * 5 - 87.5, longitudeDeg: (k + 0.3) * 360 / count - 180 }))).flat();
+  const surface = buildCoverageSurface(result(cells), 6 * DEG_TO_RAD);
+  const away = (cell: { latitudeDeg: number; longitudeDeg: number }, latitudeDeg: number, longitudeDeg: number) => { const across = Math.abs(cell.longitudeDeg - longitudeDeg) % 360; return Math.hypot(cell.latitudeDeg - latitudeDeg, Math.min(across, 360 - across) * Math.cos(latitudeDeg * DEG_TO_RAD)); };
+  for (let vertex = 0; vertex < surface.vertexCount; vertex += 1) {
+    const [x, y, z] = [0, 1, 2].map(axis => surface.positionsEcefM[vertex * 3 + axis]!) as [number, number, number];
+    const latitudeDeg = Math.atan2(z / 0.99330562, Math.hypot(x, y)) / DEG_TO_RAD, longitudeDeg = Math.atan2(y, x) / DEG_TO_RAD;
+    const nearest = Math.min(...cells.map(cell => away(cell, latitudeDeg, longitudeDeg)));
+    assert.ok(away(cells[surface.vertexCell[vertex]!]!, latitudeDeg, longitudeDeg) <= nearest + 1e-4, `${latitudeDeg} ${longitudeDeg}`);
+  }
+});

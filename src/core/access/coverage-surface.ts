@@ -22,27 +22,43 @@ export function buildCoverageSurface(result: CoverageResult, segmentRad = 2 * DE
 
   const bandCount = Math.max(1, Math.ceil(Math.PI / segmentRad));
   const bandOf = (latitudeRad: number): number => Math.min(bandCount - 1, Math.max(0, Math.floor((latitudeRad + Math.PI / 2) / Math.PI * bandCount)));
-  const bands: number[][] = Array.from({ length: bandCount }, () => []);
-  cells.forEach((cell, index) => bands[bandOf(cell.latitudeRad)]!.push(index));
+  // Each band's cells in their own order, with how far north and south they reach.
+  const bands = Array.from({ length: bandCount }, () => ({ cells: [] as number[], latitudes: [] as number[], longitudes: [] as number[], south: Infinity, north: -Infinity }));
+  cells.forEach(({ latitudeRad, longitudeRad }, index) => {
+    const band = bands[bandOf(latitudeRad)]!;
+    band.cells.push(index); band.latitudes.push(latitudeRad); band.longitudes.push(longitudeRad);
+    band.south = Math.min(band.south, latitudeRad); band.north = Math.max(band.north, latitudeRad);
+  });
   const cellSpacingRad = Math.max(result.options.gridStepRad, segmentRad);
 
   const nearestCell = (latitudeRad: number, longitudeRad: number): number => {
     const weight = Math.abs(Math.cos(latitudeRad)) < 1e-6 ? 0 : Math.abs(Math.cos(latitudeRad));
     let best = -1;
     let bestDistance = Infinity;
-    for (let reach = 1; best < 0 || reach <= 2; reach += 1) {
-      const radius = Math.ceil((reach * cellSpacingRad) / (Math.PI / bandCount));
-      const center = bandOf(latitudeRad);
-      for (let band = Math.max(0, center - radius); band <= Math.min(bandCount - 1, center + radius); band += 1) {
-        for (const index of bands[band]!) {
-          const cell = cells[index]!;
-          const dLat = cell.latitudeRad - latitudeRad;
-          const dLon = Math.abs(cell.longitudeRad - longitudeRad) % TAU;
-          const wrapped = Math.min(dLon, TAU - dLon) * weight;
-          const distance = dLat * dLat + wrapped * wrapped;
-          if (distance < bestDistance) { bestDistance = distance; best = index; }
-        }
+    // How near the nearest cell of the point's own band is: bands further off than that by latitude alone hold no nearer one.
+    let bound = Infinity;
+    const center = bandOf(latitudeRad);
+    const scan = (band: typeof bands[number], choose: boolean): void => {
+      const { latitudes, longitudes } = band;
+      for (let at = 0; at < latitudes.length; at += 1) {
+        const dLat = latitudes[at]! - latitudeRad;
+        const dLon = Math.abs(longitudes[at]! - longitudeRad) % TAU;
+        const wrapped = Math.min(dLon, TAU - dLon) * weight;
+        const distance = dLat * dLat + wrapped * wrapped;
+        if (distance < bound) bound = distance;
+        if (choose && distance < bestDistance) { bestDistance = distance; best = band.cells[at]!; }
       }
+    };
+    scan(bands[center]!, false);
+    let from = 0, to = -1;
+    for (let reach = 1; best < 0 || reach <= 2; reach += 1) {
+      const radius = Math.ceil((reach * cellSpacingRad) / (Math.PI / bandCount)), first = Math.max(0, center - radius), last = Math.min(bandCount - 1, center + radius);
+      for (let at = first; at <= last; at += 1) {
+        if (at >= from && at <= to) continue; // looked through at the last reach
+        const band = bands[at]!, away = Math.max(0, band.south - latitudeRad, latitudeRad - band.north);
+        if (away * away <= bound) scan(band, true);
+      }
+      from = first; to = last;
       if (radius >= bandCount) break;
     }
     return best;
