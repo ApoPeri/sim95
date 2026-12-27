@@ -1,6 +1,6 @@
 import type { Mission, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
-import { ecefToLocal, localFrame, missionPlatform, normalize3, shadowTracer, surfaceNormals, type WallFacet, wallFacets, type PlatformTrack } from "./geometry.ts";
+import { ecefToLocal, fillNormals, forWalls, localFrame, missionPlatform, normalize3, shadowTracer, wallFacets, type PlatformTrack } from "./geometry.ts";
 import { gaussianSource } from "./optical.ts";
 import { MATERIAL, MATERIAL_NAMES, MATERIAL_PROPERTIES, type MaterialName, seededRandom, valueNoise, type SyntheticScene } from "./scene.ts";
 import { waterField, type WaterField } from "./ocean.ts";
@@ -330,10 +330,11 @@ export function windClutterDb(windSpeedMS: number): number {
  * metres across, and gamma-distributed texture from cell to cell, so clutter times speckle is
  * K-distributed. The scheme and figures follow Truth Tracks' rfecho (MIT; docs/third-party-notices.md).
  */
-function clutterTexture(scene: SyntheticScene, seed: number, waterPatchDb: number | undefined): Float32Array {
-  const n = scene.cells, texture = new Float32Array(n * n), gaussian = gaussianSource(seed), random = seededRandom(seed + 1);
+function fillTexture(texture: Float32Array, scene: SyntheticScene, seed: number, waterPatchDb: number | undefined, from: number, to: number): void {
+  // One draw of each kind a cell, so any row's are known without the rows before it.
+  const n = scene.cells, gaussian = gaussianSource(seed, from * n), random = seededRandom(seed + 1, from * n);
   const properties = MATERIAL_NAMES.map(name => ({ ...MATERIAL_PROPERTIES[name].radarTexture, ...(name === "water" && waterPatchDb !== undefined ? { patchDb: waterPatchDb } : {}) }));
-  for (let iy = 0; iy < n; iy += 1) {
+  for (let iy = from; iy < to; iy += 1) {
     for (let ix = 0; ix < n; ix += 1) {
       const index = iy * n + ix, material = scene.material[index]!, { patchDb, patchM, shape } = properties[material]!;
       // Value noise is roughly uniform with a spread of 0.21; scale it to the patch spread in nepers of power.
@@ -345,31 +346,62 @@ function clutterTexture(scene: SyntheticScene, seed: number, waterPatchDb: numbe
       texture[index] = Math.exp(patch) * gamma;
     }
   }
-  return texture;
 }
 
-/** What every share of a scene needs worked out first. */
-interface Ground { readonly normals: Float32Array; readonly facets: readonly WallFacet[]; readonly texture: Float32Array | null; readonly water: WaterField | null }
+/** What shares of a scene need worked out first. Normals and texture are filled in for the rows that shares ask for. */
+interface Ground {
+  readonly normals: Float32Array;
+  readonly texture: Float32Array | null;
+  readonly filled: Uint8Array;
+  readonly water: WaterField | null;
+  /** How many walls, and points up walls, stand on the rows before each. */
+  readonly wallsBefore: Int32Array;
+  readonly levelsBefore: Int32Array;
+}
+/** Points up a wall, one a cell's height. */
+const wallLevels = (heightM: number, cellM: number): number => Math.max(1, Math.round(heightM / cellM));
 
 /** The last of these made for a scene, so that a worker with several shares makes it once. */
 const grounds = new WeakMap<SyntheticScene, { readonly key: string; readonly ground: Ground }>();
-function groundOf(scene: SyntheticScene, key: string, make: () => Ground): Ground {
-  const last = grounds.get(scene);
-  if (last?.key === key) return last.ground;
-  const ground = make();
-  grounds.set(scene, { key, ground });
+
+/** The ground of a scene as a share of its rows needs it. */
+function groundOf(scene: SyntheticScene, options: SarCollectionOptions, windSpeedMS: number, seed: number, from: number, to: number): Ground {
+  const n = scene.cells, timeS = ((options.timeUnixS % 86400) + 86400) % 86400, textured = options.texture ?? true, waterPatchDb = options.surfaces?.waterPatchDb;
+  const key = [windSpeedMS, options.windFromRad, timeS, textured, seed, waterPatchDb].join("|"), last = grounds.get(scene);
+  let ground = last?.key === key ? last.ground : null;
+  if (!ground) {
+    const wallsBefore = new Int32Array(n + 1), levelsBefore = new Int32Array(n + 1);
+    forWalls(scene, 0, n, (_index, _ix, iy, _east, _north, baseM, topM) => { wallsBefore[iy + 1]! += 1; levelsBefore[iy + 1]! += wallLevels(topM - baseM, scene.cellM); });
+    for (let iy = 0; iy < n; iy += 1) { wallsBefore[iy + 1]! += wallsBefore[iy]!; levelsBefore[iy + 1]! += levelsBefore[iy]!; }
+    ground = {
+      normals: new Float32Array(n * n * 3), texture: textured ? new Float32Array(n * n) : null, filled: new Uint8Array(n),
+      water: waterField(scene, { windSpeedMS, windFromRad: options.windFromRad, timeS }), wallsBefore, levelsBefore,
+    };
+    grounds.set(scene, { key, ground });
+  }
+  const { normals, texture, filled } = ground;
+  for (let row = from; row < to; row += 1) {
+    if (filled[row] === 1) continue;
+    let end = row + 1;
+    while (end < to && filled[end] === 0) end += 1;
+    fillNormals(scene, normals, row, end);
+    if (texture) fillTexture(texture, scene, seed + 31, waterPatchDb, row, end);
+    filled.fill(1, row, end);
+    row = end;
+  }
   return ground;
 }
 
 /** One of several equal shares of a scene's scatterers. */
 interface Share { readonly part: number; readonly parts: number }
+const rowsOf = (n: number, { part, parts }: Share): readonly [number, number] => [Math.floor(n * part / parts), Math.floor(n * (part + 1) / parts)];
 
 /** Hands a share of the scene's scatterers to `add`, always in the same order, and counts them. A scatterer is the same whatever the shares. */
-function eachScatterer({ part, parts }: Share, scene: SyntheticScene, focus: "datum" | "terrain", seed: number, perCell: number, { normals, facets, texture, water }: Ground, walls: number, add: ScattererSink): number {
+function eachScatterer({ part, parts }: Share, scene: SyntheticScene, focus: "datum" | "terrain", seed: number, perCell: number, { normals, texture, water, wallsBefore, levelsBefore }: Ground, walls: number, add: ScattererSink): number {
   const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2, { surfaceM, terrainM, material } = scene;
   const reference = (index: number) => focus === "terrain" ? scene.terrainM[index]! : 0;
   const sub = Math.max(1, Math.round(Math.sqrt(perCell))), areaM2 = cell * cell / (sub * sub);
-  const from = Math.floor(n * part / parts), to = Math.floor(n * (part + 1) / parts);
+  const [from, to] = rowsOf(n, { part, parts });
   let count = (to - from) * n * sub * sub;
   // Two numbers of each kind a scatterer, so any row's are known without the rows before it.
   const random = seededRandom(seed, 2 * from * n * sub * sub), draw = seededRandom(seed + 1, 2 * from * n * sub * sub);
@@ -402,14 +434,10 @@ function eachScatterer({ part, parts }: Share, scene: SyntheticScene, focus: "da
     }
   }
   // Facades: scatterers up each wall (they lay over toward the radar), and a dihedral at each foot.
-  const levelsOf = (wall: WallFacet) => Math.max(1, Math.round((wall.topM - wall.baseM) / cell));
-  const first = Math.floor(facets.length * part / parts), last = Math.floor(facets.length * (part + 1) / parts);
-  let before = 0;
-  for (let k = 0; k < first; k += 1) before += levelsOf(facets[k]!);
-  const wallRandom = seededRandom(seed, 2 * (n * n * sub * sub + before)), wallDraw = seededRandom(seed + 1, 2 * (n * n * sub * sub + before + first));
-  for (let k = first; k < last; k += 1) {
-    const wall = facets[k]!, { normalEast, normalNorth } = wall, heightM = wall.topM - wall.baseM;
-    const levels = levelsOf(wall);
+  const drawn = 2 * (n * n * sub * sub + levelsBefore[from]!), wallRandom = seededRandom(seed, drawn), wallDraw = seededRandom(seed + 1, drawn + 2 * wallsBefore[from]!);
+  for (const wall of wallFacets(scene, from, to)) {
+    const { normalEast, normalNorth } = wall, heightM = wall.topM - wall.baseM;
+    const levels = wallLevels(heightM, cell);
     const footIndex = Math.min(n * n - 1, Math.max(0, wall.highIndex + normalEast + normalNorth * n));
     for (let level = 0; level < levels; level += 1) {
       const z = wall.baseM + (level + wallRandom()) * heightM / levels;
@@ -461,10 +489,11 @@ function dihedralRcs(nx: number, ny: number, material: number, wallM: number, ar
 }
 
 /**
- * Adds one scatterer's point response, with carrier, over a pixel window: s1 and s2, in resolution cells, change
- * evenly along a row, so the pixels the response reaches are known beforehand. Kept small so the engine optimises it early.
+ * Adds one scatterer's point response over a pixel window: s1 and s2, in resolution cells, change evenly along a
+ * row, so the pixels the response reaches are known beforehand. The carrier is the same for all that reaches a
+ * pixel and waits for `addCarrier`. Kept small so the engine optimises it early.
  */
-function splat(image: Float32Array, side: number, table: Float32Array, colRe: Float64Array, colIm: Float64Array, rowRe: Float64Array, rowIm: Float64Array,
+function splat(image: Float32Array, side: number, table: Float32Array,
   row0: number, row1: number, col0: number, col1: number, s1Start: number, s2Start: number, s1x: number, s1y: number, s2x: number, s2y: number, baseRe: number, baseIm: number): void {
   const w = KERNEL_HALF_WIDTH, perUnit = KERNEL_SAMPLES_PER_UNIT, step1 = s1x * perUnit, step2 = s2x * perUnit, most = col1 - col0;
   for (let row = row0; row <= row1; row += 1) {
@@ -475,13 +504,25 @@ function splat(image: Float32Array, side: number, table: Float32Array, colRe: Fl
     if (s2x !== 0) { const p = (-w - s2) / s2x, q = (w - s2) / s2x, low = p < q ? p : q, high = p < q ? q : p; if (low >= from) from = Math.floor(low) + 1; if (high <= to) to = Math.ceil(high) - 1; }
     else if (s2 <= -w || s2 >= w) continue;
     if (from > to) continue;
-    const rRe = rowRe[row]!, rIm = rowIm[row]!, bRe = baseRe * rRe - baseIm * rIm, bIm = baseRe * rIm + baseIm * rRe;
     // Half a sample more, so that cutting off the fraction rounds.
     let at1 = (s1 + from * s1x + w) * perUnit + 0.5, at2 = (s2 + from * s2x + w) * perUnit + 0.5;
-    for (let col = col0 + from, index = (row * side + col) * 2, end = col0 + to; col <= end; col += 1, index += 2, at1 += step1, at2 += step2) {
-      const response = table[at1 | 0]! * table[at2 | 0]!, cRe = colRe[col]!, cIm = colIm[col]!;
-      image[index]! += response * (bRe * cRe - bIm * cIm);
-      image[index + 1]! += response * (bRe * cIm + bIm * cRe);
+    for (let index = (row * side + col0 + from) * 2, end = index + 2 * (to - from); index <= end; index += 2, at1 += step1, at2 += step2) {
+      const response = table[at1 | 0]! * table[at2 | 0]!;
+      image[index]! += response * baseRe;
+      image[index + 1]! += response * baseIm;
+    }
+  }
+}
+
+/** Turns each pixel by the carrier at its middle: e^{j k·p} = e^{j kx x} · e^{j ky y}. */
+function addCarrier(image: Float32Array, side: number, pixelM: number, half: number, kc: readonly number[]): void {
+  const colRe = new Float64Array(side), colIm = new Float64Array(side);
+  for (let col = 0; col < side; col += 1) { const x = (col + 0.5) * pixelM - half; colRe[col] = Math.cos(kc[0]! * x); colIm[col] = Math.sin(kc[0]! * x); }
+  for (let row = 0; row < side; row += 1) {
+    const y = half - (row + 0.5) * pixelM, rowRe = Math.cos(kc[1]! * y), rowIm = Math.sin(kc[1]! * y);
+    for (let col = 0, index = row * side * 2; col < side; col += 1, index += 2) {
+      const cRe = colRe[col]! * rowRe - colIm[col]! * rowIm, cIm = colRe[col]! * rowIm + colIm[col]! * rowRe, re = image[index]!, im = image[index + 1]!;
+      image[index] = re * cRe - im * cIm; image[index + 1] = re * cIm + im * cRe;
     }
   }
 }
@@ -537,13 +578,9 @@ export interface SarShare { readonly images: readonly { readonly row: number; re
  * worked out side by side; how many there are changes only the last digits.
  */
 export function sarShare(scene: SyntheticScene, options: SarCollectionOptions, share: Share = { part: 0, parts: 1 }): SarShare {
-  const { surfaces, walls, corners, shadows, brightness, focus, seed, lambda, table, models, pixelM, side, half, perCell, windSpeedMS } = sarPlan(scene, options);
+  const { walls, corners, shadows, brightness, focus, seed, lambda, table, models, pixelM, side, half, perCell, windSpeedMS } = sarPlan(scene, options);
   const waterScale = 10 ** (windClutterDb(windSpeedMS) / 10);
-  const timeS = ((options.timeUnixS % 86400) + 86400) % 86400, textured = options.texture ?? true, make = (): Ground => ({
-    normals: surfaceNormals(scene), facets: wallFacets(scene), water: waterField(scene, { windSpeedMS, windFromRad: options.windFromRad, timeS }),
-    texture: textured ? clutterTexture(scene, seed + 31, surfaces.waterPatchDb) : null,
-  });
-  const ground = share.parts === 1 ? make() : groundOf(scene, [windSpeedMS, options.windFromRad, timeS, textured, seed, surfaces.waterPatchDb].join("|"), make);
+  const ground = groundOf(scene, options, windSpeedMS, seed, ...rowsOf(scene.cells, share));
   const radar = MATERIAL_NAMES.map(name => MATERIAL_PROPERTIES[name].radar);
   const gammas = Float64Array.from(radar, item => item.gamma), fresnels = Float64Array.from(radar, item => item.fresnel), slopeVariances = Float64Array.from(radar, item => item.slopeVariance);
 
@@ -551,13 +588,6 @@ export function sarShare(scene: SyntheticScene, options: SarCollectionOptions, s
   const pictures = models.map(model => {
     const { a1, a2, kc, uT, uR, layover } = model, [uTx, uTy, uTz] = uT, [uRx, uRy, uRz] = uR, { monostatic } = model.geometry;
     const image = new Float32Array(side * side * 2);
-    // Separable carrier tables: e^{j k·p} = e^{j kx x} · e^{j ky y}.
-    const colRe = new Float64Array(side), colIm = new Float64Array(side), rowRe = new Float64Array(side), rowIm = new Float64Array(side);
-    for (let k = 0; k < side; k += 1) {
-      const x = (k + 0.5) * pixelM - half, y = half - (k + 0.5) * pixelM;
-      colRe[k] = Math.cos(kc[0] * x); colIm[k] = Math.sin(kc[0] * x);
-      rowRe[k] = Math.cos(kc[1] * y); rowIm[k] = Math.sin(kc[1] * y);
-    }
     // Dual basis b_j (a_i · b_j = 2π δij): the response's extent on the ground.
     const det = a1[0] * a2[1] - a1[1] * a2[0];
     const b1 = [2 * Math.PI * a2[1] / det, -2 * Math.PI * a2[0] / det], b2 = [-2 * Math.PI * a1[1] / det, 2 * Math.PI * a1[0] / det];
@@ -596,7 +626,7 @@ export function sarShare(scene: SyntheticScene, options: SarCollectionOptions, s
       // Phase of the scatterer: its own random phase, less the carrier at its true 3D position.
       const phase = 2 * Math.PI * v - (kc[0] * e + kc[1] * n + kc[2] * z), amplitude = Math.sqrt(-sigma * Math.log(Math.max(1e-12, u)));
       const dx0 = (col0 + 0.5) * pixelM - half - pe, dy0 = half - (row0 + 0.5) * pixelM - pn;
-      splat(image, side, table, colRe, colIm, rowRe, rowIm, row0, row1, col0, col1,
+      splat(image, side, table, row0, row1, col0, col1,
         (a1[0] * dx0 + a1[1] * dy0) / (2 * Math.PI), (a2[0] * dx0 + a2[1] * dy0) / (2 * Math.PI), s1x, s1y, s2x, s2y, amplitude * Math.cos(phase), amplitude * Math.sin(phase));
     };
     // A whole image is handed on as it is. A share's is mostly empty.
@@ -611,7 +641,7 @@ export function sarShare(scene: SyntheticScene, options: SarCollectionOptions, s
 
 /** The image of a collection from all the shares of its scatterers. A single share's arrays become the image's. */
 export function sarFromShares(scene: SyntheticScene, options: SarCollectionOptions, shares: readonly SarShare[]): SarImage {
-  const { combine, seed, lambda, models, pixelM, side, responseAreas } = sarPlan(scene, options);
+  const { combine, seed, lambda, models, pixelM, side, half, responseAreas } = sarPlan(scene, options);
   const sums = models.map((_, pair) => {
     const first = shares[0]!.images[pair]!.data;
     if (shares.length === 1 && first.length === side * side * 2) return first;
@@ -625,6 +655,7 @@ export function sarFromShares(scene: SyntheticScene, options: SarCollectionOptio
   const complexImages: Float32Array[] = [];
   for (const [pair, model] of models.entries()) {
     const image = sums[pair]!, responseArea = responseAreas[pair]!;
+    addCarrier(image, side, pixelM, half, model.kc);
     // Receiver noise at the pair's NESZ (in image power units: NESZ × response area).
     if (options.thermalNoise ?? true) {
       const noiseSigma = Math.sqrt(model.neszLinear * responseArea / 2);

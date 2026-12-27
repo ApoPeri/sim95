@@ -114,8 +114,7 @@ export const MAX_SCENE_CELLS = 1536;
 
 // --- Deterministic noise -------------------------------------------------------------------
 
-/** mulberry32: a small seeded PRNG returning [0, 1). */
-/** `skip` leaves out so many of the first numbers, at no cost. */
+/** mulberry32: a small seeded PRNG returning [0, 1). `skip` leaves out so many of the first numbers, at no cost. */
 export function seededRandom(seed: number, skip = 0): () => number {
   let state = ((seed >>> 0 || 0x9e3779b9) + Math.imul(skip, 0x6d2b79f5)) >>> 0;
   return () => {
@@ -202,6 +201,7 @@ interface Builder {
   readonly seed: number;
 }
 
+type Grid = Pick<Builder, "n" | "cellM" | "sizeM" | "seed">;
 type Rgb = readonly [number, number, number];
 
 const SODIUM: Rgb = [1, 0.62, 0.22];
@@ -211,8 +211,8 @@ const NEUTRAL_LED: Rgb = [1, 0.88, 0.7];
 const HEADLAMP: Rgb = [0.95, 0.97, 1];
 const TAIL_LAMP: Rgb = [1, 0.05, 0.02];
 
-function eastOf(b: Builder, ix: number): number { return (ix + 0.5) * b.cellM - b.sizeM / 2; }
-function northOf(b: Builder, iy: number): number { return (iy + 0.5) * b.cellM - b.sizeM / 2; }
+function eastOf(b: Grid, ix: number): number { return (ix + 0.5) * b.cellM - b.sizeM / 2; }
+function northOf(b: Grid, iy: number): number { return (iy + 0.5) * b.cellM - b.sizeM / 2; }
 
 function setMaterial(b: Builder, index: number, name: MaterialName, brightness = 1, rgb?: Rgb): void {
   b.material[index] = MATERIAL[name];
@@ -236,18 +236,65 @@ function grain(b: Builder, eastM: number, northM: number, sizeM: number, salt: n
   return lattice(Math.floor((eastM + anchorE) / sizeM), Math.floor((northM + anchorN) / sizeM), b.seed + salt);
 }
 
+/** `fbm` at a scene's cells, to the last bit, for a scene painted row by row: worked out a stretch of a row at a time, which is several times sooner. */
+export class RowNoise {
+  private readonly values: Float64Array;
+  /** The row each stretch was last worked out for. */
+  private readonly rows: Int32Array;
+  private readonly b: Grid;
+  private readonly scaleM: number;
+  private readonly salt: number;
+  private readonly octaves: number;
+  constructor(b: Grid, scaleM: number, salt: number, octaves: number) {
+    this.b = b; this.scaleM = scaleM; this.salt = salt; this.octaves = octaves;
+    this.values = new Float64Array(b.n); this.rows = new Int32Array((b.n >> STRETCH_BITS) + 1).fill(-1);
+  }
+  at(ix: number, iy: number): number {
+    if (this.rows[ix >> STRETCH_BITS] !== iy) this.fill(ix >> STRETCH_BITS, iy);
+    return this.values[ix]!;
+  }
+  private fill(stretch: number, iy: number): void {
+    const { b, values, octaves } = this, from = stretch << STRETCH_BITS, to = Math.min(b.n, from + (1 << STRETCH_BITS)), northM = northOf(b, iy) + anchorN;
+    this.rows[stretch] = iy;
+    values.fill(0, from, to);
+    let amplitude = 0.5, norm = 0, frequency = 1 / this.scaleM;
+    for (let octave = 0; octave < octaves; octave += 1) {
+      const layer = b.seed + this.salt + octave * 101, y = northM * frequency, ly = Math.floor(y), fy = y - ly, sy = fy * fy * (3 - 2 * fy);
+      let last = NaN, corner = 0, east = 0, north = 0, both = 0;
+      for (let ix = from; ix < to; ix += 1) {
+        const x = (eastOf(b, ix) + anchorE) * frequency, lx = Math.floor(x);
+        if (lx !== last) {
+          const se = lattice(lx + 1, ly, layer), nw = lattice(lx, ly + 1, layer);
+          last = lx; corner = lattice(lx, ly, layer); east = se - corner; north = nw - corner; both = corner - se - nw + lattice(lx + 1, ly + 1, layer);
+        }
+        const fx = x - lx, sx = fx * fx * (3 - 2 * fx);
+        values[ix]! += amplitude * (corner + east * sx + north * sy + both * sx * sy);
+      }
+      norm += amplitude; amplitude *= 0.5; frequency *= 2;
+    }
+    for (let ix = from; ix < to; ix += 1) values[ix]! /= norm;
+  }
+}
+const STRETCH_BITS = 6;
+
 /** Each cell's centre inside an oriented box (optionally with a rounded bow) calls `visit`. */
 function forBox(b: Builder, eastM: number, northM: number, lengthM: number, widthM: number, headingRad: number, visit: (index: number, along: number, across: number, e: number, n: number) => void, bowM = 0): void {
   const sinH = Math.sin(headingRad), cosH = Math.cos(headingRad);
   const reach = Math.hypot(lengthM, widthM) / 2;
   const lo = (value: number) => Math.max(0, Math.floor((value - reach + b.sizeM / 2) / b.cellM));
   const hi = (value: number) => Math.min(b.n - 1, Math.ceil((value + reach + b.sizeM / 2) / b.cellM));
-  for (let iy = lo(northM); iy <= hi(northM); iy += 1) {
-    for (let ix = lo(eastM); ix <= hi(eastM); ix += 1) {
-      const e = eastOf(b, ix), n = northOf(b, iy);
-      const de = e - eastM, dn = n - northM;
-      const along = de * sinH + dn * cosH;
-      const across = de * cosH - dn * sinH;
+  const west = lo(eastM), east = hi(eastM), north = hi(northM);
+  for (let iy = lo(northM); iy <= north; iy += 1) {
+    const n = northOf(b, iy), dn = n - northM, alongN = dn * cosH, acrossN = dn * sinH;
+    // The part of the row between the box's ends and between its sides, and a cell more for rounding.
+    let from = -reach, to = reach;
+    if (Math.abs(sinH) > 1e-6) { const middle = -alongN / sinH, wide = lengthM / 2 / Math.abs(sinH); from = Math.max(from, middle - wide); to = Math.min(to, middle + wide); }
+    if (Math.abs(cosH) > 1e-6) { const middle = acrossN / cosH, wide = widthM / 2 / Math.abs(cosH); from = Math.max(from, middle - wide); to = Math.min(to, middle + wide); }
+    const last = Math.min(east, Math.ceil((eastM + to + b.sizeM / 2) / b.cellM) + 1);
+    for (let ix = Math.max(west, Math.floor((eastM + from + b.sizeM / 2) / b.cellM) - 1); ix <= last; ix += 1) {
+      const e = eastOf(b, ix), de = e - eastM;
+      const along = de * sinH + alongN;
+      const across = de * cosH - acrossN;
       if (Math.abs(along) > lengthM / 2) continue;
       let halfWidth = widthM / 2;
       if (bowM > 0 && along > lengthM / 2 - bowM) halfWidth *= Math.max(0.04, 1 - (1 - (lengthM / 2 - along) / bowM) ** 2);
@@ -263,26 +310,51 @@ function raise(b: Builder, index: number, baseM: number, heightM: number): void 
 
 // --- Trees -----------------------------------------------------------------------------------
 
-/** Height (0–1) of tree crowns on a jittered lattice, with the crown's own tone. `share` of the trees stand. */
-function crowns(eastM: number, northM: number, spacingM: number, seed: number, share = 1): { height: number; tone: number } {
-  const gx = (eastM + anchorE) / spacingM, gy = (northM + anchorN) / spacingM, cx = Math.floor(gx), cy = Math.floor(gy);
-  let height = 0, tone = 0.5;
-  for (let y = cy - 1; y <= cy + 1; y += 1) {
-    for (let x = cx - 1; x <= cx + 1; x += 1) {
-      const size = lattice(x, y, seed + 3);
-      const radius = 0.42 + 0.34 * size;
-      const d2 = ((gx - x - 0.2 - 0.6 * lattice(x, y, seed)) ** 2 + (gy - y - 0.2 - 0.6 * lattice(x, y, seed + 1)) ** 2) / (radius * radius);
-      if (d2 >= 1 || share < 1 && lattice(x, y, seed + 4) >= share) continue;
-      const h = Math.sqrt(1 - d2) * (0.65 + 0.35 * size);
-      if (h > height) { height = h; tone = lattice(x, y, seed + 2); }
+interface Crown { readonly height: number; readonly tone: number }
+
+/** Tree crowns on a jittered lattice, for points taken in order: the trees round the last one are kept. */
+class Trees implements Crown {
+  /** Of the crown over the last point: how high it is there (0–1), and its own tone. */
+  height = 0;
+  tone = 0.5;
+  private cellX = NaN;
+  private cellY = NaN;
+  private readonly kept = new Float64Array(9 * 6);
+  private readonly spacingM: number;
+  private readonly seed: number;
+  constructor(spacingM: number, seed: number) { this.spacingM = spacingM; this.seed = seed; }
+  /** Finds the crown over a point. `share` of the trees stand. */
+  over(eastM: number, northM: number, share = 1): Crown {
+    const gx = (eastM + anchorE) / this.spacingM, gy = (northM + anchorN) / this.spacingM, cx = Math.floor(gx), cy = Math.floor(gy), { kept } = this;
+    if (cx !== this.cellX || cy !== this.cellY) this.plant(cx, cy);
+    let height = 0, tone = 0.5;
+    for (let at = 0, y = cy - 1; y <= cy + 1; y += 1) {
+      for (let x = cx - 1; x <= cx + 1; x += 1, at += 6) {
+        const de = gx - x - 0.2 - kept[at]!, dn = gy - y - 0.2 - kept[at + 1]!, d2 = (de * de + dn * dn) / kept[at + 2]!;
+        if (d2 >= 1 || share < 1 && kept[at + 5]! >= share) continue;
+        const h = Math.sqrt(1 - d2) * kept[at + 3]!;
+        if (h > height) { height = h; tone = kept[at + 4]!; }
+      }
+    }
+    this.height = height; this.tone = tone;
+    return this;
+  }
+  private plant(cx: number, cy: number): void {
+    const { kept, seed } = this;
+    this.cellX = cx; this.cellY = cy;
+    for (let at = 0, y = cy - 1; y <= cy + 1; y += 1) {
+      for (let x = cx - 1; x <= cx + 1; x += 1, at += 6) {
+        const size = lattice(x, y, seed + 3), radius = 0.42 + 0.34 * size;
+        kept[at] = 0.6 * lattice(x, y, seed); kept[at + 1] = 0.6 * lattice(x, y, seed + 1); kept[at + 2] = radius * radius;
+        kept[at + 3] = 0.65 + 0.35 * size; kept[at + 4] = lattice(x, y, seed + 2); kept[at + 5] = lattice(x, y, seed + 4);
+      }
     }
   }
-  return { height, tone };
 }
 
 const CANOPY: Rgb = [0.03, 0.052, 0.02];
 
-function treeCell(b: Builder, index: number, eastM: number, northM: number, heightM: number, crown: { height: number; tone: number }): void {
+function treeCell(b: Builder, index: number, eastM: number, northM: number, heightM: number, crown: Crown): void {
   setMaterial(b, index, "forest", 0.65 + 0.35 * crown.height + 0.25 * valueNoise((eastM + anchorE) / 1.4, (northM + anchorN) / 1.4, b.seed + 21),
     [CANOPY[0] * (0.75 + 0.7 * crown.tone), CANOPY[1] * (0.85 + 0.35 * crown.tone), CANOPY[2] * (0.9 + 0.2 * crown.tone)]);
   b.surface[index] = b.terrain[index]! + heightM;
@@ -498,12 +570,15 @@ function lamp(b: Builder, eastM: number, northM: number, heightM: number, radian
   if (Math.abs(eastM) > b.sizeM / 2 + reach || Math.abs(northM) > b.sizeM / 2 + reach) return;
   const inside = ix >= 0 && iy >= 0 && ix < b.n && iy < b.n, stand = inside ? b.surface[iy * b.n + ix]! : null, cells = Math.ceil(reach / b.cellM);
   if (inside && stand! > b.terrain[iy * b.n + ix]! + 12) return; // inside a building
-  for (let y = Math.max(0, iy - cells); y <= Math.min(b.n - 1, iy + cells); y += 1) {
-    for (let x = Math.max(0, ix - cells); x <= Math.min(b.n - 1, ix + cells); x += 1) {
-      const cell = y * b.n + x, r2 = ((eastOf(b, x) - eastM) ** 2 + (northOf(b, y) - northM) ** 2) / (heightM * heightM);
-      if (r2 > 10.24 || b.surface[cell]! > (stand ?? b.terrain[cell]!) + 3) continue;
+  const { surface, terrain, albedo, lights } = b, [red, green, blue] = color, height2 = heightM * heightM, west = Math.max(0, ix - cells), east = Math.min(b.n - 1, ix + cells);
+  for (let y = Math.max(0, iy - cells), north = Math.min(b.n - 1, iy + cells); y <= north; y += 1) {
+    const dn = northOf(b, y) - northM, dn2 = dn * dn;
+    for (let x = west; x <= east; x += 1) {
+      const cell = y * b.n + x, de = eastOf(b, x) - eastM, r2 = (de * de + dn2) / height2;
+      if (r2 > 10.24 || surface[cell]! > (stand ?? terrain[cell]!) + 3) continue;
       // Tapers to nothing at the edge, so a pool has no rim.
-      addLight(b, cell, radiance * (1 + r2) ** -1.5 * (1 - r2 / 10.24) * Math.min(0.35, b.albedo[cell * 3 + 1]!) / 0.08, color);
+      const light = radiance / ((1 + r2) * Math.sqrt(1 + r2)) * (1 - r2 / 10.24) * Math.min(0.35, albedo[cell * 3 + 1]!) / 0.08;
+      lights[cell * 3]! += light * red; lights[cell * 3 + 1]! += light * green; lights[cell * 3 + 2]! += light * blue;
     }
   }
 }
@@ -556,6 +631,7 @@ function roadCell(b: Builder, index: number, eastM: number, northM: number, alon
 // --- Scene kinds ----------------------------------------------------------------------------------
 
 function buildCanal(b: Builder): void {
+  const edgeAt = new RowNoise(b, 60, 7, 2), murkAt = new RowNoise(b, 90, 3, 3), gritAt = new RowNoise(b, 8, 8, 3), warpAt = new RowNoise(b, 160, 2, 3), reliefAt = new RowNoise(b, 260, 1, 3), duneAt = new RowNoise(b, 120, 9, 2), toneAt = new RowNoise(b, 70, 6, 4), hollowAt = new RowNoise(b, 85, 29, 3), scrubs = new Trees(7, b.seed + 28);
   const axisRad = 0.22 + (b.random() - 0.5) * 0.2; // canal heading, clockwise from north
   const sinA = Math.sin(axisRad), cosA = Math.cos(axisRad);
   const halfWidthM = 95, bankM = 14, roadM = 10;
@@ -565,13 +641,13 @@ function buildCanal(b: Builder): void {
     for (let ix = 0; ix < b.n; ix += 1) {
       const index = iy * b.n + ix, e = eastOf(b, ix), n = northOf(b, iy);
       const across = e * cosA - n * sinA, along = e * sinA + n * cosA;
-      const straight = Math.abs(across), d = straight + (fbm(e, n, 60, b.seed + 7, 2) - 0.5) * 3;
+      const straight = Math.abs(across), d = straight + (edgeAt.at(ix, iy) - 0.5) * 3;
       const roadStart = halfWidthM + bankM + 8;
       if (d < halfWidthM) {
         b.terrain[index] = 0;
         // Shallows over the side slope are paler and greener.
         const shallow = Math.max(0, 1 - (halfWidthM - d) / 22);
-        setMaterial(b, index, "water", 0.9 + 0.25 * fbm(e, n, 90, b.seed + 3, 3), [0.012 + 0.04 * shallow, 0.036 + 0.055 * shallow, 0.04 + 0.03 * shallow]);
+        setMaterial(b, index, "water", 0.9 + 0.25 * murkAt.at(ix, iy), [0.012 + 0.04 * shallow, 0.036 + 0.055 * shallow, 0.04 + 0.03 * shallow]);
       } else if (d < halfWidthM + bankM) {
         b.terrain[index] = 3 * (d - halfWidthM) / bankM;
         const wet = d < halfWidthM + 3 ? 0.5 : 1;
@@ -581,24 +657,24 @@ function buildCanal(b: Builder): void {
       } else if (straight < roadStart || straight < roadStart + roadM) {
         b.terrain[index] = 3;
         if (straight >= roadStart) roadCell(b, index, e, n, along, straight - roadStart - roadM / 2, roadM / 2);
-        else setMaterial(b, index, "sand", 0.85 + 0.2 * fbm(e, n, 8, b.seed + 8, 3), SAND);
+        else setMaterial(b, index, "sand", 0.85 + 0.2 * gritAt.at(ix, iy), SAND);
       } else {
         const blend = Math.min(1, (straight - roadStart - roadM) / 60), eased = blend * blend * (3 - 2 * blend);
         // Transverse dunes with a sharp lee side, and wind ripples on their backs.
-        const warp = 26 * fbm(e, n, 160, b.seed + 2, 3);
+        const warp = 26 * warpAt.at(ix, iy);
         const phase = ((e * 0.86 + n * 0.5 + warp) / 58) % 1, u = phase < 0 ? phase + 1 : phase;
         const dune = u < 0.78 ? u / 0.78 : (1 - u) / 0.22;
-        const relief = 3 + 6 * fbm(e, n, 260, b.seed + 1, 3) + 3.2 * dune * dune * (3 - 2 * dune) * fbm(e, n, 120, b.seed + 9, 2);
+        const relief = 3 + 6 * reliefAt.at(ix, iy) + 3.2 * dune * dune * (3 - 2 * dune) * duneAt.at(ix, iy);
         b.terrain[index] = 3 + (relief - 3) * eased;
-        const tone = fbm(e, n, 70, b.seed + 6, 4), damp = Math.max(0, Math.min(1, (0.42 - tone) * 5));
+        const tone = toneAt.at(ix, iy), damp = Math.max(0, Math.min(1, (0.42 - tone) * 5));
         setMaterial(b, index, "sand", 0.86 + 0.28 * tone + 0.05 * (grain(b, e, n, 1, 10) - 0.5), [
           SAND[0] + (DAMP[0] - SAND[0]) * damp, SAND[1] + (DAMP[1] - SAND[1]) * damp, SAND[2] + (DAMP[2] - SAND[2]) * damp]);
         // Graded track parallel to the road, with wheel ruts.
         const track = Math.abs(straight - roadStart - roadM - 46 - 5 * Math.sin(along / 70));
         if (track < 3) paint(b, index, [0.42, 0.335, 0.23], Math.abs(track - 1.2) < 0.7 ? 0.3 : 0.65);
         // Scrub in the hollows.
-        const scrub = crowns(e, n, 7, b.seed + 28);
-        if (eased > 0.9 && scrub.height > 0.72 && lattice(Math.floor(e / 7), Math.floor(n / 7), b.seed + 44) < 4 * (fbm(e, n, 85, b.seed + 29, 3) - 0.52)) {
+        const scrub = scrubs.over(e, n);
+        if (eased > 0.9 && scrub.height > 0.72 && lattice(Math.floor(e / 7), Math.floor(n / 7), b.seed + 44) < 4 * (hollowAt.at(ix, iy) - 0.52)) {
           setMaterial(b, index, "grass", 0.8 + 0.4 * scrub.tone, [0.09, 0.095, 0.05]);
           b.surface[index] = b.terrain[index]! + 1.2 * scrub.height;
           continue;
@@ -647,6 +723,7 @@ function tank(b: Builder, eastM: number, northM: number, radiusM: number, height
 }
 
 function buildPort(b: Builder): void {
+  const murkAt = new RowNoise(b, 140, 3, 3), wearAt = new RowNoise(b, 90, 30, 3), grassAt = new RowNoise(b, 12, 8, 3), slabAt = new RowNoise(b, 26, 6, 4);
   const quayNorthM = -b.sizeM * 0.12, east = Math.PI / 2;
   const isRoad = (index: number) => b.material[index] === MATERIAL.asphalt;
   const yardM = quayNorthM + 128, shedM = quayNorthM + 232;
@@ -655,7 +732,7 @@ function buildPort(b: Builder): void {
       const index = iy * b.n + ix, e = eastOf(b, ix), n = northOf(b, iy);
       if (n < quayNorthM) {
         b.terrain[index] = 0;
-        setMaterial(b, index, "water", 0.85 + 0.3 * fbm(e, n, 140, b.seed + 3, 3), [0.014, 0.036, 0.042]);
+        setMaterial(b, index, "water", 0.85 + 0.3 * murkAt.at(ix, iy), [0.014, 0.036, 0.042]);
       } else {
         b.terrain[index] = 3;
         const inland = n - quayNorthM, column = ((e + 1000) % 160) - 80;
@@ -667,10 +744,10 @@ function buildPort(b: Builder): void {
           setMaterial(b, index, "rock", 0.55 + 0.35 * grain(b, e, n, 1.1, 45), [0.2, 0.18, 0.16]);
           const gauge = Math.abs(((inland - 272) % 5) - 2.5);
           if (Math.abs(gauge - 0.72) < b.cellM / 2) paint(b, index, [0.09, 0.06, 0.045], Math.min(1, 0.25 / b.cellM));
-        } else if (inland > 300 && Math.abs(column) > 9 && fbm(e, n, 90, b.seed + 30, 3) > 0.5) setMaterial(b, index, "grass", 0.8 + 0.5 * fbm(e, n, 12, b.seed + 8, 3), [0.085, 0.095, 0.045]);
+        } else if (inland > 300 && Math.abs(column) > 9 && wearAt.at(ix, iy) > 0.5) setMaterial(b, index, "grass", 0.8 + 0.5 * grassAt.at(ix, iy), [0.085, 0.095, 0.045]);
         else {
           // Slabs with dark joints, oil stains and tyre marks.
-          const stain = fbm(e, n, 26, b.seed + 6, 4), slab = grain(b, e, n, 7.5, 11);
+          const stain = slabAt.at(ix, iy), slab = grain(b, e, n, 7.5, 11);
           setMaterial(b, index, "concrete", 0.62 + 0.3 * stain + 0.1 * slab, [0.24, 0.23, 0.215]);
           const joint = Math.min(((e + 3000) % 7.5), ((n + 3000) % 7.5));
           paint(b, index, [0.1, 0.1, 0.1], joint < b.cellM ? Math.min(0.5, 0.2 / b.cellM) : 0);
@@ -719,6 +796,7 @@ const ROOFS: readonly Rgb[] = [
 ];
 
 function buildUrban(b: Builder): void {
+  const reliefAt = new RowNoise(b, 600, 1, 2), asphaltAt = new RowNoise(b, 10, 5, 3), groveAt = new RowNoise(b, 34, 9, 3), parkAt = new RowNoise(b, 9, 8, 3), lawnAt = new RowNoise(b, 11, 8, 3), lotAt = new RowNoise(b, 18, 13, 3), yardAt = new RowNoise(b, 16, 6, 3), parkTrees = new Trees(8.5, b.seed + 32);
   const blockM = 90, streetM = 16, walkM = 3.5;
   const isRoad = (index: number) => b.material[index] === MATERIAL.asphalt;
   const gridRad = (b.random() - 0.5) * 0.4;
@@ -733,10 +811,10 @@ function buildUrban(b: Builder): void {
       const e = e0 * cosG - n0 * sinG, n = e0 * sinG + n0 * cosG;
       const be = Math.floor(e / blockM), bn = Math.floor(n / blockM);
       const ue = e - be * blockM, un = n - bn * blockM;
-      b.terrain[index] = 8 * fbm(e0, n0, 600, b.seed + 1, 2);
+      b.terrain[index] = 8 * reliefAt.at(ix, iy);
       b.surface[index] = b.terrain[index]!;
       const roadE = ue < streetM, roadN = un < streetM;
-      if (roadE && roadN) setMaterial(b, index, "asphalt", 0.85 + 0.25 * fbm(e0, n0, 10, b.seed + 5, 3));
+      if (roadE && roadN) setMaterial(b, index, "asphalt", 0.85 + 0.25 * asphaltAt.at(ix, iy));
       else if (roadE || roadN) {
         const across = (roadE ? ue : un) - streetM / 2, along = roadE ? un : ue;
         roadCell(b, index, e0, n0, along, across, streetM / 2);
@@ -747,15 +825,15 @@ function buildUrban(b: Builder): void {
         const inset = Math.min(ue - streetM, un - streetM, blockM - ue, blockM - un), yard = yardOf(be, bn);
         if (inset < walkM) setMaterial(b, index, "concrete", 0.85 + 0.2 * grain(b, e, n, 1.5, 12), [0.24, 0.23, 0.215]);
         else if (be === parkBlock[0] && bn === parkBlock[1]) {
-          const crown = crowns(e0, n0, 8.5, b.seed + 32);
-          if (fbm(e0, n0, 34, b.seed + 9, 3) > 0.47 && crown.height > 0.25) treeCell(b, index, e0, n0, 4 + 9 * crown.height, crown);
+          const crown = parkTrees.over(e0, n0);
+          if (groveAt.at(ix, iy) > 0.47 && crown.height > 0.25) treeCell(b, index, e0, n0, 4 + 9 * crown.height, crown);
           else if (Math.abs(Math.hypot(ue - 53, un - 53) - 20) < 1.5 || Math.abs(ue - un) < 1.5) setMaterial(b, index, "sand", 0.75);
-          else setMaterial(b, index, "grass", 0.8 + 0.5 * fbm(e0, n0, 9, b.seed + 8, 3), [0.055, 0.092, 0.032]);
-        } else if (yard < 0.42) setMaterial(b, index, "grass", 0.75 + 0.6 * fbm(e0, n0, 11, b.seed + 8, 3), [0.068, 0.088, 0.036]);
+          else setMaterial(b, index, "grass", 0.8 + 0.5 * parkAt.at(ix, iy), [0.055, 0.092, 0.032]);
+        } else if (yard < 0.42) setMaterial(b, index, "grass", 0.75 + 0.6 * lawnAt.at(ix, iy), [0.068, 0.088, 0.036]);
         else if (yard < 0.72) {
-          setMaterial(b, index, "asphalt", 0.95 + 0.4 * fbm(e0, n0, 18, b.seed + 13, 3));
+          setMaterial(b, index, "asphalt", 0.95 + 0.4 * lotAt.at(ix, iy));
           if ((ue % 2.6) < b.cellM && (un % 16) < 10) paint(b, index, ROAD_PAINT, Math.min(0.6, 0.15 / b.cellM));
-        } else setMaterial(b, index, "concrete", 0.7 + 0.35 * fbm(e0, n0, 16, b.seed + 6, 3), [0.21, 0.2, 0.185]);
+        } else setMaterial(b, index, "concrete", 0.7 + 0.35 * yardAt.at(ix, iy), [0.21, 0.2, 0.185]);
       }
     }
   }
@@ -839,16 +917,17 @@ const FIELDS: readonly { readonly material: MaterialName; readonly rgb: Rgb; rea
 ];
 
 function buildRural(b: Builder): void {
+  const reliefAt = new RowNoise(b, 500, 1, 3), bumpAt = new RowNoise(b, 6, 33, 2), forestAt = new RowNoise(b, 220, 11, 4), pondAt = new RowNoise(b, 300, 12, 3), swayEastAt = new RowNoise(b, 260, 34, 2), swayNorthAt = new RowNoise(b, 260, 35, 2), laneAt = new RowNoise(b, 5, 39, 2), growthAt = new RowNoise(b, 48, 41, 4), hedges = new Trees(5, b.seed + 38), woods = new Trees(8, b.seed + 38);
   const fieldE = 150, fieldN = 210, laneM = 5;
   const turn = (b.random() - 0.5) * 0.5, sinT = Math.sin(turn), cosT = Math.cos(turn);
   const pondLevel = 45 * 0.27;
   for (let iy = 0; iy < b.n; iy += 1) {
     for (let ix = 0; ix < b.n; ix += 1) {
       const index = iy * b.n + ix, e = eastOf(b, ix), n = northOf(b, iy);
-      const relief = 45 * fbm(e, n, 500, b.seed + 1, 3) + 0.25 * fbm(e, n, 6, b.seed + 33, 2);
-      const forest = fbm(e, n, 220, b.seed + 11, 4);
-      const pond = fbm(e, n, 300, b.seed + 12, 3);
-      const wx = e * cosT - n * sinT + 22 * (fbm(e, n, 260, b.seed + 34, 2) - 0.5), wy = e * sinT + n * cosT + 22 * (fbm(e, n, 260, b.seed + 35, 2) - 0.5);
+      const relief = 45 * reliefAt.at(ix, iy) + 0.25 * bumpAt.at(ix, iy);
+      const forest = forestAt.at(ix, iy);
+      const pond = pondAt.at(ix, iy);
+      const wx = e * cosT - n * sinT + 22 * (swayEastAt.at(ix, iy) - 0.5), wy = e * sinT + n * cosT + 22 * (swayNorthAt.at(ix, iy) - 0.5);
       const fx = Math.floor(wx / fieldE);
       // Fields are staggered column by column, as real ones are.
       const shifted = wy + fieldN * lattice(fx, 0, b.seed + 36), fy = Math.floor(shifted / fieldN);
@@ -867,7 +946,7 @@ function buildRural(b: Builder): void {
       if (pond < 0.285) { setMaterial(b, index, "soil", 0.7, [0.13, 0.11, 0.07]); continue; }
       const hedge = edge < laneM / 2 + 4 && edge > laneM / 2 && lattice(fx, fy, b.seed + 37) < 0.6;
       if (forest > 0.58 || hedge) {
-        const crown = crowns(e, n, hedge ? 5 : 8, b.seed + 38);
+        const crown = (hedge ? hedges : woods).over(e, n);
         const margin = hedge ? 0.5 : Math.min(1, (forest - 0.58) / 0.02 + 0.45);
         if (crown.height > 0.18) treeCell(b, index, e, n, margin * (6 + 13 * crown.height), crown);
         else setMaterial(b, index, "grass", 0.55, [0.05, 0.065, 0.03]);
@@ -875,7 +954,7 @@ function buildRural(b: Builder): void {
       }
       if (edge < laneM / 2) {
         const rut = Math.abs(edge - 1) < 0.5;
-        setMaterial(b, index, "soil", (rut ? 1.1 : 0.85) + 0.2 * fbm(e, n, 5, b.seed + 39, 2), rut ? [0.2, 0.16, 0.11] : [0.11, 0.1, 0.06]);
+        setMaterial(b, index, "soil", (rut ? 1.1 : 0.85) + 0.2 * laneAt.at(ix, iy), rut ? [0.2, 0.16, 0.11] : [0.11, 0.1, 0.06]);
         continue;
       }
       const pick = Math.floor(lattice(fx, fy, b.seed + 15) * FIELDS.length), field = FIELDS[pick]!;
@@ -884,7 +963,7 @@ function buildRural(b: Builder): void {
       const row = alongE !== headland ? un : ue;
       const tram = !headland && (Math.abs(((row % 24) + 24) % 24 - 11) < 0.45 || Math.abs(((row % 24) + 24) % 24 - 13) < 0.45);
       const rows = 0.05 * Math.sin(2 * Math.PI * row / Math.max(3, 3 * b.cellM));
-      const growth = 0.74 + 0.5 * fbm(e, n, 48, b.seed + 41, 4) + 0.08 * (grain(b, e, n, 1.2, 42) - 0.5);
+      const growth = 0.74 + 0.5 * growthAt.at(ix, iy) + 0.08 * (grain(b, e, n, 1.2, 42) - 0.5);
       setMaterial(b, index, field.material, growth + rows, field.rgb);
       if (tram) paint(b, index, [0.14, 0.105, 0.07], Math.min(0.7, 0.6 / b.cellM));
       b.surface[index] = b.terrain[index]! + (tram ? 0 : field.heightM * (0.8 + 0.4 * growth));
@@ -908,8 +987,8 @@ function buildRural(b: Builder): void {
 
 // --- Real places -------------------------------------------------------------------------------------
 
-/** Cells whose centre lies inside a polygon (even–odd over all its rings, so holes stay open). */
-function forPolygon(b: Builder, rings: readonly LocalPath[], visit: (index: number, e: number, n: number) => void): void {
+/** Runs of cells, from the first index to the last, whose centre lies inside a polygon (even–odd over all its rings, so holes stay open). */
+function forRuns(b: Builder, rings: readonly LocalPath[], visit: (first: number, last: number, iy: number) => void): void {
   const half = b.sizeM / 2;
   let low = Infinity, high = -Infinity;
   for (const ring of rings) for (let k = 1; k < ring.length; k += 2) { low = Math.min(low, ring[k]!); high = Math.max(high, ring[k]!); }
@@ -926,9 +1005,17 @@ function forPolygon(b: Builder, rings: readonly LocalPath[], visit: (index: numb
     crossings.sort((p, q) => p - q);
     for (let k = 0; k + 1 < crossings.length; k += 2) {
       const from = Math.max(0, Math.ceil((crossings[k]! + half) / b.cellM - 0.5)), to = Math.min(b.n - 1, Math.floor((crossings[k + 1]! + half) / b.cellM - 0.5));
-      for (let ix = from; ix <= to; ix += 1) visit(iy * b.n + ix, eastOf(b, ix), n);
+      if (from <= to) visit(iy * b.n + from, iy * b.n + to, iy);
     }
   }
+}
+
+/** The same, cell by cell. */
+function forPolygon(b: Builder, rings: readonly LocalPath[], visit: (index: number, e: number, n: number) => void): void {
+  forRuns(b, rings, (first, last, iy) => {
+    const n = northOf(b, iy), row = iy * b.n;
+    for (let index = first; index <= last; index += 1) visit(index, eastOf(b, index - row), n);
+  });
 }
 
 /** The box round a ring along its longest wall, and how much of it the ring fills. */
@@ -1004,13 +1091,21 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
   if (dem) {
     const at = (x: number, y: number) => dem.heightsM[Math.min(dem.side - 1, Math.max(0, y)) * dem.side + Math.min(dem.side - 1, Math.max(0, x))]!;
     const cubic = (p: number, q: number, r: number, s: number, t: number) => q + 0.5 * t * (r - p + t * (2 * p - 5 * q + 4 * r - s + t * (3 * (q - r) + s - p)));
-    const sample = (e: number, nn: number) => {
-      const fx = (e / dem.spanM + 0.5) * (dem.side - 1), fy = (nn / dem.spanM + 0.5) * (dem.side - 1), x = Math.floor(fx), y = Math.floor(fy), tx = fx - x, ty = fy - y;
-      const row = (dy: number) => cubic(at(x - 1, y + dy), at(x, y + dy), at(x + 1, y + dy), at(x + 2, y + dy), tx);
-      return cubic(row(-1), row(0), row(1), row(2), ty);
+    const place = (metres: number) => (metres / dem.spanM + 0.5) * (dem.side - 1);
+    const along = (e: number, y: number) => { const fx = place(e), x = Math.floor(fx); return cubic(at(x - 1, y), at(x, y), at(x + 1, y), at(x + 2, y), fx - x); };
+    const middle = Math.floor(place(0));
+    datum = cubic(along(0, middle - 1), along(0, middle), along(0, middle + 1), along(0, middle + 2), place(0) - middle);
+    // Each row of the raster is drawn out to the scene's columns once, and serves all the scene's rows beside it.
+    const drawn = new Map<number, Float64Array>();
+    const line = (y: number) => {
+      let heights = drawn.get(y);
+      if (!heights) { drawn.delete(y - 4); drawn.set(y, heights = Float64Array.from({ length: n }, (_, ix) => along(eastOf(b, ix), y))); }
+      return heights;
     };
-    datum = sample(0, 0);
-    for (let iy = 0; iy < n; iy += 1) for (let ix = 0; ix < n; ix += 1) b.terrain[iy * n + ix] = sample(eastOf(b, ix), northOf(b, iy)) - datum;
+    for (let iy = 0; iy < n; iy += 1) {
+      const fy = place(northOf(b, iy)), y = Math.floor(fy), ty = fy - y, p = line(y - 1), q = line(y), r = line(y + 1), s = line(y + 2);
+      for (let ix = 0; ix < n; ix += 1) b.terrain[iy * n + ix] = cubic(p[ix]!, q[ix]!, r[ix]!, s[ix]!, ty) - datum;
+    }
   }
   b.surface.set(b.terrain);
 
@@ -1018,54 +1113,52 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
   const slopeAt = (index: number, ix: number, iy: number) => Math.hypot(
     b.terrain[index + (ix < n - 1 ? 1 : 0)]! - b.terrain[index - (ix > 0 ? 1 : 0)]!,
     b.terrain[index + (iy < n - 1 ? n : 0)]! - b.terrain[index - (iy > 0 ? n : 0)]!) / (2 * b.cellM);
-  for (let iy = 0; iy < n; iy += 1) {
-    for (let ix = 0; ix < n; ix += 1) {
-      const index = iy * n + ix, e = eastOf(b, ix), nn = northOf(b, iy);
-      const patch = fbm(e, nn, 90, b.seed + 61, 5), fine = 0.8 + 0.4 * fbm(e, nn, 7, b.seed + 62, 3), steep = slopeAt(index, ix, iy) > 0.7;
-      if (icy) setMaterial(b, index, "sand", 0.92 + 0.12 * patch, [0.8, 0.83, 0.86]);
-      else if (steep) setMaterial(b, index, "rock", fine, dry ? desert : crag);
-      else if (dry) setMaterial(b, index, patch > 0.62 ? "soil" : "sand", (0.55 + 0.45 * fine) * (0.86 + 0.28 * patch), desert);
-      else {
-        const base = open;
-        const crown = lushness > 0.35 && patch > 0.66 - 0.12 * lushness ? crowns(e, nn, 6, b.seed + 63) : null;
-        if (crown && crown.height > 0.35) treeCell(b, index, e, nn, 2 + 6 * crown.height, crown);
-        else setMaterial(b, index, "grass", fine * (0.75 + 0.5 * patch), base);
-      }
+  const patchAt = new RowNoise(b, 90, 61, 5), fineAt = new RowNoise(b, 7, 62, 3), scrubs = new Trees(6, b.seed + 63);
+  const openGround = (index: number, e: number, nn: number, ix: number, iy: number) => {
+    const patch = patchAt.at(ix, iy), fine = 0.8 + 0.4 * fineAt.at(ix, iy), steep = slopeAt(index, ix, iy) > 0.7;
+    if (icy) setMaterial(b, index, "sand", 0.92 + 0.12 * patch, [0.8, 0.83, 0.86]);
+    else if (steep) setMaterial(b, index, "rock", fine, dry ? desert : crag);
+    else if (dry) setMaterial(b, index, patch > 0.62 ? "soil" : "sand", (0.55 + 0.45 * fine) * (0.86 + 0.28 * patch), desert);
+    else {
+      const crown = lushness > 0.35 && patch > 0.66 - 0.12 * lushness ? scrubs.over(e, nn) : null;
+      if (crown && crown.height > 0.35) treeCell(b, index, e, nn, 2 + 6 * crown.height, crown);
+      else setMaterial(b, index, "grass", fine * (0.75 + 0.5 * patch), open);
     }
-  }
+  };
 
   const bare = (index: number) => { b.surface[index] = b.terrain[index]!; };
-  const lawn = (index: number, e: number, nn: number, brightness = 1) => { bare(index); setMaterial(b, index, "grass", brightness * (0.78 + 0.5 * fbm(e, nn, 12, b.seed + 8, 3)), mown); };
-  const meadow = (index: number, e: number, nn: number) => { bare(index); setMaterial(b, index, "grass", 0.78 + 0.5 * fbm(e, nn, 12, b.seed + 8, 3), open); };
+  const turfAt = new RowNoise(b, 12, 8, 3), woods = new Trees(8, b.seed + 64), wavyAt = new RowNoise(b, 260, 34, 2), growthAt = new RowNoise(b, 48, 41, 4), asphaltAt = new RowNoise(b, 18, 13, 3), slabAt = new RowNoise(b, 16, 6, 3);
+  const lawn = (index: number, _e: number, _nn: number, ix: number, iy: number, brightness = 1) => { bare(index); setMaterial(b, index, "grass", brightness * (0.78 + 0.5 * turfAt.at(ix, iy)), mown); };
+  const meadow = (index: number, _e: number, _nn: number, ix: number, iy: number) => { bare(index); setMaterial(b, index, "grass", 0.78 + 0.5 * turfAt.at(ix, iy), open); };
   const wood = (index: number, e: number, nn: number) => {
-    const crown = crowns(e, nn, 8, b.seed + 64);
+    const crown = woods.over(e, nn);
     if (crown.height > 0.16) treeCell(b, index, e, nn, 5 + 12 * crown.height, crown); else { bare(index); setMaterial(b, index, "grass", 0.5, [0.05, 0.06, 0.03]); }
   };
   const crops = FIELDS.map(crop => crop.material === "grass" ? { ...crop, rgb: crop.rgb.map((value, band) => value + (STRAW[band]! - value) * parched) as unknown as Rgb } : crop);
-  const field = (index: number, e: number, nn: number) => {
+  const field = (index: number, e: number, nn: number, ix: number, iy: number) => {
     const ge = e + anchorE, gn = nn + anchorN;
     // Plots about 110 m × 180 m, staggered, each with its own crop state.
-    const turn = 0.35, wx = ge * Math.cos(turn) - gn * Math.sin(turn) + 16 * (fbm(e, nn, 260, b.seed + 34, 2) - 0.5), wy = ge * Math.sin(turn) + gn * Math.cos(turn);
+    const turn = 0.35, wx = ge * Math.cos(turn) - gn * Math.sin(turn) + 16 * (wavyAt.at(ix, iy) - 0.5), wy = ge * Math.sin(turn) + gn * Math.cos(turn);
     const fx = Math.floor(wx / 110), shifted = wy + 180 * lattice(fx, 0, b.seed + 36), fy = Math.floor(shifted / 180);
     const edge = Math.min(wx - fx * 110, (fx + 1) * 110 - wx, shifted - fy * 180, (fy + 1) * 180 - shifted), crop = crops[Math.floor(lattice(fx, fy, b.seed + 15) * FIELDS.length)]!;
     bare(index);
     if (edge < 1.6) { setMaterial(b, index, "grass", 0.8, [0.09, 0.1, 0.05]); return; }
     const row = lattice(fx, fy, b.seed + 40) < 0.5 ? wx : wy;
-    setMaterial(b, index, crop.material, 0.78 + 0.45 * fbm(e, nn, 48, b.seed + 41, 4) + 0.05 * Math.sin(2 * Math.PI * row / Math.max(3, 3 * b.cellM)), crop.rgb);
+    setMaterial(b, index, crop.material, 0.78 + 0.45 * growthAt.at(ix, iy) + 0.05 * Math.sin(2 * Math.PI * row / Math.max(3, 3 * b.cellM)), crop.rgb);
   };
-  const paved = (index: number, e: number, nn: number) => {
+  const paved = (index: number, e: number, nn: number, ix: number, iy: number) => {
     bare(index);
     // Paved piece by piece, each its own age.
     const turn = 0.35, ge = e + anchorE, gn = nn + anchorN, wx = ge * Math.cos(turn) - gn * Math.sin(turn), wy = ge * Math.sin(turn) + gn * Math.cos(turn);
     const row = Math.floor(wy / SLAB_M[1]), piece = Math.floor(wx / (SLAB_M[0] * (0.7 + 0.9 * lattice(row, 0, b.seed + 67))) + lattice(row, 1, b.seed + 67)), kind = lattice(piece, row, b.seed + 65), age = 0.92 + 0.16 * lattice(piece, row, b.seed + 66);
-    if (kind < ASPHALT_SHARE) setMaterial(b, index, "asphalt", age * (0.8 + 0.4 * fbm(e, nn, 18, b.seed + 13, 3)), WORN_ASPHALT);
-    else setMaterial(b, index, "concrete", age * (0.68 + 0.35 * fbm(e, nn, 16, b.seed + 6, 3)), [0.21, 0.2, 0.185]);
+    if (kind < ASPHALT_SHARE) setMaterial(b, index, "asphalt", age * (0.8 + 0.4 * asphaltAt.at(ix, iy)), WORN_ASPHALT);
+    else setMaterial(b, index, "concrete", age * (0.68 + 0.35 * slabAt.at(ix, iy)), [0.21, 0.2, 0.185]);
   };
   /** Working yards where many buildings stand: lots with stacks of boxes and parked vehicles, and lanes between them. */
   const yard = (area: GroundArea) => {
     const fill = yards * Math.max(0, Math.min(1, ((area.buildingsPerKm2 ?? 0) - YARD_FROM_PER_KM2) / YARD_OVER_PER_KM2));
-    return (index: number, e: number, nn: number) => {
-      paved(index, e, nn);
+    return (index: number, e: number, nn: number, ix: number, iy: number) => {
+      paved(index, e, nn, ix, iy);
       const turn = 0.35, ge = e + anchorE, gn = nn + anchorN, wx = ge * Math.cos(turn) - gn * Math.sin(turn), wy = ge * Math.sin(turn) + gn * Math.cos(turn);
       const fx = Math.floor(wx / LOT_M[0]), fy = Math.floor(wy / LOT_M[1]), u = wx - fx * LOT_M[0], v = wy - fy * LOT_M[1], use = lattice(fx, fy, b.seed + 90);
       if (use >= fill || u > LOT_M[0] - 7 || v > LOT_M[1] - 9) return;
@@ -1084,9 +1177,10 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
   const cos = Math.cos(0.35), sin = Math.sin(0.35);
   // The plot of the last point: its place, and the drive or terrace on it, as shares of the plot.
   let plotX = NaN, plotY = NaN, west = 0, east = 0, south = 0, north = 0;
-  const garden = (index: number, e: number, nn: number) => {
+  const gardenTrees = new Trees(9, b.seed + 66), terraceAt = new RowNoise(b, 9, 6, 2), dustyAt = new RowNoise(b, 34, 79, 2), dustAt = new RowNoise(b, 22, 80, 3);
+  const garden = (index: number, e: number, nn: number, ix: number, iy: number) => {
     // Gardens and yards: lawn, or dust where it is dry, single trees, and a drive or a terrace on most plots.
-    const ge = e + anchorE, gn = nn + anchorN, crown = crowns(e, nn, 9, b.seed + 66, (0.2 + 0.28 * lushness) * (0.4 + 1.2 * valueNoise(ge / 60, gn / 60, b.seed + 74)));
+    const ge = e + anchorE, gn = nn + anchorN, crown = gardenTrees.over(e, nn, (0.2 + 0.28 * lushness) * (0.4 + 1.2 * valueNoise(ge / 60, gn / 60, b.seed + 74)));
     if (crown.height > 0.45) { treeCell(b, index, e, nn, 3 + 7 * crown.height, crown); return; }
     const wx = (ge * cos - gn * sin) / 14, wy = (ge * sin + gn * cos) / 18, px = Math.floor(wx), py = Math.floor(wy);
     if (px !== plotX || py !== plotY) {
@@ -1096,13 +1190,14 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
       south = py + (1 - long) * lattice(px, py, b.seed + 78); north = south + long;
     }
     bare(index);
-    if (wx > west && wx < east && wy > south && wy < north) setMaterial(b, index, "concrete", 0.7 + 0.3 * fbm(e, nn, 9, b.seed + 6, 2), [0.19, 0.18, 0.165]);
-    else if (dry && fbm(e, nn, 34, b.seed + 79, 2) < 0.6) setMaterial(b, index, "soil", 0.62 + 0.36 * fbm(e, nn, 22, b.seed + 80, 3), desert);
-    else lawn(index, e, nn, 0.95);
+    if (wx > west && wx < east && wy > south && wy < north) setMaterial(b, index, "concrete", 0.7 + 0.3 * terraceAt.at(ix, iy), [0.19, 0.18, 0.165]);
+    else if (dry && dustyAt.at(ix, iy) < 0.6) setMaterial(b, index, "soil", 0.62 + 0.36 * dustAt.at(ix, iy), desert);
+    else lawn(index, e, nn, ix, iy, 0.95);
   };
-  const areaPainter = (area: GroundArea): ((index: number, e: number, nn: number) => void) | null => {
+  const stripAt = new RowNoise(b, 30, 68, 3), sandAt = new RowNoise(b, 20, 69, 4), rockAt = new RowNoise(b, 10, 69, 4);
+  const areaPainter = (area: GroundArea): ((index: number, e: number, nn: number, ix: number, iy: number) => void) | null => {
     if (area.layer === "aeroway") return area.kind === "helipad" || area.kind === "apron" || area.kind === "runway" || area.kind === "taxiway"
-      ? (index, e, nn) => { bare(index); setMaterial(b, index, area.kind === "runway" ? "runway" : "concrete", 0.8 + 0.2 * fbm(e, nn, 30, b.seed + 68, 3), area.kind === "runway" ? [0.11, 0.11, 0.11] : [0.24, 0.235, 0.22]); } : null;
+      ? (index, _e, _nn, ix, iy) => { bare(index); setMaterial(b, index, area.kind === "runway" ? "runway" : "concrete", 0.8 + 0.2 * stripAt.at(ix, iy), area.kind === "runway" ? [0.11, 0.11, 0.11] : [0.24, 0.235, 0.22]); } : null;
     if (area.layer === "transportation") return (index, e, nn) => { bare(index); setMaterial(b, index, "concrete", 0.85 + 0.25 * grain(b, e, nn, 1.5, 12), [0.24, 0.23, 0.215]); };
     if (area.layer === "park") return null; // a boundary, not a surface: what grows there is in landcover
     switch (area.kind) {
@@ -1110,17 +1205,28 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
       case "grass": case "wetland": return meadow;
       case "farmland": return field;
       case "ice": return index => { bare(index); setMaterial(b, index, "sand", 1, [0.8, 0.83, 0.86]); };
-      case "sand": return (index, e, nn) => { bare(index); setMaterial(b, index, "sand", 0.85 + 0.3 * fbm(e, nn, 20, b.seed + 69, 4)); };
-      case "rock": case "quarry": return (index, e, nn) => { bare(index); setMaterial(b, index, "rock", 0.75 + 0.5 * fbm(e, nn, 10, b.seed + 69, 4), [0.17, 0.152, 0.13]); };
+      case "sand": return (index, _e, _nn, ix, iy) => { bare(index); setMaterial(b, index, "sand", 0.85 + 0.3 * sandAt.at(ix, iy)); };
+      case "rock": case "quarry": return (index, _e, _nn, ix, iy) => { bare(index); setMaterial(b, index, "rock", 0.75 + 0.5 * rockAt.at(ix, iy), [0.17, 0.152, 0.13]); };
       case "residential": case "suburb": case "quarter": case "neighbourhood": return garden;
       case "industrial": case "railway": return yard(area);
       default: return PAVED_USE.has(area.kind) ? paved : LAWN_USE.has(area.kind) ? lawn : null;
     }
   };
   const order = (area: GroundArea) => area.layer === "landuse" ? (area.kind === "pitch" || area.kind === "playground" ? 3 : 0) : area.layer === "landcover" ? 1 : 4;
+  const painters: ((index: number, e: number, nn: number, ix: number, iy: number) => void)[] = [openGround], coat = new Uint32Array(n * n);
   for (const area of [...map.areas].filter(item => item.layer !== "water").sort((p, q) => order(p) - order(q))) {
-    const visit = areaPainter(area);
-    if (visit) forPolygon(b, area.rings, visit);
+    const painter = areaPainter(area);
+    if (!painter) continue;
+    painters.push(painter);
+    forRuns(b, area.rings, (first, last) => { coat.fill(painters.length - 1, first, last + 1); });
+  }
+  // One sheet of water comes in pieces, cut at the edges of the map's tiles.
+  const wet = new Uint8Array(n * n);
+  for (const area of map.areas) if (area.layer === "water") forRuns(b, area.rings, (first, last) => { wet.fill(1, first, last + 1); });
+  // Each kind of ground covers what is under it whole, so only the last needs painting.
+  for (let iy = 0; iy < n; iy += 1) {
+    const nn = northOf(b, iy);
+    for (let ix = 0; ix < n; ix += 1) { const index = iy * n + ix; if (wet[index] === 0) painters[coat[index]!]!(index, eastOf(b, ix), nn, ix, iy); }
   }
 
   // Water: level at the low side of the terrain it covers (rasters are noisy over water).
@@ -1146,10 +1252,8 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
     const at = (metres: number) => Math.max(0, Math.min(bed.side - 1.001, (metres / bed.spanM + 0.5) * (bed.side - 1))), fx = at(eastOf(b, index % n)), fy = at(northOf(b, Math.floor(index / n))), x = Math.floor(fx), y = Math.floor(fy), tx = fx - x, ty = fy - y, h = (dx: number, dy: number) => bed.heightsM[(y + dy) * bed.side + x + dx]!;
     return -((h(0, 0) * (1 - tx) + h(1, 0) * tx) * (1 - ty) + (h(0, 1) * (1 - tx) + h(1, 1) * tx) * ty);
   };
-  for (const area of map.areas) if (area.layer === "water" && area.kind === "ocean") forPolygon(b, area.rings, index => { salt[index] = 1; });
-  // One sheet of water comes in pieces, cut at the edges of the map's tiles: level what touches together.
-  const wet = new Uint8Array(n * n);
-  for (const area of map.areas) if (area.layer === "water") forPolygon(b, area.rings, index => { wet[index] = 1; });
+  for (const area of map.areas) if (area.layer === "water" && area.kind === "ocean") forRuns(b, area.rings, (first, last) => { salt.fill(1, first, last + 1); });
+  // Level what water touches together.
   for (let start = 0; start < wet.length; start += 1) {
     if (wet[start] !== 1) continue;
     const cells = [start];

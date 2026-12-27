@@ -379,16 +379,19 @@ function gaussianBlur(data: Float32Array, width: number, height: number, sigmaPx
   convolveBand(data, width, height, band, kernel);
 }
 
-export function gaussianSource(seed: number): () => number {
-  const random = seededRandom(seed);
+/** Normal draws from a seed. `skip` leaves out so many of the first ones, at no cost. */
+export function gaussianSource(seed: number, skip = 0): () => number {
+  const random = seededRandom(seed, skip - skip % 2);
   let spare: number | null = null;
-  return () => {
+  const draw = (): number => {
     if (spare !== null) { const value = spare; spare = null; return value; }
     const u = Math.max(1e-12, random()), v = random();
     const r = Math.sqrt(-2 * Math.log(u));
     spare = r * Math.sin(2 * Math.PI * v);
     return r * Math.cos(2 * Math.PI * v);
   };
+  if (skip % 2 === 1) draw();
+  return draw;
 }
 
 let gaussianDraws: Float32Array | null = null;

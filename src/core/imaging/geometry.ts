@@ -211,29 +211,34 @@ function clearHeights(blocks: Float32Array, side: number, dx: number, dy: number
 const NATURAL = Uint8Array.from({ length: Object.keys(MATERIAL).length }, (_, material) => material === MATERIAL.grass || material === MATERIAL.soil || material === MATERIAL.rock || material === MATERIAL.sand ? 1 : 0);
 const naturalGround = ({ material, surfaceM, terrainM }: SyntheticScene, index: number): boolean => NATURAL[material[index]!] === 1 && surfaceM[index]! - terrainM[index]! < 0.5;
 
+const WALL_SLOPE = 1.5;
 /**
- * Per-cell surface normals from the DSM. Height steps steeper than `wallSlope` (walls of
+ * Per-cell surface normals from the DSM. Height steps steeper than WALL_SLOPE (walls of
  * buildings and hulls) are left out of the gradient, so roofs and decks stay flat; walls
  * are handled as separate facets by the renderers. Cliffs of bare ground keep their slope.
  */
-export function surfaceNormals(scene: SyntheticScene, wallSlope = 1.5): Float32Array {
-  const n = scene.cells, h = scene.surfaceM, cell = scene.cellM;
-  const normals = new Float32Array(n * n * 3);
-  const limit = wallSlope * cell;
+export function surfaceNormals(scene: SyntheticScene): Float32Array {
+  const normals = new Float32Array(scene.cells * scene.cells * 3);
+  fillNormals(scene, normals, 0, scene.cells);
+  return normals;
+}
+
+/** Works out `surfaceNormals` for the rows from `from` up to `to`. */
+export function fillNormals(scene: SyntheticScene, normals: Float32Array, from: number, to: number): void {
+  const n = scene.cells, h = scene.surfaceM, cell = scene.cellM, limit = WALL_SLOPE * cell;
   const diff = (from: number, to: number) => { const d = h[to]! - h[from]!; return Math.abs(d) > limit && !(naturalGround(scene, from) && naturalGround(scene, to)) ? 0 : d; };
-  for (let iy = 0; iy < n; iy += 1) {
+  for (let iy = from; iy < to; iy += 1) {
     for (let ix = 0; ix < n; ix += 1) {
       const index = iy * n + ix;
       const left = ix > 0 ? diff(index - 1, index) : 0, right = ix < n - 1 ? diff(index, index + 1) : 0;
       const down = iy > 0 ? diff(index - n, index) : 0, up = iy < n - 1 ? diff(index, index + n) : 0;
       const gx = (left + right) / (2 * cell), gy = (down + up) / (2 * cell);
-      const length = Math.hypot(gx, gy, 1);
+      const length = Math.sqrt(gx * gx + gy * gy + 1);
       normals[index * 3] = -gx / length;
       normals[index * 3 + 1] = -gy / length;
       normals[index * 3 + 2] = 1 / length;
     }
   }
-  return normals;
 }
 
 /** A vertical face: the top of a height step between two neighbouring cells. */
@@ -250,26 +255,31 @@ export interface WallFacet {
   readonly normalNorth: number;
 }
 
-/** Every vertical step higher than `minimumM` between 4-neighbours, as a wall facet. Tree crowns and bare slopes are not walls. */
-export function wallFacets(scene: SyntheticScene, minimumM = 2.5): WallFacet[] {
-  const n = scene.cells, h = scene.surfaceM, cell = scene.cellM, half = scene.sizeM / 2;
-  const walls: WallFacet[] = [];
-  for (let iy = 0; iy < n; iy += 1) {
+/** Every vertical step higher than `minimumM` between 4-neighbours, as a wall facet, row by row. Tree crowns and bare slopes are not walls. `from` and `to` are the rows of the cells the walls stand on. */
+export function wallFacets(scene: SyntheticScene, from = 0, to = scene.cells): WallFacet[] {
+  const cell = scene.cellM, half = scene.sizeM / 2, walls: WallFacet[] = [];
+  forWalls(scene, from, to, (highIndex, ix, iy, normalEast, normalNorth, baseM, topM) => {
+    walls.push({ highIndex, eastM: (ix + 0.5 + normalEast * 0.5) * cell - half, northM: (iy + 0.5 + normalNorth * 0.5) * cell - half, baseM, topM, normalEast, normalNorth });
+  });
+  return walls;
+}
+
+const LEAST_WALL_M = 2.5, SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+/** The same, without an object for each. */
+export function forWalls(scene: SyntheticScene, from: number, to: number, visit: (highIndex: number, ix: number, iy: number, normalEast: number, normalNorth: number, baseM: number, topM: number) => void): void {
+  const n = scene.cells, h = scene.surfaceM;
+  for (let iy = from; iy < to; iy += 1) {
     for (let ix = 0; ix < n; ix += 1) {
-      const index = iy * n + ix, top = h[index]!;
+      const index = iy * n + ix, top = h[index]!, low = top - LEAST_WALL_M + 1e-3;
+      // Few cells have a wall, so first whether any side drops far enough.
+      if (!(ix < n - 1 && h[index + 1]! <= low || ix > 0 && h[index - 1]! <= low || iy < n - 1 && h[index + n]! <= low || iy > 0 && h[index - n]! <= low)) continue;
       if (scene.material[index] === MATERIAL.forest || naturalGround(scene, index)) continue;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      for (const [dx, dy] of SIDES) {
         const x = ix + dx, y = iy + dy;
         if (x < 0 || y < 0 || x >= n || y >= n) continue;
         const base = h[y * n + x]!;
-        if (top - base < minimumM) continue;
-        walls.push({
-          highIndex: index,
-          eastM: (ix + 0.5 + dx * 0.5) * cell - half, northM: (iy + 0.5 + dy * 0.5) * cell - half,
-          baseM: base, topM: top, normalEast: dx, normalNorth: dy,
-        });
+        if (top - base >= LEAST_WALL_M) visit(index, ix, iy, dx, dy, base, top);
       }
     }
   }
-  return walls;
 }
