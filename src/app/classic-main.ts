@@ -9,7 +9,7 @@ import { createDefaultMission, MAX_MISSION_JSON_LENGTH, parseMission, serializeM
 import type { NetworkEdge } from "../core/network/network.ts";
 import { observeGroundStation } from "../core/environment/observation.ts";
 import { formatTle } from "../core/propagation/sgp4.ts";
-import type { Mission, MissionSnapshot } from "../core/types.ts";
+import type { Mission, MissionSnapshot, SatelliteAsset } from "../core/types.ts";
 import { applyStudyCase, resolveStudyCases, withParameters, MAP_THEMES, STUDY_DISPLAY_KEYS, studyBase, studyCaseBaseline, type MapTheme, type StudyDisplayKey, type StudyView } from "../core/study/study.ts";
 import { initClassicAnalysis } from "./panels/classic-analysis.ts";
 import { initClassicBus } from "./panels/classic-bus.ts";
@@ -662,6 +662,18 @@ async function planAhead(next: Mission, name: string): Promise<void> {
   shell.report(`Opening ${name}…`);
   await planFlights(flights);
 }
+/**
+ * Plans the low-thrust flights of an opened scenario's cases in the background, so that a case
+ * chosen later shows at once. No more than the plans kept have room for.
+ */
+function planCases(): void {
+  const base = studyBase(store.mission, studyBaseline), flights = new Map<string, SatelliteAsset>();
+  if (!base.satellites.some(satellite => satellite.maneuvers?.length)) return;
+  for (const item of resolveStudyCases(base.cases, base.parameters)) {
+    try { for (const [key, satellite] of unplannedFlights(applyStudyCase(base, item))) if (flights.size < 10) flights.set(key, satellite); } catch { /* choosing it says what is wrong */ }
+  }
+  void planFlights(flights, 1);
+}
 function openScenario(next: Mission, message: string, revision = store.revision, text?: string): boolean {
   if ((store.revision !== revision || unsaved()) && !confirm("Discard unsaved changes?")) return false;
   const active = activeCase(next);
@@ -674,6 +686,7 @@ function openScenario(next: Mission, message: string, revision = store.revision,
   if (next.view) {
     try { context.applyStudyView(next.view); } catch (error) { shell.report(`Saved view not applied: ${errorText(error)}`); }
   }
+  planCases();
   const ignored = text === undefined ? null : ignoredFields(text);
   if (ignored) { shell.report(ignored); console.warn(`${next.name}: ${ignored}`); }
   return true;

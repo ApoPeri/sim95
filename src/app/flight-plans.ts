@@ -16,13 +16,13 @@ export function unplannedFlights(mission: Mission): Map<string, SatelliteAsset> 
 }
 
 /**
- * Plans them, and resolves once they are kept for the page to use. Never rejects: a flight no
+ * Plans them with up to `most` workers, and resolves once they are kept for the page to use. Never rejects: a flight no
  * worker could plan is planned by the page as it opens the scenario, as is one changed since.
  */
-export async function planFlights(flights: ReadonlyMap<string, SatelliteAsset>): Promise<void> {
+export async function planFlights(flights: ReadonlyMap<string, SatelliteAsset>, most = 4): Promise<void> {
   const waiting = [...flights], { eop } = getEarthOrientationModel();
   // One processor is left for the page.
-  const size = Math.min(waiting.length, 4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
+  const size = Math.min(waiting.length, most, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
   await Promise.all(Array.from({ length: size }, () => new Promise<void>(resolve => {
     let worker: Worker;
     try { worker = new Worker(new URL("./flight-plan-worker.ts", import.meta.url), { type: "module" }); } catch { resolve(); return; }

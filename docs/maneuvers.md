@@ -74,7 +74,7 @@ A satellite can carry `propulsion` (dry mass, one shared propellant tank, a chem
 - **Trajectory:** `propagateSatellite` follows the timeline for two-body and J2 satellites. Impulsive transfer arcs are two-body. Low-thrust arcs are flown numerically and sampled every 60 s. Q-law spirals follow the averaged element history. The numerical part of a lunar transfer is Hermite-interpolated, and the final lunar orbit is a two-body orbit about the Moon. Maneuvers listed after a `lunarTransfer` are skipped. Maneuvers are not supported on TLE or numerical-propagator satellites.
 - **Propellant:** the rocket equation for each chemical burn. For electric arcs, mass decays exponentially at constant acceleration, so the throttle is m(t)·f / F.
 - **Battery:** electric-thruster power (throttle × rated power) is an extra load on the bus. It drains the battery but is not dissipated as heat in the bus node.
-- **Opening a scenario:** `qLaw` and `lunarTransfer` flights take a tenth of a second or more to plan, so `app/flight-plans.ts` plans them in workers first and the timeline cache takes them over. An edit is planned on the page.
+- **Opening a scenario:** `qLaw` and `lunarTransfer` flights take a tenth of a second or more to plan, so `app/flight-plans.ts` plans them in workers first and the timeline cache takes them over. The flights of the study's other cases follow in the background. An edit is planned on the page.
 
 UI: under **Props**, select a satellite to edit **Propulsion**, plan **Maneuvers**, and watch **Propellant & Power Status**. That panel shows a propellant bar and a chart of propellant and battery SoC. Electric thrust is shaded and chemical burns are dashed. The panel warns when the battery cannot carry the thruster load.
 
