@@ -1990,14 +1990,14 @@
                     />
                   </div>
                   <div class="form-group" data-advanced>
-                    <label title="The Moon needs the numerical propagator">Central body:</label
+                    <label for="prop-central-body" title="The Moon needs the numerical propagator">Central body:</label
                     ><select id="prop-central-body">
                       <option value="earth">Earth</option>
                       <option value="moon">Moon</option>
                     </select>
                   </div>
                   <div class="form-group" data-advanced>
-                    <label title="At rest in the rotating frame now; switches to the numerical propagator">Place at:</label
+                    <label for="prop-lagrange-point" title="At rest in the rotating frame now; switches to the numerical propagator">Place at:</label
                     ><span style="display: flex; gap: 2px"
                       ><select id="prop-lagrange-point" style="flex: 1">
                         <option value="L1">L1</option>
@@ -2010,7 +2010,7 @@
                     >
                   </div>
                   <div class="form-group" data-advanced>
-                    <label>Propagator:</label
+                    <label for="prop-propagator">Propagator:</label
                     ><select id="prop-propagator">
                       <option value="j2">J2-perturbed Keplerian</option>
                       <option value="twoBody">Two-body Keplerian</option>
@@ -2019,11 +2019,11 @@
                   </div>
                   <div id="prop-force-model" data-advanced style="display: none">
                     <div class="form-group">
-                      <label title="EGM96 degree and order, 0 to 20">Gravity d×o:</label
+                      <label for="prop-fm-degree" title="EGM96 degree and order, 0 to 20">Gravity d×o:</label
                       ><span style="display: flex; gap: 2px"
                         ><input type="number" id="prop-fm-degree" min="0" max="20" step="1" style="width: 50%" /><input
                           type="number"
-                          id="prop-fm-order"
+                          id="prop-fm-order" aria-label="Gravity order"
                           min="0"
                           max="20"
                           step="1"
@@ -2040,25 +2040,25 @@
                       >
                     </div>
                     <div class="form-group">
-                      <label>Mass (kg):</label><input type="number" id="prop-fm-mass" min="0" step="1" />
+                      <label for="prop-fm-mass">Mass (kg):</label><input type="number" id="prop-fm-mass" min="0" step="1" />
                     </div>
                     <div class="form-group">
-                      <label>Drag A (m²), Cd:</label
+                      <label for="prop-fm-dragarea">Drag A (m²), Cd:</label
                       ><span style="display: flex; gap: 2px"
                         ><input type="number" id="prop-fm-dragarea" min="0" step="0.1" style="width: 50%" /><input
                           type="number"
-                          id="prop-fm-cd"
+                          id="prop-fm-cd" aria-label="Drag coefficient"
                           min="0"
                           step="0.1"
                           style="width: 50%"
                       /></span>
                     </div>
                     <div class="form-group">
-                      <label>SRP A (m²), Cr:</label
+                      <label for="prop-fm-srparea">SRP A (m²), Cr:</label
                       ><span style="display: flex; gap: 2px"
                         ><input type="number" id="prop-fm-srparea" min="0" step="0.1" style="width: 50%" /><input
                           type="number"
-                          id="prop-fm-cr"
+                          id="prop-fm-cr" aria-label="Reflectivity coefficient"
                           min="0"
                           max="2"
                           step="0.1"
@@ -2295,18 +2295,18 @@
                 <fieldset>
                   <legend>Position</legend>
                   <div class="form-group">
-                    <label>Body:</label>
+                    <label for="prop-target-body">Body:</label>
                     <select id="prop-target-body" title="Earth: WGS84. Moon: selenographic">
                       <option value="earth">Earth</option>
                       <option value="moon">Moon</option>
                     </select>
                   </div>
                   <div class="form-group">
-                    <label>Lat (deg):</label
+                    <label for="prop-lat">Lat (deg):</label
                     ><input type="number" id="prop-lat" step="0.01" />
                   </div>
                   <div class="form-group">
-                    <label>Lon (deg):</label
+                    <label for="prop-lon">Lon (deg):</label
                     ><input type="number" id="prop-lon" step="0.01" />
                   </div>
                 </fieldset>
@@ -2315,7 +2315,7 @@
                 <fieldset>
                   <legend>Sensor Geometry</legend>
                   <div class="form-group">
-                    <label>Shape:</label>
+                    <label for="prop-sensor-shape">Shape:</label>
                     <select id="prop-sensor-shape">
                       <option value="cone">Conical</option>
                       <option value="rect">Rectangular</option>
@@ -2323,7 +2323,7 @@
                     </select>
                   </div>
                   <div class="form-group">
-                    <label>Half Angle (deg):</label
+                    <label for="prop-sensor-halfangle">Half Angle (deg):</label
                     ><input
                       type="number"
                       id="prop-sensor-halfangle"
@@ -2335,7 +2335,7 @@
                     id="sensor-rect-group"
                     style="display: none"
                   >
-                    <label>Cross Angle (deg):</label
+                    <label for="prop-sensor-crossangle">Cross Angle (deg):</label
                     ><input
                       type="number"
                       id="prop-sensor-crossangle"
@@ -2344,7 +2344,7 @@
                   </div>
                   <div id="sensor-axe-group" style="display: none">
                     <div class="form-group">
-                      <label>Blade Angle (deg):</label
+                      <label for="prop-sensor-blade">Blade Angle (deg):</label
                       ><input
                         type="number"
                         id="prop-sensor-blade"
@@ -2353,7 +2353,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Cutout Angle (deg):</label
+                      <label for="prop-sensor-cutout">Cutout Angle (deg):</label
                       ><input
                         type="number"
                         id="prop-sensor-cutout"
@@ -2365,7 +2365,7 @@
                     </div>
                   </div>
                   <div class="form-group">
-                    <label>Min Range (km):</label
+                    <label for="prop-sensor-minrange">Min Range (km):</label
                     ><input
                       type="number"
                       id="prop-sensor-minrange"
@@ -2376,7 +2376,7 @@
                     />
                   </div>
                   <div class="form-group">
-                    <label>Min Elevation (deg):</label
+                    <label for="prop-sensor-minelev">Min Elevation (deg):</label
                     ><input
                       type="number"
                       id="prop-sensor-minelev"
@@ -2387,7 +2387,7 @@
                     />
                   </div>
                   <div class="form-group">
-                    <label>Max Range (km):</label
+                    <label for="prop-sensor-maxrange">Max Range (km):</label
                     ><input
                       type="number"
                       id="prop-sensor-maxrange"
@@ -2398,7 +2398,7 @@
                     />
                   </div>
                   <div class="form-group">
-                    <label>Inner Cutout (deg):</label
+                    <label for="prop-sensor-inner-cutout">Inner Cutout (deg):</label
                     ><input
                       type="number"
                       id="prop-sensor-inner-cutout"
@@ -2412,35 +2412,35 @@
                   <details id="prop-sensor-more-constraints" class="constraint-more">
                     <summary>More constraints</summary>
                   <div class="form-group">
-                    <label>Sun Exclusion (deg):</label
+                    <label for="prop-sensor-sun-excl">Sun Exclusion (deg):</label
                     ><input type="number" id="prop-sensor-sun-excl" step="1" min="0" max="180" placeholder="off" title="Minimum angle between the line of sight and the Sun, seen from the satellite" />
                   </div>
                   <div class="form-group">
-                    <label>Moon Exclusion (deg):</label
+                    <label for="prop-sensor-moon-excl">Moon Exclusion (deg):</label
                     ><input type="number" id="prop-sensor-moon-excl" step="1" min="0" max="180" placeholder="off" title="Minimum angle between the line of sight and the Moon, seen from the satellite" />
                   </div>
                   <div class="form-group">
-                    <label>Earth Limb Excl. (deg):</label
+                    <label for="prop-sensor-limb-excl">Earth Limb Excl. (deg):</label
                     ><input type="number" id="prop-sensor-limb-excl" step="1" min="0" max="90" placeholder="off" title="Minimum angle between the line of sight and Earth's limb" />
                   </div>
                   <div class="form-group">
-                    <label>Sun Elev. Min (deg):</label
+                    <label for="prop-sensor-sunel-min">Sun Elev. Min (deg):</label
                     ><input type="number" id="prop-sensor-sunel-min" step="1" min="-90" max="90" placeholder="off" title="Sun elevation at the target must be at least this" />
                   </div>
                   <div class="form-group">
-                    <label>Sun Elev. Max (deg):</label
+                    <label for="prop-sensor-sunel-max">Sun Elev. Max (deg):</label
                     ><input type="number" id="prop-sensor-sunel-max" step="1" min="-90" max="90" placeholder="off" title="Sun elevation at the target must be at most this" />
                   </div>
                   <div class="form-group">
-                    <label>Incidence Min (deg):</label
+                    <label for="prop-sensor-inc-min">Incidence Min (deg):</label
                     ><input type="number" id="prop-sensor-inc-min" step="1" min="0" max="90" placeholder="off" title="Incidence angle at the target (0 = looking straight down)" />
                   </div>
                   <div class="form-group">
-                    <label>Incidence Max (deg):</label
+                    <label for="prop-sensor-inc-max">Incidence Max (deg):</label
                     ><input type="number" id="prop-sensor-inc-max" step="1" min="0" max="90" placeholder="off" title="Incidence angle at the target (90 = grazing)" />
                   </div>
                   <div class="form-group">
-                    <label>Target Lighting:</label>
+                    <label for="prop-sensor-target-light">Target Lighting:</label>
                     <select id="prop-sensor-target-light">
                       <option value="any">Any</option>
                       <option value="sunlit">Sunlit</option>
@@ -2448,7 +2448,7 @@
                     </select>
                   </div>
                   <div class="form-group">
-                    <label>Satellite Lighting:</label>
+                    <label for="prop-sensor-sat-light">Satellite Lighting:</label>
                     <select id="prop-sensor-sat-light">
                       <option value="any">Any</option>
                       <option value="sunlit">Sunlit</option>
@@ -2456,7 +2456,7 @@
                     </select>
                   </div>
                   <div class="form-group">
-                    <label>Max Angular Rate (deg/s):</label
+                    <label for="prop-sensor-max-rate">Max Angular Rate (deg/s):</label
                     ><input type="number" id="prop-sensor-max-rate" step="0.1" min="0" placeholder="off" title="Maximum inertial line-of-sight rate to the target" />
                   </div>
                     <div class="hint" id="prop-sensor-constraint-note">Coverage runs slower with these.</div>
@@ -2465,7 +2465,7 @@
                 <fieldset>
                   <legend>Pointing</legend>
                   <div class="form-group">
-                    <label>Frame:</label>
+                    <label for="prop-sensor-pointing">Frame:</label>
                     <select id="prop-sensor-pointing">
                       <option value="nadir">Nadir</option>
                       <option value="zenith">Zenith</option>
@@ -2482,7 +2482,7 @@
                   </div>
                   <div id="sensor-custom-angles" style="display: none">
                     <div class="form-group">
-                      <label>Azimuth (deg):</label
+                      <label for="prop-sensor-az">Azimuth (deg):</label
                       ><input
                         type="number"
                         id="prop-sensor-az"
@@ -2506,7 +2506,7 @@
                   </div>
                   <div id="sensor-raster-control" style="display: none">
                     <div class="form-group">
-                      <label>Az Step (deg):</label
+                      <label for="prop-sensor-raster-az-step">Az Step (deg):</label
                       ><input
                         type="number"
                         id="prop-sensor-raster-az-step"
@@ -2516,7 +2516,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>El Step (deg):</label
+                      <label for="prop-sensor-raster-el-step">El Step (deg):</label
                       ><input
                         type="number"
                         id="prop-sensor-raster-el-step"
@@ -2526,7 +2526,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Az Columns:</label
+                      <label for="prop-sensor-raster-az-count">Az Columns:</label
                       ><input
                         type="number"
                         id="prop-sensor-raster-az-count"
@@ -2536,7 +2536,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>El Rows:</label
+                      <label for="prop-sensor-raster-el-count">El Rows:</label
                       ><input
                         type="number"
                         id="prop-sensor-raster-el-count"
@@ -2546,7 +2546,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Dwell (s):</label
+                      <label for="prop-sensor-raster-dwell">Dwell (s):</label
                       ><input
                         type="number"
                         id="prop-sensor-raster-dwell"
@@ -2558,7 +2558,7 @@
                   </div>
                   <div id="sensor-sweep-control" style="display: none">
                     <div class="form-group">
-                      <label>Rate (rad/s):</label
+                      <label for="prop-sensor-sweeprate">Rate (rad/s):</label
                       ><input
                         type="number"
                         id="prop-sensor-sweeprate"
@@ -2569,7 +2569,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Radius (deg off nadir):</label
+                      <label for="prop-sensor-sweepradius">Radius (deg off nadir):</label
                       ><input
                         type="number"
                         id="prop-sensor-sweepradius"
@@ -2580,14 +2580,14 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Direction:</label>
+                      <label for="prop-sensor-sweepdirection">Direction:</label>
                       <select id="prop-sensor-sweepdirection">
                         <option value="cw">Clockwise</option>
                         <option value="ccw">Counter-Clockwise</option>
                       </select>
                     </div>
                     <div class="form-group">
-                      <label>Phase Offset (deg):</label
+                      <label for="prop-sensor-sweepphase">Phase Offset (deg):</label
                       ><input
                         type="number"
                         id="prop-sensor-sweepphase"
@@ -2642,7 +2642,7 @@
                     </label>
                   </div>
                   <div class="form-group">
-                    <label>Render:</label>
+                    <label for="prop-sensor-adv-render">Render:</label>
                     <select id="prop-sensor-adv-render" style="width: 100%">
                       <option value="mesh" selected>Smooth mesh (fast)</option>
                       <option value="points">Points (debug)</option>
@@ -2667,7 +2667,7 @@
                     </div>
                   </div>
                   <div class="form-group">
-                    <label>Wavelength (nm):</label>
+                    <label for="prop-sensor-adv-gsd-wavelength">Wavelength (nm):</label>
                     <input
                       type="number"
                       id="prop-sensor-adv-gsd-wavelength"
@@ -2682,7 +2682,7 @@
                     style="display: none; padding-left: 8px"
                   >
                     <div class="form-group">
-                      <label>Focal Length (mm):</label>
+                      <label for="prop-sensor-adv-gsd-focal">Focal Length (mm):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-gsd-focal"
@@ -2693,7 +2693,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Mirror Ø (mm):</label>
+                      <label for="prop-sensor-adv-gsd-mirror">Mirror Ø (mm):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-gsd-mirror"
@@ -2704,7 +2704,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Sensor Width (mm):</label>
+                      <label for="prop-sensor-adv-gsd-width">Sensor Width (mm):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-gsd-width"
@@ -2715,7 +2715,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Pixels (X):</label>
+                      <label for="prop-sensor-adv-gsd-pixels">Pixels (X):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-gsd-pixels"
@@ -2726,7 +2726,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Grid Res (deg):</label>
+                      <label for="prop-sensor-adv-gsd-res">Grid Res (deg):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-gsd-res"
@@ -2737,7 +2737,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Color Scale:</label>
+                      <label for="prop-sensor-adv-gsd-scale">Color Scale:</label>
                       <select
                         id="prop-sensor-adv-gsd-scale"
                         style="width: 100%"
@@ -2751,7 +2751,7 @@
                       </select>
                     </div>
                     <div class="form-group">
-                      <label>Scale Min (m):</label>
+                      <label for="prop-sensor-adv-gsd-min">Scale Min (m):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-gsd-min"
@@ -2761,7 +2761,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Scale Max (m):</label>
+                      <label for="prop-sensor-adv-gsd-max">Scale Max (m):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-gsd-max"
@@ -2771,7 +2771,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Scale Steps:</label>
+                      <label for="prop-sensor-adv-gsd-steps">Scale Steps:</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-gsd-steps"
@@ -2836,7 +2836,7 @@
                     style="display: none; padding-left: 8px"
                   >
                     <div class="form-group">
-                      <label>Frequency:</label>
+                      <label for="prop-sensor-adv-rf-band">Frequency:</label>
                       <select id="prop-sensor-adv-rf-band" style="width: 100%">
                         <option value="437">UHF (437 MHz)</option>
                         <option value="1575">L-band (1.575 GHz)</option>
@@ -2848,7 +2848,7 @@
                       </select>
                     </div>
                     <div class="form-group">
-                      <label>Target Eb/N0 (dB):</label>
+                      <label for="prop-sensor-adv-rf-target-snr">Target Eb/N0 (dB):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-rf-target-snr"
@@ -2859,7 +2859,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Rx Gain (dBi):</label>
+                      <label for="prop-sensor-adv-rf-rx-gain">Rx Gain (dBi):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-rf-rx-gain"
@@ -2870,7 +2870,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Noise Figure (dB):</label>
+                      <label for="prop-sensor-adv-rf-nf">Noise Figure (dB):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-rf-nf"
@@ -2881,7 +2881,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Bandwidth (MHz):</label>
+                      <label for="prop-sensor-adv-rf-bw">Bandwidth (MHz):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-rf-bw"
@@ -2892,7 +2892,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Data Rate (Mbps):</label>
+                      <label for="prop-sensor-adv-rf-rate">Data Rate (Mbps):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-rf-rate"
@@ -2903,7 +2903,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Line/Impl Loss (dB):</label>
+                      <label for="prop-sensor-adv-rf-losses">Line/Impl Loss (dB):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-rf-losses"
@@ -2936,7 +2936,7 @@
                       </label>
                     </div>
                     <div class="form-group">
-                      <label>Grid Res (deg):</label>
+                      <label for="prop-sensor-adv-rf-res">Grid Res (deg):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-rf-res"
@@ -2947,7 +2947,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Color Scale:</label>
+                      <label for="prop-sensor-adv-rf-scale">Color Scale:</label>
                       <select id="prop-sensor-adv-rf-scale" style="width: 100%">
                         <option value="viridis">Viridis</option>
                         <option value="plasma">Plasma</option>
@@ -2958,7 +2958,7 @@
                       </select>
                     </div>
                     <div class="form-group">
-                      <label>EIRP Min (dBm):</label>
+                      <label for="prop-sensor-adv-rf-min-dbm">EIRP Min (dBm):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-rf-min-dbm"
@@ -2967,7 +2967,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>EIRP Max (dBm):</label>
+                      <label for="prop-sensor-adv-rf-max-dbm">EIRP Max (dBm):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-rf-max-dbm"
@@ -2976,7 +2976,7 @@
                       />
                     </div>
                     <div class="form-group">
-                      <label>Scale Steps:</label>
+                      <label for="prop-sensor-adv-rf-steps">Scale Steps:</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-rf-steps"
@@ -3038,7 +3038,7 @@
                       </div>
                       <input
                         type="file"
-                        id="prop-sensor-adv-rf-gp-file"
+                        id="prop-sensor-adv-rf-gp-file" aria-label="Gain pattern file"
                         accept=".csv,.txt"
                         style="width: 100%; font-size: 10px; margin-bottom: 4px"
                       />
@@ -3096,7 +3096,7 @@
                         </button>
                       </div>
                       <textarea
-                        id="prop-sensor-adv-custom-expression"
+                        id="prop-sensor-adv-custom-expression" aria-label="Expression"
                         rows="4"
                         style="width: 100%; font-family: monospace"
                         spellcheck="false"
@@ -3113,16 +3113,16 @@ radialAccelMps2</textarea
                     </div>
                     <div id="prop-sensor-gate-panel" style="display: none">
                       <div class="form-group">
-                        <label>Gate Min:</label
+                        <label for="prop-sensor-gate-min">Gate Min:</label
                         ><input type="number" id="prop-sensor-gate-min" value="0" step="any" />
                       </div>
                       <div class="form-group">
-                        <label>Gate Max:</label
+                        <label for="prop-sensor-gate-max">Gate Max:</label
                         ><input type="number" id="prop-sensor-gate-max" value="1" step="any" />
                       </div>
                     </div>
                     <div class="form-group">
-                      <label>Example:</label>
+                      <label for="prop-sensor-adv-custom-example">Example:</label>
                       <select
                         id="prop-sensor-adv-custom-example"
                         style="width: 100%"
@@ -3137,7 +3137,7 @@ radialAccelMps2</textarea
                       </select>
                     </div>
                     <div class="form-group">
-                      <label>Grid Res (deg):</label>
+                      <label for="prop-sensor-adv-custom-res">Grid Res (deg):</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-custom-res"
@@ -3148,7 +3148,7 @@ radialAccelMps2</textarea
                       />
                     </div>
                     <div class="form-group">
-                      <label>Color Scale:</label>
+                      <label for="prop-sensor-adv-custom-scale">Color Scale:</label>
                       <select
                         id="prop-sensor-adv-custom-scale"
                         style="width: 100%"
@@ -3162,7 +3162,7 @@ radialAccelMps2</textarea
                       </select>
                     </div>
                     <div class="form-group">
-                      <label>Scale Min:</label>
+                      <label for="prop-sensor-adv-custom-min">Scale Min:</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-custom-min"
@@ -3171,7 +3171,7 @@ radialAccelMps2</textarea
                       />
                     </div>
                     <div class="form-group">
-                      <label>Scale Max:</label>
+                      <label for="prop-sensor-adv-custom-max">Scale Max:</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-custom-max"
@@ -3180,7 +3180,7 @@ radialAccelMps2</textarea
                       />
                     </div>
                     <div class="form-group">
-                      <label>Scale Steps:</label>
+                      <label for="prop-sensor-adv-custom-steps">Scale Steps:</label>
                       <input
                         type="number"
                         id="prop-sensor-adv-custom-steps"
@@ -3240,7 +3240,7 @@ radialAccelMps2</textarea
                 <fieldset>
                   <legend>Mover</legend>
                   <div class="form-group">
-                    <label>Type:</label>
+                    <label for="prop-mover-type">Type:</label>
                     <select id="prop-mover-type">
                       <option value="aircraft">Aircraft</option>
                       <option value="ship">Ship</option>
@@ -3249,7 +3249,7 @@ radialAccelMps2</textarea
                     </select>
                   </div>
                   <div class="form-group">
-                    <label>Body:</label>
+                    <label for="prop-mover-body">Body:</label>
                     <select id="prop-mover-body" title="Earth: WGS84. Moon: selenographic, heights above 1737.4 km">
                       <option value="earth">Earth</option>
                       <option value="moon">Moon</option>
@@ -3368,7 +3368,7 @@ radialAccelMps2</textarea
                 <fieldset>
                   <legend>Colors</legend>
                   <div class="form-group">
-                    <label>Satellites:</label
+                    <label for="prop-const-sat-color">Satellites:</label
                     ><input
                       type="color"
                       id="prop-const-sat-color"
@@ -3377,7 +3377,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Sensors:</label
+                    <label for="prop-const-sensor-color">Sensors:</label
                     ><input
                       type="color"
                       id="prop-const-sensor-color"
@@ -3386,7 +3386,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Trails:</label
+                    <label for="prop-const-trail-color">Trails:</label
                     ><input
                       type="color"
                       id="prop-const-trail-color"
@@ -3404,7 +3404,7 @@ radialAccelMps2</textarea
                     >
                   </div>
                   <div class="form-group">
-                    <label>Link Color:</label
+                    <label for="prop-const-link-color">Link Color:</label
                     ><input
                       type="color"
                       id="prop-const-link-color"
@@ -3413,7 +3413,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Min Range (km):</label
+                    <label for="prop-const-link-min">Min Range (km):</label
                     ><input
                       type="number"
                       id="prop-const-link-min"
@@ -3423,7 +3423,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Max Range (km):</label
+                    <label for="prop-const-link-max">Max Range (km):</label
                     ><input
                       type="number"
                       id="prop-const-link-max"
@@ -3436,7 +3436,7 @@ radialAccelMps2</textarea
                 <fieldset data-constellation-network-section="true" data-advanced>
                   <legend>Downlink</legend>
                   <div class="form-group">
-                    <label>Downlink Color:</label
+                    <label for="prop-const-downlink-color">Downlink Color:</label
                     ><input
                       type="color"
                       id="prop-const-downlink-color"
@@ -3445,7 +3445,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Min Elevation (deg):</label>
+                    <label for="prop-const-downlink-min-elev">Min Elevation (deg):</label>
                     <input
                       type="number"
                       id="prop-const-downlink-min-elev"
@@ -3459,7 +3459,7 @@ radialAccelMps2</textarea
                 <fieldset data-constellation-network-section="true" data-advanced>
                   <legend>Network Topology</legend>
                   <div class="form-group">
-                    <label>Topology Algorithm:</label>
+                    <label for="prop-const-topology">Topology Algorithm:</label>
                     <select id="prop-const-topology">
                       <option value="none">None</option>
                       <option value="greedy">Greedy (k-nearest)</option>
@@ -3470,7 +3470,7 @@ radialAccelMps2</textarea
                     </select>
                   </div>
                   <div class="form-group">
-                    <label>Max ISLs per Satellite:</label>
+                    <label for="prop-const-max-isl">Max ISLs per Satellite:</label>
                     <input
                       type="number"
                       id="prop-const-max-isl"
@@ -3481,7 +3481,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Link Capacity (Gbps):</label>
+                    <label for="prop-const-link-capacity">Link Capacity (Gbps):</label>
                     <input
                       type="number"
                       id="prop-const-link-capacity"
@@ -3492,14 +3492,14 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Link Type:</label>
+                    <label for="prop-const-link-type">Link Type:</label>
                     <select id="prop-const-link-type">
                       <option value="optical">Optical</option>
                       <option value="rf">RF</option>
                     </select>
                   </div>
                   <div class="form-group">
-                    <label>Update Rate (sec):</label>
+                    <label for="prop-const-update-rate">Update Rate (sec):</label>
                     <input
                       type="number"
                       id="prop-const-update-rate"
@@ -3510,7 +3510,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Constellation Role:</label>
+                    <label for="prop-const-role">Constellation Role:</label>
                     <select id="prop-const-role">
                       <option value="access">Access</option>
                       <option value="backbone">Backbone</option>
@@ -3526,7 +3526,7 @@ radialAccelMps2</textarea
                     >
                   </div>
                   <div class="form-group">
-                    <label>Schedule Horizon (sec):</label>
+                    <label for="prop-const-store-forward-window">Schedule Horizon (sec):</label>
                     <input
                       type="number"
                       id="prop-const-store-forward-window"
@@ -3537,7 +3537,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Step (sec):</label>
+                    <label for="prop-const-store-forward-step">Step (sec):</label>
                     <input
                       type="number"
                       id="prop-const-store-forward-step"
@@ -3548,7 +3548,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Objective:</label>
+                    <label for="prop-const-store-forward-objective">Objective:</label>
                     <select id="prop-const-store-forward-objective">
                       <option value="latency">Min Latency</option>
                       <option value="hop">Min Hop</option>
@@ -3558,7 +3558,7 @@ radialAccelMps2</textarea
                 <fieldset data-constellation-network-section="true" data-advanced>
                   <legend>Link Limits</legend>
                   <div class="form-group">
-                    <label>Max Cross-Links:</label>
+                    <label for="prop-const-max-cross-links">Max Cross-Links:</label>
                     <input
                       type="number"
                       id="prop-const-max-cross-links"
@@ -3569,7 +3569,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Max Downlinks:</label>
+                    <label for="prop-const-max-downlinks">Max Downlinks:</label>
                     <input
                       type="number"
                       id="prop-const-max-downlinks"
@@ -3591,13 +3591,13 @@ radialAccelMps2</textarea
                 <fieldset data-constellation-network-section="true" data-advanced>
                   <legend>Links to Constellations</legend>
                   <div class="form-group">
-                    <label>Constellation:</label>
+                    <label for="prop-const-target-constellation">Constellation:</label>
                     <select id="prop-const-target-constellation">
                       <option value="">Choose…</option>
                     </select>
                   </div>
                   <div class="form-group">
-                    <label>Max Links:</label>
+                    <label for="prop-const-inter-max-links">Max Links:</label>
                     <input
                       type="number"
                       id="prop-const-inter-max-links"
@@ -3608,7 +3608,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Capacity (Gbps):</label>
+                    <label for="prop-const-inter-capacity">Capacity (Gbps):</label>
                     <input
                       type="number"
                       id="prop-const-inter-capacity"
@@ -3619,7 +3619,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Max Range (km):</label>
+                    <label for="prop-const-inter-range">Max Range (km):</label>
                     <input
                       type="number"
                       id="prop-const-inter-range"
@@ -3667,7 +3667,7 @@ radialAccelMps2</textarea
                     <span id="net-metrics-topology">-</span>
                   </div>
                   <div class="form-group">
-                    <label>Routing:</label>
+                    <label for="net-metrics-analysis-mode">Routing:</label>
                     <select id="net-metrics-analysis-mode">
                       <option value="realtime">
                         Realtime
@@ -3683,13 +3683,13 @@ radialAccelMps2</textarea
                     style="font-size: 10px; color: #404040"
                   ></div>
                   <div class="form-group">
-                    <label id="net-metrics-endpoint-source-label"
+                    <label for="net-metrics-sf-source" id="net-metrics-endpoint-source-label"
                       >Source:</label
                     >
                     <select id="net-metrics-sf-source"></select>
                   </div>
                   <div class="form-group">
-                    <label id="net-metrics-endpoint-dest-label">Target:</label>
+                    <label for="net-metrics-sf-dest" id="net-metrics-endpoint-dest-label">Target:</label>
                     <select id="net-metrics-sf-dest"></select>
                   </div>
                   <div
@@ -3718,7 +3718,7 @@ radialAccelMps2</textarea
                 <fieldset data-advanced>
                   <legend>All Sensors</legend>
                   <div class="form-group">
-                    <label>Shape:</label>
+                    <label for="prop-const-sensor-shape">Shape:</label>
                     <select id="prop-const-sensor-shape">
                       <option value="">No change</option>
                       <option value="cone">Conical</option>
@@ -3727,7 +3727,7 @@ radialAccelMps2</textarea
                     </select>
                   </div>
                   <div class="form-group">
-                    <label>Half Angle (deg):</label
+                    <label for="prop-const-sensor-halfangle">Half Angle (deg):</label
                     ><input
                       type="number"
                       id="prop-const-sensor-halfangle"
@@ -3740,7 +3740,7 @@ radialAccelMps2</textarea
                     id="const-sensor-rect-group"
                     style="display: none"
                   >
-                    <label>Cross Angle (deg):</label
+                    <label for="prop-const-sensor-crossangle">Cross Angle (deg):</label
                     ><input
                       type="number"
                       id="prop-const-sensor-crossangle"
@@ -3749,7 +3749,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Min Range (km):</label
+                    <label for="prop-const-sensor-minrange">Min Range (km):</label
                     ><input
                       type="number"
                       id="prop-const-sensor-minrange"
@@ -3759,7 +3759,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group">
-                    <label>Pointing:</label>
+                    <label for="prop-const-sensor-pointing">Pointing:</label>
                     <select id="prop-const-sensor-pointing">
                       <option value="">No change</option>
                       <option value="nadir">Nadir</option>
@@ -3885,21 +3885,21 @@ radialAccelMps2</textarea
                   
                 </div>
                 <div class="form-group">
-                  <label>From:</label
+                  <label for="manual-link-from">From:</label
                   ><select
                     id="manual-link-from"
                     style="width: 100%; font-size: 10px"
                   ></select>
                 </div>
                 <div class="form-group">
-                  <label>To:</label
+                  <label for="manual-link-to">To:</label
                   ><select
                     id="manual-link-to"
                     style="width: 100%; font-size: 10px"
                   ></select>
                 </div>
                 <div class="form-group">
-                  <label>Color:</label
+                  <label for="manual-link-color">Color:</label
                   ><input
                     type="color"
                     id="manual-link-color"
@@ -3998,11 +3998,11 @@ radialAccelMps2</textarea
               <fieldset>
                 <legend>Contacts</legend>
                 <div class="form-group">
-                  <label>Duration (hrs):</label
+                  <label for="analysis-duration">Duration (hrs):</label
                   ><input type="number" id="analysis-duration" value="24" />
                 </div>
                 <div class="form-group">
-                  <label>Step (sec):</label
+                  <label for="analysis-step">Step (sec):</label
                   ><input type="number" id="analysis-step" value="60" />
                 </div>
                 <div class="form-group">
@@ -4046,14 +4046,14 @@ radialAccelMps2</textarea
               <fieldset>
                 <legend>Coverage</legend>
                 <div class="form-group">
-                  <label>Body:</label>
+                  <label for="coverage-body">Body:</label>
                   <select id="coverage-body" style="width: 100%" >
                     <option value="earth">Earth</option>
                     <option value="moon">Moon</option>
                   </select>
                 </div>
                 <div class="form-group">
-                  <label>Region:</label>
+                  <label for="coverage-region">Region:</label>
                   <div style="display: flex; gap: 4px">
                   <select id="coverage-region" style="flex: 1; min-width: 0">
                     <option value="global">Global</option>
@@ -4071,7 +4071,7 @@ radialAccelMps2</textarea
                 </div>
                 <div style="display: flex; gap: 4px">
                   <div class="form-group" style="flex: 1">
-                    <label>Duration (hrs):</label
+                    <label for="coverage-duration">Duration (hrs):</label
                     ><input
                       type="number"
                       id="coverage-duration"
@@ -4082,7 +4082,7 @@ radialAccelMps2</textarea
                     />
                   </div>
                   <div class="form-group" style="flex: 1">
-                    <label>Step (sec):</label
+                    <label for="coverage-step">Step (sec):</label
                     ><input
                       type="number"
                       id="coverage-step"
@@ -4096,7 +4096,7 @@ radialAccelMps2</textarea
                 <div id="coverage-custom-bounds" style="display: none">
                   <div style="display: flex; gap: 4px">
                     <div class="form-group" style="flex: 1">
-                      <label>Min Lat:</label
+                      <label for="coverage-lat-min">Min Lat:</label
                       ><input
                         type="number"
                         id="coverage-lat-min"
@@ -4105,7 +4105,7 @@ radialAccelMps2</textarea
                       />
                     </div>
                     <div class="form-group" style="flex: 1">
-                      <label>Max Lat:</label
+                      <label for="coverage-lat-max">Max Lat:</label
                       ><input
                         type="number"
                         id="coverage-lat-max"
@@ -4116,7 +4116,7 @@ radialAccelMps2</textarea
                   </div>
                   <div style="display: flex; gap: 4px">
                     <div class="form-group" style="flex: 1">
-                      <label>Min Lon:</label
+                      <label for="coverage-lon-min">Min Lon:</label
                       ><input
                         type="number"
                         id="coverage-lon-min"
@@ -4125,7 +4125,7 @@ radialAccelMps2</textarea
                       />
                     </div>
                     <div class="form-group" style="flex: 1">
-                      <label>Max Lon:</label
+                      <label for="coverage-lon-max">Max Lon:</label
                       ><input
                         type="number"
                         id="coverage-lon-max"
@@ -4137,7 +4137,7 @@ radialAccelMps2</textarea
                 </div>
                 <div id="coverage-polygon-bounds" style="display: none">
                   <div class="form-group">
-                    <label>Lat, lon per line (deg):</label
+                    <label for="coverage-polygon">Lat, lon per line (deg):</label
                     ><textarea
                       id="coverage-polygon"
                       rows="4"
@@ -4148,7 +4148,7 @@ radialAccelMps2</textarea
                   </div>
                 </div>
                 <div class="form-group">
-                  <label>Grid Res (deg):</label
+                  <label for="coverage-resolution">Grid Res (deg):</label
                   ><input
                     type="number"
                     id="coverage-resolution"
@@ -4159,7 +4159,7 @@ radialAccelMps2</textarea
                   />
                 </div>
                 <div class="form-group">
-                  <label>Min Elev (deg):</label
+                  <label for="coverage-min-elev">Min Elev (deg):</label
                   ><input
                     type="number"
                     id="coverage-min-elev"
@@ -4200,7 +4200,7 @@ radialAccelMps2</textarea
                       <p>Follows the footprint between samples and counts a whole grid cell when any part of it is seen. Orbits and sensors are unchanged.</p>
                     </div>
                 <div class="form-group">
-                  <label>Metric:</label>
+                  <label for="coverage-metric">Metric:</label>
                   <select id="coverage-metric">
                     <option value="maxGap">Max Gap</option>
                     <option value="mtta">MTTA (Avg Gap)</option>
@@ -4451,7 +4451,7 @@ radialAccelMps2</textarea
                     ></span>
                     <input
                       type="number"
-                      id="thresh-0"
+                      id="thresh-0" aria-label="Color 1 from"
                       value="0"
                       min="0"
                       step="1"
@@ -4479,7 +4479,7 @@ radialAccelMps2</textarea
                     ></span>
                     <input
                       type="number"
-                      id="thresh-1"
+                      id="thresh-1" aria-label="Color 2 from"
                       value="5"
                       min="0"
                       step="1"
@@ -4506,7 +4506,7 @@ radialAccelMps2</textarea
                     ></span>
                     <input
                       type="number"
-                      id="thresh-2"
+                      id="thresh-2" aria-label="Color 3 from"
                       value="10"
                       min="0"
                       step="1"
@@ -4533,7 +4533,7 @@ radialAccelMps2</textarea
                     ></span>
                     <input
                       type="number"
-                      id="thresh-3"
+                      id="thresh-3" aria-label="Color 4 from"
                       value="30"
                       min="0"
                       step="1"
@@ -4560,7 +4560,7 @@ radialAccelMps2</textarea
                     ></span>
                     <input
                       type="number"
-                      id="thresh-4"
+                      id="thresh-4" aria-label="Color 5 from"
                       value="60"
                       min="0"
                       step="1"
@@ -4587,7 +4587,7 @@ radialAccelMps2</textarea
                     ></span>
                     <input
                       type="number"
-                      id="thresh-5"
+                      id="thresh-5" aria-label="Color 6 from"
                       value="120"
                       min="0"
                       step="1"
@@ -4688,7 +4688,7 @@ radialAccelMps2</textarea
               <fieldset>
                 <legend>Target Passes</legend>
                 <div class="form-group">
-                  <label>Ground Target:</label>
+                  <label for="pass-target">Ground Target:</label>
                   <select id="pass-target" style="width: 100%"></select>
                 </div>
                 <div style="font-size: 9px; color: #444; margin-bottom: 2px">
@@ -4696,16 +4696,16 @@ radialAccelMps2</textarea
                 </div>
                 <div style="display: flex; gap: 4px">
                   <div class="form-group" style="flex: 1">
-                    <label>Days:</label
+                    <label for="pass-days">Days:</label
                     ><input type="number" id="pass-days" value="3" step="0.5" min="0.05" max="7" />
                   </div>
                   <div class="form-group" style="flex: 1">
-                    <label>Step (sec):</label
+                    <label for="pass-step">Step (sec):</label
                     ><input type="number" id="pass-step" value="60" step="10" min="1" max="600" />
                   </div>
                 </div>
                 <div class="form-group">
-                  <label>Draw:</label>
+                  <label for="pass-draw">Draw:</label>
                   <select id="pass-draw" style="width: 100%">
                     <option value="86400" selected>Passes within a day</option>
                     <option value="3600">Passes within an hour</option>
@@ -4723,15 +4723,15 @@ radialAccelMps2</textarea
               <fieldset data-fold-default>
                 <legend>Relative Motion</legend>
                 <div class="form-group">
-                  <label>Chief:</label>
+                  <label for="coord-rpo-chief">Chief:</label>
                   <select id="coord-rpo-chief"></select>
                 </div>
                 <div class="form-group">
-                  <label>Deputy:</label>
+                  <label for="coord-rpo-deputy">Deputy:</label>
                   <select id="coord-rpo-deputy"></select>
                 </div>
                 <div class="form-group">
-                  <label>Frame:</label>
+                  <label for="coord-rpo-frame">Frame:</label>
                   <select id="coord-rpo-frame">
                     <option value="RTN">RTN</option>
                     <option value="LVLH">LVLH</option>
@@ -4783,7 +4783,7 @@ radialAccelMps2</textarea
                   />
                 </div>
                 <div class="form-group">
-                  <label title="Longest gap between trail points">Max step (sec):</label>
+                  <label for="coord-trail-step" title="Longest gap between trail points">Max step (sec):</label>
                   <input
                     type="number"
                     id="coord-trail-step"
@@ -5012,7 +5012,7 @@ radialAccelMps2</textarea
                   class="repl-highlight"
                   aria-hidden="true"
                 ></pre>
-                <textarea id="repl-input" class="repl-input repl-textarea">
+                <textarea id="repl-input" aria-label="Input" class="repl-input repl-textarea">
 help()</textarea
                 >
               </div>
@@ -5395,32 +5395,32 @@ help()</textarea
             <details class="tle-sensor-details">
               <summary id="tle-sensor-summary">Default Sensor: Cone 60° · Nadir · 5° min elev</summary>
               <div class="tle-sensor-fields">
-                <label>Shape:</label>
+                <label for="tle-sensor-shape">Shape:</label>
                 <select id="tle-sensor-shape">
                   <option value="none">None</option>
                   <option value="cone" selected>Cone</option>
                   <option value="rect">Rectangular</option>
                   <option value="axeBlade">Axe Blade</option>
                 </select>
-                <label>Pointing:</label>
+                <label for="tle-sensor-pointing">Pointing:</label>
                 <select id="tle-sensor-pointing">
                   <option value="nadir" selected>Nadir</option>
                   <option value="zenith">Zenith</option>
                   <option value="velocity">Velocity</option>
                 </select>
-                <label id="tle-sensor-fov-label">FOV half (°):</label>
+                <label for="tle-sensor-fov" id="tle-sensor-fov-label">FOV half (°):</label>
                 <input type="number" id="tle-sensor-fov" value="60" step="any" style="width: 56px" />
                 <span id="tle-sensor-cross-group" style="display: none">
-                  <label>Cross (°):</label>
+                  <label for="tle-sensor-cross">Cross (°):</label>
                   <input type="number" id="tle-sensor-cross" value="1.5" step="any" style="width: 54px" />
                 </span>
                 <span id="tle-sensor-blade-group" style="display: none">
-                  <label>Blade (°):</label>
+                  <label for="tle-sensor-blade">Blade (°):</label>
                   <input type="number" id="tle-sensor-blade" value="90" step="any" style="width: 48px" />
-                  <label>Cutout (°):</label>
+                  <label for="tle-sensor-cutout">Cutout (°):</label>
                   <input type="number" id="tle-sensor-cutout" value="20" step="1" min="0" max="90" style="width: 48px" />
                 </span>
-                <label>Min Elev (°):</label>
+                <label for="tle-sensor-min-elev">Min Elev (°):</label>
                 <input type="number" id="tle-sensor-min-elev" value="5" step="1" min="0" max="90" style="width: 48px" />
               </div>
             </details>
@@ -5553,10 +5553,10 @@ help()</textarea
             <div id="img-nei-controls" style="display: none">
               <fieldset>
                 <legend>Satellites</legend>
-                <div class="form-group"><label>Observer (camera):</label><select id="img-nei-observer" style="width: 100%"></select></div>
-                <div class="form-group"><label>Target:</label><select id="img-nei-target" style="width: 100%"></select></div>
+                <div class="form-group"><label for="img-nei-observer">Observer (camera):</label><select id="img-nei-observer" style="width: 100%"></select></div>
+                <div class="form-group"><label for="img-nei-target">Target:</label><select id="img-nei-target" style="width: 100%"></select></div>
                 <div class="form-group">
-                  <label>Target model:</label>
+                  <label for="img-nei-model">Target model:</label>
                   <select id="img-nei-model" style="width: 100%">
                     <option value="spaceplane" selected>Spaceplane (procedural)</option>
                     <option value="shape">Scenario vehicle shape</option>
@@ -5567,7 +5567,7 @@ help()</textarea
                 <div id="img-nei-obj-row" style="display: none">
                   <div style="display: flex; gap: 4px; align-items: flex-end">
                     <div class="form-group" style="flex: 1">
-                      <label>OBJ axes:</label>
+                      <label for="img-nei-obj-axes">OBJ axes:</label>
                       <select id="img-nei-obj-axes" style="width: 100%">
                         <option value="+x,+z" selected>+X nose, +Z up</option>
                         <option value="-y,+z">-Y nose, +Z up</option>
@@ -5576,29 +5576,29 @@ help()</textarea
                         <option value="+z,+y">+Z nose, +Y up</option>
                       </select>
                     </div>
-                    <div class="form-group" style="width: 56px"><label>Scale:</label><input type="number" id="img-nei-obj-scale" value="1" min="0.001" max="1000" step="0.1" /></div>
+                    <div class="form-group" style="width: 56px"><label for="img-nei-obj-scale">Scale:</label><input type="number" id="img-nei-obj-scale" value="1" min="0.001" max="1000" step="0.1" /></div>
                   </div>
-                  <input type="file" id="img-nei-obj-file" accept=".obj,.mtl" multiple style="width: 100%; font-size: 10px" />
+                  <input type="file" id="img-nei-obj-file" aria-label="Model file" accept=".obj,.mtl" multiple style="width: 100%; font-size: 10px" />
                   <div id="img-nei-obj-name" style="font-size: 9px; color: #444">Pick an .obj, and its .mtl if it has one.</div>
                 </div>
               </fieldset>
               <fieldset data-more>
                 <legend>Telescope</legend>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Aperture (m):</label><input type="number" id="img-nei-aperture" value="1.1" min="0.05" max="10" step="0.05" /></div>
-                  <div class="form-group" style="flex: 1"><label>Focal (m):</label><input type="number" id="img-nei-focal" value="13.3" min="0.1" max="100" step="0.1" /></div>
-                  <div class="form-group" style="flex: 1"><label>Pixel (µm):</label><input type="number" id="img-nei-pitch" value="8" min="1" max="50" step="0.5" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-aperture">Aperture (m):</label><input type="number" id="img-nei-aperture" value="1.1" min="0.05" max="10" step="0.05" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-focal">Focal (m):</label><input type="number" id="img-nei-focal" value="13.3" min="0.1" max="100" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-pitch">Pixel (µm):</label><input type="number" id="img-nei-pitch" value="8" min="1" max="50" step="0.5" /></div>
                 </div>
                 <div style="display: flex; gap: 4px">
                   <div class="form-group" style="flex: 1">
-                    <label>Bands:</label>
+                    <label for="img-nei-bands">Bands:</label>
                     <select id="img-nei-bands" style="width: 100%"><option value="rgb" selected>RGB</option><option value="pan">Pan</option></select>
                   </div>
-                  <div class="form-group" style="flex: 1"><label>MTF blur (px):</label><input type="number" id="img-nei-mtf" value="0.55" min="0" max="5" step="0.05" /></div>
-                  <div class="form-group" style="flex: 1"><label>Jitter (µrad):</label><input type="number" id="img-nei-jitter" value="0.1" min="0" max="20" step="0.05" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-mtf">MTF blur (px):</label><input type="number" id="img-nei-mtf" value="0.55" min="0" max="5" step="0.05" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-jitter">Jitter (µrad):</label><input type="number" id="img-nei-jitter" value="0.1" min="0" max="20" step="0.05" /></div>
                 </div>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Exposure (ms):</label><input type="number" id="img-nei-exposure" value="0.4" min="0" max="50" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-exposure">Exposure (ms):</label><input type="number" id="img-nei-exposure" value="0.4" min="0" max="50" step="0.1" /></div>
                   <label style="flex: 1; align-self: flex-end"><input type="checkbox" id="img-nei-noise" checked /> Noise</label>
                 </div>
               </fieldset>
@@ -5606,24 +5606,24 @@ help()</textarea
                 <legend>Frame and lighting</legend>
                 <div style="display: flex; gap: 4px">
                   <div class="form-group" style="flex: 1">
-                    <label>Frame (px):</label>
+                    <label for="img-nei-frame">Frame (px):</label>
                     <select id="img-nei-frame" style="width: 100%"><option value="128">128</option><option value="160" selected>160</option><option value="192">192</option><option value="256">256</option><option value="384">384</option></select>
                   </div>
                   <div class="form-group" style="flex: 1">
-                    <label>Enlarge:</label>
+                    <label for="img-nei-upsample">Enlarge:</label>
                     <select id="img-nei-upsample" style="width: 100%"><option value="1">×1</option><option value="2">×2</option><option value="3">×3</option><option value="4" selected>×4</option><option value="6">×6</option></select>
                   </div>
-                  <div class="form-group" style="flex: 1"><label>Rotate (°):</label><input type="number" id="img-nei-rotation" value="35" min="-180" max="180" step="5" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-rotation">Rotate (°):</label><input type="number" id="img-nei-rotation" value="35" min="-180" max="180" step="5" /></div>
                 </div>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Cloud (%):</label><input type="number" id="img-nei-cloud" value="30" min="0" max="100" step="5" /></div>
-                  <div class="form-group" style="flex: 1"><label>Seed:</label><input type="number" id="img-nei-seed" value="1" min="1" max="9999" step="1" /></div>
-                  <div class="form-group" style="flex: 1"><label>Max range (km):</label><input type="number" id="img-nei-max-range" value="300" min="5" max="5000" step="10" title="Next Opportunity looks for the target within this range, sunlit and seen from its lit side" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-cloud">Cloud (%):</label><input type="number" id="img-nei-cloud" value="30" min="0" max="100" step="5" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-seed">Seed:</label><input type="number" id="img-nei-seed" value="1" min="1" max="9999" step="1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-max-range">Max range (km):</label><input type="number" id="img-nei-max-range" value="300" min="5" max="5000" step="10" title="Next Opportunity looks for the target within this range, sunlit and seen from its lit side" /></div>
                 </div>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Sea (R, G, B %):</label><input type="text" id="img-nei-sea" value="0.26, 1.48, 7.3" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label>Fill light (%):</label><input type="number" id="img-nei-fill" value="2" min="0" max="100" step="0.5" /></div>
-                  <div class="form-group" style="flex: 1"><label>Black point (%):</label><input type="number" id="img-nei-black-point" value="0.2" min="0" max="50" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-sea">Sea (R, G, B %):</label><input type="text" id="img-nei-sea" value="0.26, 1.48, 7.3" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-fill">Fill light (%):</label><input type="number" id="img-nei-fill" value="2" min="0" max="100" step="0.5" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-black-point">Black point (%):</label><input type="number" id="img-nei-black-point" value="0.2" min="0" max="50" step="0.1" /></div>
                 </div>
                 <label><input type="checkbox" id="img-nei-shadows" checked /> Shadows</label>
                 <label style="margin-left: 6px"><input type="checkbox" id="img-nei-earthshine" checked /> Earth-shine</label>
@@ -5632,22 +5632,22 @@ help()</textarea
               <fieldset id="img-nei-finish" data-more>
                 <legend>Spaceplane finish (R, G, B %)</legend>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>White tiles:</label><input type="text" id="img-nei-white" value="74, 66, 57" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label>Black tiles:</label><input type="text" id="img-nei-black" value="1.9, 3.4, 4.5" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label>Wing tops:</label><input type="text" id="img-nei-wing" value="1.3, 1.8, 2.2" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-white">White tiles:</label><input type="text" id="img-nei-white" value="74, 66, 57" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-black">Black tiles:</label><input type="text" id="img-nei-black" value="1.9, 3.4, 4.5" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-wing">Wing tops:</label><input type="text" id="img-nei-wing" value="1.3, 1.8, 2.2" style="width: 100%" /></div>
                 </div>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Radiators:</label><input type="text" id="img-nei-radiator" value="79, 72, 61" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label>Bay lining:</label><input type="text" id="img-nei-liner" value="20, 15, 6.5" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label>Solar cells:</label><input type="text" id="img-nei-cell" value="0.3, 0.35, 0.4" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-radiator">Radiators:</label><input type="text" id="img-nei-radiator" value="79, 72, 61" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-liner">Bay lining:</label><input type="text" id="img-nei-liner" value="20, 15, 6.5" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-cell">Solar cells:</label><input type="text" id="img-nei-cell" value="0.3, 0.35, 0.4" style="width: 100%" /></div>
                 </div>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Array frame:</label><input type="text" id="img-nei-array-frame" value="2.5, 2.5, 2.7" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label>Array boom:</label><select id="img-nei-boom" style="width: 100%"><option value="middle" selected>Middle</option><option value="edge">Edge</option></select></div>
-                  <div class="form-group" style="flex: 1"><label>Payload:</label><select id="img-nei-payload" style="width: 100%"><option value="matte" selected>Matte</option><option value="foil">Gold foil</option></select></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-array-frame">Array frame:</label><input type="text" id="img-nei-array-frame" value="2.5, 2.5, 2.7" style="width: 100%" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-boom">Array boom:</label><select id="img-nei-boom" style="width: 100%"><option value="middle" selected>Middle</option><option value="edge">Edge</option></select></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-payload">Payload:</label><select id="img-nei-payload" style="width: 100%"><option value="matte" selected>Matte</option><option value="foil">Gold foil</option></select></div>
                 </div>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Nose cap (m):</label><input type="number" id="img-nei-nose" value="0.9" min="0" max="3" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-nei-nose">Nose cap (m):</label><input type="number" id="img-nei-nose" value="0.9" min="0" max="3" step="0.1" /></div>
                   <div style="flex: 2"></div>
                 </div>
               </fieldset>
@@ -5656,14 +5656,14 @@ help()</textarea
               <fieldset data-more>
                 <legend>Camera</legend>
                 <div style="display: flex; gap: 4px" data-more>
-                  <div class="form-group" style="flex: 1"><label>IFOV (µrad):</label><input type="number" id="img-opt-ifov" value="0.7" min="0.01" max="1000" step="any" /></div>
-                  <div class="form-group" style="flex: 1"><label>Aperture (m):</label><input type="number" id="img-opt-aperture" value="1.1" min="0.02" max="5" step="0.05" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-opt-ifov">IFOV (µrad):</label><input type="number" id="img-opt-ifov" value="0.7" min="0.01" max="1000" step="any" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-opt-aperture">Aperture (m):</label><input type="number" id="img-opt-aperture" value="1.1" min="0.02" max="5" step="0.05" /></div>
                 </div>
                 <label data-more><input type="checkbox" id="img-opt-fit" checked /> Scale with altitude</label>
                 <label data-more title="Lay every picture out on the ground, even when the satellite is low"><input type="checkbox" id="img-opt-north" /> Always north up</label>
                 <label data-more style="display: block" title="Draw real hills on slanted satellite photos. Your browser downloads their heights, about 1 to 3 MB for each new view."><input type="checkbox" id="img-opt-terrain" /> Terrain on satellite photos</label>
                 <div class="form-group" data-more>
-                  <label>Exposure:</label>
+                  <label for="img-opt-exposure">Exposure:</label>
                   <select id="img-opt-exposure" style="width: 100%">
                     <option value="light" selected>Automatic after dark</option>
                     <option value="fixed">Fixed (daytime gain)</option>
@@ -5676,15 +5676,15 @@ help()</textarea
                 <legend>Light and weather</legend>
                 <label><input type="checkbox" id="img-opt-sun-override" /> Override the Sun</label>
                 <div class="form-group" style="display: flex; align-items: center; gap: 4px">
-                  <label style="width: 64px">Elevation</label><input type="range" id="img-opt-sun-el" min="-30" max="90" step="1" value="35" style="flex: 1" disabled /><span id="img-opt-sun-el-value" style="width: 32px">35°</span>
+                  <label for="img-opt-sun-el" style="width: 64px">Elevation</label><input type="range" id="img-opt-sun-el" min="-30" max="90" step="1" value="35" style="flex: 1" disabled /><span id="img-opt-sun-el-value" style="width: 32px">35°</span>
                 </div>
                 <div class="form-group" style="display: flex; align-items: center; gap: 4px">
-                  <label style="width: 64px">Azimuth</label><input type="range" id="img-opt-sun-az" min="0" max="359" step="1" value="135" style="flex: 1" disabled /><span id="img-opt-sun-az-value" style="width: 32px">135°</span>
+                  <label for="img-opt-sun-az" style="width: 64px">Azimuth</label><input type="range" id="img-opt-sun-az" min="0" max="359" step="1" value="135" style="flex: 1" disabled /><span id="img-opt-sun-az-value" style="width: 32px">135°</span>
                 </div>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Visibility (km):</label><input type="number" id="img-opt-visibility" value="23" min="1" max="200" step="1" /></div>
-                  <div class="form-group" style="flex: 1"><label>Cloud (%):</label><input type="number" id="img-opt-cloud" value="0" min="0" max="100" step="5" /></div>
-                  <div class="form-group" style="flex: 1"><label>Wind (m/s):</label><input type="number" id="img-opt-wind" value="5" min="0" max="30" step="1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-opt-visibility">Visibility (km):</label><input type="number" id="img-opt-visibility" value="23" min="1" max="200" step="1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-opt-cloud">Cloud (%):</label><input type="number" id="img-opt-cloud" value="0" min="0" max="100" step="5" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-opt-wind">Wind (m/s):</label><input type="number" id="img-opt-wind" value="5" min="0" max="30" step="1" /></div>
                 </div>
                 <label><input type="checkbox" id="img-opt-shadows" checked /> Cast shadows</label>
                 <label style="margin-left: 8px"><input type="checkbox" id="img-opt-stretch" checked /> Stretch for display</label>
@@ -5695,7 +5695,7 @@ help()</textarea
                 <legend>Radar</legend>
                 <div style="display: flex; gap: 4px" data-more>
                   <div class="form-group" style="flex: 1">
-                    <label>Band:</label>
+                    <label for="img-sar-band">Band:</label>
                     <select id="img-sar-band" style="width: 100%">
                       <option value="L">L 1.27 GHz</option>
                       <option value="S">S 3.2 GHz</option>
@@ -5705,20 +5705,20 @@ help()</textarea
                       <option value="Ka">Ka 35.75 GHz</option>
                     </select>
                   </div>
-                  <div class="form-group" style="flex: 1"><label>Bandwidth (MHz):</label><input type="number" id="img-sar-bw" value="150" min="5" max="1200" step="5" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-bw">Bandwidth (MHz):</label><input type="number" id="img-sar-bw" value="150" min="5" max="1200" step="5" /></div>
                 </div>
                 <div style="display: flex; gap: 4px" data-more>
-                  <div class="form-group" style="flex: 1"><label>Avg power (W):</label><input type="number" id="img-sar-power" value="500" min="1" max="20000" step="50" /></div>
-                  <div class="form-group" style="flex: 1"><label>Antenna (m²):</label><input type="number" id="img-sar-tx-area" value="3.2" min="0.05" max="100" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-power">Avg power (W):</label><input type="number" id="img-sar-power" value="500" min="1" max="20000" step="50" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-tx-area">Antenna (m²):</label><input type="number" id="img-sar-tx-area" value="3.2" min="0.05" max="100" step="0.1" /></div>
                 </div>
               </fieldset>
               <fieldset data-more>
                 <legend>Receivers (multistatic)</legend>
                 <div id="img-sar-receivers" style="background: white; border: 2px inset var(--win95-bg); padding: 2px 4px; height: 84px; overflow-y: auto"></div>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Passive rx antenna (m²):</label><input type="number" id="img-sar-rx-area" value="1" min="0.01" max="100" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-rx-area">Passive rx antenna (m²):</label><input type="number" id="img-sar-rx-area" value="1" min="0.01" max="100" step="0.1" /></div>
                   <div class="form-group" style="flex: 1">
-                    <label>Combine:</label>
+                    <label for="img-sar-combine">Combine:</label>
                     <select id="img-sar-combine" style="width: 100%">
                       <option value="incoherent" selected>Incoherent</option>
                       <option value="coherent">Coherent (synchronised)</option>
@@ -5729,52 +5729,52 @@ help()</textarea
               <fieldset data-more>
                 <legend>Image formation</legend>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Doppler res (m):</label><input type="number" id="img-sar-res" value="1.5" min="0.2" max="50" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-res">Doppler res (m):</label><input type="number" id="img-sar-res" value="1.5" min="0.2" max="50" step="0.1" /></div>
                   <div class="form-group" style="flex: 1">
-                    <label>Weighting:</label>
+                    <label for="img-sar-weighting">Weighting:</label>
                     <select id="img-sar-weighting" style="width: 100%"><option value="hann" selected>Hann</option><option value="uniform">Uniform</option></select>
                   </div>
                   <div class="form-group" style="flex: 1">
-                    <label>Focus on:</label>
+                    <label for="img-sar-focus">Focus on:</label>
                     <select id="img-sar-focus" style="width: 100%"><option value="datum" selected>Datum</option><option value="terrain">Terrain</option></select>
                   </div>
                 </div>
                 <div style="display: flex; gap: 4px">
                   <div class="form-group" style="flex: 1">
-                    <label>Show:</label>
+                    <label for="img-sar-show">Show:</label>
                     <select id="img-sar-show" style="width: 100%"><option value="combined">Combined</option></select>
                   </div>
-                  <div class="form-group" style="width: 56px"><label>Min dB:</label><input type="number" id="img-sar-min" value="-25" min="-60" max="20" step="1" /></div>
-                  <div class="form-group" style="width: 56px"><label>Max dB:</label><input type="number" id="img-sar-max" value="5" min="-40" max="40" step="1" /></div>
+                  <div class="form-group" style="width: 56px"><label for="img-sar-min">Min dB:</label><input type="number" id="img-sar-min" value="-25" min="-60" max="20" step="1" /></div>
+                  <div class="form-group" style="width: 56px"><label for="img-sar-max">Max dB:</label><input type="number" id="img-sar-max" value="5" min="-40" max="40" step="1" /></div>
                 </div>
                 <label><input type="checkbox" id="img-sar-noise" checked /> Receiver noise (NESZ)</label>
               </fieldset>
               <fieldset data-more>
                 <legend>Surfaces</legend>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Water (dB):</label><input type="number" id="img-sar-water" value="-24.2" min="-60" max="10" step="0.1" /></div>
-                  <div class="form-group" style="flex: 1"><label>Patches (dB):</label><input type="number" id="img-sar-water-patch" value="4" min="0" max="15" step="0.5" /></div>
-                  <div class="form-group" style="flex: 1"><label>Soil (dB):</label><input type="number" id="img-sar-soil" value="-14" min="-60" max="10" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-water">Water (dB):</label><input type="number" id="img-sar-water" value="-24.2" min="-60" max="10" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-water-patch">Patches (dB):</label><input type="number" id="img-sar-water-patch" value="4" min="0" max="15" step="0.5" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-soil">Soil (dB):</label><input type="number" id="img-sar-soil" value="-14" min="-60" max="10" step="0.1" /></div>
                 </div>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Rock (dB):</label><input type="number" id="img-sar-rock" value="-12" min="-60" max="10" step="0.1" /></div>
-                  <div class="form-group" style="flex: 1"><label>Asphalt (dB):</label><input type="number" id="img-sar-asphalt" value="-14.2" min="-60" max="10" step="0.1" /></div>
-                  <div class="form-group" style="flex: 1"><label>Concrete (dB):</label><input type="number" id="img-sar-concrete" value="-12" min="-60" max="10" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-rock">Rock (dB):</label><input type="number" id="img-sar-rock" value="-12" min="-60" max="10" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-asphalt">Asphalt (dB):</label><input type="number" id="img-sar-asphalt" value="-14.2" min="-60" max="10" step="0.1" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-concrete">Concrete (dB):</label><input type="number" id="img-sar-concrete" value="-12" min="-60" max="10" step="0.1" /></div>
                 </div>
                 <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label>Walls (×):</label><input type="number" id="img-sar-walls" value="2" min="0" max="20" step="0.5" /></div>
-                  <div class="form-group" style="flex: 1"><label>Corners (%):</label><input type="number" id="img-sar-corners" value="1" min="0" max="100" step="0.5" /></div>
-                  <div class="form-group" style="flex: 1"><label>Shadows (%):</label><input type="number" id="img-sar-shadows" value="10" min="0" max="100" step="5" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-walls">Walls (×):</label><input type="number" id="img-sar-walls" value="2" min="0" max="20" step="0.5" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-corners">Corners (%):</label><input type="number" id="img-sar-corners" value="1" min="0" max="100" step="0.5" /></div>
+                  <div class="form-group" style="flex: 1"><label for="img-sar-shadows">Shadows (%):</label><input type="number" id="img-sar-shadows" value="10" min="0" max="100" step="5" /></div>
                 </div>
               </fieldset>
             </div>
             <fieldset id="img-extent" data-more>
               <legend>Scene</legend>
               <div style="display: flex; gap: 4px">
-                <div class="form-group" style="flex: 1"><label>Seed:</label><input type="number" id="img-seed" value="1" min="1" max="9999" step="1" /></div>
-                <div class="form-group" style="flex: 1"><label>Yards (%):</label><input type="number" id="img-yards" value="85" min="0" max="100" step="5" /></div>
-                <div class="form-group" style="flex: 1"><label>Scrub (%):</label><input type="number" id="img-scrub" value="40" min="0" max="100" step="5" title="Unmapped ground, where it is greenest" /></div>
-                <div class="form-group" style="flex: 1"><label>Green (%):</label><input type="number" id="img-greenness" value="100" min="0" max="200" step="10" title="100 is usual for the place" /></div>
+                <div class="form-group" style="flex: 1"><label for="img-seed">Seed:</label><input type="number" id="img-seed" value="1" min="1" max="9999" step="1" /></div>
+                <div class="form-group" style="flex: 1"><label for="img-yards">Yards (%):</label><input type="number" id="img-yards" value="85" min="0" max="100" step="5" /></div>
+                <div class="form-group" style="flex: 1"><label for="img-scrub">Scrub (%):</label><input type="number" id="img-scrub" value="40" min="0" max="100" step="5" title="Unmapped ground, where it is greenest" /></div>
+                <div class="form-group" style="flex: 1"><label for="img-greenness">Green (%):</label><input type="number" id="img-greenness" value="100" min="0" max="200" step="10" title="100 is usual for the place" /></div>
               </div>
             </fieldset>
             <fieldset id="img-video-options" data-more>
@@ -5958,7 +5958,7 @@ help()</textarea
           <fieldset>
             <legend>Add Step</legend>
             <div class="form-group">
-              <label>Time (s from start):</label>
+              <label for="slew-modal-time">Time (s from start):</label>
               <input
                 type="number"
                 id="slew-modal-time"
@@ -5969,7 +5969,7 @@ help()</textarea
               />
             </div>
             <div class="form-group">
-              <label>Action:</label>
+              <label for="slew-modal-type">Action:</label>
               <select id="slew-modal-type" style="width: 100%">
                 <option value="nadir">Point Nadir</option>
                 <option value="zenith">Point Zenith</option>
@@ -5982,7 +5982,7 @@ help()</textarea
             </div>
             <div id="slew-modal-target-group" style="display: none">
               <div class="form-group">
-                <label>Target:</label>
+                <label for="slew-modal-target">Target:</label>
                 <select id="slew-modal-target" style="width: 100%"></select>
               </div>
             </div>

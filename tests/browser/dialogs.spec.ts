@@ -73,3 +73,14 @@ test("Escape closes the newest window only", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.locator("#imaging-modal")).toBeHidden();
 });
+
+test("every field has a name, and clicking its label goes to it", async ({ page }) => {
+  const unnamed = await page.evaluate(() => [...document.querySelectorAll<HTMLInputElement>("input:not([type=hidden]), select, textarea")]
+    .filter(field => !field.hidden && field.style.display !== "none" && !(field.ariaLabel || field.title || field.labels?.length || field.placeholder)).map(field => field.id || field.outerHTML.slice(0, 80)));
+  expect(unnamed).toEqual([]);
+  const missing = await page.evaluate(() => [...document.querySelectorAll<HTMLLabelElement>("label[for]")].filter(label => !document.getElementById(label.htmlFor)).map(label => label.htmlFor));
+  expect(missing).toEqual([]);
+  await page.evaluate(() => document.querySelector<HTMLElement>('[data-action="add-target"]')!.click());
+  await page.getByText("Lat (deg):", { exact: true }).first().click();
+  await expect(page.locator("#prop-lat")).toBeFocused();
+});

@@ -255,6 +255,7 @@ export function initClassicTle(context: ClassicContext, openModal: (id: string) 
       box.type = "checkbox";
       box.checked = checked;
       box.tabIndex = -1;
+      box.ariaLabel = entry.name;
       tdCheck.append(box);
 
       const tdName = document.createElement("td");
