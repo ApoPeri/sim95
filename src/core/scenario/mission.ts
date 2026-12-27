@@ -2,7 +2,7 @@ import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "../constants.ts";
 import { MOON_RADIUS_M } from "../environment/moon.ts";
 import { cloneControlLoop, validateControlLoop } from "../maneuvers/control-loop.ts";
 import { eciToEcef, earthRotationAngle } from "../frames/frames.ts";
-import { ecefToGeodetic, geodeticToEcef } from "../frames/geodesy.ts";
+import { ecefToGeodetic, geodeticToEcef, validateEcefPosition } from "../frames/geodesy.ts";
 import { moverPosition, validateMover } from "../propagation/movers.ts";
 import { ephemerisDisplayOrbit, validateEphemeris } from "../propagation/ephemeris.ts";
 import { extensionFields, validateExtensionFields } from "./extension-fields.ts";
@@ -13,7 +13,7 @@ import { validateVehicleShape } from "../spacecraft/vehicle-shape.ts";
 import { cloneManeuver, validateManeuvers, validatePropulsion } from "../maneuvers/propulsion.ts";
 import { validateSensor, type SensorTargetResolver } from "../sensors/sensors.ts";
 import { cloneUserFrame, validateUserFrames } from "../frames/frame-graph.ts";
-import type { ConstellationGroup, ConstellationNetwork, Mission, MissionSnapshot, OrbitalElements, SatelliteAsset, Sensor, SensorAdvanced, ConstellationWalker } from "../types.ts";
+import type { ConstellationGroup, ConstellationNetwork, GeodeticPosition, Mission, MissionSnapshot, OrbitalElements, SatelliteAsset, SatelliteSnapshot, Sensor, SensorAdvanced, ConstellationWalker } from "../types.ts";
 import { applyStudyCase, cloneStudyFields, parameterAssignment, parameterTestValues, validateStudyParameters, describedAsset, resolveStudyCases, validateAssetDescription, validateStudyAnalyses, validateStudyEvents, validateStudyInfo, validateStudyView } from "../study/study.ts";
 import { validateGroundRadio, validateLinkRf } from "../network/link-budget.ts";
 import { sitePosition, siteBody } from "./ground-sites.ts";
@@ -386,6 +386,20 @@ export function serializeMission(mission: Mission): string {
 // rather than on every snapshot: with 10,000 satellites validation was a fifth of a frame.
 const validatedMissions = new WeakSet<Mission>();
 
+/** The point below a satellite is worked out when read: one readout of one satellite uses it, and with 10,000 it was a third of a frame. */
+class SatelliteAt implements SatelliteSnapshot {
+  readonly id: string;
+  readonly eci: SatelliteSnapshot["eci"];
+  readonly ecef: SatelliteSnapshot["ecef"];
+  constructor(id: string, eci: SatelliteSnapshot["eci"]) {
+    this.id = id;
+    this.eci = eci;
+    this.ecef = eciToEcef(eci);
+    validateEcefPosition(this.ecef.positionM);
+  }
+  get subSatellite(): GeodeticPosition { return ecefToGeodetic(this.ecef.positionM); }
+}
+
 export function simulateMission(mission: Mission, timeUnixS: number): MissionSnapshot {
   if (!validatedMissions.has(mission)) {
     validateMission(mission);
@@ -394,11 +408,7 @@ export function simulateMission(mission: Mission, timeUnixS: number): MissionSna
   finite(timeUnixS, "timeUnixS");
   return {
     timeUnixS, earthAngleRad: earthRotationAngle(timeUnixS),
-    satellites: mission.satellites.map(satellite => {
-      const eci = propagateSatellite(satellite, timeUnixS);
-      const ecef = eciToEcef(eci);
-      return { id: satellite.id, eci, ecef, subSatellite: ecefToGeodetic(ecef.positionM) };
-    }),
+    satellites: mission.satellites.map(satellite => new SatelliteAt(satellite.id, propagateSatellite(satellite, timeUnixS))),
     stations: mission.stations.map(station => {
       const { ecefPositionM, eciPositionM } = sitePosition(station.position, siteBody(station), timeUnixS);
       return { id: station.id, ecefPositionM, eciPositionM };
@@ -428,10 +438,17 @@ export function missionTargetResolver(mission: Mission): SensorTargetResolver {
   };
 }
 
+const snapshotSatellites = new WeakMap<MissionSnapshot, ReadonlyMap<string, SatelliteSnapshot>>();
+function satellitesById(snapshot: MissionSnapshot): ReadonlyMap<string, SatelliteSnapshot> {
+  let found = snapshotSatellites.get(snapshot);
+  if (!found) snapshotSatellites.set(snapshot, found = new Map(snapshot.satellites.map(satellite => [satellite.id, satellite])));
+  return found;
+}
+
 // Resolves a "track" pointing targetId from a precomputed snapshot's positions.
 export function snapshotTargetResolver(snapshot: MissionSnapshot): SensorTargetResolver {
   return (targetId) => {
-    const satellite = snapshot.satellites.find(asset => asset.id === targetId);
+    const satellite = satellitesById(snapshot).get(targetId);
     if (satellite) return satellite.eci.positionM;
     const station = snapshot.stations.find(asset => asset.id === targetId);
     if (station) return station.eciPositionM;

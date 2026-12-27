@@ -238,6 +238,8 @@ const FOLLOW_RESUME_MS = 450;
 const FOLLOW_MIN_DISTANCE = 8e-7;
 /** Most ordinary satellite names placed in one frame. */
 const MAX_ORDINARY_NAMES = 250;
+/** Where the renderer takes a set of markers to be when it orders what it draws. Markers are opaque, so any order draws the same; their true bounds cost a pass over all of them. */
+const MARKER_BOUNDS = new Sphere();
 /** Smallest near plane: about 6 mm, so a close-up of a vehicle a few metres across is never cut. */
 const NEAR_FLOOR = 1e-9;
 /** Lowest the camera may go above the ellipsoid, m. */
@@ -1831,6 +1833,7 @@ export class OrbitViewer {
     this.pointer.set((clientX - bounds.left) / bounds.width * 2 - 1, 1 - (clientY - bounds.top) / bounds.height * 2);
     this.scene.updateMatrixWorld(true);
     this.raycaster.setFromCamera(this.pointer, this.camera);
+    this.satellites.boundingSphere = null; // worked out for this pick; the next frame puts MARKER_BOUNDS back
     const hit = this.raycaster.intersectObject(this.satellites, false)[0];
     if (!hit || hit.instanceId === undefined) return null;
     const polarRatio = WGS84_SEMI_MINOR_AXIS_M / WGS84_SEMI_MAJOR_AXIS_M;
@@ -2371,24 +2374,17 @@ export class OrbitViewer {
     this.rpoTrail.visible = true;
   }
 
-  private writeMarker(mesh: MarkerMesh, index: number, positionM: Vector3, color: Color, radiusPixels: number, worldRadius?: number): boolean {
-    this.markerPosition.set(...toRenderCoordinates(positionM));
-    const depth = this.markerPosition.dot(this.cameraForward) - this.camera.position.dot(this.cameraForward);
-    if (depth <= this.camera.near) return false;
-    const pixelRadius = radiusPixels * 2 * depth * Math.tan(this.camera.fov * Math.PI / 360) / this.height;
-    const radius = worldRadius === undefined ? pixelRadius : Math.min(worldRadius, pixelRadius);
-    this.markerMatrix.makeScale(radius, radius, radius).setPosition(this.markerPosition);
-    mesh.setMatrixAt(index, this.markerMatrix);
-    mesh.setColorAt(index, color);
-    return true;
-  }
-
   private updateMarkers(snapshot: MissionSnapshot, frame: Frame, options: ViewerOptions): SatelliteSnapshot | null {
     this.endpoints.clear();
     this.markerSatelliteIds.length = 0;
     let selected: SatelliteSnapshot | null = null;
     let satellites = 0;
     let stations = 0;
+    // Written straight into the buffers: with 10,000 satellites each call per marker shows.
+    // The rest of a marker's matrix stays that of the identity it starts as.
+    const matrices = this.satellites.instanceMatrix.array as Float32Array, tints = this.satellites.instanceColor!.array as Float32Array;
+    const { near, position: eye } = this.camera, forward = this.cameraForward, eyeDepth = eye.dot(forward), slope = Math.tan(this.camera.fov * Math.PI / 360);
+    let recolored = false;
     for (const satellite of snapshot.satellites) {
       const color = this.satelliteColors.get(satellite.id);
       if (!color) continue;
@@ -2397,10 +2393,18 @@ export class OrbitViewer {
       const isSelected = satellite.id === options.selectedSatelliteId;
       if (isSelected) selected = satellite;
       if (this.shapesShown.has(satellite.id)) continue;
-      if (this.writeMarker(this.satellites, satellites, position, color, isSelected ? 4 : 2.5, isSelected ? 0.014 : 0.01)) {
-        this.markerSatelliteIds.push(satellite.id);
-        satellites += 1;
+      const x = position[0] / WGS84_SEMI_MAJOR_AXIS_M, y = position[2] / WGS84_SEMI_MAJOR_AXIS_M, z = -position[1] / WGS84_SEMI_MAJOR_AXIS_M;
+      const depth = x * forward.x + y * forward.y + z * forward.z - eyeDepth;
+      if (depth <= near) continue;
+      const radius = Math.min(isSelected ? 0.014 : 0.01, (isSelected ? 4 : 2.5) * 2 * depth * slope / this.height), at = satellites * 16, tint = satellites * 3;
+      matrices[at] = radius; matrices[at + 5] = radius; matrices[at + 10] = radius;
+      matrices[at + 12] = x; matrices[at + 13] = y; matrices[at + 14] = z;
+      if (tints[tint] !== Math.fround(color.r) || tints[tint + 1] !== Math.fround(color.g) || tints[tint + 2] !== Math.fround(color.b)) {
+        tints[tint] = color.r; tints[tint + 1] = color.g; tints[tint + 2] = color.b;
+        recolored = true;
       }
+      this.markerSatelliteIds.push(satellite.id);
+      satellites += 1;
     }
     const stationPositions = this.stationMarkers.geometry.getAttribute("position") as BufferAttribute;
     if (this.lunarSites.size > 0) {
@@ -2446,9 +2450,11 @@ export class OrbitViewer {
     stationPositions.needsUpdate = true;
     this.movers.count = movers;
     for (const mesh of [this.satellites, this.movers]) {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.boundingSphere = null;
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
+      mesh.instanceMatrix.needsUpdate = mesh.count > 0;
+      if (mesh.instanceColor && (mesh === this.movers || recolored)) mesh.instanceColor.needsUpdate = true;
+      mesh.boundingSphere = MARKER_BOUNDS;
     }
     return selected;
   }
@@ -3610,13 +3616,18 @@ export class OrbitViewer {
 
   private placeNames(snapshot: MissionSnapshot, frame: Frame, options: ViewerOptions, before: ReadonlyMap<HTMLSpanElement, readonly [string, string, string, string]>): void {
     const route = new Set(options.showLinks ? options.networkChain ?? [] : []);
-    const candidates: { id: string; name: string; color: string; kind: "satellite" | "ground"; position: ThreeVector3; priority: number }[] = [];
-    for (const satellite of snapshot.satellites) {
+    type Candidate = { id: string; name: string; color: string; kind: "satellite" | "ground"; position: ThreeVector3; priority: number };
+    const candidates: Candidate[] = [];
+    const candidateOf = (satellite: SatelliteSnapshot, priority: number): Candidate | null => {
       const asset = this.satelliteAssets.get(satellite.id);
-      if (!asset) continue;
-      const priority = satellite.id === options.selectedSatelliteId ? 0 : route.has(satellite.id) ? 1 : 3;
-      candidates.push({ id: satellite.id, name: asset.name, color: asset.color, kind: "satellite", priority,
-        position: renderPoint(frame === "ECI" ? satellite.eci.positionM : satellite.ecef.positionM) });
+      return asset ? { id: satellite.id, name: asset.name, color: asset.color, kind: "satellite", priority,
+        position: renderPoint(frame === "ECI" ? satellite.eci.positionM : satellite.ecef.positionM) } : null;
+    };
+    const urgent = (id: string): boolean => id === options.selectedSatelliteId || route.has(id);
+    for (const satellite of snapshot.satellites) {
+      if (!urgent(satellite.id)) continue;
+      const candidate = candidateOf(satellite, satellite.id === options.selectedSatelliteId ? 0 : 1);
+      if (candidate) candidates.push(candidate);
     }
     for (const station of snapshot.stations) {
       const color = this.stationColors.get(station.id);
@@ -3630,10 +3641,19 @@ export class OrbitViewer {
     const grid = new Map<number, number[]>();
     const boxes: number[] = [];
     const keyOf = (cx: number, cy: number) => cx * 100003 + cy;
-    for (const candidate of candidates) {
-      // Candidates are sorted by priority: once the screen holds this many ordinary names the
-      // rest could not find a free slot anyway, and testing 10,000 of them every frame stalls.
-      if (candidate.priority >= 3 && boxes.length >= 4 * MAX_ORDINARY_NAMES) break;
+    // The other satellites come last and one at a time: once the screen holds this many ordinary
+    // names the rest could not find a free slot anyway, and testing 10,000 every frame stalls.
+    let next = 0;
+    const ordinary = (): Candidate | null => {
+      while (boxes.length < 4 * MAX_ORDINARY_NAMES && next < snapshot.satellites.length) {
+        const satellite = snapshot.satellites[next++]!, candidate = urgent(satellite.id) ? null : candidateOf(satellite, 3);
+        if (candidate) return candidate;
+      }
+      return null;
+    };
+    for (let turn = 0; ; turn += 1) {
+      const candidate = candidates[turn] ?? ordinary();
+      if (!candidate) break;
       candidate.position.applyQuaternion(this.world.quaternion);
       this.projected.copy(candidate.position).project(this.camera);
       if (!(this.projected.z >= -1 && this.projected.z <= 1 && Math.abs(this.projected.x) < 0.96 && Math.abs(this.projected.y) < 0.96)) continue;

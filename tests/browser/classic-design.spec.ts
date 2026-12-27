@@ -6,7 +6,7 @@ import type { Selection, WorkbenchEvent } from "../../src/app/context.ts";
 
 declare global {
   interface Window {
-    designHarness: { mission(): Mission; action(name: string): void; report: string; commits: number; tick(): void; abort(): void };
+    designHarness: { mission(): Mission; commit(mission: Mission): void; action(name: string): void; report: string; commits: number; tick(): void; abort(): void };
   }
 }
 
@@ -36,7 +36,7 @@ test.beforeEach(async ({ page }) => {
     const actions = new Map<string, () => void>();
     let selection: Selection = { kind: "satellite", satelliteId: "satellite-1", stationId: "station-1", moverId: null, sensorId: null };
     const emit = (event: WorkbenchEvent): void => { for (const listener of listeners) listener(event); };
-    window.designHarness = { mission: () => store.mission, action: name => actions.get(name)!(), report: "", commits: 0, tick: () => emit("time"), abort: () => abort.abort() };
+    window.designHarness = { mission: () => store.mission, commit: mission => { store.commit(mission); emit("mission"); }, action: name => actions.get(name)!(), report: "", commits: 0, tick: () => emit("time"), abort: () => abort.abort() };
     const context: ClassicContext = {
       signal: abort.signal, getMission: () => store.mission, getTimeUnixS: () => store.mission.epochUnixS,
       getSnapshot: () => { throw new Error("Design must not request a simulation snapshot"); },
@@ -295,4 +295,28 @@ test("an edit keeps the other rows of the tree, and choosing one keeps the focus
   await expect(tree.locator(".tree-item")).toHaveCount(0);
   await page.locator("#object-search").fill("");
   await expect(rows).toHaveCount(count - 1);
+});
+
+test("a list of thousands is laid out as it is scrolled to, and works like a short one", async ({ page }) => {
+  const tree = page.locator("#object-tree"), rows = tree.locator('.tree-item[data-type="satellite"]');
+  await page.evaluate(() => {
+    const mission = window.designHarness.mission(), group = mission.groups[0]!, one = mission.satellites.find(item => item.groupId === group.id)!;
+    window.designHarness.commit({ ...mission, satellites: Array.from({ length: 1250 }, (_, k) => ({ ...one, id: `many-${k}`, name: `Many ${k}`, sensors: [] })) });
+  });
+  const group = tree.locator('.tree-item[data-type="constellation"]').first();
+  await expect(rows).toHaveCount(0);
+  await group.locator(".tree-expander").click();
+  await expect(rows).toHaveCount(1250);
+  const height = await rows.first().evaluate(node => node.getBoundingClientRect().height);
+  expect(await tree.evaluate(node => node.scrollHeight)).toBeGreaterThan(1250 * height);
+  expect(await tree.evaluate(node => node.scrollHeight)).toBeLessThan(1280 * height);
+  await rows.nth(1249).scrollIntoViewIfNeeded();
+  await rows.nth(1249).click();
+  await expect(rows.nth(1249)).toHaveClass(/selected/);
+  await expect(page.locator("#prop-name")).toHaveValue("Many 1249");
+  // One leaves from the middle: the rest move up, in order.
+  await rows.nth(642).click();
+  await page.evaluate(() => window.designHarness.action("delete"));
+  await expect(rows).toHaveCount(1249);
+  expect(await rows.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.id))).toEqual(Array.from({ length: 1250 }, (_, k) => `many-${k}`).filter(id => id !== "many-642"));
 });

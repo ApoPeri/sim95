@@ -1,7 +1,7 @@
 import { observeSite, siteBody, sitePosition } from "../scenario/ground-sites.ts";
 import { DEG_TO_RAD } from "../constants.ts";
 import { moverPosition } from "../propagation/movers.ts";
-import { crossLineOfSight, groundSite, maybeVisibleFromSite, packedLineOfSight, packedRange, packPositions, rangeNeighbors, sortByRangeThenIndex, type PackedPositions, type RangeNeighbors } from "./link-geometry.ts";
+import { crossLineOfSight, groundSite, maybeVisibleFromSite, packedLineOfSight, packedRange, packedSubset, packPositions, rangePairs, sortByRangeThenIndex, typicalReachM, NearestFirst, type PackedPositions } from "./link-geometry.ts";
 import { observeGroundStation } from "../environment/observation.ts";
 import type { CartesianState, Frame, Mission, MissionSnapshot, Vector3 } from "../types.ts";
 import { finite, finiteVector, inRange, positive } from "../validation.ts";
@@ -132,22 +132,23 @@ function inRangeLos(packed: PackedPositions, first: number, second: number, maxR
 
 // Each node, nearest first, offers links to in-range neighbours with line of sight while both
 // ends still have a free terminal. A pair that is already linked does not use a second terminal.
-function greedyPairs(packed: PackedPositions, neighbors: RangeNeighbors, maxIsl: number, limit = packed.count): Pairs {
-  const degree = new Int32Array(limit);
+function greedyPairs(packed: PackedPositions, maxRangeM: number, maxIsl: number): Pairs {
+  const n = packed.count;
+  const degree = new Int32Array(n);
   const linked = new Set<number>();
   const pairs: [number, number][] = [];
-  for (let i = 0; i < limit; i += 1) {
-    const list = neighbors.index[i]!;
-    for (let k = 0; k < list.length && degree[i]! < maxIsl; k += 1) {
-      const j = list[k]!;
-      if (j >= limit || degree[j]! >= maxIsl) continue;
-      const key = i < j ? i * limit + j : j * limit + i;
-      if (linked.has(key) || !packedLineOfSight(packed, i, j)) continue;
+  const nearest = new NearestFirst(packed, maxRangeM, 2 * maxIsl);
+  for (let i = 0; i < n; i += 1) {
+    if (degree[i]! >= maxIsl) continue;
+    nearest.visit(i, j => degree[j]! >= maxIsl, j => {
+      const key = i < j ? i * n + j : j * n + i;
+      if (linked.has(key) || !packedLineOfSight(packed, i, j)) return true;
       linked.add(key);
       pairs.push([i, j]);
       degree[i]! += 1;
       degree[j]! += 1;
-    }
+      return degree[i]! < maxIsl;
+    });
   }
   return pairs;
 }
@@ -181,26 +182,28 @@ function ringPairs(nodes: readonly TopologyNode[], packed: PackedPositions, maxR
   return pairs;
 }
 
-function gridPairs(packed: PackedPositions, neighbors: RangeNeighbors): Pairs {
+function gridPairs(packed: PackedPositions, maxRangeM: number): Pairs {
   const pairs: [number, number][] = [];
+  const nearest = new NearestFirst(packed, maxRangeM, 8);
   for (let i = 0; i < packed.count; i += 1) {
-    const list = neighbors.index[i]!;
-    for (let k = 0; k < Math.min(4, list.length); k += 1) {
-      const j = list[k]!;
+    let visited = 0;
+    nearest.visit(i, () => false, j => {
       if (packedLineOfSight(packed, i, j)) pairs.push([i, j]);
-    }
+      visited += 1;
+      return visited < 4;
+    });
   }
   return pairs;
 }
 
-function symmetricGreedyPairs(packed: PackedPositions, neighbors: RangeNeighbors, maxRangeM: number, maxIsl: number): Pairs {
+function symmetricGreedyPairs(packed: PackedPositions, maxRangeM: number, maxIsl: number): Pairs {
   const n = packed.count;
   const planeSize = Math.floor(Math.sqrt(n));
   if (planeSize < 1) return [];
   const planeCount = Math.ceil(n / planeSize);
-  if (planeCount < 3) return greedyPairs(packed, neighbors, maxIsl);
+  if (planeCount < 3) return greedyPairs(packed, maxRangeM, maxIsl);
   const triSize = Math.min(planeSize * 3, n);
-  const triPairs = greedyPairs(packed, neighbors, maxIsl, triSize);
+  const triPairs = greedyPairs(packedSubset(packed, index => index < triSize), maxRangeM, maxIsl);
   const templates: { dPlane: number; dSlot: number }[][] = Array.from({ length: planeSize }, () => []);
   for (const [from, to] of triPairs) {
     const fromPlane = Math.floor(from / planeSize);
@@ -227,39 +230,41 @@ function symmetricGreedyPairs(packed: PackedPositions, neighbors: RangeNeighbors
   return pairs;
 }
 
-// Globally shortest links first. Line of sight is only evaluated for candidates that would
-// still fit both terminal budgets, which yields the same set as filtering everything first.
-function shortestFirstPairs(packed: PackedPositions, neighbors: RangeNeighbors, maxIsl: number): Pairs {
+// Globally shortest links first. A satellite whose terminals are all in use takes no more links,
+// so the search widens in rings and each ring looks only at the satellites still free: the links
+// are those of sorting every pair in range, without ever listing them all.
+function shortestFirstPairs(packed: PackedPositions, maxRangeM: number, maxIsl: number): Pairs {
   const n = packed.count;
-  let total = 0;
-  for (let i = 0; i < n; i += 1) total += neighbors.index[i]!.length;
-  // Each unordered pair once, keyed i * n + j (i < j) so (range, key) orders by (range, i, j).
-  const ranges = new Float64Array(total >> 1);
-  const keys = new Float64Array(total >> 1);
-  let count = 0;
-  for (let i = 0; i < n; i += 1) {
-    const list = neighbors.index[i]!;
-    const listRange = neighbors.rangeM[i]!;
-    for (let k = 0; k < list.length; k += 1) {
-      if (list[k]! <= i) continue;
-      ranges[count] = listRange[k]!;
-      keys[count] = i * n + list[k]!;
-      count += 1;
-    }
-  }
-  sortByRangeThenIndex(ranges, keys, 0, count - 1);
   const degree = new Int32Array(n);
   const pairs: [number, number][] = [];
-  for (let k = 0; k < count; k += 1) {
-    const i = Math.floor(keys[k]! / n);
-    const j = keys[k]! - i * n;
-    if (degree[i]! >= maxIsl || degree[j]! >= maxIsl) continue;
-    if (!packedLineOfSight(packed, i, j)) continue;
-    pairs.push([i, j]);
-    degree[i]! += 1;
-    degree[j]! += 1;
+  let reachM = Math.min(maxRangeM, typicalReachM(packed, 2 * maxIsl));
+  if (!(reachM > 0)) reachM = maxRangeM;
+  for (let innerM = -1; ; innerM = reachM, reachM = Math.min(maxRangeM, reachM * 2)) {
+    const free = packedSubset(packed, index => degree[index]! < maxIsl);
+    if (free.count < 2) return pairs;
+    const near = rangePairs(free, reachM);
+    // Each pair keyed i * n + j (i < j), so (range, key) orders by (range, i, j).
+    const ranges = new Float64Array(near.rangeM.length);
+    const keys = new Float64Array(near.rangeM.length);
+    let count = 0;
+    for (let k = 0; k < near.rangeM.length; k += 1) {
+      if (near.rangeM[k]! <= innerM) continue;
+      ranges[count] = near.rangeM[k]!;
+      keys[count] = free.index[near.first[k]!]! * n + free.index[near.second[k]!]!;
+      count += 1;
+    }
+    sortByRangeThenIndex(ranges, keys, 0, count - 1);
+    for (let k = 0; k < count; k += 1) {
+      const i = Math.floor(keys[k]! / n);
+      const j = keys[k]! - i * n;
+      if (degree[i]! >= maxIsl || degree[j]! >= maxIsl) continue;
+      if (!packedLineOfSight(packed, i, j)) continue;
+      pairs.push([i, j]);
+      degree[i]! += 1;
+      degree[j]! += 1;
+    }
+    if (reachM >= maxRangeM) return pairs;
   }
-  return pairs;
 }
 
 function spaceEdges(nodes: readonly TopologyNode[], options: NetworkOptions): NetworkEdge[] {
@@ -267,14 +272,13 @@ function spaceEdges(nodes: readonly TopologyNode[], options: NetworkOptions): Ne
   const topology = options.topology ?? "shortest_first";
   if (topology === "none" || (topology === "backhaul" && options.role === "access") || nodes.length < 2) return [];
   const packed = packPositions(nodes.map(node => node.positionM));
-  const neighbors = (): RangeNeighbors => rangeNeighbors(packed, options.maxRangeM);
   let pairs: Pairs;
   switch (topology) {
-    case "greedy": case "backhaul": pairs = greedyPairs(packed, neighbors(), maxIsl); break;
-    case "symgreedy": pairs = symmetricGreedyPairs(packed, neighbors(), options.maxRangeM, maxIsl); break;
+    case "greedy": case "backhaul": pairs = greedyPairs(packed, options.maxRangeM, maxIsl); break;
+    case "symgreedy": pairs = symmetricGreedyPairs(packed, options.maxRangeM, maxIsl); break;
     case "ring": pairs = ringPairs(nodes, packed, options.maxRangeM); break;
-    case "grid": pairs = gridPairs(packed, neighbors()); break;
-    default: pairs = shortestFirstPairs(packed, neighbors(), maxIsl);
+    case "grid": pairs = gridPairs(packed, options.maxRangeM); break;
+    default: pairs = shortestFirstPairs(packed, options.maxRangeM, maxIsl);
   }
   const seen = new Set<number>();
   const edges: NetworkEdge[] = [];

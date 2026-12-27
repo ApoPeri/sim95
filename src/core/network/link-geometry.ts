@@ -57,6 +57,20 @@ export function crossLineOfSight(first: PackedPositions, firstIndex: number, sec
   return scaledEarthLineOfSight(s[a]!, s[a + 1]!, s[a + 2]!, t[b]!, t[b + 1]!, t[b + 2]!);
 }
 
+/** The nodes that pass, as a packed set of their own; index[k] is where its node k came from. */
+export function packedSubset(packed: PackedPositions, keep: (index: number) => boolean): PackedPositions & { readonly index: Int32Array } {
+  const index = Int32Array.from({ length: packed.count }, (_, k) => k).filter(keep);
+  const positionM = new Float64Array(index.length * 3), scaled = new Float64Array(index.length * 3);
+  for (let k = 0; k < index.length; k += 1) {
+    const from = index[k]! * 3;
+    for (let axis = 0; axis < 3; axis += 1) {
+      positionM[k * 3 + axis] = packed.positionM[from + axis]!;
+      scaled[k * 3 + axis] = packed.scaled[from + axis]!;
+    }
+  }
+  return { count: index.length, positionM, scaled, index };
+}
+
 /** For each node, the other nodes within range, sorted by (range, index), or by index alone when byIndex is set. */
 export interface RangeNeighbors {
   readonly index: readonly Int32Array[];
@@ -68,23 +82,27 @@ export interface RangeNeighbors {
 const prefilterSlack = 1 + 1e-9;
 const maxCellsPerAxis = 1024;
 
+/** Unordered pairs (first < second) as flat parallel arrays, in no particular order. */
+export interface RangePairs {
+  readonly first: readonly number[];
+  readonly second: readonly number[];
+  readonly rangeM: readonly number[];
+}
+
 /**
  * All pairs within maxRangeM via a uniform spatial hash (cell edge >= maxRangeM, so only the
  * 27 surrounding cells can hold a neighbour). Exact: ranges are computed and compared exactly
  * like magnitude(subtract(b, a)) <= maxRangeM. Degrades to all-pairs when the range spans the scene.
  */
-export function rangeNeighbors(packed: PackedPositions, maxRangeM: number, minimumRangeM = 0, byIndex = false): RangeNeighbors {
+export function rangePairs(packed: PackedPositions, maxRangeM: number, minimumRangeM = 0): RangePairs {
   const { count, positionM: p } = packed;
-  // Pass 1: every unordered pair within range, as flat parallel arrays.
   const pairFirst: number[] = [];
   const pairSecond: number[] = [];
   const pairRange: number[] = [];
-  const degree = new Int32Array(count);
   const record = (i: number, j: number, dx: number, dy: number, dz: number): void => {
     const rangeM = Math.hypot(dx, dy, dz);
     if (rangeM > maxRangeM || rangeM < minimumRangeM) return;
     pairFirst.push(i); pairSecond.push(j); pairRange.push(rangeM);
-    degree[i]! += 1; degree[j]! += 1;
   };
   const limitSq = maxRangeM * maxRangeM * prefilterSlack;
   let extent = 0;
@@ -126,7 +144,16 @@ export function rangeNeighbors(packed: PackedPositions, maxRangeM: number, minim
       }
     }
   }
-  // Pass 2: compressed rows (one shared buffer, a view per node), each sorted in place.
+  return { first: pairFirst, second: pairSecond, rangeM: pairRange };
+}
+
+/** The pairs of rangePairs as a sorted row of neighbours for each node. */
+export function rangeNeighbors(packed: PackedPositions, maxRangeM: number, minimumRangeM = 0, byIndex = false): RangeNeighbors {
+  const { count } = packed;
+  const { first: pairFirst, second: pairSecond, rangeM: pairRange } = rangePairs(packed, maxRangeM, minimumRangeM);
+  const degree = new Int32Array(count);
+  for (let k = 0; k < pairFirst.length; k += 1) { degree[pairFirst[k]!]! += 1; degree[pairSecond[k]!]! += 1; }
+  // Compressed rows (one shared buffer, a view per node), each sorted in place.
   const offsets = new Int32Array(count + 1);
   for (let i = 0; i < count; i += 1) offsets[i + 1] = offsets[i]! + degree[i]!;
   const allIndex = new Int32Array(offsets[count]!);
@@ -151,6 +178,81 @@ export function rangeNeighbors(packed: PackedPositions, maxRangeM: number, minim
     rangeM.push(rowRange);
   }
   return { index, rangeM };
+}
+
+/** On a sphere of the middle node's radius, spread evenly, each node has about this many others within the distance returned. */
+export function typicalReachM(packed: PackedPositions, neighbors: number): number {
+  const { count, positionM: p } = packed;
+  const radiiM = new Float64Array(count);
+  for (let i = 0; i < count; i += 1) radiiM[i] = Math.hypot(p[i * 3]!, p[i * 3 + 1]!, p[i * 3 + 2]!);
+  return count ? radiiM.sort()[count >> 1]! * Math.sqrt(4 * neighbors / count) : 0;
+}
+
+/**
+ * Visits a node's neighbours within maxRangeM in the order of rangeNeighbors, looking no farther
+ * than the visitor asks: first in the cells around the node, then in the next ones, then everywhere.
+ */
+export class NearestFirst {
+  private readonly packed: PackedPositions;
+  private readonly maxRangeM: number;
+  private readonly cellM: number;
+  private readonly cells = new Map<number, number[]>();
+  private readonly cellAt: Int32Array;
+  private readonly side: number;
+  private readonly range: Float64Array;
+  private readonly index: Int32Array;
+
+  constructor(packed: PackedPositions, maxRangeM: number, neighbors: number) {
+    const { count, positionM: p } = packed;
+    this.packed = packed;
+    this.maxRangeM = maxRangeM;
+    this.range = new Float64Array(count);
+    this.index = new Int32Array(count);
+    this.cellAt = new Int32Array(count * 3);
+    let extent = 0;
+    for (let k = 0; k < p.length; k += 1) extent = Math.max(extent, Math.abs(p[k]!));
+    this.cellM = Math.max(Math.min(maxRangeM, typicalReachM(packed, neighbors)), (2 * extent) / maxCellsPerAxis);
+    this.side = this.cellM > 0 ? Math.floor((2 * extent) / this.cellM) + 5 : 0;
+    if (!this.side) return;
+    for (let i = 0; i < count; i += 1) {
+      for (let axis = 0; axis < 3; axis += 1) this.cellAt[i * 3 + axis] = Math.floor((p[i * 3 + axis]! + extent) / this.cellM) + 2;
+      const key = (this.cellAt[i * 3 + 2]! * this.side + this.cellAt[i * 3 + 1]!) * this.side + this.cellAt[i * 3]!;
+      const bucket = this.cells.get(key);
+      if (bucket) bucket.push(i); else this.cells.set(key, [i]);
+    }
+  }
+
+  /** Neighbours that skip rejects are never sorted. Ends when visit returns false. */
+  visit(node: number, skip: (other: number) => boolean, visit: (other: number) => boolean): void {
+    const { packed, maxRangeM, cellM, cells, cellAt, side, range, index } = this;
+    const p = packed.positionM, x = p[node * 3]!, y = p[node * 3 + 1]!, z = p[node * 3 + 2]!;
+    let innerM = -1;
+    for (let ring = side ? 1 : 3; ; ring += 1) {
+      const reachM = ring > 2 ? maxRangeM : Math.min(maxRangeM, ring * cellM);
+      const limitSq = reachM * reachM * prefilterSlack;
+      let found = 0;
+      const consider = (other: number): void => {
+        if (other === node || skip(other)) return;
+        const dx = p[other * 3]! - x, dy = p[other * 3 + 1]! - y, dz = p[other * 3 + 2]! - z;
+        if (dx * dx + dy * dy + dz * dz > limitSq) return;
+        const rangeM = Math.hypot(dx, dy, dz);
+        if (rangeM > reachM || rangeM <= innerM) return;
+        range[found] = rangeM; index[found] = other; found += 1;
+      };
+      if (ring > 2) for (let other = 0; other < packed.count; other += 1) consider(other);
+      else {
+        const cx = cellAt[node * 3]!, cy = cellAt[node * 3 + 1]!, cz = cellAt[node * 3 + 2]!;
+        for (let oz = -ring; oz <= ring; oz += 1) for (let oy = -ring; oy <= ring; oy += 1) for (let ox = -ring; ox <= ring; ox += 1) {
+          const bucket = cells.get(((cz + oz) * side + cy + oy) * side + cx + ox);
+          if (bucket) for (const other of bucket) consider(other);
+        }
+      }
+      sortByRangeThenIndex(range, index, 0, found - 1);
+      for (let k = 0; k < found; k += 1) if (!visit(index[k]!)) return;
+      if (reachM >= maxRangeM) return;
+      innerM = reachM;
+    }
+  }
 }
 
 // In-place sort of parallel (range, index) rows by range, then index: a callback-free

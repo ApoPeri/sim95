@@ -19,6 +19,12 @@ function validateGeocentricRadius(positionM: Vector3): void {
   }
 }
 
+/** Refuses the positions ecefToGeodetic refuses. */
+export function validateEcefPosition(positionM: Vector3): void {
+  finiteVector(positionM, "positionM");
+  validateGeocentricRadius(positionM);
+}
+
 export function geodeticToEcef(position: GeodeticPosition): Vector3 {
   inRange(position.latitudeRad, -Math.PI / 2, Math.PI / 2, "latitudeRad");
   finite(position.longitudeRad, "longitudeRad");
@@ -41,8 +47,7 @@ export function geodeticToEcef(position: GeodeticPosition): Vector3 {
 }
 
 export function ecefToGeodetic(positionM: Vector3): GeodeticPosition {
-  finiteVector(positionM, "positionM");
-  validateGeocentricRadius(positionM);
+  validateEcefPosition(positionM);
   const horizontalM = Math.hypot(positionM[0], positionM[1]);
   const absoluteZM = Math.abs(positionM[2]);
   if (horizontalM === 0) {

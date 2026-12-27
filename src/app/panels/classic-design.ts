@@ -348,6 +348,14 @@ interface TreeRow {
 const shownRows = new WeakMap<Element, TreeRow>();
 const sameRow = (a: TreeRow, b: TreeRow): boolean => a.key === b.key && a.type === b.type && a.parentId === b.parentId;
 
+/** Rows share a dozen icons: each is parsed once and copied. */
+const iconPieces = new Map<string, DocumentFragment>();
+function iconPiece(markup: string): Node {
+  let piece = iconPieces.get(markup);
+  if (!piece) iconPieces.set(markup, piece = document.createRange().createContextualFragment(markup));
+  return piece.cloneNode(true);
+}
+
 function newRow(row: TreeRow): HTMLElement {
   const wrapper = document.createElement("div"), item = document.createElement("div"), expander = document.createElement("span"), icon = document.createElement("span"), children = document.createElement("div");
   item.className = "tree-item";
@@ -391,6 +399,20 @@ function showRows(parent: Element, rows: readonly TreeRow[]): void {
   }
   while (node) { const next: Element | null = node.nextElementSibling; node.remove(); node = next; }
 }
+/** A list of thousands goes in blocks: the browser lays out only those in sight (classic.css). */
+const BLOCK_ROWS = 100;
+function showBlocks(parent: Element, rows: readonly TreeRow[]): void {
+  if (parent.firstElementChild?.className !== "tree-block") parent.replaceChildren();
+  const blocks = Math.ceil(rows.length / BLOCK_ROWS);
+  while (parent.childElementCount > blocks) parent.lastElementChild!.remove();
+  for (let k = 0; k < blocks; k += 1) {
+    let block = parent.children[k] as HTMLElement | undefined;
+    if (!block) { block = document.createElement("div"); block.className = "tree-block"; parent.append(block); }
+    const slice = rows.slice(k * BLOCK_ROWS, (k + 1) * BLOCK_ROWS);
+    block.style.setProperty("--rows", String(slice.length));
+    showRows(block, slice);
+  }
+}
 function showRow(wrapper: Element, row: TreeRow, before: TreeRow | undefined): void {
   const item = wrapper.firstElementChild as HTMLElement, children = wrapper.lastElementChild!, icon = item.children[1] as HTMLElement;
   if (row.active !== before?.active) { item.classList.toggle("selected", row.active); item.setAttribute("aria-selected", String(row.active)); }
@@ -399,10 +421,11 @@ function showRow(wrapper: Element, row: TreeRow, before: TreeRow | undefined): v
     if (row.branch) item.setAttribute("aria-expanded", String(row.isOpen)); else item.removeAttribute("aria-expanded");
     item.firstElementChild!.textContent = !row.branch ? "" : row.isOpen ? "−" : "+";
   }
-  if (row.icon !== before?.icon) icon.innerHTML = row.icon;
+  if (row.icon !== before?.icon) icon.replaceChildren(iconPiece(row.icon));
   if (row.tint !== (before?.tint ?? "")) icon.style.color = row.tint;
   if (row.label !== before?.label) item.lastChild!.nodeValue = row.label;
-  if (row.children.length > 0 || children.firstElementChild) showRows(children, row.children);
+  if (row.children.length > LARGE_CONSTELLATION_ROWS || children.firstElementChild?.className === "tree-block") showBlocks(children, row.children);
+  else if (row.children.length > 0 || children.firstElementChild) showRows(children, row.children);
   shownRows.set(wrapper, row);
 }
 

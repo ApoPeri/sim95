@@ -4,6 +4,8 @@ import { ecefToEci, earthRotationAngle } from "../../src/core/frames/frames.ts";
 import { ecefToGeodetic, geodeticToEcef } from "../../src/core/frames/geodesy.ts";
 import { buildNetwork, routeNetwork } from "../../src/core/network/network.ts";
 import type { NetworkEdge, NetworkOptions } from "../../src/core/network/network.ts";
+import { hasEarthLineOfSight } from "../../src/core/environment/observation.ts";
+import { magnitude, subtract } from "../../src/core/vector.ts";
 import type { CartesianState, GroundAsset, Mission, MissionSnapshot, Vector3 } from "../../src/core/types.ts";
 
 const a = 6378137;
@@ -103,6 +105,46 @@ test("space caps select shortest candidates first and break equal-distance ties 
   assert.equal(twoLinks.length, 4);
   for (const satellite of mission.satellites) {
     assert.equal(twoLinks.filter(({ fromId, toId }) => fromId === satellite.id || toId === satellite.id).length, 2);
+  }
+});
+
+test("every topology links as if all pairs in range had been listed and sorted", () => {
+  let seed = 9;
+  const random = (): number => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const scenes: Record<string, readonly (readonly [string, Vector3])[]> = {
+    shell: Array.from({ length: 160 }, (_, k) => {
+      const z = random() * 2 - 1, longitude = random() * 2 * Math.PI, radiusM = 6.9e6 + random() * 3e6, ring = Math.sqrt(1 - z * z);
+      return [`s${String(k).padStart(3, "0")}`, [radiusM * ring * Math.cos(longitude), radiusM * ring * Math.sin(longitude), radiusM * z]];
+    }),
+    // A tight clump, one far away, and many at exactly equal distances.
+    lattice: Array.from({ length: 125 }, (_, k) => [`s${String(k).padStart(3, "0")}`, k === 60 ? [3e8, 0, 0] : [7e6 + (k % 5) * 1000, (Math.floor(k / 5) % 5) * 1000, Math.floor(k / 25) * 1000]]),
+  };
+  for (const points of Object.values(scenes)) {
+    const { mission, snapshot } = fixture(points as [string, Vector3][]);
+    const n = points.length, clear = (i: number, j: number): boolean => hasEarthLineOfSight(points[i]![1], points[j]![1]);
+    for (const maxRangeM of [1500, 1.2e6, 9e6, 1e9]) for (const maxLinksPerSatellite of [1, 3, 8]) {
+      const near = points.map(([, from], i) => points.map(([, to], j) => ({ i, j, rangeM: magnitude(subtract(to, from)) }))
+        .filter(item => item.j !== i && item.rangeM <= maxRangeM).sort((x, y) => x.rangeM - y.rangeM || x.j - y.j));
+      const names = (pairs: readonly (readonly [number, number])[]): string[] => [...new Set(pairs.map(([i, j]) => [points[i]![0], points[j]![0]].sort().join(" ")))].sort();
+      const capped = (candidates: readonly { i: number; j: number }[]): string[] => {
+        const degree = new Array<number>(n).fill(0), linked = new Map<string, readonly [number, number]>();
+        for (const { i, j } of candidates) {
+          const key = `${Math.min(i, j)} ${Math.max(i, j)}`;
+          if (degree[i]! >= maxLinksPerSatellite || degree[j]! >= maxLinksPerSatellite || linked.has(key) || !clear(i, j)) continue;
+          linked.set(key, [i, j]); degree[i]! += 1; degree[j]! += 1;
+        }
+        return names([...linked.values()]);
+      };
+      const expected = {
+        shortest_first: capped(near.flat().filter(({ i, j }) => i < j).sort((x, y) => x.rangeM - y.rangeM || x.i - y.i || x.j - y.j)),
+        greedy: capped(near.flat()),
+        grid: names(near.flatMap(row => row.slice(0, 4)).filter(({ i, j }) => clear(i, j)).map(({ i, j }) => [i, j] as const)),
+      };
+      for (const [topology, links] of Object.entries(expected)) {
+        const edges = buildNetwork(mission, snapshot, { ...options, maxRangeM, maxLinksPerSatellite, topology: topology as "greedy" });
+        assert.deepEqual(edges.map(({ fromId, toId }) => `${fromId} ${toId}`), links, `${topology}, ${maxRangeM} m, ${maxLinksPerSatellite} links`);
+      }
+    }
   }
 });
 

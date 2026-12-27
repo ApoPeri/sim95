@@ -42,6 +42,8 @@ body.focus-mode .main-content { min-height: 0; }
 #search-status { margin: 2px 2px 0; }
 .tree-container { min-height: 55px; }
 .tree-item { width: max-content; min-width: 100%; min-height: 20px; }
+/* Part of a list of thousands of rows: not laid out until it is scrolled to. */
+.tree-block { width: max-content; min-width: 100%; content-visibility: auto; contain-intrinsic-size: auto 0 auto calc(var(--rows) * 20px); }
 .tree-item.selected:focus-visible { outline-color: white; }
 #getting-started { margin: 3px; border: 2px outset var(--win95-bg); max-height: 45%; overflow: auto; }
 .start-content { padding: 6px; background: #ffffe1; line-height: 1.35; }
@@ -67,6 +69,7 @@ body.focus-mode .main-content { min-height: 0; }
   .context-menu { position: fixed; }
   .toolbar-btn, .toolbar-text-btn { min-height: 28px; min-width: 28px; }
   .tree-item { min-height: 26px; }
+  .tree-block { contain-intrinsic-size: auto 0 auto calc(var(--rows) * 26px); }
 }
 @media (max-width: 560px) {
   .menu-item { padding-inline: 5px; }
