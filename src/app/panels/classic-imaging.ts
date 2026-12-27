@@ -334,7 +334,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       status("Rendering…");
       await client.clip(count, async index => {
         const place = places[index]!, [east, north] = ecefToLocal(origin, geodeticToEcef(place.position));
-        const built = await sceneOf(under, place, { sizeM, cellM: 0.8, mostCells: framed ? framedCells(512, sizeM, widthM) : 512, signal, motion: { timeS: times[index]!, anchorM: [east, north] } });
+        const built = await sceneOf(under, place, { sizeM, cellM: 0.8, mostCells: framed ? framedCells(512, sizeM, widthM) : 512, signal, motion: { timeS: times[index]!, anchorM: [east, north], from: places[0]!.position } });
         note = built.note;
         return { source: built.source, options: { ...views[index]!, ...cameraAt(lens, views[index]!), seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: framed ? framedAcross(512, framed.frame) : 512, ...(framed ? { frame: framed.frame } : {}) } };
       }, (index, image) => {

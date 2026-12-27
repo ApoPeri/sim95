@@ -27,6 +27,8 @@ export interface SceneSource {
   /** Kind "map" in a clip: the time, which moves the traffic, and the centre's place on the clip's ground. */
   readonly timeS?: number;
   readonly anchorM?: readonly [number, number];
+  /** For kind "map": MapSceneOptions.groundM. */
+  readonly groundM?: readonly [number, number];
 }
 
 /** A piece of real ground for the graphics chip. */

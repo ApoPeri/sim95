@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { groundAnchor } from "../../src/core/imaging/ground-tile.ts";
 import { decodeVectorTile, groundElevation, groundFeatures, tilePosition, tilesAround, type GroundMap } from "../../src/core/imaging/ground-map.ts";
 import { generateMapScene, MATERIAL } from "../../src/core/imaging/scene.ts";
 import { encodeVectorTile } from "./vector-tile-fixture.ts";
@@ -98,6 +99,20 @@ test("a clip's ground holds still as the view moves over it, and its traffic dri
   const later = generateMapScene(level(lines(0)), { ...options, timeS: 1 });
   assert.notDeepEqual([...later.surfaceM], [...still.surfaceM], "vehicles have moved");
   assert.deepEqual([...generateMapScene(level(lines(0)), { ...options, timeS: 1 }).albedo], [...later.albedo], "the same time gives the same scene");
+});
+
+test("what is made up about the ground belongs to the place: it stays there when the picture is centred elsewhere, and differs from place to place", () => {
+  const east = (shiftM: number) => ({ ...center, longitudeRad: center.longitudeRad + shiftM / (6_378_137 * 1.00206 * Math.cos(center.latitudeRad)) });
+  const at = (shiftM: number) => generateMapScene({ center: east(shiftM), areas: [], buildings: [], lines: [], elevation: null, regionRgb: [0.11, 0.24, 0.12] }, { sizeM: 400, cells: 200, seed: 3, groundM: groundAnchor(east(shiftM)) });
+  const here = at(0), beside = at(40), far = at(5_000);
+  const share = (other: typeof here, columns: number) => {
+    let same = 0, all = 0;
+    for (let iy = 10; iy < 190; iy += 1) for (let ix = 30; ix < 190; ix += 1) { all += 1; if (here.material[iy * 200 + ix] === other.material[iy * 200 + ix - columns]) same += 1; }
+    return same / all;
+  };
+  assert.ok(new Set(here.material).size > 1, "grass and trees");
+  assert.ok(share(beside, 20) > 0.97, `${(100 * share(beside, 20)).toFixed(1)} % holds still`);
+  assert.ok(share(far, 0) < 0.8, `${(100 * share(far, 0)).toFixed(1)} % is alike 5 km away`);
 });
 
 test("water cut at a tile's edge lies at one level, whatever the terrain under each piece", () => {

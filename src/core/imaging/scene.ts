@@ -262,8 +262,8 @@ function raise(b: Builder, index: number, baseM: number, heightM: number): void 
 
 // --- Trees -----------------------------------------------------------------------------------
 
-/** Height (0–1) of tree crowns on a jittered lattice, with the crown's own tone. */
-function crowns(eastM: number, northM: number, spacingM: number, seed: number): { height: number; tone: number } {
+/** Height (0–1) of tree crowns on a jittered lattice, with the crown's own tone. `share` of the trees stand. */
+function crowns(eastM: number, northM: number, spacingM: number, seed: number, share = 1): { height: number; tone: number } {
   const gx = (eastM + anchorE) / spacingM, gy = (northM + anchorN) / spacingM, cx = Math.floor(gx), cy = Math.floor(gy);
   let height = 0, tone = 0.5;
   for (let y = cy - 1; y <= cy + 1; y += 1) {
@@ -271,7 +271,7 @@ function crowns(eastM: number, northM: number, spacingM: number, seed: number): 
       const size = lattice(x, y, seed + 3);
       const radius = 0.42 + 0.34 * size;
       const d2 = ((gx - x - 0.2 - 0.6 * lattice(x, y, seed)) ** 2 + (gy - y - 0.2 - 0.6 * lattice(x, y, seed + 1)) ** 2) / (radius * radius);
-      if (d2 >= 1) continue;
+      if (d2 >= 1 || share < 1 && lattice(x, y, seed + 4) >= share) continue;
       const h = Math.sqrt(1 - d2) * (0.65 + 0.35 * size);
       if (h > height) { height = h; tone = lattice(x, y, seed + 2); }
     }
@@ -1080,11 +1080,23 @@ function buildMap(b: Builder, map: GroundMap, timeS: number, yards: number, gree
       }
     };
   };
+  const cos = Math.cos(0.35), sin = Math.sin(0.35);
+  // The plot of the last point: its place, and the drive or terrace on it, as shares of the plot.
+  let plotX = NaN, plotY = NaN, west = 0, east = 0, south = 0, north = 0;
   const garden = (index: number, e: number, nn: number) => {
-    // Gardens and yards: lawn, trees, drives.
-    const crown = crowns(e, nn, 9, b.seed + 66), kind = lattice(Math.floor((e + anchorE) / 14), Math.floor((nn + anchorN) / 14), b.seed + 67);
-    if (crown.height > 0.45 && kind < 0.25 + 0.35 * lushness) treeCell(b, index, e, nn, 3 + 7 * crown.height, crown);
-    else if (kind > 0.8) { bare(index); setMaterial(b, index, "concrete", 0.7 + 0.3 * fbm(e, nn, 9, b.seed + 6, 2), [0.19, 0.18, 0.165]); }
+    // Gardens and yards: lawn, or dust where it is dry, single trees, and a drive or a terrace on most plots.
+    const ge = e + anchorE, gn = nn + anchorN, crown = crowns(e, nn, 9, b.seed + 66, (0.2 + 0.28 * lushness) * (0.4 + 1.2 * valueNoise(ge / 60, gn / 60, b.seed + 74)));
+    if (crown.height > 0.45) { treeCell(b, index, e, nn, 3 + 7 * crown.height, crown); return; }
+    const wx = (ge * cos - gn * sin) / 14, wy = (ge * sin + gn * cos) / 18, px = Math.floor(wx), py = Math.floor(wy);
+    if (px !== plotX || py !== plotY) {
+      plotX = px; plotY = py;
+      const wide = lattice(px, py, b.seed + 67) < 0.72 ? 0.25 + 0.45 * lattice(px, py, b.seed + 75) : 0, long = 0.35 + 0.55 * lattice(px, py, b.seed + 76);
+      west = px + (1 - wide) * lattice(px, py, b.seed + 77); east = west + wide;
+      south = py + (1 - long) * lattice(px, py, b.seed + 78); north = south + long;
+    }
+    bare(index);
+    if (wx > west && wx < east && wy > south && wy < north) setMaterial(b, index, "concrete", 0.7 + 0.3 * fbm(e, nn, 9, b.seed + 6, 2), [0.19, 0.18, 0.165]);
+    else if (dry && fbm(e, nn, 34, b.seed + 79, 2) < 0.6) setMaterial(b, index, "soil", 0.62 + 0.36 * fbm(e, nn, 22, b.seed + 80, 3), desert);
     else lawn(index, e, nn, 0.95);
   };
   const areaPainter = (area: GroundArea): ((index: number, e: number, nn: number) => void) | null => {
@@ -1323,6 +1335,8 @@ export interface MapSceneOptions extends Omit<SceneOptions, "kind" | "center"> {
   readonly timeS?: number;
   /** See SyntheticScene.anchorM. */
   readonly anchorM?: readonly [number, number];
+  /** East and north of that origin on the Earth, m: groundAnchor of it. What is made up about the ground then differs from place to place, and is the same in every image of one place. */
+  readonly groundM?: readonly [number, number];
   /** Share of the lots in busy industrial and railway land with goods or vehicles on them, 0–1. Default YARDS. */
   readonly yards?: number;
   /** How green grass is beside what is usual there: 0 is a dry season, 1 the usual, more a wet one. */
@@ -1338,8 +1352,8 @@ export function generateMapScene(map: GroundMap, options: MapSceneOptions = {}):
   const sizeM = options.sizeM ?? 800, cells = options.cells ?? 384, seed = options.seed ?? 1;
   checkGrid(map.center, sizeM, cells, seed);
   const b = newBuilder(sizeM, cells, seed);
-  const [east, north] = options.anchorM ?? [0, 0];
-  anchorE = east; anchorN = north;
+  const [east, north] = options.anchorM ?? [0, 0], [groundE, groundN] = options.groundM ?? [0, 0];
+  anchorE = groundE + east; anchorN = groundN + north;
   let datumM = 0;
   try { datumM = buildMap(b, map, options.timeS ?? 0, options.yards ?? YARDS, options.greenness ?? 1); } finally { anchorE = 0; anchorN = 0; }
   return { ...finishScene(b, "map", map.center), anchorM: [east, north], datumM };

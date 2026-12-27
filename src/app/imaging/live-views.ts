@@ -615,7 +615,7 @@ export class LiveViews {
     }
     const { stretch } = shot.optical!, settings = cameraAt(shot.optical!, looking);
     const anchorM = this.anchor(view, place);
-    const { source } = await sceneOf(shot.ground, place, { ...base, cellM: 0.8, motion: { timeS: timeUnixS, anchorM } });
+    const { source } = await sceneOf(shot.ground, place, { ...base, cellM: 0.8, motion: { timeS: timeUnixS, anchorM, from: (shot.targetId.startsWith(BORESIGHT) && view.origin ? view.origin.place : place).position } });
     const image = await this.client.liveOptical(lane, source, { ...looking, ...settings, seed: source.seed, noiseSeed: source.seed + view.frames, maxPixels: framed ? framedAcross(cells, framed.frame) : cells, ...(framed ? { frame: framed.frame } : {}) });
     view.stretches = [...view.stretches.slice(1 - STRETCH_FRAMES), opticalStretch(image)];
     return { rgba: opticalToRgba(image, stretch ? meanStretch(view.stretches) : "linear"), width: image.width, height: image.height, caption: [shot.sensorFov ? partOf(place, framed?.frame.widthM ?? sizeM, framed !== undefined) : "", lightOf(image.geometry.sunElevationRad)].filter(Boolean).join("  "), mapped };

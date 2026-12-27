@@ -2,6 +2,7 @@
 // view goes on as it began whatever the fields say next.
 import { DEG_TO_RAD } from "../../core/constants.ts";
 import type { NeiModel, NeiRenderOptions } from "../../core/imaging/nei.ts";
+import { groundAnchor } from "../../core/imaging/ground-tile.ts";
 import { type OpticalFrame, type OpticalRenderOptions, opticalViewFromMission, sceneSideFor } from "../../core/imaging/optical.ts";
 import { MAX_SCENE_CELLS, type SceneKind, YARDS } from "../../core/imaging/scene.ts";
 import { sensorGroundView } from "../../core/imaging/sensor-view.ts";
@@ -161,8 +162,8 @@ export interface SceneRequest {
   readonly cellM: number;
   readonly mostCells: number;
   readonly signal: AbortSignal;
-  /** For moving pictures. */
-  readonly motion?: { readonly timeS: number; readonly anchorM: readonly [number, number] };
+  /** For moving pictures: the time, and the centre's place from where the ground's patterns are fixed. */
+  readonly motion?: { readonly timeS: number; readonly anchorM: readonly [number, number]; readonly from: GeodeticPosition };
   readonly mostTiles?: number;
 }
 
@@ -172,7 +173,8 @@ export async function sceneOf(ground: Ground, place: Place, request: SceneReques
   const wide = place.widthM && place.widthM > sizeM + 100 ? `Footprint ${format(place.widthM / 1000, 1)} km  scene ${format(sizeM / 1000, 1)} km` : "";
   // Synthetic scenes are the same wherever they stand, and nothing in them moves but the sea.
   if (kind !== "map") return { source: { key: [latitudeRad, longitudeRad, heightM, kind, sizeM, seed, cells].join("|"), kind, center, sizeM, cells, seed }, note: wide };
+  const groundM = groundAnchor(motion?.from ?? center);
   const { ground: tiles, key: groundKey, note } = await fetchGround(center, sizeM, request.signal, request.mostTiles);
-  const key = [latitudeRad, longitudeRad, heightM, groundKey, sizeM, seed, yards, greenness, cells, motion?.timeS ?? 0, motion?.anchorM.join() ?? ""].join("|");
-  return { source: { key, kind, center, sizeM, cells, seed, yards, greenness, ground: tiles, groundKey, ...(motion ?? {}) }, note: [wide, note, `Map: ${MAP_ATTRIBUTION}`].filter(Boolean).join("\n") };
+  const key = [latitudeRad, longitudeRad, heightM, groundKey, sizeM, seed, yards, greenness, cells, motion?.timeS ?? 0, motion?.anchorM.join() ?? "", groundM.join()].join("|");
+  return { source: { key, kind, center, sizeM, cells, seed, yards, greenness, ground: tiles, groundKey, groundM, ...(motion ? { timeS: motion.timeS, anchorM: motion.anchorM } : {}) }, note: [wide, note, `Map: ${MAP_ATTRIBUTION}`].filter(Boolean).join("\n") };
 }
