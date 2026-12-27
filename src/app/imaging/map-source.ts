@@ -42,6 +42,8 @@ export const PHOTO_CREDIT: readonly { readonly text: string; readonly href?: str
 ];
 /** The same in one line. */
 export const PHOTO_NOTE = PHOTO_CREDIT.map(({ text, href }) => href ? `${text} (${href})` : text).join("");
+/** A line of a picture's report that names where its ground is from. */
+export const isCredit = (line: string): boolean => /^(Map|Photo|Terrain): /.test(line);
 /** One photo tile, 256 pixels a side, rows from the south. */
 export async function fetchPhoto({ z, x, y }: TileId, signal: AbortSignal): Promise<ImageBitmap> {
   const response = await fetch(`${PHOTO_TILES}/${z}/${y}/${x}.jpg`, { signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]), credentials: "omit" });

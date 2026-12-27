@@ -53,6 +53,7 @@ export function initClassicPasses(context: ClassicContext): void {
 
   // An explicit run starts at the current clock; re-running after a settings change keeps
   // the same window, so toggling a trail does not walk the analysis forward.
+  const highest = ({ passes }: TargetPassAnalysis) => passes.reduce((best, pass) => pass.maxElevationRad > best.maxElevationRad ? pass : best);
   const findPasses = (startUnixS = context.getTimeUnixS()): void => {
     const stationId = select("pass-target").value;
     if (!stationId) throw new Error("Add a ground target first");
@@ -71,7 +72,7 @@ export function initClassicPasses(context: ClassicContext): void {
       status(`No passes over ${targetName(stationId)} in ${windowText}`);
       return;
     }
-    const best = result.passes.reduce((highest, pass) => pass.maxElevationRad > highest.maxElevationRad ? pass : highest);
+    const best = highest(result);
     const satellites = new Set(result.passes.map(pass => pass.satelliteId)).size;
     status([
       `${result.passes.length} passes over ${targetName(stationId)} from ${satellites} satellites`,
@@ -103,6 +104,13 @@ export function initClassicPasses(context: ClassicContext): void {
   }
   // Re-running is cheap and keeps the drawn trail honest when the window or trail changes.
   context.registerAction("target-passes", () => attempt(() => findPasses()));
+  /** Plays the highest of the passes found, from two minutes before its middle. */
+  context.registerAction("best-pass", () => attempt(() => {
+    if (!analysis) findPasses();
+    if (!analysis?.passes.length) return;
+    const best = highest(analysis);
+    context.applyStudyView({ startOffsetS: best.timeOfMaxElevationUnixS - 120 - context.getMission().epochUnixS, timeRate: 10, playing: true, selectedId: best.satelliteId, follow: analysis.stationId });
+  }));
   for (const id of ["pass-target", "pass-days", "pass-step", "pass-draw", ...trailCheckboxes.map(([id]) => id)]) {
     element(id).addEventListener("change", () => { if (analysis) attempt(() => findPasses(analysis!.options.startUnixS)); }, eventOptions);
   }

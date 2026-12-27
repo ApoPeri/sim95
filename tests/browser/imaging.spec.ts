@@ -71,7 +71,12 @@ test("a real map is fetched for any place, credited, and its absence explained",
   await expect(page.locator("#img-status")).toContainText("latitude, longitude");
   await page.locator("#img-place").fill("51.5007, -0.1246");
   await page.locator("#btn-img-pass").click();
-  await expect(page.locator("#img-status")).toContainText("OpenStreetMap", { timeout: 20_000 });
+  await expect(page.locator("#img-credits-text")).toContainText("OpenStreetMap", { timeout: 20_000 });
+  // One click away, not in the way.
+  await expect(page.locator("#img-credits-text")).toBeHidden();
+  await expect(page.locator("#img-status")).not.toContainText("OpenStreetMap");
+  await page.locator("#img-credits summary").click();
+  await expect(page.locator("#img-credits-text")).toBeVisible();
   await expect(page.locator("#img-status")).toContainText("level ground");
   expect(await tones(page)).toBeGreaterThan(30);
 
@@ -183,7 +188,7 @@ test("live views run several at once, follow the clock and open again as they we
   expect(errors).toEqual([]);
 });
 
-test("a satellite's menu opens a live close-up of the ground under its boresight", async ({ page }) => {
+test("a satellite's menu opens a live view of all that its sensor sees", async ({ page }) => {
   await page.route("https://tiles.openfreemap.org/**", route => route.request().url().endsWith("/planet")
     ? route.fulfill({ json: { tiles: ["https://tiles.openfreemap.org/planet/test/{z}/{x}/{y}.pbf"] } }) : route.fulfill({ status: 404 }));
   await page.route("https://s3.amazonaws.com/**", route => route.fulfill({ status: 404 }));
@@ -196,7 +201,8 @@ test("a satellite's menu opens a live close-up of the ground under its boresight
   await expect(view.locator(".live-view-credit")).toBeVisible();
   await view.hover();
   await view.getByRole("button", { name: "Restore" }).click();
-  await expect(page.locator("#img-status")).toContainText(/scene 0\.8 km/, { timeout: 30_000 });
+  await expect(page.locator("#img-status")).toContainText("Sensor sees", { timeout: 30_000 });
+  await expect(page.locator("#img-target")).toHaveValue(/^imaging:boresight:./);
 });
 
 /** A made-up town for every tile, so no test asks the real service. */
@@ -317,10 +323,10 @@ test("a narrow sensor pointed far to the side is imaged in its own perspective, 
   await done.click();
   await expect(done).toBeEnabled({ timeout: 30_000 });
   await expect(page.locator("#img-status")).toContainText("as the sensor sees it");
-  await expect(page.locator("#img-status")).not.toContainText("Terrain:");
+  await expect(page.locator("#img-credits-text")).not.toContainText("Terrain:");
   expect(heights).toEqual([]);
   await terrain.evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
-  await expect(page.locator("#img-status")).toContainText("Terrain: Mapzen", { timeout: 60_000 });
+  await expect(page.locator("#img-credits-text")).toContainText("Terrain: Mapzen", { timeout: 60_000 });
   expect(heights.length).toBeGreaterThan(0);
   expect(heights.length, "a few coarse tiles").toBeLessThan(33);
   await page.locator("#btn-img-live").click();
@@ -436,10 +442,10 @@ test("a still on real ground asks for a few photos to tint it by and credits the
   asked.length = 0;
   await page.getByRole("button", { name: "London", exact: true }).click();
   await expect(status).toContainText(/scene/, { timeout: 60_000 });
-  await expect(status).not.toContainText("Copernicus");
+  await expect(page.locator("#img-credits-text")).not.toContainText("Copernicus");
   expect(asked).toEqual([]);
   await setTint(page, "80");
-  await expect(status).toContainText("modified Copernicus Sentinel data 2016", { timeout: 60_000 });
+  await expect(page.locator("#img-credits-text")).toContainText("modified Copernicus Sentinel data 2016", { timeout: 60_000 });
   expect(asked.length).toBeGreaterThan(0);
   expect(asked.length).toBeLessThan(10);
 });
@@ -454,6 +460,8 @@ test("until its ground is built the chip's view is a satellite photo, and says s
   await setTint(page, "0");
   await page.getByRole("button", { name: "London", exact: true }).click();
   await expect(page.locator("#img-status")).toContainText(/scene/, { timeout: 60_000 });
+  // Not those of the picture the window opened with.
+  asked.length = 0;
   for (const id of ["img-opt-sun-override", "img-opt-north"]) await page.locator(`#${id}`).evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
   // Wide enough that the photo is the finished picture.
   await page.locator("#img-size").evaluate((node: HTMLInputElement) => { node.value = "6000"; node.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -463,6 +471,9 @@ test("until its ground is built the chip's view is a satellite photo, and says s
   await expect(canvas).toHaveAttribute("data-drawn", "chip");
   await expect(view.locator(".live-view-photo")).toContainText("modified Copernicus Sentinel data 2016");
   await expect(view.locator(".live-view-photo a").first()).toHaveAttribute("href", "https://cloudless.eox.at");
+  await expect(view.locator(".live-view-photo")).toBeHidden();
+  await view.locator(".live-view-credit summary").click();
+  await expect(view.locator(".live-view-photo")).toBeVisible();
   expect(asked.length).toBeGreaterThan(0);
   expect(asked.length, "a handful of files, not a flood").toBeLessThan(20);
 });
@@ -478,6 +489,8 @@ test("a view the satellite carries along has a coarser photo under the next ones
   await page.route(url => url.pathname === "/down.json", route => route.fulfill({ json: mission }));
   await page.goto(`${CHIP}${CHIP.includes("?") ? "&" : "?"}scenario=/down.json`);
   const asked = await fakePhotos(page), zooms = () => new Set(asked.map(url => Number(/\/(\d+)\/\d+\/\d+\.jpg/.exec(url)![1])));
+  // Of a width of one's own from the start, or the opening picture's photos would count.
+  await page.locator("#img-sensor-fov").evaluate((node: HTMLInputElement) => { node.checked = false; });
   await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
   // The ground's own colours need photos too: here only the view's count.
   await setTint(page, "0");
@@ -518,6 +531,9 @@ test("the picture can match the sensor's field of view, which sets the width unt
   expect(own, "the demo has a satellite with a sensor").not.toBeNull();
   await page.locator("#img-opt-sun-override").evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
   await target.selectOption(own!);
+  // As the window comes; without it the width is one's own.
+  await expect(box).toBeChecked();
+  await box.uncheck();
   await expect(size).toBeEnabled();
   await box.check();
   await expect(size).toBeDisabled();
@@ -539,7 +555,7 @@ test("a place button sets everything up; dragging, scrolling and light change th
   const status = page.locator("#img-status"), ready = page.locator("#btn-img-render"), london = page.getByRole("button", { name: "London", exact: true });
   await london.click();
   await expect(london).toHaveAttribute("aria-pressed", "true");
-  await expect(status).toContainText(/max elevation\.[^]*OpenStreetMap/, { timeout: 30_000 });
+  await expect(status).toContainText(/max elevation\.[^]*pixel/, { timeout: 30_000 });
   await expect(ready).toBeEnabled();
   // Which way is up in the picture: north on a map, away from the satellite in the camera's own view.
   const upRad = Number(/up is (\d+)°/.exec(await status.innerText())?.[1] ?? 0) * Math.PI / 180;

@@ -22,6 +22,7 @@ import { CINEMATIC_FORMAT } from "../core/view/cinematic-script.ts";
 import { initDesktop } from "./desktop.ts";
 import { initDetailLevel } from "./detail-level.ts";
 import { FRAMES_PREFERENCE_KEY, initClassicFrames } from "./panels/classic-frames.ts";
+import { initStories } from "./stories.ts";
 import { initClassicPasses } from "./panels/classic-passes.ts";
 import { initClassicImaging } from "./panels/classic-imaging.ts";
 import { initClassicDesign } from "./panels/classic-design.ts";
@@ -759,7 +760,9 @@ shell.registerAction("scenario-default", () => {
   view?.refresh();
 });
 /** What Getting Started shows of a scenario once it is open. The Scenarios menu opens the same files plain. */
+const showStory = initStories(context);
 const STARTERS: Readonly<Record<string, () => void>> = {
+  "free-return.json": () => {},
   "leo-imaging-passes.json": () => {
     select("pass-target").value = "evanston";
     input("pass-days").value = "1";
@@ -798,7 +801,7 @@ const STARTERS: Readonly<Record<string, () => void>> = {
     };
     shell.registerAction(item.dataset.action, () => void open());
     const start = STARTERS[scenario.file];
-    if (start) shell.registerAction(`start:${scenario.file}`, () => void open(start));
+    if (start) shell.registerAction(`start:${scenario.file}`, () => void open(() => { start(); showStory(scenario.file); }));
   }
 }
 document.addEventListener("visibilitychange", () => {

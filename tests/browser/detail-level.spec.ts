@@ -88,6 +88,14 @@ test("Getting Started opens each mission on what it is about: passes drawn over 
   await expect(page.locator("#pass-status")).toBeVisible();
   await expect(page.locator("#pass-status")).toContainText(/\d+ passes over Evanston from 20 satellites/);
 
+  const story = page.locator("#story"), step = (name: string) => story.getByRole("button", { name }).click();
+  await step("Best pass");
+  await expect(page.locator("#sim-time")).toContainText("2026-03-01 18:4");
+  await expect(page.locator("#playback-state")).toHaveText("Playing");
+  await step("Compare designs");
+  // What the card says is what the study finds.
+  await expect(story).toContainText("from 22 hours to 5");
+  await expect(page.locator("#report-results tr", { hasText: "Longest gap, Evanston" })).toHaveText(/22\.\d+ h5\.\d+ h22\.\d+ h/, { timeout: 30_000 });
   await page.locator("#img-scene").evaluate((node: HTMLSelectElement) => { node.value = "canal"; });
   await page.locator('[data-menu="help"]').click();
   await page.locator('[data-action="getting-started"]').click();
@@ -95,4 +103,41 @@ test("Getting Started opens each mission on what it is about: passes drawn over 
   await expect(page.locator("#imaging-modal")).toBeVisible();
   await expect(page.locator("#img-target")).toHaveValue("suez-canal");
   await expect(page.locator("#img-status")).toContainText(/Clock moved to the next pass[^]*pixel [\d.]+ m/, { timeout: 20_000 });
+  // The card goes where it can be used, over the window.
+  await step("Low Sun");
+  await expect(page.locator("#img-light")).toHaveValue("low");
+  await expect(page.locator("#img-status")).toContainText("LOW SUN", { timeout: 20_000 });
+  await step("Radar");
+  await expect(page.locator("#img-tab-sar")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#img-sensor-fov")).toBeHidden();
+  await page.locator("#close-story").click();
+  await expect(story).toBeHidden();
+});
+
+test("the lunar demo's card goes to the flight's moments, and leaves with the demo", async ({ page }) => {
+  await page.route(/^https:/, route => route.abort());
+  await page.goto("/");
+  await expect(page.locator(".orbit-canvas")).toBeVisible();
+  await page.locator("#getting-started").getByRole("button", { name: "Lunar free return" }).click();
+  const story = page.locator("#story");
+  await expect(story).toContainText("around the Moon and home", { timeout: 20_000 });
+  for (const [name, time, rate] of [["Launch", "2027-03-03 22:4", "10"], ["Behind the Moon", "2027-03-06 19:5", "60"], ["Splashdown", "2027-03-16 01:1", "10"]] as const) {
+    await story.getByRole("button", { name }).click();
+    await expect(page.locator("#sim-time")).toContainText(time);
+    await expect(page.locator("#time-rate")).toHaveValue(rate);
+    await expect(page.locator("#playback-state")).toHaveText("Playing");
+  }
+  await page.locator('[data-action="scenario-default"]').first().evaluate((node: HTMLElement) => node.click());
+  await expect(story).toBeHidden();
+});
+
+test("the imagery window opens on what the selected satellite's sensor sees, all of it", async ({ page }) => {
+  await page.route(/^https:/, route => route.abort());
+  await page.goto("/");
+  await expect(page.locator(".orbit-canvas")).toBeVisible();
+  await page.getByRole("button", { name: "Imagery", exact: true }).click();
+  await expect(page.locator("#img-opt-sat option:checked")).toHaveText("Sat-1");
+  await expect(page.locator("#img-target")).toHaveValue("imaging:boresight:sensor-1");
+  await expect(page.locator("#img-sensor-fov")).toBeChecked();
+  await expect(page.locator("#img-size")).toBeDisabled();
 });

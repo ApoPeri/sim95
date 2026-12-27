@@ -13,7 +13,7 @@ import { ecefToLocal, localFrame } from "../../core/imaging/geometry.ts";
 import { geodeticToEcef } from "../../core/frames/geodesy.ts";
 import { type LiveView, LiveViews } from "../imaging/live-views.ts";
 import { LIGHTS, PLACES, WEATHERS } from "../imaging/presets.ts";
-import { PHOTO_NOTE, TERRAIN_CREDIT, tileCount } from "../imaging/map-source.ts";
+import { isCredit, PHOTO_NOTE, TERRAIN_CREDIT, tileCount } from "../imaging/map-source.ts";
 import { GPU_LEAST_SUN_RAD, GPU_MOST_PX, type GpuViewState, newGpuViewState } from "../imaging/gpu-live.ts";
 import { outlined, type Sight, sightOf } from "../imaging/sight.ts";
 import { widerSight } from "../../core/imaging/sensor-view.ts";
@@ -58,7 +58,13 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   const fewer = (): boolean => element("imaging-modal").classList.contains("fewer-options");
   let clip: Clip | null = null;
   let clipping: AbortController | null = null;
-  const showReport = (): void => text("img-status", fewer() ? report.plain : report.full);
+  /** The sources' credits wait behind their own button. */
+  const showReport = (): void => {
+    const lines = (fewer() ? report.plain : report.full).split("\n"), credits = lines.filter(isCredit);
+    text("img-status", lines.filter(line => !isCredit(line)).join("\n"));
+    text("img-credits-text", credits.join("\n"));
+    element("img-credits").hidden = credits.length === 0;
+  };
   const status = (full: string, plain = full): void => { report = { full, plain }; showReport(); };
   const setFewer = (on: boolean): void => {
     element("imaging-modal").classList.toggle("fewer-options", on);
@@ -97,8 +103,8 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const rows = [...stations, ...views, { id: ANY_PLACE, name: "Latitude, longitude..." }], was = select("img-target").value;
     // A sensor of the satellite before becomes one of this satellite's.
     const kept = was.startsWith(BORESIGHT) && !rows.some(row => row.id === was) ? views[0]?.id ?? "" : was;
-    // At first: the scenario's target or the selected station if the satellite sees it now, else what its sensor sees.
-    const first = [preferred(stations, "", /target/i), context.getSelection().stationId].find(id => id && satellite && stations.some(station => station.id === id) && inView(id));
+    // At first: what the satellite's sensor sees. Without one: the scenario's target or the selected station if in view now.
+    const first = satellite?.sensors.length ? undefined : [preferred(stations, "", /target/i), context.getSelection().stationId].find(id => id && satellite && stations.some(station => station.id === id) && inView(id));
     options("img-target", rows, rows.some(row => row.id === kept) ? kept : first ?? views[0]?.id ?? rows[0]!.id);
     showPlaceRow();
   };
@@ -109,6 +115,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   const showFov = (): void => {
     const box = input("img-sensor-fov");
     box.disabled = !matchable();
+    box.parentElement!.hidden = box.disabled;
     input("img-size").disabled = matchable() && box.checked;
   };
 
@@ -1046,9 +1053,9 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     if (satelliteId && satelliteId !== offered && earthSatellites().some(item => item.id === satelliteId)) { options("img-opt-sat", earthSatellites(), satelliteId); offered = satelliteId; }
     const opened = select("img-target").value !== "";
     show();
-    // The first time, Simple starts with a picture of the scenario's ground target rather than of wherever a sensor points.
+    // The first time, Simple starts with a picture of the scenario's ground target if the satellite has no sensor to look through.
     const stations = earthStations();
-    if (opened || !fewer() || mode === "nei" || stations.length === 0 || !select("img-target").value.startsWith(BORESIGHT)) return;
+    if (opened || !fewer() || mode === "nei" || stations.length === 0 || select("img-target").value !== BORESIGHT) return;
     select("img-target").value = preferred(stations, "", /target/i) ?? stations[0]!.id;
     showPlaceRow();
     try { firstToPass(); } catch { populateTargets(); }

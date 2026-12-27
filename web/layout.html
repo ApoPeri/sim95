@@ -1871,11 +1871,17 @@
               Drag to rotate, scroll to zoom. Right-click for actions.
               <button class="btn" id="start-tour">Guided tour</button>
               <b>Try a mission:</b>
-              <button class="btn" data-action="scenario:free-return.json">Lunar free return</button>
+              <button class="btn" data-action="start:free-return.json">Lunar free return</button>
               <button class="btn" data-action="start:leo-imaging-passes.json">LEO imaging passes</button>
               <button class="btn" data-action="start:synthetic-imagery.json">Satellite pictures</button>
               <button class="btn" data-action="frames-settings" data-advanced>Frames &amp; Propagator...</button>
             </div>
+          </section>
+          <section id="story" aria-label="About this demo" hidden>
+            <div class="window-titlebar"><span id="story-title"></span>
+              <button class="window-btn" id="close-story" type="button" aria-label="Close">&times;</button>
+            </div>
+            <div class="start-content"><div id="story-text" aria-live="polite"></div><div id="story-steps"></div></div>
           </section>
           <div class="sidebar-header">Objects</div>
           <input type="search" id="object-search" aria-label="Find scenario objects" placeholder="Find"  />
@@ -5526,7 +5532,7 @@ help()</textarea
                 </div>
                 <div class="form-group" style="width: 84px"><label for="img-size">Width (m):</label><input type="number" id="img-size" value="800" min="200" max="20000" step="100" style="width: 100%" /></div>
               </div>
-              <label data-mode="optical" style="margin-bottom: 8px" title="Take in all that the sensor sees. The target must be one of the satellite's own sensors."><input type="checkbox" id="img-sensor-fov" /> Match sensor's field of view</label>
+              <label data-mode="optical" style="margin-bottom: 8px" title="Take in all that the sensor sees. The target must be one of the satellite's own sensors."><input type="checkbox" id="img-sensor-fov" checked /> Match sensor's field of view</label>
               <div style="display: flex; gap: 4px" data-mode="optical">
                 <div class="form-group" style="flex: 1">
                   <label for="img-light">Light:</label>
@@ -5809,6 +5815,7 @@ help()</textarea
               <div id="img-status" role="status" style="flex: 1; font-family: &quot;Courier New&quot;, monospace; font-size: 10px; white-space: pre-wrap; background: white; border: 2px inset var(--win95-bg); padding: 3px; min-height: 44px"></div>
               <canvas id="img-kspace" data-more width="170" height="170" style="background: white; border: 2px inset var(--win95-bg); display: none" title="Ground-plane k-space support of each transmitter–receiver pair" aria-label="k-space support"></canvas>
             </div>
+            <details id="img-credits" hidden><summary>ⓘ Credits</summary><div id="img-credits-text"></div></details>
           </div>
         </div>
       </div>

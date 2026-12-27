@@ -46,6 +46,11 @@ body.focus-mode .main-content { min-height: 0; }
 .tree-block { width: max-content; min-width: 100%; content-visibility: auto; contain-intrinsic-size: auto 0 auto calc(var(--rows) * 20px); }
 .tree-item.selected:focus-visible { outline-color: white; }
 #getting-started { margin: 3px; border: 2px outset var(--win95-bg); max-height: 45%; overflow: auto; }
+#story { margin: 3px; border: 2px outset var(--win95-bg); flex: none; }
+#img-setup > #story { margin: 4px 0; }
+#story-steps { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; }
+#story-steps .btn { flex: 1 0 auto; width: auto; margin: 0; padding: 3px 6px; }
+#story-steps .btn[aria-pressed="true"] { border-style: inset; }
 .start-content { padding: 6px; background: #ffffe1; line-height: 1.35; }
 .start-content img { float: left; margin-right: 7px; }
 .start-content .btn { display: block; width: 100%; padding: 3px; margin: 4px 0; clear: both; }

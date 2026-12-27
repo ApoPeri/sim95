@@ -172,12 +172,14 @@ export class LiveViews {
       node.append(item);
       return item;
     };
-    const canvas = part("canvas", "live-view-picture"), words = part("div", "live-view-words"), credit = part("div", "live-view-credit"), buttons = part("div", "live-view-buttons");
+    const canvas = part("canvas", "live-view-picture"), words = part("div", "live-view-words"), credit = part("details", "live-view-credit"), buttons = part("div", "live-view-buttons");
     const name = document.createElement("div"), caption = document.createElement("div");
     name.textContent = title;
     caption.className = "live-view-caption";
     words.append(name, caption);
-    credit.textContent = "© OpenStreetMap";
+    const info = document.createElement("summary");
+    info.textContent = "ⓘ"; info.title = "Credits"; info.setAttribute("aria-label", "Credits");
+    credit.append(info, "© OpenStreetMap");
     credit.hidden = true;
     const button = (label: string, sign: string, className: string, action: () => void): void => {
       const item = document.createElement("button");
@@ -227,7 +229,7 @@ export class LiveViews {
     const front = (): void => { for (const view of this.views) view.node.style.zIndex = view.node === node ? "901" : "900"; };
     node.addEventListener("pointerdown", event => {
       front();
-      if (event.button !== 0 || (event.target as Element).closest("button, a")) return;
+      if (event.button !== 0 || (event.target as Element).closest("button, a, summary")) return;
       const at = node.getBoundingClientRect();
       // The corner sizes the view.
       if (event.clientX > at.right - 16 && event.clientY > at.bottom - 16) return;

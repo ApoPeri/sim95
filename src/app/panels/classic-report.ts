@@ -261,6 +261,11 @@ export function initClassicReport(context: ClassicContext): void {
   }
 
   element("report-run").addEventListener("click", start, { signal });
+  context.registerAction("compare-cases", () => {
+    context.applyStudyView({ playing: false, tab: "report" });
+    if (!worker && !(run && runKey === studyKey(context.getStudyBase()))) start();
+    element("report-results-box").scrollIntoView({ block: "start" });
+  });
   element("report-csv").addEventListener("click", () => { if (run) download("study-results.csv", studyReportCsv(run), "text/csv"); }, { signal });
   element("report-text").addEventListener("click", () => { if (run) download("study-report.txt", studyReportText(context.getStudyBase(), run), "text/plain"); }, { signal });
   element("report-case").addEventListener("change", event => {
