@@ -444,6 +444,37 @@ test("until its ground is built the chip's view is a satellite photo, and says s
   expect(asked.length, "a handful of files, not a flood").toBeLessThan(20);
 });
 
+test("a view the satellite carries along has a coarser photo under the next ones, so it never waits for them", async ({ page }) => {
+  test.slow();
+  await fakeMap(page);
+  // The ground never comes: photos are all there is.
+  await page.route("https://tiles.openfreemap.org/**", route => route.abort());
+  const mission = JSON.parse(readFileSync(new URL("../../examples/leo-imaging-passes.json", import.meta.url), "utf8")), seventh = mission.satellites.find((item: { name: string }) => item.name === "Imaging-20 2.2");
+  seventh.sensors[0].pointing = { mode: "custom", offNadirRad: 0, azimuthRad: 0 };
+  Object.assign(mission, { satellites: [seventh], analyses: [], cases: [], view: { ...mission.view, selectedId: seventh.id, startOffsetS: 900, playing: false, timeRate: 1 } });
+  await page.route(url => url.pathname === "/down.json", route => route.fulfill({ json: mission }));
+  await page.goto(`${CHIP}${CHIP.includes("?") ? "&" : "?"}scenario=/down.json`);
+  const asked = await fakePhotos(page), zooms = () => new Set(asked.map(url => Number(/\/(\d+)\/\d+\/\d+\.jpg/.exec(url)![1])));
+  await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  await page.locator("#img-target").selectOption(`imaging:boresight:${seventh.sensors[0].id}`);
+  await page.locator("#img-scene").selectOption("map");
+  await page.locator("#img-opt-sun-override").evaluate((node: HTMLInputElement) => { node.checked = true; node.dispatchEvent(new Event("change", { bubbles: true })); });
+  // Too large to be swept over, too small to be the photo and no more.
+  await page.locator("#img-size").evaluate((node: HTMLInputElement) => { node.value = "1950"; node.dispatchEvent(new Event("change", { bubbles: true })); });
+  await page.locator("#btn-img-live").click();
+  const canvas = page.locator(".live-view canvas");
+  await expect(canvas).toHaveAttribute("data-drawn", "chip", { timeout: 60_000 });
+  const sharpest = Math.max(...zooms());
+  expect(zooms().has(sharpest - 2), "at rest one photo will do").toBe(false);
+  await page.locator('[data-action="play"], #btn-play').first().evaluate((node: HTMLElement) => node.click());
+  const others = () => [...zooms()].filter(zoom => zoom !== sharpest);
+  await expect.poll(() => others().length, { timeout: 20_000 }).toBeGreaterThan(0);
+  expect(others()[0], "the first of another size lies two steps under").toBe(sharpest - 2);
+  const frames = async () => Number(await canvas.getAttribute("data-frames")), before = await frames();
+  await expect.poll(frames, { timeout: 20_000 }).toBeGreaterThan(before + 30);
+  expect(Math.min(...zooms()), "it never takes a jump for a great speed").toBeGreaterThanOrEqual(sharpest - 2);
+});
+
 test("the picture can match the sensor's field of view, which sets the width until the picture is zoomed", async ({ page }) => {
   test.slow();
   await fakeMap(page);

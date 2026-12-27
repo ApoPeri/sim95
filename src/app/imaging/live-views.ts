@@ -52,6 +52,8 @@ const GPU_ROUND_MS = 13;
  * than the last of these: a coarse one covers a whole stretch.
  */
 const GPU_BLUR_PX = 3, PHOTO_CELLS = 256, SKIM_CELL_PX = 2.2;
+/** A view that skims goes on until it would be this many times slower than one that starts to: the clock's rate as measured is never quite steady. */
+const SKIM_SLACK = 1.25;
 /** After dark a moving view must take this long to cross its own width, s. */
 const DARK_LASTS_S = 3;
 /** A view that changed this lately may be drawn smaller by a slow chip. */
@@ -265,14 +267,16 @@ export class LiveViews {
   private watchClock(now: number, timeUnixS: number): void {
     const { clockSeen } = this, passedMs = now - clockSeen.atMs;
     if (passedMs < 200) return;
-    this.clockRate = passedMs < 1000 ? (timeUnixS - clockSeen.timeUnixS) / passedMs * 1000 : 0;
+    const rate = passedMs < 1000 ? (timeUnixS - clockSeen.timeUnixS) / passedMs * 1000 : 0, change = rate - this.clockRate;
+    // A frame more or less in so short a time is no change of the clock's.
+    this.clockRate = Math.abs(change) < 0.15 * Math.abs(this.clockRate) ? this.clockRate + 0.25 * change : rate;
     this.clockSeen = { timeUnixS, atMs: now };
   }
   /** Whether the clock carries this view along too fast for a photo as sharp as its picture, or after dark, when no photo will do, for its ground to be built. */
-  private blurs({ shot, canvas }: Running, place: Place, sizeM: number, lamplit: boolean, timeUnixS: number): boolean {
+  private blurs({ shot, canvas, skim }: Running, place: Place, sizeM: number, lamplit: boolean, timeUnixS: number): boolean {
     if (this.clockRate === 0 || !shot.targetId.startsWith(BORESIGHT)) return false;
     const a = geodeticToEcef(place.position), b = geodeticToEcef(placeOf(this.context.getMission(), shot, timeUnixS + 1).position);
-    const speedMS = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * Math.abs(this.clockRate), cellM = speedMS / PHOTO_CELLS;
+    const speedMS = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * Math.abs(this.clockRate) * (skim ? SKIM_SLACK : 1), cellM = speedMS / PHOTO_CELLS;
     return lamplit ? speedMS * DARK_LASTS_S > sizeM : cellM > GPU_BLUR_PX * sizeM / Math.max(LEAST_PX, Math.min(canvas.clientWidth, canvas.clientHeight));
   }
 
@@ -350,7 +354,7 @@ export class LiveViews {
     if (!shot.sar || shot.ground.kind !== "map" || this.clockRate === 0 || !shot.targetId.startsWith(BORESIGHT) || performance.now() < view.stripFromMs) return false;
     try {
       const mission = this.context.getMission(), here = placeOf(mission, shot, timeUnixS), a = geodeticToEcef(here.position), b = geodeticToEcef(placeOf(mission, shot, timeUnixS + 1).position);
-      if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * Math.abs(this.clockRate) > WIDTHS_PER_S * sceneSizeM(shot, here)) return true;
+      if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * Math.abs(this.clockRate) * (view.strip ? SKIM_SLACK : 1) > WIDTHS_PER_S * sceneSizeM(shot, here)) return true;
     } catch { /* The other path says what is wrong. */ }
     view.strip = null;
     return false;
@@ -462,7 +466,11 @@ export class LiveViews {
     try {
       const look = this.lookAt(view, timeUnixS);
       if (!look) return null;
-      if (!this.blurs(view, look.place, look.sizeM, look.lamplit, timeUnixS)) { view.skim = null; return look; }
+      if (!this.blurs(view, look.place, look.sizeM, look.lamplit, timeUnixS)) {
+        // From a place on its track back to where the clock is.
+        if (view.skim) { view.skim = null; this.gpu?.jumped(view.gpu); }
+        return look;
+      }
       return this.skims(view, look, timeUnixS);
     } catch { return null; } // The other path says what is wrong.
   }

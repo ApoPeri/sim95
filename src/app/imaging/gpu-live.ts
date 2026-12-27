@@ -67,11 +67,13 @@ export interface GpuViewState {
   place: { readonly x: number; readonly y: number; readonly atMs: number } | null;
   /** Map units (whole map = 1) a millisecond. */
   speed: { x: number; y: number };
+  /** The speed between the latest two pictures alone. */
+  step: { readonly x: number; readonly y: number };
   movedMs: number;
   /** The highest and lowest ground in the latest picture, from the level it is aimed at, m: they shift what a slanted view takes in. */
   relief: { highM: number; lowM: number };
 }
-export const newGpuViewState = (): GpuViewState => ({ gain: 0, stretches: [], sampled: { ground: "", count: 0 }, sampledMs: -Infinity, reading: null, place: null, speed: { x: 0, y: 0 }, movedMs: 0, relief: { highM: 0, lowM: 0 } });
+export const newGpuViewState = (): GpuViewState => ({ gain: 0, stretches: [], sampled: { ground: "", count: 0 }, sampledMs: -Infinity, reading: null, place: null, speed: { x: 0, y: 0 }, step: { x: 0, y: 0 }, movedMs: 0, relief: { highM: 0, lowM: 0 } });
 
 export interface GpuPicture {
   readonly shot: OpticalShot;
@@ -159,6 +161,8 @@ export class GpuLive {
   private readonly photos = new Map<string, { readonly layer: number; usedMs: number }>();
   private photoWishes = new Map<string, { readonly id: TileId; readonly rank: number; readonly atMs: number }>();
   private readonly photosPending = new Set<string>();
+  /** How long a photo takes to come, lately. */
+  private photoMs = 250;
   /** Heights for the hills of slanted photos, from the first picture that wants them. */
   private hillMap: WebGLTexture | null = null;
   private readonly hills = new Map<string, { readonly layer: number; readonly mostM: number; usedMs: number }>();
@@ -352,7 +356,7 @@ export class GpuLive {
       if (this.photosPending.size >= MOST_PHOTOS_PENDING || !this.spend(1, "photos")) return;
       this.photoWishes.delete(key);
       this.photosPending.add(key);
-      void fetchPhoto(id, this.signal).then(bitmap => { if (!this.signal.aborted && !this.lost) this.storePhoto(key, bitmap); bitmap.close(); }).catch(() => {
+      void fetchPhoto(id, this.signal).then(bitmap => { this.photoMs += 0.3 * (performance.now() - now - this.photoMs); if (!this.signal.aborted && !this.lost) this.storePhoto(key, bitmap); bitmap.close(); }).catch(() => {
         // Without photos a sweep waits for the map: no more is lost.
         this.failed.set(key, performance.now() + 30_000);
       }).finally(() => { this.photosPending.delete(key); });
@@ -465,16 +469,19 @@ export class GpuLive {
   // --- Pictures --------------------------------------------------------------------------------
 
   /** The view is somewhere else now: that says nothing of how fast it goes. */
-  jumped(view: GpuViewState): void { view.place = null; view.speed.x = view.speed.y = 0; view.movedMs = performance.now(); }
+  jumped(view: GpuViewState): void { view.place = null; view.speed.x = view.speed.y = 0; view.step = { x: 0, y: 0 }; view.movedMs = performance.now(); }
 
   /** Keeps track of how fast a view goes. Its place on the map. */
   private follow(view: GpuViewState, center: GeodeticPosition, now: number): { readonly x: number; readonly y: number } {
     const at = tilePosition(center.latitudeRad, center.longitudeRad, 0), last = view.place;
     if (last && now > last.atMs) {
-      const moved = at.x !== last.x || at.y !== last.y, share = Math.min(1, (now - last.atMs) / 120);
+      const moved = at.x !== last.x || at.y !== last.y, share = Math.min(1, (now - last.atMs) / 120), step = { x: (at.x - last.x) / (now - last.atMs), y: (at.y - last.y) / (now - last.atMs) };
+      // One leap, as when the clock is set, is no speed: only a second one says that it goes on.
+      const { x, y } = Math.hypot(step.x, step.y) > 4 * Math.hypot(view.step.x, view.step.y) ? view.step : step;
+      view.step = step;
       if (moved) view.movedMs = now;
-      view.speed.x += share * ((at.x - last.x) / (now - last.atMs) - view.speed.x);
-      view.speed.y += share * ((at.y - last.y) / (now - last.atMs) - view.speed.y);
+      view.speed.x += share * (x - view.speed.x);
+      view.speed.y += share * (y - view.speed.y);
     }
     view.place = { ...at, atMs: now };
     return at;
@@ -708,16 +715,16 @@ export class GpuLive {
       if (wide) askPhotos(photoLevel(sharpest).ids, 1);
       return wide ? photoLevel(sharpest).ids.every(id => this.photos.has(photoKey(id))) : level(finer).have === level(finer).ids.length || level(fit).have === level(fit).ids.length;
     }
+    const then = (z: number, ms: number) => photoLevel(z, at.x + view.speed.x * ms, at.y + view.speed.y * ms).ids;
     if (!photos) { /* None. */ } else if (skim) {
       if (!whole) askPhotos(photoLevel(sharpest).ids, 0);
-    } else if (sweeping || wide && !still) {
-      // As sharp as lasts a second in view, and the ones it is heading for.
-      const lasting = Math.max(PHOTO_LEAST_ZOOM, Math.min(sharpest, Math.floor(Math.log2(mapM / (1000 * metresAMs))))), under = Math.max(PHOTO_LEAST_ZOOM, lasting - 2);
-      const then = (z: number, ms: number) => photoLevel(z, at.x + view.speed.x * ms, at.y + view.speed.y * ms).ids;
+    } else if (!still && (sweeping || wide || !whole)) {
+      // As sharp as lasts in view for as long as a photo takes to come, and the ones it is heading for.
+      const lastMs = Math.max(sweeping || wide ? 1000 : 0, this.photoMs), lasting = Math.max(PHOTO_LEAST_ZOOM, Math.min(sharpest, Math.floor(Math.log2(mapM / (lastMs * metresAMs))))), under = Math.max(PHOTO_LEAST_ZOOM, lasting - 2);
+      // A coarser one, sixteen times as large, lies ready for when they come too late: it is one file that lasts a while, so it goes first.
+      askPhotos(photoLevel(under).ids, -1); askPhotos(then(under, 1600), -1);
       askPhotos(photoLevel(lasting).ids, 0);
-      // A coarser one, sixteen times as large, lies ready for when they come too late.
-      askPhotos(photoLevel(under).ids, 0); askPhotos(then(under, 1600), 1);
-      askPhotos(then(lasting, 800), 1); askPhotos(then(lasting, 1600), 2);
+      askPhotos(then(lasting, 0.8 * lastMs), 1); askPhotos(then(lasting, 1.6 * lastMs), 2);
     } else if (!whole) {
       askPhotos(photoLevel(sharpest).ids, 0);
     } else if (!still) askPhotos(photoLevel(Math.max(PHOTO_LEAST_ZOOM, sharpest - 2), at.x + view.speed.x * FAST_MS, at.y + view.speed.y * FAST_MS).ids, 1);
