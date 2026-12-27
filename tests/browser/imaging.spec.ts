@@ -379,6 +379,37 @@ test("a radar live view slides over the ground under a fast clock, and stands st
   expect(errors).toEqual([]);
 });
 
+test("live radar views of a place share out their pictures among idle workers, and keep drawing", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "hardwareConcurrency", { get: () => 8 });
+    const sent: Record<string, number> = {}, post = Worker.prototype.postMessage as (...items: unknown[]) => void;
+    Object.assign(globalThis, { sentJobs: sent });
+    Worker.prototype.postMessage = function (this: Worker, ...items: unknown[]) { const kind = (items[0] as { job?: { kind: string } }).job?.kind; if (kind) sent[kind] = (sent[kind] ?? 0) + 1; post.apply(this, items); };
+  });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await openImaging(page);
+  await page.locator("#img-target").selectOption({ index: 0 });
+  await page.locator("#img-tab-sar").click();
+  await page.locator("#btn-img-pass").click();
+  await expect(page.locator("#img-status")).toContainText("NESZ", { timeout: 20_000 });
+  for (const size of ["500", "600"]) {
+    await page.locator("#img-size").evaluate((field: HTMLInputElement, value) => { field.value = value; field.dispatchEvent(new Event("change", { bubbles: true })); }, size);
+    await page.locator("#btn-img-live").evaluate((node: HTMLElement) => node.click());
+  }
+  await page.locator('[data-action="play"], #btn-play').first().evaluate((node: HTMLElement) => node.click());
+  const canvases = page.locator(".live-view canvas"), jobs = () => page.evaluate(() => (globalThis as unknown as { sentJobs: Record<string, number> }).sentJobs);
+  await expect(canvases).toHaveCount(2);
+  await expect.poll(async () => (await jobs()).liveSarFinish ?? 0, { timeout: 30_000 }).toBeGreaterThan(5);
+  const { liveSarShare, liveSarFinish, liveScene } = await jobs();
+  expect(liveSarShare!).toBeGreaterThanOrEqual(4 * (liveSarFinish! - 1));
+  // A worker is told of a scene once, not at every picture.
+  expect(liveScene!).toBeLessThan(6);
+  const drawn = () => canvases.evaluateAll(nodes => Math.min(...nodes.map(node => Number((node as HTMLCanvasElement).dataset.frames ?? 0)))), before = await drawn();
+  await expect.poll(drawn, { timeout: 20_000 }).toBeGreaterThan(before + 10);
+  expect(errors).toEqual([]);
+});
+
 /** Satellite photos, half meadow and half sand, for a page that has opened. Which were asked for. */
 async function fakePhotos(page: Page): Promise<string[]> {
   const photo = await page.evaluate(() => {

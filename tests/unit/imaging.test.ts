@@ -193,6 +193,16 @@ test("a radar image worked out in shares is the one worked out whole", () => {
   for (let index = 0; index < whole.sigma0.length; index += 1) assert.ok(Math.abs(image.sigma0[index]! - whole.sigma0[index]!) < 1e-5 * peak);
 });
 
+test("a radar image is the same whatever was imaged before it", () => {
+  const scene = generateScene({ kind: "port", center: { latitudeRad: 0, longitudeRad: 0, heightM: 0 }, sizeM: 240, cells: 150, seed: 5 }), base = monostaticCase(), two = { ...base, receivers: [base.receivers[0]!, base.receivers[0]!] };
+  const image = (options: SarCollectionOptions, seed: number) => simulateSar(scene, { ...options, seed }).sigma0, first = image(base, 3), pair = image(two, 3);
+  // The noise is kept from one to the next: of another seed, then of the same with more and with fewer receivers.
+  assert.notDeepEqual(image(base, 4), first);
+  assert.deepEqual(image(base, 3), first);
+  assert.deepEqual(image(two, 3), pair);
+  assert.deepEqual(image(base, 3), first);
+});
+
 test("the quick shadow test answers as the plain one does, whatever the direction and the place", () => {
   const random = seededRandom(4);
   for (const kind of ["port", "rural"] as const) {

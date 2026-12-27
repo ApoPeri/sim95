@@ -54,18 +54,25 @@ export type ImagingJob =
   /** Keeps the scene for later jobs that name its key. */
   | { readonly kind: "scene"; readonly source: SceneSource }
   | { readonly kind: "opticalPart"; readonly sceneKey: string; readonly options: OpticalRenderOptions; readonly from: number; readonly to: number }
-  | { readonly kind: "opticalExpose"; readonly patch: OpticalPatch; readonly options: OpticalRenderOptions; readonly radiance: Float32Array }
+  | { readonly kind: "opticalExpose"; readonly patch: OpticalPatch; readonly options: OpticalRenderOptions; /** The picture's rows, in order. */ readonly parts: readonly Float32Array[]; readonly stretch: "linear" | "auto" }
   /** A whole image in one worker: clips render many at once. */
   | { readonly kind: "opticalFrame"; readonly sceneKey: string; readonly options: OpticalRenderOptions }
   /** Live views: the scene comes along, and is kept only if it can serve again. */
   | { readonly kind: "liveOptical"; readonly source: SceneSource; readonly options: OpticalRenderOptions }
   | { readonly kind: "groundTile"; readonly source: GroundTileSource }
   | { readonly kind: "liveSar"; readonly source: SceneSource; readonly job: SarJob; readonly minDb: number; readonly maxDb: number }
+  /** Only builds a live scene, for a worker about to help with it. */
+  | { readonly kind: "liveScene"; readonly source: SceneSource }
+  | { readonly kind: "liveSarShare"; readonly source: SceneSource; readonly job: SarJob; readonly part: number; readonly parts: number }
+  | { readonly kind: "liveSarFinish"; readonly source: SceneSource; readonly job: SarJob; readonly shares: readonly SarShare[]; readonly minDb: number; readonly maxDb: number }
   | { readonly kind: "sarShare"; readonly sceneKey: string; readonly job: SarJob; readonly part: number; readonly parts: number }
   | { readonly kind: "sarFinish"; readonly sceneKey: string; readonly job: SarJob; readonly shares: readonly SarShare[] }
   /** A sensor that points off the Earth. `textures` is where the globe's maps are. */
   | { readonly kind: "space"; readonly look: SpaceLook; readonly sizePx: number; readonly highPx: number; readonly textures: string }
   | { readonly kind: "nei"; readonly options: NeiRenderOptions };
+
+/** A photo, and its display bytes in the stretch they were asked for. */
+export type ShownOptical = OpticalImage & { readonly rgba: Uint8ClampedArray; readonly stretch: "linear" | "auto" };
 
 /** A radar picture as it is shown. */
 export interface LiveSarPicture { readonly rgba: Uint8ClampedArray; readonly width: number; readonly height: number; readonly pixelM: number }
@@ -73,11 +80,14 @@ export interface LiveSarPicture { readonly rgba: Uint8ClampedArray; readonly wid
 export interface ImagingResults {
   scene: null;
   opticalPart: Float32Array;
-  opticalExpose: OpticalImage;
+  opticalExpose: ShownOptical;
   opticalFrame: OpticalImage;
   liveOptical: OpticalImage;
   groundTile: GroundTile;
   liveSar: LiveSarPicture;
+  liveScene: null;
+  liveSarShare: SarShare;
+  liveSarFinish: LiveSarPicture;
   sarShare: SarShare;
   sarFinish: SarImage;
   space: Uint8ClampedArray;

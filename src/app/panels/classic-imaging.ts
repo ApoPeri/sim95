@@ -1,12 +1,13 @@
 import { DEG_TO_RAD } from "../../core/constants.ts";
 import { predictContacts } from "../../core/access/contacts.ts";
-import { framedGround, meanStretch, type OpticalPicture, opticalStretch, type OpticalStretch, opticalToRgba, opticalViewFromMission, type OpticalImage } from "../../core/imaging/optical.ts";
+import { framedGround, meanStretch, type OpticalPicture, opticalStretch, type OpticalStretch, opticalToRgba, opticalViewFromMission } from "../../core/imaging/optical.ts";
 import { sarToRgba, SAR_BANDS, type SarImage } from "../../core/imaging/sar.ts";
 import { meshToObj, parseObj, vehicleShapeMesh, type SignedAxis, type TriangleMesh } from "../../core/imaging/mesh.ts";
 import { findNeiOpportunity, neiModelMesh, neiSceneFromMission, neiToRgba, type NeiImage, type NeiModel } from "../../core/imaging/nei.ts";
 import type { GeodeticPosition, GroundAsset, Mission, Vector3 } from "../../core/types.ts";
 import { MAX_SCENE_CELLS } from "../../core/imaging/scene.ts";
 import { ImagingClient } from "../imaging/imaging-client.ts";
+import type { ShownOptical } from "../imaging/imaging-protocol.ts";
 import { spaceLook } from "../../core/imaging/space-view.ts";
 import { ecefToLocal, localFrame } from "../../core/imaging/geometry.ts";
 import { geodeticToEcef } from "../../core/frames/geodesy.ts";
@@ -38,7 +39,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   const eventOptions = { signal: context.signal };
   let mode: Mode = "optical";
   let lastSar: SarImage | null = null;
-  let lastOptical: OpticalImage | null = null;
+  let lastOptical: ShownOptical | null = null;
   /** Where the camera stood for that image, and for the picture on show, if it is the camera's own view and not a map. */
   let opticalLook: Vector3 | null = null, lastLook: Vector3 | null = null;
   let lastNei: NeiImage | null = null;
@@ -412,6 +413,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     return { rgba: outlined(picture, sight).data, width: picture.width, height: picture.height, photo: drawn?.photo ?? false, terrain: drawn?.terrain ?? false };
   };
 
+  const stretchOf = () => input("img-opt-stretch").checked ? "auto" : "linear";
   const renderOpticalImage = async (): Promise<void> => {
     const at = aim();
     if (!at.satelliteId) throw new Error("Add a satellite to carry the camera.");
@@ -443,7 +445,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     if (at.sensorFov && ground().kind === "map" && place.widthM && place.widthM > WIDEST_BUILT_M && await renderWide(at, place, view, lens, time)) return;
     const own = ownView(at, [place]), framed = frameOf(lens, [view], sceneSizeM(at, place), own);
     const { source, note } = await still(at, place, 0.8, framed ? MAX_SCENE_CELLS : 1024, framed?.sideM), settings = cameraAt(lens, view);
-    const image = await client.optical(source, { ...view, ...settings, maxPixels: framed ? framedAcross(1024, framed.frame) : 1024, ...(framed ? { frame: framed.frame } : {}) });
+    const image = await client.optical(source, { ...view, ...settings, maxPixels: framed ? framedAcross(1024, framed.frame) : 1024, ...(framed ? { frame: framed.frame } : {}) }, stretchOf());
     lastOptical = image;
     wideShown = false;
     opticalLook = framed ? view.sensorLocalM : null;
@@ -487,7 +489,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
 
   const drawOptical = (): void => {
     if (!lastOptical) { if (wideShown) schedule(); return; }
-    draw(opticalToRgba(lastOptical, input("img-opt-stretch").checked ? "auto" : "linear"), lastOptical.width, lastOptical.height);
+    draw(stretchOf() === lastOptical.stretch ? lastOptical.rgba : opticalToRgba(lastOptical, stretchOf()), lastOptical.width, lastOptical.height);
     lastLook = opticalLook;
   };
 

@@ -114,7 +114,7 @@ Not modelled: multiple scattering, adjacency, light reflected between surfaces, 
 
 ### Speed
 
-The window renders in up to four Web Workers, so the globe keeps moving. Scenes are deterministic, so each worker builds its own copy and makes bands of the picture with `opticalPart`, resampled and blurred; one then adds exposure and noise with `exposeOptical`. A radar image is shared the same way, with `sarShare` and `sarFromShares`. Optical scenes use cells of about 0.8 m (up to 1024 × 1024, or 1536 × 1536 for the camera's own view), radar about 1.6 m (up to 640 × 640). Light rays skip 16 × 16 blocks of cells they pass above. Changing the light, haze or wind reuses the built scene. Changes made while an image renders are drawn in one more pass afterwards.
+The window renders in up to four Web Workers, so the globe keeps moving. Scenes are deterministic, so each worker builds its own copy and makes bands of the picture with `opticalPart`, resampled and blurred; one then adds exposure and noise with `exposeOptical` and the display colours. A radar image is shared the same way, with `sarShare` and `sarFromShares`. Optical scenes use cells of about 0.8 m (up to 1024 × 1024, or 1536 × 1536 for the camera's own view), radar about 1.6 m (up to 640 × 640). Light rays skip 16 × 16 blocks of cells they pass above. Changing the light, haze or wind reuses the built scene. Changes made while an image renders are drawn in one more pass afterwards.
 
 **Next Pass** moves to the first usable pass: for the camera one in daylight, unless the night exposure or a Sun override is set, and for the radar one that is not nearly overhead, where ranges smear together. The status says how many it skipped.
 
@@ -134,7 +134,7 @@ Scale with altitude (on by default) lengthens the lens and widens the mirror in 
 
 ### Live views
 
-The window's minimize button, Live View, or Live View in a satellite's menu turns the picture into a small one over the 3D view that is imaged again as the clock runs, up to six at once. Drag it by the picture and size it by the corner; Restore opens the window again with its settings. Pictures are 128 to 288 pixels across, one to three workers render them, and they wait while the window itself renders. A live view that sweeps over a real map fetches at most three new tiles a second (sixty at first), shared by all views, and none after ten minutes without anyone at the controls.
+The window's minimize button, Live View, or Live View in a satellite's menu turns the picture into a small one over the 3D view that is imaged again as the clock runs, up to six at once. Drag it by the picture and size it by the corner; Restore opens the window again with its settings. Pictures are 128 to 288 pixels across, one to six workers render them (all but four of the cores), and they wait while the window itself renders. Radar views of a place that stays the same also use the workers that have nothing else to do, up to four to a picture. A live view that sweeps over a real map fetches at most three new tiles a second (sixty at first), shared by all views, and none after ten minutes without anyone at the controls.
 
 #### On the graphics chip
 

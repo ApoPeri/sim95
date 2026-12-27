@@ -639,6 +639,23 @@ export function sarShare(scene: SyntheticScene, options: SarCollectionOptions, s
   return { images: pictures.map(picture => picture.reached()), scatterers };
 }
 
+/** The last picture's receiver noise, up to 16 MB: the next of the same scene has the same, and drawing it takes most of the time a finished picture needs. */
+let noise: { readonly seed: number; readonly values: Float64Array } | null = null;
+const MOST_NOISE = 2 ** 21;
+
+/** `gaussianSource`, for `count` values. */
+function keptNoise(seed: number, count: number): () => number {
+  if (count > MOST_NOISE) return gaussianSource(seed);
+  if (noise?.seed !== seed || noise.values.length < count) {
+    const draw = gaussianSource(seed), values = new Float64Array(count);
+    for (let index = 0; index < count; index += 1) values[index] = draw();
+    noise = { seed, values };
+  }
+  const { values } = noise;
+  let at = 0;
+  return () => values[at++]!;
+}
+
 /** The image of a collection from all the shares of its scatterers. A single share's arrays become the image's. */
 export function sarFromShares(scene: SyntheticScene, options: SarCollectionOptions, shares: readonly SarShare[]): SarImage {
   const { combine, seed, lambda, models, pixelM, side, half, responseAreas } = sarPlan(scene, options);
@@ -650,7 +667,7 @@ export function sarFromShares(scene: SyntheticScene, options: SarCollectionOptio
     return sum;
   });
 
-  const gaussian = gaussianSource(seed + 23);
+  const gaussian = keptNoise(seed + 23, models.length * side * side * 2);
   const pairImages: Float32Array[] = [];
   const complexImages: Float32Array[] = [];
   for (const [pair, model] of models.entries()) {

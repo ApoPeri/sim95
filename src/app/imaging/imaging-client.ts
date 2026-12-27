@@ -6,12 +6,17 @@ import type { SpaceLook } from "../../core/imaging/space-view.ts";
 import type { SarImage, SarShare } from "../../core/imaging/sar.ts";
 import { NO_MAP_DATA } from "./imaging-protocol.ts";
 import type { GroundTile } from "../../core/imaging/ground-tile.ts";
-import type { GroundTileSource, ImagingJob, ImagingRequest, ImagingResponse, ImagingResults, LiveSarPicture, SarJob, SceneSource } from "./imaging-protocol.ts";
+import type { GroundTileSource, ImagingJob, ImagingRequest, ImagingResponse, ImagingResults, LiveSarPicture, SarJob, SceneSource, ShownOptical } from "./imaging-protocol.ts";
 
 /** Rows go out in more bands than workers, so one slow band does not hold up the rest. */
 const BANDS_PER_WORKER = 3;
 /** Shares a radar image is worked out in: always as many, so that it is the same image however many workers there are. */
 const RADAR_SHARES = 12;
+
+/** Shares of a live radar picture for each worker on it, so that one with a slow share does not hold up the rest; and the most workers on it: more finish it no sooner. */
+const SHARES_PER_HELPER = 2, MOST_HELPERS = 4;
+/** A worker stays with a scene until it has not been asked for this long, so it does not build two by turns. */
+const SERVES_MS = 1000;
 
 /** Splits `rows` into contiguous bands. */
 export function rowBands(rows: number, bands: number): { start: number; end: number }[] {
@@ -63,7 +68,7 @@ export class ImagingClient {
     try { await this.post(slot, { kind: "scene", source: known || !ground ? rest : source }); } catch (error) { slot.sceneKey = slot.groundKey = null; throw error; }
   }
 
-  async optical(source: SceneSource, options: OpticalRenderOptions): Promise<OpticalImage> {
+  async optical(source: SceneSource, options: OpticalRenderOptions, stretch: "linear" | "auto" = "auto"): Promise<ShownOptical> {
     const { seed, cells, sizeM } = source, patch = { seed, cells, sizeM, cellM: sizeM / cells };
     const bands = rowBands(opticalHeight(patch, options), this.size * BANDS_PER_WORKER), parts: Float32Array[] = [];
     let next = 0;
@@ -72,10 +77,7 @@ export class ImagingClient {
       await this.load(slot, source);
       for (let at = next++; at < bands.length; at = next++) parts[at] = await this.post(slot, { kind: "opticalPart", sceneKey: source.key, options, from: bands[at]!.start, to: bands[at]!.end });
     }));
-    const radiance = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0));
-    let at = 0;
-    for (const part of parts) { radiance.set(part, at); at += part.length; }
-    return this.post(this.slot(0), { kind: "opticalExpose", patch, options, radiance }, [radiance.buffer]);
+    return this.post(this.slot(0), { kind: "opticalExpose", patch, options, parts, stretch }, parts.map(part => part.buffer as ArrayBuffer));
   }
 
   async sar(source: SceneSource, job: SarJob): Promise<SarImage> {
@@ -118,9 +120,12 @@ export class ImagingClient {
 
   // Live views: each has a lane, and a lane always has the same worker, whose caches then fit it.
   private readonly lanes: Promise<unknown>[] = [];
+  /** Work given to each worker and not finished. */
+  private readonly queued: number[] = [];
   private live<T>(lane: number, work: (slot: Slot) => Promise<T>): Promise<T> {
     const index = lane % this.size, done = (this.lanes[index] ?? Promise.resolve()).then(() => work(this.slot(index)));
-    this.lanes[index] = done.catch(() => undefined);
+    this.queued[index] = (this.queued[index] ?? 0) + 1;
+    this.lanes[index] = done.catch(() => undefined).then(() => { this.queued[index]! -= 1; });
     return done;
   }
 
@@ -132,13 +137,33 @@ export class ImagingClient {
   }
 
   liveOptical(lane: number, source: SceneSource, options: OpticalRenderOptions): Promise<OpticalImage> {
+    this.serves[lane % this.size] = { key: source.key, atMs: performance.now() };
     return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveOptical", source: sent, options })));
   }
 
-  liveSar(lane: number, source: SceneSource, job: SarJob, minDb: number, maxDb: number): Promise<LiveSarPicture> {
-    return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveSar", source: sent, job, minDb, maxDb })));
-  }
+  /** The scene each worker is for: that of its own live view, or of one that it helps. */
+  private readonly serves: ({ readonly key: string; readonly atMs: number } | undefined)[] = [];
 
+  /** A radar picture. Of ground that stays the same, workers with nothing else to do help with it, once they have the scene built. */
+  async liveSar(lane: number, source: SceneSource, job: SarJob, minDb: number, maxDb: number): Promise<LiveSarPicture> {
+    const own = lane % this.size, { key } = source, atMs = performance.now(), stays = this.serves[own]?.key === key, helpers = [own];
+    this.serves[own] = { key, atMs };
+    for (let index = 0, taken = 1; stays && index < this.size && taken < MOST_HELPERS; index += 1) {
+      const serves = this.serves[index];
+      if (index === own || this.queued[index] || (serves && serves.key !== key && atMs - serves.atMs < SERVES_MS)) continue;
+      this.serves[index] = { key, atMs };
+      taken += 1;
+      if (serves?.key === key) helpers.push(index);
+      else void this.live(index, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveScene", source: sent }))).catch(() => undefined);
+    }
+    if (helpers.length === 1) return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveSar", source: sent, job, minDb, maxDb })));
+    const shares: SarShare[] = [], parts = helpers.length * SHARES_PER_HELPER;
+    let next = 0;
+    await Promise.all(helpers.map(index => this.live(index, async slot => {
+      for (let part = next++; part < parts; part = next++) shares[part] = await this.withGround(source, slot, sent => this.post(slot, { kind: "liveSarShare", source: sent, job, part, parts }));
+    })));
+    return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveSarFinish", source: sent, job, shares, minDb, maxDb }, shares.flatMap(({ images }) => images.map(({ data }) => data.buffer as ArrayBuffer)))));
+  }
   private readonly building: number[] = [];
   /** Builds a piece of ground on the least busy worker. One that has its map already is not sent it again. */
   async groundTile(source: GroundTileSource): Promise<GroundTile> {

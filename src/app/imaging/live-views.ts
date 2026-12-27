@@ -18,8 +18,10 @@ import { BORESIGHT, cameraAt, framedAcross, framedCells, frameOf, NoPicture, own
 export const MAX_LIVE_VIEWS = 6;
 /** Picture sizes, px: they follow the window's, between these. */
 const LEAST_PX = 128, MOST_PX = 288;
+/** Workers for the live views: up to six, but four cores are left for the page, the chip's driver and all else; of a few cores, two. */
+const liveWorkers = (cores: number): number => Math.max(1, Math.min(3, cores - 2), Math.min(6, cores - 4));
 /** Shortest time between a view's frames. */
-const FRAME_MS = 60;
+const FRAME_MS = 30;
 /** Map tiles a live frame may need. */
 const FRAME_TILES = 4;
 /**
@@ -123,7 +125,7 @@ interface Look { readonly place: Place; readonly sizeM: number; readonly frame: 
 
 export class LiveViews {
   private readonly views: Running[] = [];
-  private readonly client = new ImagingClient(Math.max(1, Math.min(3, (globalThis.navigator?.hardwareConcurrency ?? 4) - 2)));
+  private readonly client = new ImagingClient(liveWorkers(globalThis.navigator?.hardwareConcurrency ?? 4));
   private readonly context: ClassicContext;
   private readonly hooks: LiveViewHooks;
   private timer = 0;
@@ -299,7 +301,12 @@ export class LiveViews {
         view.canvas.getContext("2d")?.clearRect(0, 0, view.canvas.width, view.canvas.height);
         view.credit.hidden = true;
         view.caption.textContent = error instanceof NoPicture ? error.brief : errorText(error);
-      }).finally(() => { view.working = false; view.bareMs = null; });
+      }).finally(() => {
+        view.working = false;
+        view.bareMs = null;
+        // Straight on to the next, rather than at the timer's next turn.
+        window.setTimeout(() => this.tick(), Math.max(0, view.startedMs + FRAME_MS - performance.now()));
+      });
     }
   }
 

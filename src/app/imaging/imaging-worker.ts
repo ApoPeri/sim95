@@ -3,8 +3,8 @@
 import { createIau76Fk5Model, type EopTable } from "../../core/frames/earth-orientation.ts";
 import { getEarthOrientationModel, setEarthOrientationModel } from "../../core/frames/frames.ts";
 import { renderNei } from "../../core/imaging/nei.ts";
-import { exposeOptical, opticalPart, renderOptical } from "../../core/imaging/optical.ts";
-import { sarCollectionFromMission, type SarCollectionOptions, sarFromShares, sarShare, sarToRgba, simulateSar } from "../../core/imaging/sar.ts";
+import { exposeOptical, opticalPart, opticalToRgba, renderOptical } from "../../core/imaging/optical.ts";
+import { sarCollectionFromMission, type SarCollectionOptions, sarFromShares, type SarImage, sarShare, sarToRgba, simulateSar } from "../../core/imaging/sar.ts";
 import { type GroundMap, groundMapFromTiles, type GroundTiles } from "../../core/imaging/ground-map.ts";
 import { type EarthMap, renderSpaceView } from "../../core/imaging/space-view.ts";
 import { generateMapScene, generateScene, SCRUB, type SyntheticScene, YARDS } from "../../core/imaging/scene.ts";
@@ -77,15 +77,28 @@ function earthMaps(textures: string): Promise<{ day: EarthMap; night: EarthMap }
 }
 
 type Done = { result: ImagingResults[keyof ImagingResults]; transfer: ArrayBufferLike[] };
+function shownSar({ sigma0, width, height, pixelM }: SarImage, { minDb, maxDb }: { readonly minDb: number; readonly maxDb: number }): Done {
+  const rgba = sarToRgba(sigma0, width, height, minDb, maxDb);
+  return { result: { rgba, width, height, pixelM }, transfer: [rgba.buffer] };
+}
 function run(job: ImagingJob): Done | Promise<Done> {
   switch (job.kind) {
     case "scene": if (current?.key !== job.source.key) { current = null; current = { key: job.source.key, scene: build(job.source) }; } return { result: null, transfer: [] };
     case "opticalPart": { const rows = opticalPart(scene(job.sceneKey), job.options, job.from, job.to); return { result: rows, transfer: [rows.buffer] }; }
-    case "opticalExpose": { const image = exposeOptical(job.patch, job.options, job.radiance); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
+    case "opticalExpose": {
+      const radiance = new Float32Array(job.parts.reduce((sum, part) => sum + part.length, 0));
+      let at = 0;
+      for (const part of job.parts) { radiance.set(part, at); at += part.length; }
+      const image = exposeOptical(job.patch, job.options, radiance), rgba = opticalToRgba(image, job.stretch);
+      return { result: { ...image, rgba, stretch: job.stretch }, transfer: [image.dn.buffer, image.radiance.buffer, rgba.buffer] };
+    }
     case "opticalFrame": { const image = renderOptical(scene(job.sceneKey), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "liveOptical": { const image = renderOptical(liveScene(job.source), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "groundTile": { const tile = groundTile(job.source); return { result: tile, transfer: [tile.colour.buffer, tile.heightM.buffer, tile.shape.buffer, tile.made.buffer, tile.lamps.buffer, tile.glow.buffer, tile.blockMaxM.buffer] }; }
-    case "liveSar": { const { sigma0, width, height, pixelM } = simulateSar(liveScene(job.source), collection(job.job)), rgba = sarToRgba(sigma0, width, height, job.minDb, job.maxDb); return { result: { rgba, width, height, pixelM }, transfer: [rgba.buffer] }; }
+    case "liveSar": return shownSar(simulateSar(liveScene(job.source), collection(job.job)), job);
+    case "liveScene": liveScene(job.source); return { result: null, transfer: [] };
+    case "liveSarShare": { const share = sarShare(liveScene(job.source), collection(job.job), job); return { result: share, transfer: share.images.map(({ data }) => data.buffer) }; }
+    case "liveSarFinish": return shownSar(sarFromShares(liveScene(job.source), collection(job.job), job.shares), job);
     case "sarShare": { const share = sarShare(scene(job.sceneKey), collection(job.job), job); return { result: share, transfer: share.images.map(({ data }) => data.buffer) }; }
     case "sarFinish": { const image = sarFromShares(scene(job.sceneKey), collection(job.job), job.shares); return { result: image, transfer: [...new Set([image.sigma0, ...image.pairImages].map(item => item.buffer))] }; }
     case "space": return earthMaps(job.textures).then(maps => { const rgba = renderSpaceView(job.look, maps, job.sizePx, job.highPx); return { result: rgba, transfer: [rgba.buffer] }; });
