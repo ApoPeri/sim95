@@ -73,6 +73,6 @@ test("caps of any fineness share a mesh, which is only written again when one ch
 test("a cap is cut finely enough for the ground under it, and settles on one number of rings", () => {
   for (let total = 0.001; total < 1.4; total *= 1.07) {
     const settle = (from: number): number => { let rings = from; for (let k = 0; k < 5; k += 1) rings = ringsFor(rings, total / rings); assert.equal(ringsFor(rings, total / rings), rings); return rings; };
-    for (const from of [1, 5, MOST_CAP_RINGS]) { const rings = settle(from); assert.ok(rings === MOST_CAP_RINGS || total / rings <= 0.04 + 1e-12, `${total} rad in ${rings} rings`); }
+    for (const from of [1, 5, MOST_CAP_RINGS]) { const rings = settle(from); assert.ok(rings === MOST_CAP_RINGS || total / rings <= 0.08 + 1e-12, `${total} rad in ${rings} rings`); }
   }
 });

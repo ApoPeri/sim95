@@ -5,8 +5,8 @@ import { BufferAttribute, BufferGeometry, DynamicDrawUsage } from "three";
 
 /** Most rings a cap is cut into. */
 export const MOST_CAP_RINGS = 12;
-/** The widest a cell may be at the centre of its body, rad. Its middle lies 1 part in 5000 of the radius below its corners: caps float twenty times higher. */
-const WIDEST_CELL_RAD = 0.04;
+/** The widest a cell may be at the centre of its body, rad. Its middle lies 1 part in 1250 of the radius below its corners: caps float five times higher. */
+const WIDEST_CELL_RAD = 0.08;
 
 /** Rings for a cap whose widest cell measured `widestRad` when it was cut into `rings`. Fewer only when well within the limit, so that it does not flicker between two numbers. */
 export function ringsFor(rings: number, widestRad: number): number {
