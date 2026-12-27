@@ -5,7 +5,7 @@ import type { NeiModel, NeiRenderOptions } from "../../core/imaging/nei.ts";
 import { groundAnchor } from "../../core/imaging/ground-tile.ts";
 import { type OpticalFrame, type OpticalRenderOptions, opticalViewFromMission, sceneSideFor } from "../../core/imaging/optical.ts";
 import { MAX_SCENE_CELLS, type SceneKind, SCRUB, YARDS } from "../../core/imaging/scene.ts";
-import { sensorGroundView } from "../../core/imaging/sensor-view.ts";
+import { radarLooksAside, radarSideView, sensorGroundView } from "../../core/imaging/sensor-view.ts";
 import { type SpaceLook, spaceLook } from "../../core/imaging/space-view.ts";
 import type { GeodeticPosition, GroundAsset, Mission, Vector3 } from "../../core/types.ts";
 import { format } from "../dom.ts";
@@ -74,7 +74,8 @@ export const WIDEST_BUILT_M = 20_000, WIDEST_PHOTO_M = 2_000_000;
 export function placeOf(mission: Mission, aim: Aim, timeUnixS: number): Place {
   if (aim.targetId.startsWith(BORESIGHT)) {
     if (!aim.satelliteId) throw new Error("Add a satellite first.");
-    const view = sensorGroundView(mission, aim.satelliteId, aim.targetId.slice(BORESIGHT.length) || null, timeUnixS);
+    const sensorId = aim.targetId.slice(BORESIGHT.length) || null, aside = aim.mode === "sar" && radarLooksAside(mission, aim.satelliteId, sensorId, timeUnixS);
+    const view = aside ? radarSideView(mission, aim.satelliteId, timeUnixS) : sensorGroundView(mission, aim.satelliteId, sensorId, timeUnixS);
     if (!view) throw new NoPicture("The sensor points off the Earth at this time.", "Off Earth");
     return { id: aim.targetId, position: view.center, widthM: view.widthM, viewM: view.viewM };
   }
@@ -93,6 +94,8 @@ export function spaceOf(mission: Mission, aim: Aim, timeUnixS: number): SpaceLoo
 
 /** Satellites higher than this get a longer lens and a wider mirror to match, m. */
 const CAMERA_RANGE_M = 1_000_000;
+/** The longest lens and the widest mirror a picture is worked out for: from as far as the Moon it sees coarser. */
+const FINEST_IFOV_RAD = 1e-8, WIDEST_MIRROR_M = 50;
 /** With the Sun lower than this a camera left to itself sets its own exposure, up to so much gain. */
 const NIGHT_GAIN_BELOW_RAD = 10 * DEG_TO_RAD;
 export const NIGHT_GAIN = 5000;
@@ -100,7 +103,7 @@ export const NIGHT_GAIN = 5000;
 export function cameraAt({ settings: given, fit, nightGain }: OpticalShot, { sensorLocalM, illumination }: Pick<OpticalView, "sensorLocalM" | "illumination">): OpticalShot["settings"] {
   const { sunLocal } = illumination, low = sunLocal[2] < Math.hypot(...sunLocal) * Math.sin(NIGHT_GAIN_BELOW_RAD);
   const settings = nightGain && low ? { ...given, sensor: { ...given.sensor, exposure: "auto" as const, maxExposureGain: NIGHT_GAIN } } : given;
-  const growth = fit ? Math.max(1, Math.hypot(...sensorLocalM) / CAMERA_RANGE_M) : 1, { sensor } = settings;
+  const { sensor } = settings, growth = fit ? Math.max(1, Math.min(Math.hypot(...sensorLocalM) / CAMERA_RANGE_M, (sensor?.ifovRad ?? Infinity) / FINEST_IFOV_RAD, WIDEST_MIRROR_M / (sensor?.apertureDiameterM ?? 0.01))) : 1;
   return growth === 1 || !sensor ? settings : { ...settings, sensor: { ...sensor, ...(sensor.ifovRad ? { ifovRad: sensor.ifovRad / growth } : {}), ...(sensor.apertureDiameterM ? { apertureDiameterM: sensor.apertureDiameterM * growth } : {}) } };
 }
 

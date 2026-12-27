@@ -50,6 +50,38 @@ export function sensorGroundView(mission: Mission, satelliteId: string, sensorId
   return reach > 0 ? { center: ground(hit), widthM: Math.min(2 * reach, 2 * WGS84_SEMI_MAJOR_AXIS_M), viewM: { widthM: 2 * rangeM * wide, heightM: 2 * rangeM * tall } } : { center: ground(hit), widthM: null, viewM: null };
 }
 
+/** Angle from the vertical at which a radar with nothing else to look at sees the ground. */
+export const RADAR_INCIDENCE_RAD = 35 * Math.PI / 180;
+/** A sensor set to point within this of straight down has no side a radar could look to. */
+const DOWN_RAD = 5 * Math.PI / 180;
+
+/**
+ * Whether a radar here must look to the side of where the sensor points (straight down for
+ * sensorId null): range tells nothing apart straight below. One that tracks, scans or slews keeps
+ * its own pointing, so its picture does not jump as it passes overhead.
+ */
+export function radarLooksAside(mission: Mission, satelliteId: string, sensorId: string | null, timeUnixS: number): boolean {
+  const satellite = mission.satellites.find(asset => asset.id === satelliteId);
+  if (!satellite || sensorId === null) return true;
+  const sensor = mountedSensors(satellite).find(item => item.id === sensorId);
+  if (!sensor || sensor.slew?.length || !["nadir", "fixed", "custom"].includes(sensor.pointing.mode)) return false;
+  const state = propagateSatellite(satellite, timeUnixS), { z } = sensorBasis(sensor, state, missionTargetResolver(mission));
+  return -dot(z, state.positionM) / magnitude(state.positionM) > Math.cos(DOWN_RAD);
+}
+
+/** The ground a side-looking radar images: right of the track, at RADAR_INCIDENCE_RAD from any height. */
+export function radarSideView(mission: Mission, satelliteId: string, timeUnixS: number): SensorGroundView {
+  const satellite = mission.satellites.find(asset => asset.id === satelliteId);
+  if (!satellite) throw new RangeError(`Unknown satellite: ${satelliteId}`);
+  if (satellite.centralBody === "moon") throw new RangeError(`${satellite.name} orbits the Moon; synthetic imagery is of Earth targets`);
+  const { positionM, velocityMps } = propagateSatellite(satellite, timeUnixS), radiusM = magnitude(positionM), up = scale(positionM, 1 / radiusM);
+  const side = cross(velocityMps, up), wide = magnitude(side), right = wide > 0 ? scale(side, 1 / wide) : cross(up, Math.abs(up[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]);
+  // About the Earth's centre: what is left of the incidence once the look angle at the satellite is taken off.
+  const turn = RADAR_INCIDENCE_RAD - Math.asin(Math.min(1, WGS84_SEMI_MAJOR_AXIS_M / radiusM) * Math.sin(RADAR_INCIDENCE_RAD));
+  const { latitudeRad, longitudeRad } = ecefToGeodetic(eciVectorToEcef(scale(add(scale(up, Math.cos(turn)), scale(right, Math.sin(turn))), WGS84_SEMI_MAJOR_AXIS_M), timeUnixS));
+  return { center: { latitudeRad, longitudeRad, heightM: 0 }, widthM: null, viewM: null };
+}
+
 /** Half the widest field of view a flat picture is drawn of: the whole Earth from any height above 100 km. The sensor itself may see more. */
 export const WIDEST_RAD = 80 * Math.PI / 180;
 /** Points round one loop of a sensor's edge. */

@@ -34,6 +34,24 @@ test("optical and radar images render without asking any other site", async ({ p
   expect(elsewhere).toEqual([]);
 });
 
+test("the radar tab makes a picture at once, and one it cannot make does not leave the camera's in its place", async ({ page }) => {
+  await openImaging(page);
+  await page.locator("#img-target").selectOption({ label: "Nadir" });
+  await expect(page.locator("#img-status")).toContainText("GSD", { timeout: 20_000 });
+  await expect.poll(() => tones(page), { timeout: 20_000 }).toBeGreaterThan(60);
+  // Too little bandwidth to tell anything apart in so narrow a scene.
+  const set = (id: string, to: string) => page.locator(id).evaluate((field: HTMLInputElement, value) => { field.value = value; field.dispatchEvent(new Event("change", { bubbles: true })); }, to);
+  await set("#img-size", "200");
+  await set("#img-sar-bw", "5");
+  await page.locator("#img-tab-sar").click();
+  await expect(page.locator("#img-status")).toContainText("too coarse", { timeout: 20_000 });
+  expect(await tones(page)).toBe(1);
+  await expect(page.locator("#img-target option:checked")).toHaveText("To the side");
+  await set("#img-sar-bw", "150");
+  await expect(page.locator("#img-status")).toContainText("NESZ", { timeout: 20_000 });
+  expect(await tones(page)).toBeGreaterThan(60);
+});
+
 test("a real map is fetched for any place, credited, and its absence explained", async ({ page }) => {
   let up = true;
   const tile = Buffer.from(encodeVectorTile([

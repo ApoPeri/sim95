@@ -92,7 +92,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   };
   const populateTargets = (): void => {
     const stations = earthStations(), satellite = earthSatellites().find(item => item.id === imagingSatelliteId());
-    const views = satellite ? (satellite.sensors.length > 0 ? satellite.sensors.map(sensor => ({ id: `${BORESIGHT}${sensor.id}`, name: satellite.sensors.length > 1 ? `Boresight: ${sensor.name}` : "Sensor boresight" })) : [{ id: BORESIGHT, name: "Nadir" }]) : [];
+    const views = satellite ? (satellite.sensors.length > 0 ? satellite.sensors.map(sensor => ({ id: `${BORESIGHT}${sensor.id}`, name: satellite.sensors.length > 1 ? `Boresight: ${sensor.name}` : "Sensor boresight" })) : [{ id: BORESIGHT, name: mode === "sar" ? "To the side" : "Nadir" }]) : [];
     const rows = [...stations, ...views, { id: ANY_PLACE, name: "Latitude, longitude..." }], was = select("img-target").value;
     // A sensor of the satellite before becomes one of this satellite's.
     const kept = was.startsWith(BORESIGHT) && !rows.some(row => row.id === was) ? views[0]?.id ?? "" : was;
@@ -452,7 +452,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const sees = whole ? `Sensor sees ${format(whole / 1000, 1)}${framed ? ` × ${format(own.heightM / 1000, 1)}` : ""} km${whole > shownM * 1.02 ? `: the middle ${format(shownM / 1000, 1)} km shown` : ""}` : "";
     status([
       `${utc(time).slice(0, 19)}Z  ${image.lighting.toUpperCase()}${sun ? "  (Sun overridden)" : ""}`,
-      `Sun   el ${deg(g.sunElevationRad)}°  az ${deg(g.sunAzimuthRad, 0)}°   shadow of 10 m: ${Number.isFinite(g.shadowLengthPer10mM) ? `${format(g.shadowLengthPer10mM, 1)} m` : "none (Sun down)"}`,
+      `Sun   el ${deg(g.sunElevationRad)}°  az ${deg(g.sunAzimuthRad, 0)}°   shadow of 10 m: ${g.shadowLengthPer10mM < 1e4 ? `${format(g.shadowLengthPer10mM, 1)} m` : Number.isFinite(g.shadowLengthPer10mM) ? "over 10 km" : "none (Sun down)"}`,
       `View  zenith ${deg(g.viewZenithRad)}°  az ${deg(g.viewAzimuthRad, 0)}°  range ${km(g.rangeM)} km   ${framed ? `as the camera sees it, up is ${deg((g.viewAzimuthRad + Math.PI) % (2 * Math.PI), 0)}°` : `north up, lean of 10 m: ${format(g.reliefDisplacementPer10mM, 1)} m`}`,
       `GSD ${format(g.gsdM, 2)} m  pixel ${format(image.pixelM, 2)} m${g.sceneLimited ? "  (finer than the scene's cells)" : ""}   phase ${deg(g.phaseAngleRad, 0)}°  glint ${deg(g.glintAngleRad, 0)}°`,
       g.moonElevationRad !== null ? `Moon  el ${deg(g.moonElevationRad)}°  ${format((g.moonIlluminatedFraction ?? 0) * 100, 0)}% lit` : "",
@@ -660,6 +660,8 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   const seekPass = (): void => { seek = true; sought = false; };
   // A jump stops the clock, so the window's picture stays that of the pass.
   let held = false;
+  /** The tab whose picture is showing. */
+  let pictured: Mode | null = null;
   const jump = (timeUnixS: number): void => { held ||= context.clockRunning(); context.setSimulationTime(timeUnixS); };
   const run = async (video = false): Promise<void> => {
     if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
@@ -678,6 +680,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
         status("Rendering…");
         try {
           if (videoNow) await renderClip(); else if (rendered === "optical") await renderOpticalImage(); else if (rendered === "sar") await renderSarImage(); else await renderNeiImage();
+          pictured = rendered;
           if (moved.timeUnixS === context.getTimeUnixS() && !videoNow) status(`${moved.note}\n${report.full}`, `${moved.note}\n${report.plain}`);
         } catch (error) {
           if (context.signal.aborted) return;
@@ -691,6 +694,8 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
             continue;
           }
           status(errorText(error));
+          // Another tab's picture is not what this one failed to make.
+          if (pictured !== rendered) { const canvas = element<HTMLCanvasElement>("img-canvas"); canvas.getContext("2d")!.clearRect(0, 0, canvas.width, canvas.height); pictured = null; }
         }
         // The tab changed meanwhile: show that sensor's picture, not this one.
         if (mode !== rendered) setMode(mode);

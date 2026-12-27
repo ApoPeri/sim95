@@ -252,7 +252,7 @@ function pairModel(scene: SyntheticScene, options: SarCollectionOptions, receive
   const deltaKappa = 2 * Math.PI * tx.bandwidthHz / SPEED_OF_LIGHT_M_S;
   const uGround = Math.hypot(u[0], u[1]);
   const wGround = Math.hypot(w[0], w[1]);
-  if (uGround < 1e-6) throw new RangeError(`${receiver.track.name}: transmitter and receiver straddle the zenith symmetrically; the pair has no ground range resolution`);
+  if (uGround < 1e-6) throw new RangeError(monostatic ? `${receiver.track.name} is straight overhead, where a radar cannot tell near from far. Pick another target or time.` : `${receiver.track.name} and the transmitter are evenly to either side of straight up, where a radar cannot tell near from far. Pick another receiver, target or time.`);
   if (wGround < 1e-9) throw new RangeError(`${receiver.track.name}: the pair's geometry does not turn during the aperture, so it has no Doppler resolution`);
   const requested = options.crossRangeResolutionM ?? 1;
   const maxAperture = options.maxApertureS ?? 60;

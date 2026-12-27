@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { eciToEcef } from "../../src/core/frames/frames.ts";
 import { ecefToGeodetic, geodeticToEcef } from "../../src/core/frames/geodesy.ts";
-import { sensorGroundView } from "../../src/core/imaging/sensor-view.ts";
+import { cameraAt, placeOf, BORESIGHT, type Aim, type OpticalShot } from "../../src/app/imaging/shot.ts";
+import { RADAR_INCIDENCE_RAD, radarLooksAside, radarSideView, sensorGroundView } from "../../src/core/imaging/sensor-view.ts";
 import { propagateSatellite } from "../../src/core/propagation/orbit.ts";
 import type { Mission, Sensor } from "../../src/core/types.ts";
 
@@ -34,4 +35,32 @@ test("what a sensor sees is its own cone or rectangle, whatever the ground does 
     assert.ok(view.widthM! >= 0.99 * cone, "the footprint is at least as wide");
   }
   assert.equal(sensorGroundView(base, satellite.id, null, time)!.viewM, null);
+});
+
+test("a radar with nothing to look at but straight down looks to the right of its track, and any other pointing is kept", () => {
+  const high = { ...satellite, id: "high", orbit: { ...satellite.orbit!, semiMajorAxisM: 42_164_000 } }, mission = { ...base, satellites: [satellite, high] };
+  for (const { id } of mission.satellites) {
+    const state = propagateSatellite(mission.satellites.find(item => item.id === id)!, time), at = eciToEcef(state).positionM, { center } = radarSideView(mission, id, time), ground = geodeticToEcef(center);
+    const line = at.map((value, axis) => value - ground[axis]!), up = [Math.cos(center.latitudeRad) * Math.cos(center.longitudeRad), Math.cos(center.latitudeRad) * Math.sin(center.longitudeRad), Math.sin(center.latitudeRad)];
+    const incidence = Math.acos(line.reduce((sum, value, axis) => sum + value * up[axis]!, 0) / Math.hypot(...line));
+    assert.ok(Math.abs(incidence - RADAR_INCIDENCE_RAD) < 0.5 * DEG, `${id} ${incidence / DEG}`);
+    // Right of the track: against the orbit's normal.
+    const after = eciToEcef(propagateSatellite(mission.satellites.find(item => item.id === id)!, time + 1)).positionM, normal = [at[1] * after[2] - at[2] * after[1], at[2] * after[0] - at[0] * after[2], at[0] * after[1] - at[1] * after[0]];
+    if (id === satellite.id) assert.ok(ground.reduce((sum, value, axis) => sum + value * normal[axis]!, 0) < 0);
+  }
+  const aside = (pointing: Sensor["pointing"], extra = {}) => { const made = withSensor(pointing); return radarLooksAside({ ...made, satellites: [{ ...made.satellites[0]!, sensors: [{ ...made.satellites[0]!.sensors[0]!, ...extra }] }] }, satellite.id, "cam", time); };
+  assert.ok(aside({ mode: "nadir" }) && aside({ mode: "custom", offNadirRad: 0, azimuthRad: 0 }) && radarLooksAside(base, satellite.id, null, time));
+  assert.ok(!aside({ mode: "custom", offNadirRad: 30 * DEG, azimuthRad: 0 }) && !aside({ mode: "nadir" }, { slew: [{ timeS: 0, pointing: { mode: "nadir" } }] }));
+  // Only the radar: a camera still looks straight down.
+  const aim = { targetId: BORESIGHT, satelliteId: satellite.id, satelliteName: "", targetName: "", place: "", sizeM: 800, sensorFov: false } as unknown as Aim;
+  assert.deepEqual(placeOf(base, { ...aim, mode: "sar" }, time).position, radarSideView(base, satellite.id, time).center);
+  assert.deepEqual(placeOf(base, { ...aim, mode: "optical" }, time).position, sensorGroundView(base, satellite.id, null, time)!.center);
+});
+
+test("a camera as far as the Moon keeps to lenses and mirrors that a picture can be worked out for", () => {
+  const shot = { settings: { sensor: { ifovRad: 1e-6, apertureDiameterM: 0.5 } }, fit: true, nightGain: false } as unknown as OpticalShot;
+  const at = (rangeM: number) => cameraAt(shot, { sensorLocalM: [0, 0, rangeM], illumination: { sunLocal: [0, 0, 1] } } as unknown as Parameters<typeof cameraAt>[1]).sensor!;
+  assert.deepEqual([at(5e5).ifovRad, at(5e5).apertureDiameterM], [1e-6, 0.5]);
+  assert.ok(Math.abs(at(1e7).ifovRad! / 1e-7 - 1) < 1e-9 && Math.abs(at(1e7).apertureDiameterM! / 5 - 1) < 1e-9);
+  assert.ok(at(3.8e8).ifovRad! >= 1e-8 && at(3.8e8).apertureDiameterM! <= 50);
 });
