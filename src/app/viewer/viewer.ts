@@ -1049,6 +1049,9 @@ export class OrbitViewer {
       this.globe.material = material;
       previous.dispose();
     }
+    // The programs of what is still hidden, which the graphics card makes in its own time: left to
+    // their first use, each held up the frame that needed it.
+    if (!this.renderer.getContext().isContextLost()) this.renderer.compile(this.scene, this.camera);
   }
 
   /** Builds the cloud shell; called the first time clouds are shown, since the map is 11 MB. */

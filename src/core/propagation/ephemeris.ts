@@ -73,6 +73,9 @@ function segmentIndex(points: readonly (readonly number[])[], t: number): number
   return low;
 }
 
+/** (t − tₙ) / (tⱼ − tₙ) for each of the rows interpolated over: degree + 1 at most. */
+const ratios = new Float64Array(16);
+
 /** Interpolated state in the table's own frame, at t seconds after the table epoch (inside the table). */
 function interpolate(ephemeris: SatelliteEphemeris, t: number): { positionM: Vector3; velocityMps: Vector3 } {
   const points = ephemeris.points;
@@ -97,29 +100,25 @@ function interpolate(ephemeris: SatelliteEphemeris, t: number): { positionM: Vec
   // Lagrange over the degree+1 rows nearest t, with its derivative for velocity.
   const count = Math.min(points.length, (ephemeris.degree ?? 7) + 1);
   const first = Math.max(0, Math.min(points.length - count, index - Math.floor((count - 1) / 2)));
-  const position = [0, 0, 0], velocity = [0, 0, 0];
+  let x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0;
   for (let j = 0; j < count; j += 1) {
-    const tj = points[first + j]![0]!;
+    const row = points[first + j]!, tj = row[0]!;
     let weight = 1, derivative = 0;
     for (let m = 0; m < count; m += 1) {
       if (m === j) continue;
       const tm = points[first + m]![0]!;
-      weight *= (t - tm) / (tj - tm);
+      weight *= ratios[m] = (t - tm) / (tj - tm);
     }
     for (let m = 0; m < count; m += 1) {
       if (m === j) continue;
       let term = 1 / (tj - points[first + m]![0]!);
-      for (let n = 0; n < count; n += 1) {
-        if (n === j || n === m) continue;
-        const tn = points[first + n]![0]!;
-        term *= (t - tn) / (tj - tn);
-      }
+      for (let n = 0; n < count; n += 1) if (n !== j && n !== m) term *= ratios[n]!;
       derivative += term;
     }
-    const row = points[first + j]!;
-    for (let k = 0; k < 3; k += 1) { position[k]! += weight * row[k + 1]!; velocity[k]! += derivative * row[k + 1]!; }
+    x += weight * row[1]!; y += weight * row[2]!; z += weight * row[3]!;
+    vx += derivative * row[1]!; vy += derivative * row[2]!; vz += derivative * row[3]!;
   }
-  return { positionM: position as unknown as Vector3, velocityMps: velocity as unknown as Vector3 };
+  return { positionM: [x, y, z], velocityMps: [vx, vy, vz] };
 }
 
 /** The satellite's ECI state at a time, from its table (see the notes at the top of this file). */
