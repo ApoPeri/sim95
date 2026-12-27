@@ -94,3 +94,17 @@ test("a table-driven path is refined where it bends", () => {
   assert.ok(run.params.length > 200, `${run.params.length} points`);
   for (let k = 1; k < run.params.length; k += 1) assert.ok(run.params[k]! > run.params[k - 1]!);
 });
+
+test("an orbit put in another's place leaves the buffer as if it had been there from the start", () => {
+  const orbit = (semiMajorAxisM: number, raanRad: number) => ({ kind: "kepler", basis: keplerBasis({ semiMajorAxisM, eccentricity: 0.1, inclinationRad: 1, raanRad, argumentOfPeriapsisRad: 0.3 }), samples: 64 }) as const;
+  const [a, b, c, other] = [orbit(7e6, 0), orbit(8e6, 1), orbit(9e6, 2), orbit(2e7, 3)] as const, curves = new OrbitCurves([a, b, c]), fresh = new OrbitCurves([a, other, c]);
+  assert.deepEqual(curves.replace(1, other), { from: 128, count: 128 });
+  assert.deepEqual(curves.positions, fresh.positions);
+  assert.deepEqual(curves.sags, fresh.sags);
+  const near = (from: OrbitCurves): unknown[] => { const runs: unknown[] = []; from.source([other.basis.c[0] + other.basis.a[0], other.basis.c[1] + other.basis.a[1], other.basis.c[2] + other.basis.a[2]], 1000, (run, first, last) => runs.push([run.colorVertex, first, last, ...Array.from(run.points)])); return runs; };
+  assert.ok(near(fresh).length > 0);
+  assert.deepEqual(near(curves), near(fresh));
+  // Another number of points does not fit.
+  assert.equal(curves.replace(1, { ...other, samples: 32 }), null);
+  assert.equal(curves.replace(3, other), null);
+});

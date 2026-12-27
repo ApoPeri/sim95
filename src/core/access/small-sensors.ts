@@ -51,8 +51,8 @@ export function findSmallSensors(mission: Mission, stepS: number, gridStepRad: n
   try { snapshot = simulateMission(mission, mission.epochUnixS); } catch { return []; }
   const cellKm = gridStepRad * EARTH_RADIUS_M / 1000;
   const findings: SmallSensorFinding[] = [];
-  for (const satellite of mission.satellites) {
-    const state = snapshot.satellites.find(item => item.id === satellite.id)?.eci;
+  for (const [index, satellite] of mission.satellites.entries()) {
+    const state = snapshot.satellites[index]?.eci;
     if (!state || satellite.sensors.length === 0) continue;
     const radiusM = magnitude(state.positionM);
     // Coverage is of the Earth: a satellite far out (near the Moon) is not an Earth imager.

@@ -339,6 +339,73 @@ function populateConstellationNetwork(network: ConstellationNetwork): void {
   select("prop-const-store-forward-objective").value = network.storeForward.objective;
 }
 
+interface TreeRow {
+  readonly label: string; readonly key: string; readonly type: string; readonly parentId: string;
+  readonly branch: boolean; readonly isOpen: boolean; readonly active: boolean;
+  readonly icon: string; readonly tint: string; readonly children: readonly TreeRow[];
+}
+/** What each row on the page shows. */
+const shownRows = new WeakMap<Element, TreeRow>();
+const sameRow = (a: TreeRow, b: TreeRow): boolean => a.key === b.key && a.type === b.type && a.parentId === b.parentId;
+
+function newRow(row: TreeRow): HTMLElement {
+  const wrapper = document.createElement("div"), item = document.createElement("div"), expander = document.createElement("span"), icon = document.createElement("span"), children = document.createElement("div");
+  item.className = "tree-item";
+  item.tabIndex = 0;
+  item.dataset.id = item.dataset.key = row.key;
+  item.dataset.type = row.type;
+  // Constellations and satellites can be dragged onto Earth, the Moon or a constellation.
+  if (row.type === "constellation" || row.type === "satellite") item.draggable = true;
+  if (row.parentId) item.dataset.parentId = row.parentId;
+  item.setAttribute("role", "treeitem");
+  expander.className = "tree-expander";
+  icon.className = "tree-icon";
+  children.className = "tree-children";
+  children.setAttribute("role", "group");
+  item.append(expander, icon, document.createTextNode(""));
+  wrapper.append(item, children);
+  return wrapper;
+}
+
+/** Makes `parent` hold `rows`, keeping the rows it has and changing only what they show: a large tree is slow to build. */
+function showRows(parent: Element, rows: readonly TreeRow[]): void {
+  let node = parent.firstElementChild;
+  // The rows there already come in the same order nearly always, so the ones between are gone.
+  const wanted = new Set(rows.map(row => `${row.type} ${row.parentId} ${row.key}`));
+  for (const row of rows) {
+    let shown = node && shownRows.get(node);
+    while (node && (!shown || (!sameRow(shown, row) && !wanted.has(`${shown.type} ${shown.parentId} ${shown.key}`)))) {
+      const next: Element | null = node.nextElementSibling;
+      node.remove();
+      node = next;
+      shown = node && shownRows.get(node);
+    }
+    if (!node || !shown || !sameRow(shown, row)) {
+      const made = newRow(row);
+      parent.insertBefore(made, node);
+      showRow(made, row, undefined);
+    } else {
+      showRow(node, row, shown);
+      node = node.nextElementSibling;
+    }
+  }
+  while (node) { const next: Element | null = node.nextElementSibling; node.remove(); node = next; }
+}
+function showRow(wrapper: Element, row: TreeRow, before: TreeRow | undefined): void {
+  const item = wrapper.firstElementChild as HTMLElement, children = wrapper.lastElementChild!, icon = item.children[1] as HTMLElement;
+  if (row.active !== before?.active) { item.classList.toggle("selected", row.active); item.setAttribute("aria-selected", String(row.active)); }
+  if (row.branch !== before?.branch || row.isOpen !== before.isOpen) {
+    children.classList.toggle("expanded", row.isOpen);
+    if (row.branch) item.setAttribute("aria-expanded", String(row.isOpen)); else item.removeAttribute("aria-expanded");
+    item.firstElementChild!.textContent = !row.branch ? "" : row.isOpen ? "−" : "+";
+  }
+  if (row.icon !== before?.icon) icon.innerHTML = row.icon;
+  if (row.tint !== (before?.tint ?? "")) icon.style.color = row.tint;
+  if (row.label !== before?.label) item.lastChild!.nodeValue = row.label;
+  if (row.children.length > 0 || children.firstElementChild) showRows(children, row.children);
+  shownRows.set(wrapper, row);
+}
+
 export function initClassicDesign(context: ClassicContext): void {
   if (context.signal.aborted) return;
   const events = { signal: context.signal };
@@ -493,44 +560,15 @@ export function initClassicDesign(context: ClassicContext): void {
   }
   function renderTree(): void {
     const mission = context.getMission();
-    const fragment = document.createDocumentFragment();
+    const rows: TreeRow[] = [];
     const query = search.value.trim().toLowerCase();
     searchStatus.hidden = !query;
-    function row(parent: Node, label: string, key: string, value: TreeSelection, branch = false, open = true, symbol?: string, tint?: string): HTMLElement {
-      const wrapper = document.createElement("div");
-      const item = document.createElement("div");
-      item.className = "tree-item";
-      item.tabIndex = 0;
-      item.dataset.id = value?.id ?? key;
-      item.dataset.type = value?.type ?? "root";
-      // Constellations and satellites can be dragged onto Earth, the Moon or a constellation.
-      if (value?.type === "constellation" || value?.type === "satellite") item.draggable = true;
-      item.dataset.key = key;
-      if (value?.parentId) item.dataset.parentId = value.parentId;
-      item.setAttribute("role", "treeitem");
+    function row(parent: TreeRow[], label: string, key: string, value: TreeSelection, branch = false, open = true, symbol?: string, tint?: string): TreeRow[] {
+      const isOpen = branch && (expanded.get(key) ?? open), children: TreeRow[] = [];
       const active = allSelected ? value !== null : value !== null && selected?.type === value.type && selected.id === value.id;
-      item.classList.toggle("selected", active);
-      item.setAttribute("aria-selected", String(active));
-      const expander = document.createElement("span");
-      expander.className = "tree-expander";
-      const children = document.createElement("div");
-      children.className = "tree-children";
-      children.setAttribute("role", "group");
-      if (branch) {
-        const isOpen = expanded.get(key) ?? open;
-        children.classList.toggle("expanded", isOpen);
-        item.setAttribute("aria-expanded", String(isOpen));
-        expander.textContent = isOpen ? "−" : "+";
-      }
-      const icon = document.createElement("span");
-      icon.className = "tree-icon";
-      const showOpen = branch && (expanded.get(key) ?? open);
-      icon.innerHTML = symbol ?? (value ? (value.type === "mover" ? moverIcon(undefined) : TREE_ICONS[value.type]) : key === "earth" ? TREE_ICONS.earth
-        : key === "moon" ? TREE_ICONS.moon : showOpen ? TREE_ICONS.folderOpen : TREE_ICONS.folder);
-      if (tint) icon.style.color = tint;
-      item.append(expander, icon, document.createTextNode(label));
-      wrapper.append(item, children);
-      parent.appendChild(wrapper);
+      const icon = symbol ?? (value ? (value.type === "mover" ? moverIcon(undefined) : TREE_ICONS[value.type]) : key === "earth" ? TREE_ICONS.earth
+        : key === "moon" ? TREE_ICONS.moon : isOpen ? TREE_ICONS.folderOpen : TREE_ICONS.folder);
+      parent.push({ label, key, type: value?.type ?? "root", parentId: value?.parentId ?? "", branch, isOpen, active, icon, tint: tint ?? "", children });
       return children;
     }
     if (query) {
@@ -540,7 +578,7 @@ export function initClassicDesign(context: ClassicContext): void {
         if (!asset.name.toLowerCase().includes(query) && !asset.id.toLowerCase().includes(query)) return;
         if (++count > 100) return;
         const label = parent ? `${parent.name} / ${asset.name}` : asset.name;
-        row(fragment, label, asset.id, { type, id: asset.id, ...(parent ? { parentId: parent.id } : {}) });
+        row(rows, label, asset.id, { type, id: asset.id, ...(parent ? { parentId: parent.id } : {}) });
       };
       for (const group of mission.groups) match(group, "constellation");
       for (const asset of mission.satellites) {
@@ -550,15 +588,15 @@ export function initClassicDesign(context: ClassicContext): void {
       for (const station of mission.stations) match(station, "target");
       for (const mover of mission.movers ?? []) match(mover, "mover");
       searchStatus.textContent = count > 100 ? `First 100 of ${count}` : count ? `${count} found` : "No matches";
-      tree.replaceChildren(fragment);
+      showRows(tree, rows);
       return;
     }
-    function satelliteRow(parent: Node, asset: SatelliteAsset): void {
+    function satelliteRow(parent: TreeRow[], asset: SatelliteAsset): void {
       const children = row(parent, asset.name, asset.id, { type: "satellite", id: asset.id }, asset.sensors.length > 0, false);
       for (const payload of asset.sensors) row(children, payload.name, payload.id, { type: "sensor", id: payload.id, parentId: asset.id });
     }
-    row(fragment, "Earth", "earth", null);
-    function constellationRow(parent: Node, asset: ConstellationGroup): void {
+    row(rows, "Earth", "earth", null);
+    function constellationRow(parent: TreeRow[], asset: ConstellationGroup): void {
       const members = mission.satellites.filter(item => item.groupId === asset.id);
       const points = asset.megaconstellation;
       const label = points ? `${asset.name} (${megaconstellationCount(points).toLocaleString("en-US")} points)` : asset.name;
@@ -573,21 +611,21 @@ export function initClassicDesign(context: ClassicContext): void {
     const lunarGroupIds = new Set(lunarGroups.map(asset => asset.id));
     const lunar = mission.satellites.filter(asset => asset.groupId === null && satelliteBody(asset) === "moon");
     const orbiting = lunar.length + mission.satellites.filter(asset => asset.groupId !== null && lunarGroupIds.has(asset.groupId)).length;
-    const moon = row(fragment, orbiting ? `Moon (${orbiting} orbiting)` : "Moon", "moon", null, lunarGroups.length + lunar.length > 0);
+    const moon = row(rows, orbiting ? `Moon (${orbiting} orbiting)` : "Moon", "moon", null, lunarGroups.length + lunar.length > 0);
     for (const asset of lunarGroups) constellationRow(moon, asset);
     for (const member of lunar) satelliteRow(moon, member);
-    const constellations = row(fragment, "Constellations", "root-const", null, true);
+    const constellations = row(rows, "Constellations", "root-const", null, true);
     for (const asset of mission.groups) if (!lunarGroupIds.has(asset.id)) constellationRow(constellations, asset);
     const ungrouped = mission.satellites.filter(asset => asset.groupId === null && satelliteBody(asset) !== "moon");
     if (ungrouped.length) {
       const children = row(constellations, "Ungrouped Satellites", "root-ungrouped", null, true);
       for (const member of ungrouped) satelliteRow(children, member);
     }
-    const targets = row(fragment, "Ground Targets", "root-targets", null, true);
+    const targets = row(rows, "Ground Targets", "root-targets", null, true);
     for (const asset of mission.stations) row(targets, asset.name, asset.id, { type: "target", id: asset.id });
-    const movers = row(fragment, "Movers", "root-movers", null, true);
+    const movers = row(rows, "Movers", "root-movers", null, true);
     for (const asset of mission.movers ?? []) row(movers, asset.name, asset.id, { type: "mover", id: asset.id }, false, true, moverIcon(asset.type));
-    tree.replaceChildren(fragment);
+    showRows(tree, rows);
   }
   function sensorFields(): void {
     visible("sensor-rect-group", select("prop-sensor-shape").value === "rect");

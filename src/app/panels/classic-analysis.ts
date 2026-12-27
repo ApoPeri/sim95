@@ -278,6 +278,8 @@ export function initClassicAnalysis(context: ClassicContext): void {
 
   const pickerGroups = [["satellite", "Satellites"], ["station", "Ground Targets"], ["mover", "Movers"]] as const;
   const pickerSelections = { observer: new Set<string>(), target: new Set<string>() };
+  /** What each picker lists. */
+  const pickerShows = { observer: "", target: "" };
   function renderPicker(role: "observer" | "target"): void {
     const mission = context.getMission();
     const picker = element(`analysis-${role}-picker`);
@@ -285,6 +287,9 @@ export function initClassicAnalysis(context: ClassicContext): void {
     const pool: Record<ContactTargetKind, { id: string; name: string }[]> = role === "observer"
       ? { satellite: mission.satellites.filter(asset => asset.sensors.length > 0), station: [], mover: [] }
       : { satellite: [...mission.satellites], station: [...mission.stations], mover: [...(mission.movers ?? [])] };
+    const shows = JSON.stringify(pickerGroups.map(([kind]) => pool[kind].map(asset => [asset.id, asset.name])));
+    if (shows === pickerShows[role]) return;
+    pickerShows[role] = shows;
     const valid = new Set(pickerGroups.flatMap(([kind]) => pool[kind].map(asset => `${kind}:${asset.id}`)));
     for (const key of [...selected]) if (!valid.has(key)) selected.delete(key);
     const updateCount = (): void => text(`analysis-${role}-count`, selected.size ? `(${selected.size})` : valid.size ? "(all)" : "");

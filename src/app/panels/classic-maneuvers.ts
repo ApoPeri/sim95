@@ -16,7 +16,7 @@ import { lowThrustGuidance, lunarTransferGuidance, qLawGuidance, type TransferGu
 import { impulsiveReachableDomain, lowThrustReachableDomain, reachableSurfaceTriangles, type ReachableDomain } from "../../core/maneuvers/reachability.ts";
 import type { Maneuver, OrbitalElements, PropulsionSystem, SatelliteAsset, SatelliteBus } from "../../core/types.ts";
 import type { ClassicContext } from "../classic-context.ts";
-import { element, errorText, input, readNumber, readUtc, select } from "../dom.ts";
+import { element, errorText, fillOptions, input, readNumber, readUtc, select } from "../dom.ts";
 import type { OrbitViewer } from "../viewer/viewer.ts";
 import { maneuverOverlays } from "./maneuver-timeline-view.ts";
 import { StripChart, type Strip } from "./strip-chart.ts";
@@ -284,8 +284,9 @@ export function initClassicManeuvers(context: ClassicContext, getViewer: () => O
     const node = select("mnv-target");
     const previous = node.value;
     const others = context.getMission().satellites.filter(item => item.id !== asset.id && !item.tle);
-    node.replaceChildren(...others.map(item => new Option(item.name, item.id)), new Option("Manual elements", "manual"));
-    node.value = [...node.options].some(option => option.value === previous) ? previous : node.options[0]!.value;
+    const offered = [...others, { id: "manual", name: "Manual elements" }];
+    fillOptions(node, offered);
+    node.value = offered.some(item => item.id === previous) ? previous : offered[0]!.id;
   }
 
   function populate(): void {

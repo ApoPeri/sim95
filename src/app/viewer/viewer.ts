@@ -108,7 +108,7 @@ import type { TrailColor } from "./trail-arena.ts";
 import { maneuverTimeline } from "../../core/maneuvers/propulsion.ts";
 import { TrailArena } from "./trail-arena.ts";
 import type { TrailPoint } from "../../core/view/trail-cache.ts";
-import { OrbitCurves, keplerBasis, pathRun } from "./orbit-curves.ts";
+import { type OrbitCurve, OrbitCurves, keplerBasis, pathRun } from "./orbit-curves.ts";
 import { type CurveRun, type CurveSource, SmoothDetail, finiteTangents, hermiteSag, pixelsPerRadian, sagAttribute, smoothUniforms } from "./smooth-lines.ts";
 import { GroundPatch } from "./ground-patch.ts";
 import { vehicleShapeSpanM } from "../../core/spacecraft/vehicle-shape.ts";
@@ -275,6 +275,9 @@ function ephemerisRun(ephemeris: SatelliteEphemeris): ReturnType<typeof pathRun>
   ephemerisRuns.set(ephemeris, run);
   return run;
 }
+const orbitCurve = (satellite: SatelliteAsset): OrbitCurve => satellite.ephemeris
+  ? { kind: "path", run: ephemerisRun(satellite.ephemeris) }
+  : { kind: "kepler", basis: keplerBasis(satellite.orbit), samples: orbitSamples };
 const footprintSamples = 128;
 const SPEED_OF_LIGHT_M_S = 299_792_458;
 const formatKm = (meters: number): string => `${Math.round(meters / 1000).toLocaleString("en-US")} km`;
@@ -330,6 +333,16 @@ function renderPoint(positionM: Vector3): ThreeVector3 {
   return new ThreeVector3(...toRenderCoordinates(positionM));
 }
 
+/** How far along its boresight a cone goes. The longest ray drawn decides: turned off nadir, the far edge runs to the limb or out into space, well past where the boresight lands. */
+function coneReachM(origin: Vector3, basis: ReturnType<typeof sensorBasis>, geometry: Sensor["geometry"], surfaces: SensorSurfaces): number {
+  let reachM = magnitude(subtract(sensorRayEnd(origin, basis.z, surfaces).pointM, origin));
+  for (let index = 0; index < 8; index += 1) {
+    const local = boundaryDirection(geometry, index / 8);
+    const edge = add(add(scale(basis.x, local[0]), scale(basis.y, local[1])), scale(basis.z, local[2]));
+    reachM = Math.max(reachM, magnitude(subtract(sensorRayEnd(origin, edge, surfaces).pointM, origin)) * local[2] / magnitude(local));
+  }
+  return reachM;
+}
 const nearAxis = new ThreeVector3(0, 1, 0);
 const nearApex = new ThreeVector3();
 const nearBase = new ThreeVector3();
@@ -727,6 +740,8 @@ export class OrbitViewer {
   private readonly eciAxes = new Group();
   private readonly ecefAxes = new Group();
   private readonly nameLabels = new Map<string, HTMLSpanElement>();
+  /** What each name label on the page has been given, so that only what differs is written. */
+  private readonly labelsShown = new Map<HTMLSpanElement, readonly [weight: string, transform: string, left: string, top: string]>();
   // Lines never write depth: trails, orbits and the handles' conic often lie within a pixel of each
   // other, and whichever won the depth test would change from pixel to pixel and frame to frame.
   private readonly eciTrail = new LineSegments(createGeometry(2, true, true), new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.65, depthWrite: false }));
@@ -817,7 +832,8 @@ export class OrbitViewer {
   private sensorStyle: SensorStyle = DEFAULT_SENSOR_STYLE;
   private readonly sensorInkColor = new Color();
   private linkStyle: LinkStyle = DEFAULT_LINK_STYLE;
-  private readonly linkInkColor = new Color();
+  /** Link colours as this map draws them, by the colour they have. */
+  private readonly linkInks = new Map<string, Color>();
   private readonly passColor = new Color();
   private readonly moverUp = new ThreeVector3();
   private readonly moverNorth = new ThreeVector3();
@@ -878,7 +894,6 @@ export class OrbitViewer {
   private readonly groundLinkColor = new Color("#dfb49c");
   private readonly linkColor = new Color();
   // Parsed CSS link colours, so a frame with thousands of links does not re-parse strings.
-  private readonly linkColorCache = new Map<string, Color>();
   private readonly chain = new NetworkChainOverlay();
   private maneuverOverlay: ManeuverOverlay | null = null;
   private readonly chainNodes: ChainNode[] = [];
@@ -924,7 +939,8 @@ export class OrbitViewer {
   /** Whether the handles last showed this satellite's orbit as circular (see showsAsCircular). */
   private handleCircular: { satelliteId: string; circular: boolean } | null = null;
   private focusAnimation: { kind: "satellite" | "station" | "mover" | "earth" | "moon"; id: string | null; startMs: number; fromPosition: ThreeVector3; fromTarget: ThreeVector3; distance: number } | null = null;
-  private orbitSignature = "";
+  /** The satellites whose orbits are in the orbit buffer, in order. */
+  private orbitsDrawn: readonly SatelliteAsset[] = [];
   private missionExtent = 0;
   private frameNextMission = false;
   private lastFootprintSatelliteId: string | null = null;
@@ -1207,6 +1223,7 @@ export class OrbitViewer {
     this.ecefTrail.material.color.set(theme === "paper" ? "#b38600" : "#ffff00");
     this.applySensorStyle(style?.sensors ?? DEFAULT_SENSOR_STYLE);
     this.linkStyle = style?.links ?? DEFAULT_LINK_STYLE;
+    this.linkInks.clear();
     this.chain.setStyle(this.linkStyle);
     // Lets the HTML overlays (hop readouts) swap their dark halo for a light one.
     this.container.classList.toggle("light-map", theme === "paper");
@@ -1997,13 +2014,8 @@ export class OrbitViewer {
     this.lastFootprintTimeUnixS = Number.NaN;
     this.footprints.geometry.setDrawRange(0, 0);
     this.links.geometry.setDrawRange(0, 0);
-    const signature = JSON.stringify(mission.satellites.map(({ id, color, orbit, ephemeris }) => ephemeris
-      ? [id, color, ephemeris.frame ?? "ECI", ephemeris.epochUnixS, ephemeris.points.length, ephemeris.points[0], ephemeris.points[ephemeris.points.length - 1]]
-      : [id, color, orbit.semiMajorAxisM, orbit.eccentricity, orbit.inclinationRad, orbit.raanRad, orbit.argumentOfPeriapsisRad]));
-    if (signature !== this.orbitSignature) {
-      this.rebuildOrbits(mission);
-      this.orbitSignature = signature;
-    }
+    if (!this.updateOrbits(mission)) this.rebuildOrbits(mission);
+    this.orbitsDrawn = mission.satellites;
     let extent = 1.2;
     const moonDistanceM = magnitude(moonPositionEciM(mission.epochUnixS));
     for (const satellite of mission.satellites) {
@@ -2025,13 +2037,32 @@ export class OrbitViewer {
     this.controls.update();
   }
 
+  /** Redraws the orbits that changed in their places. False if satellites came, went or need another number of points. */
+  private updateOrbits(mission: Mission): boolean {
+    const curves = this.orbitCurves, drawn = this.orbitsDrawn, geometry = this.orbit.geometry;
+    if (!curves || drawn.length !== mission.satellites.length) return false;
+    const positions = geometry.getAttribute("position") as BufferAttribute, colors = geometry.getAttribute("color") as BufferAttribute, sags = geometry.getAttribute("smoothSag") as BufferAttribute;
+    for (const [index, satellite] of mission.satellites.entries()) {
+      if (satellite === drawn[index]) continue;
+      const written = curves.replace(index, orbitCurve(satellite));
+      if (!written) return false;
+      const { from, count } = written, color = this.satelliteColors.get(satellite.id)!;
+      positions.array.set(curves.positions.subarray(from * 3, (from + count) * 3), from * 3);
+      sags.array.set(curves.sags.subarray(from, from + count), from);
+      for (let vertex = from; vertex < from + count; vertex += 1) colors.setXYZ(vertex, color.r, color.g, color.b);
+      for (const attribute of [positions, colors, sags]) {
+        attribute.addUpdateRange(from * attribute.itemSize, count * attribute.itemSize);
+        attribute.needsUpdate = true;
+      }
+    }
+    return true;
+  }
+
   private rebuildOrbits(mission: Mission): void {
     // Keplerian orbits are the exact ellipse, sampled in eccentric anomaly; a table-driven
     // satellite draws the path it actually flies, end to end. Either way the stretch by the
     // camera is redrawn smooth (orbit-curves.ts).
-    const curves = new OrbitCurves(mission.satellites.map(satellite => satellite.ephemeris
-      ? { kind: "path" as const, run: ephemerisRun(satellite.ephemeris) }
-      : { kind: "kepler" as const, basis: keplerBasis(satellite.orbit), samples: orbitSamples }));
+    const curves = new OrbitCurves(mission.satellites.map(orbitCurve));
     const geometry = createGeometry(curves.vertices, true, false);
     (geometry.getAttribute("position") as BufferAttribute).array.set(curves.positions.subarray(0, curves.vertices * 3));
     geometry.setAttribute("smoothSag", new BufferAttribute(curves.sags.slice(0, Math.max(2, curves.vertices)), 1));
@@ -2753,12 +2784,13 @@ export class OrbitViewer {
     tooltip.style.top = `${Math.min(top, containerBounds.height - tooltip.offsetHeight - 4)}px`;
   }
 
-  private cachedLinkColor(css: string): Color {
-    let color = this.linkColorCache.get(css);
+  private linkInk(edge: NetworkEdge): Color {
+    const key = edge.color || edge.kind;
+    let color = this.linkInks.get(key);
     if (!color) {
-      color = this.linkColor.clone().set(css);
-      if (this.linkColorCache.size > 256) this.linkColorCache.clear();
-      this.linkColorCache.set(css, color);
+      color = inkColor(edge.color ? this.linkColor.clone().set(edge.color) : edge.kind === "space" ? this.spaceLinkColor : this.groundLinkColor, this.linkStyle, new Color());
+      if (this.linkInks.size > 256) this.linkInks.clear();
+      this.linkInks.set(key, color);
     }
     return color;
   }
@@ -2774,7 +2806,7 @@ export class OrbitViewer {
       const from = this.endpoints.get(edge.fromId);
       const to = this.endpoints.get(edge.toId);
       if (!from || !to) continue;
-      const color = inkColor(edge.color ? this.cachedLinkColor(edge.color) : edge.kind === "space" ? this.spaceLinkColor : this.groundLinkColor, this.linkStyle, this.linkInkColor);
+      const color = this.linkInk(edge);
       writeRenderPoint(positions, vertex, from);
       writeRenderPoint(positions, vertex + 1, to);
       colors.setXYZ(vertex, color.r, color.g, color.b);
@@ -3244,6 +3276,10 @@ export class OrbitViewer {
   private readonly capPoints = new Float64Array((MOST_CAP_RINGS + 1) * sensorSamples * 3);
   private readonly capBodies = new Uint8Array((MOST_CAP_RINGS + 1) * sensorSamples);
   private readonly capLayout = new CapLayout(sensorSamples);
+  /** What the near plane needs of each cone, while `conesOf` stays the moment shown. */
+  private readonly cones = new Map<Sensor, { readonly basis: ReturnType<typeof sensorBasis>; readonly surfaces: SensorSurfaces; readonly halfAngle: number; reachM: number | null }>();
+  private conesOf: MissionSnapshot | null = null;
+  private conesMoon = false;
 
   private updateSensors(snapshot: MissionSnapshot): void {
     if (snapshot.timeUnixS === this.lastSensorTimeUnixS) return;
@@ -3566,8 +3602,13 @@ export class OrbitViewer {
   // Names declutter: the selected satellite, the live route's nodes and ground stations always
   // draw; every other satellite name draws only where it doesn't overlap a label already placed.
   private updateNames(snapshot: MissionSnapshot, frame: Frame, options: ViewerOptions): void {
-    for (const label of this.nameLabels.values()) label.hidden = true;
-    if (options.showNames !== true) return;
+    const before = new Map(this.labelsShown);
+    this.labelsShown.clear();
+    if (options.showNames === true) this.placeNames(snapshot, frame, options, before);
+    for (const label of before.keys()) if (!this.labelsShown.has(label)) label.hidden = true;
+  }
+
+  private placeNames(snapshot: MissionSnapshot, frame: Frame, options: ViewerOptions, before: ReadonlyMap<HTMLSpanElement, readonly [string, string, string, string]>): void {
     const route = new Set(options.showLinks ? options.networkChain ?? [] : []);
     const candidates: { id: string; name: string; color: string; kind: "satellite" | "ground"; position: ThreeVector3; priority: number }[] = [];
     for (const satellite of snapshot.satellites) {
@@ -3638,11 +3679,13 @@ export class OrbitViewer {
         if (cell) cell.push(index); else grid.set(key, [index]);
       }
       const label = this.nameLabel(candidate.id, candidate.name, candidate.color, candidate.kind);
-      label.hidden = false;
-      label.style.fontWeight = candidate.priority === 0 ? "bold" : "";
-      label.style.transform = slot.transform;
-      label.style.left = `${left}px`;
-      label.style.top = `${top}px`;
+      const was = before.get(label), now = [candidate.priority === 0 ? "bold" : "", slot.transform, `${left}px`, `${top}px`] as const;
+      this.labelsShown.set(label, now);
+      if (!was) label.hidden = false;
+      if (was?.[0] !== now[0]) label.style.fontWeight = now[0];
+      if (was?.[1] !== now[1]) label.style.transform = now[1];
+      if (was?.[2] !== now[2]) label.style.left = now[2];
+      if (was?.[3] !== now[3]) label.style.top = now[3];
     }
   }
 
@@ -3833,30 +3876,30 @@ export class OrbitViewer {
     }
     const worldQuaternion = this.world.quaternion;
     const nearResolveTarget = sensorsVisible ? snapshotTargetResolver(snapshot) : undefined;
+    // With the clock stopped the cones stand still, so each is worked out once.
+    const still = this.conesOf === snapshot && this.conesMoon === this.moonSurfaceShown;
+    if (!still) { this.cones.clear(); this.conesOf = snapshot; this.conesMoon = this.moonSurfaceShown; }
     for (const satellite of snapshot.satellites) {
       const apex = nearApex.set(...toRenderCoordinates(satellite.eci.positionM)).applyAxisAngle(nearAxis, frameRotation).applyQuaternion(worldQuaternion);
       const asset = this.satelliteAssets.get(satellite.id);
       const shapeRadius = asset?.shape ? vehicleShapeSpanM(asset.shape) / 2 / WGS84_SEMI_MAJOR_AXIS_M : 0;
       nearest = Math.min(nearest, this.camera.position.distanceTo(apex) - Math.max(shapeRadius, satellite.id === this.spacecraft.satelliteId ? this.spacecraft.worldRadius : 0));
       for (const sensor of sensorsVisible && asset ? this.sensorsOf(asset) : []) {
-        const surfaces = this.sensorSurfaces(asset, snapshot.timeUnixS);
-        const basis = sensorBasis(sensor, satellite.eci, nearResolveTarget, surfaces);
-        // A rectangular sensor's widest reach is its corner, wider than either half-angle.
-        const geometry = sensor.geometry;
-        const halfAngle = geometry.shape === "rectangular" ? Math.atan(Math.hypot(Math.tan(geometry.alongTrackHalfAngleRad), Math.tan(geometry.crossTrackHalfAngleRad))) : sensorHalfAngle(geometry);
+        let cone = this.cones.get(sensor);
+        if (!cone) {
+          const surfaces = this.sensorSurfaces(asset, snapshot.timeUnixS);
+          // A rectangular sensor's widest reach is its corner, wider than either half-angle.
+          const geometry = sensor.geometry;
+          const halfAngle = geometry.shape === "rectangular" ? Math.atan(Math.hypot(Math.tan(geometry.alongTrackHalfAngleRad), Math.tan(geometry.crossTrackHalfAngleRad))) : sensorHalfAngle(geometry);
+          cone = { basis: sensorBasis(sensor, satellite.eci, nearResolveTarget, surfaces), surfaces, halfAngle, reachM: null };
+          if (still) this.cones.set(sensor, cone);
+        }
+        const { basis, surfaces, halfAngle } = cone;
         // Most cones are further off than something else already is, however far they reach.
         const axis = nearBase.set(...toRenderCoordinates(basis.z)).applyAxisAngle(nearAxis, frameRotation).applyQuaternion(worldQuaternion);
         if (leastConeWallDistance([this.camera.position.x, this.camera.position.y, this.camera.position.z], [apex.x, apex.y, apex.z], [axis.x, axis.y, axis.z], halfAngle) >= nearest) continue;
-        // The cone reaches as far as the longest ray drawn: turned off nadir, the far edge runs
-        // to the limb or out into space, well past where the boresight lands.
-        const origin = satellite.eci.positionM;
-        let reachM = magnitude(subtract(sensorRayEnd(origin, basis.z, surfaces).pointM, origin));
-        for (let index = 0; index < 8; index += 1) {
-          const local = boundaryDirection(geometry, index / 8);
-          const edge = add(add(scale(basis.x, local[0]), scale(basis.y, local[1])), scale(basis.z, local[2]));
-          reachM = Math.max(reachM, magnitude(subtract(sensorRayEnd(origin, edge, surfaces).pointM, origin)) * local[2] / magnitude(local));
-        }
-        const centerM = add(origin, scale(basis.z, reachM));
+        const reachM = cone.reachM ??= coneReachM(satellite.eci.positionM, basis, sensor.geometry, surfaces);
+        const centerM = add(satellite.eci.positionM, scale(basis.z, reachM));
         const center = nearBase.set(...toRenderCoordinates(centerM)).applyAxisAngle(nearAxis, frameRotation).applyQuaternion(worldQuaternion);
         const camera = this.camera.position;
         nearest = Math.min(nearest, coneWallDistance([camera.x, camera.y, camera.z], [apex.x, apex.y, apex.z], [center.x, center.y, center.z], halfAngle));

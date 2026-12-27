@@ -1,16 +1,37 @@
 import { cloneMission, validateMission } from "../core/scenario/mission.ts";
 import type { Mission } from "../core/types.ts";
 
+/** Frozen all the way down. */
+const frozen = new WeakSet<object>();
 function freeze(value: unknown): void {
-  if (value && typeof value === "object") {
+  if (value && typeof value === "object" && !frozen.has(value)) {
     for (const child of Object.values(value)) freeze(child);
-    Object.freeze(value);
+    frozen.add(Object.freeze(value));
   }
 }
 
-function snapshot(mission: Mission): Mission {
+/** Whether two parts of a mission say the same: a field set to undefined is as good as absent. */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b || (a !== a && b !== b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((item, k) => sameValue(item, (b as unknown[])[k]));
+  const first = a as Record<string, unknown>, second = b as Record<string, unknown>;
+  for (const key in first) if (!sameValue(first[key], second[key])) return false;
+  for (const key in second) if (second[key] !== undefined && first[key] === undefined) return false;
+  return true;
+}
+
+/** `next` with the assets that are as they were `before`: what was worked out for one outlives edits to the others. */
+function keepUnchanged<T extends { readonly id: string }>(next: readonly T[], before: readonly T[]): readonly T[] {
+  const known = new Map(before.map(asset => [asset.id, asset]));
+  const kept = next.map(asset => { const old = known.get(asset.id); return old && sameValue(old, asset) ? old : asset; });
+  return kept.length === before.length && kept.every((asset, k) => asset === before[k]) ? before : kept;
+}
+
+function snapshot(mission: Mission, before?: Mission): Mission {
   validateMission(mission);
-  const copy = cloneMission(mission);
+  let copy = cloneMission(mission);
+  if (before) copy = { ...copy, groups: keepUnchanged(copy.groups, before.groups), satellites: keepUnchanged(copy.satellites, before.satellites), stations: keepUnchanged(copy.stations, before.stations), ...(copy.movers ? { movers: keepUnchanged(copy.movers, before.movers ?? []) } : {}) };
   freeze(copy);
   return copy;
 }
@@ -34,8 +55,8 @@ export class MissionStore {
    * key-hold gesture) replace each other, so the whole gesture is a single undo step.
    */
   commit(mission: Mission, options?: { readonly coalesce?: string }): void {
-    const next = snapshot(mission);
-    if (JSON.stringify(next) === JSON.stringify(this.#mission)) return;
+    const next = snapshot(mission, this.#mission);
+    if (sameValue(next, this.#mission)) return;
     const key = options?.coalesce ?? null;
     if (key === null || key !== this.#coalesceKey || this.#past.length === 0) {
       this.#past.push(this.#mission);

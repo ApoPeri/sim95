@@ -271,3 +271,28 @@ test("Generate Walker replaces a constellation the file defines by a rule, and a
   await page.locator('#context-menu [data-action="station-image"]').click();
   await expect(page.locator("#imaging-modal")).toBeVisible();
 });
+
+test("an edit keeps the other rows of the tree, and choosing one keeps the focus on it", async ({ page }) => {
+  const tree = page.locator("#object-tree"), rows = tree.locator('.tree-item[data-type="satellite"]');
+  await rows.nth(1).click();
+  await rows.evaluateAll(nodes => { for (const node of nodes) (node as HTMLElement & { kept?: boolean }).kept = true; });
+  const count = await rows.count(), kept = () => rows.evaluateAll(nodes => nodes.map(node => (node as HTMLElement & { kept?: boolean }).kept === true));
+  await page.locator("#prop-name").fill("Renamed <i>");
+  await page.locator("#prop-name").press("Enter");
+  await expect(rows.nth(1)).toContainText("Renamed <i>");
+  await expect(rows.nth(1)).toHaveClass(/selected/);
+  expect(await kept()).toEqual(Array(count).fill(true));
+  // A satellite leaves from the middle: the others stay.
+  await page.evaluate(() => window.designHarness.action("delete"));
+  await expect(rows).toHaveCount(count - 1);
+  await expect(tree).not.toContainText("Renamed");
+  expect(await kept()).toEqual(Array(count - 1).fill(true));
+  await rows.first().focus();
+  await rows.first().press("Enter");
+  await expect(rows.first()).toBeFocused();
+  await expect(tree.locator(".tree-item.selected")).toHaveCount(1);
+  await page.locator("#object-search").fill("zzzz");
+  await expect(tree.locator(".tree-item")).toHaveCount(0);
+  await page.locator("#object-search").fill("");
+  await expect(rows).toHaveCount(count - 1);
+});

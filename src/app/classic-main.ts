@@ -42,7 +42,7 @@ import { decodeInlineScenario, inlineScenarioFromHash } from "./embed/embed-link
 import { initClassicEmbed } from "./panels/classic-embed.ts";
 import type { CoverageMetric, CoverageScaleStop, Selection, WorkbenchEvent } from "./context.ts";
 import { download, element, errorText, input, readNumber, select, utc } from "./dom.ts";
-import { MissionStore } from "./mission-store.ts";
+import { MissionStore, sameValue } from "./mission-store.ts";
 import { orbitEditSink } from "./orbit-edits.ts";
 import { viewEditSink } from "./view-edits.ts";
 import type { OrbitViewer } from "./viewer/viewer.ts";
@@ -88,7 +88,7 @@ let foldEnabled = false;
 let networkEdges: readonly NetworkEdge[] = [];
 let networkTime: number | null = null;
 let networkChain: readonly string[] | null = null;
-let savedMission = serializeMission(store.mission);
+let savedMission = store.mission;
 let importGeneration = 0;
 clock.rate = rate;
 
@@ -556,12 +556,12 @@ function fileMission(mission: Mission): Mission {
   const base = studyBase(mission, studyBaseline);
   return mission.activeCase ? { ...base, activeCase: mission.activeCase } : base;
 }
-const unsaved = (): boolean => serializeMission(store.mission) !== savedMission;
+const unsaved = (): boolean => !sameValue(store.mission, savedMission);
 /** Downloads the scenario in a file named after it. */
 function save(): void {
   const filename = `${store.mission.name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "scenario"}.json`;
   download(filename, serializeMission(fileMission(store.mission)), "application/json");
-  savedMission = serializeMission(store.mission);
+  savedMission = store.mission;
   updateTitle();
   shell.report(`Saved ${filename}`);
 }
@@ -639,7 +639,7 @@ shell.registerAction("open", () => fileInput.click());
 shell.registerAction("new", () => {
   if (unsaved() && !confirm("Discard unsaved changes?")) return;
   context.commitMission({ version: 1, name: "New Scenario", epochUnixS: startOfCurrentDayUnixS(), groups: [], satellites: [], stations: [], movers: [] }, "New scenario", { resetTime: true });
-  savedMission = serializeMission(store.mission);
+  savedMission = store.mission;
   updateTitle();
 });
 /** Fields in a scenario file that the simulator does not know (it drops them), for the status bar. */
@@ -659,7 +659,7 @@ function openScenario(next: Mission, message: string, revision = store.revision,
   studyBaseline = active ? studyCaseBaseline(next, active) : {};
   studyParameters = {};
   try { context.commitMission(active ? applyStudyCase(next, active) : next, message, { resetTime: true }); } catch (error) { ({ studyBaseline, studyParameters } = previous); throw error; }
-  savedMission = serializeMission(store.mission);
+  savedMission = store.mission;
   updateTitle();
   if (next.view) {
     try { context.applyStudyView(next.view); } catch (error) { shell.report(`Saved view not applied: ${errorText(error)}`); }
@@ -846,7 +846,7 @@ async function startFromUrl(options: EmbedOptions): Promise<void> {
   if (options.caseId !== undefined) {
     context.selectStudyCase(options.caseId);
     // Choosing the case in the link is how the file is being opened, not an edit to it.
-    savedMission = serializeMission(store.mission);
+    savedMission = store.mission;
     updateTitle();
   }
   if (options.parameters) {
@@ -860,7 +860,7 @@ async function startFromUrl(options: EmbedOptions): Promise<void> {
       shell.report(message);
       if (options.embed) postEmbedError(options, message);
     }
-    savedMission = serializeMission(store.mission);
+    savedMission = store.mission;
     updateTitle();
   }
   const overrides: StudyView = {

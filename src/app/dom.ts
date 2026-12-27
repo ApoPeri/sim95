@@ -51,22 +51,43 @@ export function showError(id: string, error: unknown): void {
 }
 export function clearError(id: string): void { text(id, ""); element(id).hidden = true; }
 
+/** Makes a list offer `items`, changing only what is not so already: a mission's satellites can fill many long lists. */
+export function fillOptions(node: HTMLSelectElement, items: readonly { readonly id: string; readonly name: string }[]): void {
+  let option = node.firstElementChild as HTMLOptionElement | null;
+  for (const { id, name } of items) {
+    if (!option) { node.append(new Option(name, id)); continue; }
+    if (option.value !== id) option.value = id;
+    if (option.textContent !== name) option.textContent = name;
+    option = option.nextElementSibling as HTMLOptionElement | null;
+  }
+  while (option) { const next = option.nextElementSibling as HTMLOptionElement | null; option.remove(); option = next; }
+}
+
 export function options(id: string, items: readonly { id: string; name: string }[], preferred?: string | null): void {
   const node = select(id);
   const previous = preferred ?? node.value;
-  node.replaceChildren(...items.map(item => new Option(item.name, item.id)));
+  fillOptions(node, items);
   node.value = items.some(item => item.id === previous) ? previous : items[0]?.id ?? "";
   node.disabled = items.length === 0;
 }
 
 export function tableRows(id: string, rows: readonly (readonly (string | number)[])[]): void {
-  const fragment = document.createDocumentFragment();
+  // Rows and cells are kept and only their text changed: live tables are filled several times a second.
+  const body = element(id);
+  let tr = body.firstElementChild;
   for (const row of rows) {
-    const tr = document.createElement("tr");
-    for (const value of row) { const td = document.createElement("td"); td.textContent = String(value); tr.append(td); }
-    fragment.append(tr);
+    if (!tr) { tr = document.createElement("tr"); body.append(tr); }
+    let td = tr.firstElementChild;
+    for (const value of row) {
+      if (!td) { td = document.createElement("td"); tr.append(td); }
+      const shown = String(value);
+      if (td.textContent !== shown) td.textContent = shown;
+      td = td.nextElementSibling;
+    }
+    while (td) { const next: Element | null = td.nextElementSibling; td.remove(); td = next; }
+    tr = tr.nextElementSibling;
   }
-  element(id).replaceChildren(fragment);
+  while (tr) { const next: Element | null = tr.nextElementSibling; tr.remove(); tr = next; }
 }
 
 export function download(name: string, content: string, type: string): void {

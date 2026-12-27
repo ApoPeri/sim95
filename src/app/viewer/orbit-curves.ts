@@ -50,10 +50,15 @@ export function keplerRun(basis: KeplerBasis, samples: number, from: number, to:
 /** One orbit's place in the coarse buffer and what is needed to rebuild any stretch of it. */
 interface OrbitEntry {
   readonly firstVertex: number;
+  readonly segments: number;
   readonly chunks: readonly CurveChunk[];
   /** Run over segments from ... to-1, with colours from the coarse buffer. */
   run(from: number, to: number): CurveRun;
 }
+
+/** What an orbit is drawn from. */
+export type OrbitCurve = { readonly kind: "kepler"; readonly basis: KeplerBasis; readonly samples: number } | { readonly kind: "path"; readonly run: Omit<CurveRun, "colorVertex"> };
+const segmentsOf = (curve: OrbitCurve): number => curve.kind === "kepler" ? curve.samples : curve.run.params.length - 1;
 
 /**
  * Builds the coarse orbit buffer contents and the source of detail for it. Each curve is given
@@ -66,37 +71,49 @@ export class OrbitCurves {
   sags: Float32Array = new Float32Array(0);
   vertices = 0;
 
-  constructor(curves: readonly ({ readonly kind: "kepler"; readonly basis: KeplerBasis; readonly samples: number } | { readonly kind: "path"; readonly run: Omit<CurveRun, "colorVertex"> })[]) {
+  constructor(curves: readonly OrbitCurve[]) {
     let total = 0;
-    for (const curve of curves) total += (curve.kind === "kepler" ? curve.samples : curve.run.params.length - 1) * 2;
+    for (const curve of curves) total += segmentsOf(curve) * 2;
     this.positions = new Float32Array(Math.max(2, total) * 3);
     this.sags = new Float32Array(Math.max(2, total));
-    let vertex = 0;
     for (const curve of curves) {
-      const firstVertex = vertex;
-      const full: CurveRun = curve.kind === "kepler" ? keplerRun(curve.basis, curve.samples, 0, curve.samples, firstVertex) : { ...curve.run, colorVertex: firstVertex };
-      const segments = full.params.length - 1;
-      const segmentSags = new Float64Array(segments);
-      for (let k = 0; k < segments; k += 1) {
-        const a = 3 * k, b = a + 3;
-        const h = full.params[k + 1]! - full.params[k]!;
-        // H(½) − chord midpoint = h (m0 − m1) / 8.
-        const sag = Math.hypot(full.tangents[a]! - full.tangents[b]!, full.tangents[a + 1]! - full.tangents[b + 1]!, full.tangents[a + 2]! - full.tangents[b + 2]!) * Math.abs(h) / 8;
-        segmentSags[k] = sag;
-        for (let axis = 0; axis < 3; axis += 1) {
-          this.positions[3 * vertex + axis] = full.points[a + axis]!;
-          this.positions[3 * vertex + 3 + axis] = full.points[b + axis]!;
-        }
-        this.sags[vertex] = this.sags[vertex + 1] = sag;
-        vertex += 2;
-      }
-      const chunks = curveChunks(full.points, segmentSags);
-      const run = curve.kind === "kepler"
-        ? (from: number, to: number) => keplerRun(curve.basis, curve.samples, from, to, firstVertex + 2 * from)
-        : (from: number, to: number) => sliceRun(full, from, to, firstVertex + 2 * from);
-      this.entries.push({ firstVertex, chunks, run });
+      const entry = this.fill(curve, this.vertices);
+      this.entries.push(entry);
+      this.vertices += 2 * entry.segments;
     }
-    this.vertices = vertex;
+  }
+
+  /** Puts another curve in the place of the one at `index`. The vertices written, or null if it does not fit there. */
+  replace(index: number, curve: OrbitCurve): { readonly from: number; readonly count: number } | null {
+    const old = this.entries[index];
+    if (!old || old.segments !== segmentsOf(curve)) return null;
+    this.entries[index] = this.fill(curve, old.firstVertex);
+    return { from: old.firstVertex, count: 2 * old.segments };
+  }
+
+  private fill(curve: OrbitCurve, firstVertex: number): OrbitEntry {
+    let vertex = firstVertex;
+    const full: CurveRun = curve.kind === "kepler" ? keplerRun(curve.basis, curve.samples, 0, curve.samples, firstVertex) : { ...curve.run, colorVertex: firstVertex };
+    const segments = full.params.length - 1;
+    const segmentSags = new Float64Array(segments);
+    for (let k = 0; k < segments; k += 1) {
+      const a = 3 * k, b = a + 3;
+      const h = full.params[k + 1]! - full.params[k]!;
+      // H(½) − chord midpoint = h (m0 − m1) / 8.
+      const sag = Math.hypot(full.tangents[a]! - full.tangents[b]!, full.tangents[a + 1]! - full.tangents[b + 1]!, full.tangents[a + 2]! - full.tangents[b + 2]!) * Math.abs(h) / 8;
+      segmentSags[k] = sag;
+      for (let axis = 0; axis < 3; axis += 1) {
+        this.positions[3 * vertex + axis] = full.points[a + axis]!;
+        this.positions[3 * vertex + 3 + axis] = full.points[b + axis]!;
+      }
+      this.sags[vertex] = this.sags[vertex + 1] = sag;
+      vertex += 2;
+    }
+    const chunks = curveChunks(full.points, segmentSags);
+    const run = curve.kind === "kepler"
+      ? (from: number, to: number) => keplerRun(curve.basis, curve.samples, from, to, firstVertex + 2 * from)
+      : (from: number, to: number) => sliceRun(full, from, to, firstVertex + 2 * from);
+    return { firstVertex, segments, chunks, run };
   }
 
   /** The detail source: chunks of orbit near the camera, as runs. */
