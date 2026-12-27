@@ -95,7 +95,7 @@ export interface SarSurfaces {
   readonly shadows?: number;
 }
 /** Set against real images, like the brightness of the materials. */
-export const SAR_WALLS = 2, SAR_CORNERS = 0.02, SAR_SHADOWS = 0.1;
+export const SAR_WALLS = 2, SAR_CORNERS = 0.01, SAR_SHADOWS = 0.1;
 
 export interface SarCollectionOptions {
   readonly surfaces?: SarSurfaces;

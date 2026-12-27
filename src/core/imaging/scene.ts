@@ -43,7 +43,7 @@ export const MATERIAL_PROPERTIES: Readonly<Record<MaterialName, MaterialProperti
   forest: { reflectanceRgb: [0.03, 0.07, 0.025], opticalSpecular: null, radar: { gamma: 0.2, slopeVariance: 0, fresnel: 0.1 }, radarTexture: { patchDb: 1.5, patchM: 10, shape: 4 } },
   soil: { reflectanceRgb: [0.2, 0.15, 0.1], opticalSpecular: null, radar: { gamma: 0.04, slopeVariance: 0.15, fresnel: 0.045 }, radarTexture: { patchDb: 1.5, patchM: 30, shape: 30 } },
   sand: { reflectanceRgb: [0.42, 0.34, 0.24], opticalSpecular: null, radar: { gamma: 0.015, slopeVariance: 0.08, fresnel: 0.1 }, radarTexture: { patchDb: 1.5, patchM: 50, shape: 40 } },
-  asphalt: { reflectanceRgb: [0.095, 0.088, 0.076], opticalSpecular: null, radar: { gamma: 0.019, slopeVariance: 0.01, fresnel: 0.2 }, radarTexture: { patchDb: 1.5, patchM: 25, shape: 30 } },
+  asphalt: { reflectanceRgb: [0.095, 0.088, 0.076], opticalSpecular: null, radar: { gamma: 0.038, slopeVariance: 0.01, fresnel: 0.2 }, radarTexture: { patchDb: 1.5, patchM: 25, shape: 30 } },
   concrete: { reflectanceRgb: [0.3, 0.29, 0.27], opticalSpecular: null, radar: { gamma: 0.063, slopeVariance: 0.02, fresnel: 0.25 }, radarTexture: { patchDb: 1.5, patchM: 50, shape: 12 } },
   roof: { reflectanceRgb: [0.24, 0.2, 0.18], opticalSpecular: null, radar: { gamma: 0.12, slopeVariance: 0.03, fresnel: 0.3 }, radarTexture: { patchDb: 2, patchM: 30, shape: 3 } },
   metal: { reflectanceRgb: [0.35, 0.33, 0.32], opticalSpecular: { slopeVariance: 0.05, fresnel: 0.05 }, radar: { gamma: 0.35, slopeVariance: 0.01, fresnel: 1 }, radarTexture: { patchDb: 3, patchM: 12, shape: 0.7 } },
