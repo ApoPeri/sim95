@@ -114,7 +114,7 @@ Not modelled: multiple scattering, adjacency, light reflected between surfaces, 
 
 ### Speed
 
-The window renders in up to four Web Workers, so the globe keeps moving. Scenes are deterministic, so each worker builds its own copy and renders bands of rows with `renderOpticalRows`; one then applies the sensor with `finishOptical`. Optical scenes use cells of about 0.8 m (up to 1024 × 1024, or 1536 × 1536 for the camera's own view), radar about 1.6 m (up to 640 × 640). Light rays skip 16 × 16 blocks of cells they pass above. Changing the light, haze or wind reuses the built scene. Changes made while an image renders are drawn in one more pass afterwards.
+The window renders in up to four Web Workers, so the globe keeps moving. Scenes are deterministic, so each worker builds its own copy and makes bands of the picture with `opticalPart`, resampled and blurred; one then adds exposure and noise with `exposeOptical`. A radar image is shared the same way, with `sarShare` and `sarFromShares`. Optical scenes use cells of about 0.8 m (up to 1024 × 1024, or 1536 × 1536 for the camera's own view), radar about 1.6 m (up to 640 × 640). Light rays skip 16 × 16 blocks of cells they pass above. Changing the light, haze or wind reuses the built scene. Changes made while an image renders are drawn in one more pass afterwards.
 
 **Next Pass** moves to the first usable pass: for the camera one in daylight, unless the night exposure or a Sun override is set, and for the radar one that is not nearly overhead, where ranges smear together. The status says how many it skipped.
 

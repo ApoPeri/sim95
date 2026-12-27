@@ -51,8 +51,8 @@ export interface SarJob {
 export type ImagingJob =
   /** Keeps the scene for later jobs that name its key. */
   | { readonly kind: "scene"; readonly source: SceneSource }
-  | { readonly kind: "opticalRows"; readonly sceneKey: string; readonly options: OpticalRenderOptions; readonly rowStart: number; readonly rowEnd: number }
-  | { readonly kind: "opticalFinish"; readonly patch: OpticalPatch; readonly options: OpticalRenderOptions; readonly radiance: Float32Array }
+  | { readonly kind: "opticalPart"; readonly sceneKey: string; readonly options: OpticalRenderOptions; readonly from: number; readonly to: number }
+  | { readonly kind: "opticalExpose"; readonly patch: OpticalPatch; readonly options: OpticalRenderOptions; readonly radiance: Float32Array }
   /** A whole image in one worker: clips render many at once. */
   | { readonly kind: "opticalFrame"; readonly sceneKey: string; readonly options: OpticalRenderOptions }
   /** Live views: the scene comes along, and is kept only if it can serve again. */
@@ -70,8 +70,8 @@ export interface LiveSarPicture { readonly rgba: Uint8ClampedArray; readonly wid
 
 export interface ImagingResults {
   scene: null;
-  opticalRows: Float32Array;
-  opticalFinish: OpticalImage;
+  opticalPart: Float32Array;
+  opticalExpose: OpticalImage;
   opticalFrame: OpticalImage;
   liveOptical: OpticalImage;
   groundTile: GroundTile;

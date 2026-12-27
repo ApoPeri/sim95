@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { rayBlocked } from "../../src/core/imaging/geometry.ts";
 import { seaState, shipWake } from "../../src/core/imaging/ocean.ts";
-import { finishOptical, framedGround, meanStretch, opticalRaster, opticalStretch, opticalToRgba, renderOptical, renderOpticalRows, sceneSideFor, type OpticalRenderOptions } from "../../src/core/imaging/optical.ts";
+import { exposeOptical, finishOptical, framedGround, meanStretch, opticalHeight, opticalPart, opticalRaster, opticalStretch, opticalToRgba, renderOptical, renderOpticalRows, sceneSideFor, type OpticalRenderOptions } from "../../src/core/imaging/optical.ts";
 import { generateScene } from "../../src/core/imaging/scene.ts";
 import type { Vector3 } from "../../src/core/types.ts";
 import { parsePlace } from "../../src/app/imaging/place.ts";
@@ -70,6 +70,23 @@ test("the camera's own view renders in bands too, and is as wide and high as its
   for (const band of rowBands(rows, 5)) joined.set(renderOpticalRows(make(), low, band.start, band.end), band.start * columns * 3);
   assert.deepEqual(finishOptical(scene, low, joined).dn, whole.dn);
   assert.equal(whole.width, 2 * whole.height);
+});
+
+test("a photo put together from parts of its rows is the whole one, blur and all", () => {
+  const scene = generateScene({ kind: "port", center, sizeM: 400, cells: 150, seed: 6 }), up: OpticalRenderOptions["sensorLocalM"] = [1e5, 2e4, 6e5], slant: OpticalRenderOptions["sensorLocalM"] = [5e5, 0, 2e5];
+  const views: OpticalRenderOptions[] = [
+    { sensorLocalM: up, illumination: { sunLocal: [0, -0.7, 0.714] } }, { sensorLocalM: up, illumination: { sunLocal: [0.2, 0.2, -0.9] }, maxPixels: 64 },
+    { sensorLocalM: up, illumination: { sunLocal: [0, -0.7, 0.714] }, sensor: { apertureDiameterM: 0.12, ifovRad: 1e-6 } }, { sensorLocalM: slant, illumination: { sunLocal: [0, -0.7, 0.714] }, frame: { widthM: 200, heightM: 150 } },
+  ];
+  for (const view of views) {
+    const whole = renderOptical(scene, view), parts = rowBands(opticalHeight(scene, view), 5).map(({ start, end }) => opticalPart(scene, view, start, end)), joined = new Float32Array(whole.radiance.length);
+    let at = 0;
+    for (const part of parts) { joined.set(part, at); at += part.length; }
+    assert.equal(at, joined.length);
+    const image = exposeOptical(scene, view, joined);
+    assert.deepEqual(image.dn, whole.dn);
+    assert.deepEqual(image.radiance, whole.radiance);
+  }
 });
 
 test("seen low, a tower stands up in the picture and hides what is behind it", () => {

@@ -303,7 +303,9 @@ function skyViewAt(scene: SyntheticScene, store: Float32Array, index: number): n
     }
     sum += 1 / (1 + maxTan * maxTan); // cos² of the horizon elevation
   }
-  return store[index] = sum / 8;
+  store[index] = sum / 8;
+  // As it is kept, so that the first to ask gets the same as the next.
+  return store[index]!;
 }
 
 /** Fraction of the sky hemisphere each cell sees past its local horizon (1 on open level ground). */
@@ -370,13 +372,19 @@ function cloudDensity(eastM: number, northM: number, threshold: number, seed: nu
 }
 
 function gaussianBlur(data: Float32Array, width: number, height: number, sigmaPx: number, band: number): void {
-  if (sigmaPx < 0.2) return;
+  const kernel = gaussianKernel(sigmaPx);
+  if (kernel) convolveBand(data, width, height, band, kernel);
+}
+
+/** Weights that sum to one; null for a blur too small to see. */
+function gaussianKernel(sigmaPx: number): Float32Array | null {
+  if (sigmaPx < 0.2) return null;
   const radius = Math.ceil(sigmaPx * 3);
   const kernel = new Float32Array(radius * 2 + 1);
   let sum = 0;
   for (let k = -radius; k <= radius; k += 1) { kernel[k + radius] = Math.exp(-k * k / (2 * sigmaPx * sigmaPx)); sum += kernel[k + radius]!; }
   for (let k = 0; k < kernel.length; k += 1) kernel[k]! /= sum;
-  convolveBand(data, width, height, band, kernel);
+  return kernel;
 }
 
 /** Normal draws from a seed. `skip` leaves out so many of the first ones, at no cost. */
@@ -546,6 +554,14 @@ export const STREET_REFLECTANCE = [0.2, 0.19, 0.17] as const;
 /** Share of a town's light that haze sends back down on it. */
 export const SKYGLOW = 0.16;
 
+const normalsKept = new WeakMap<Float32Array, Float32Array>();
+/** `surfaceNormals`, kept for a scene's next rows. */
+function normalsOf(scene: SyntheticScene): Float32Array {
+  let normals = normalsKept.get(scene.surfaceM);
+  if (!normals) normalsKept.set(scene.surfaceM, normals = surfaceNormals(scene));
+  return normals;
+}
+
 /**
  * At-sensor radiance (r, g, b interleaved) on the picture's raster (opticalRaster) for rows
  * `rowStart` up to `rowEnd`, counted from the south or the near edge. Rows are independent, so
@@ -556,7 +572,7 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
   const { atmosphere, view, sun, moon, seed, air } = prepare(scene, options);
   const shadows = options.shadows ?? true;
   const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2, surface = scene.surfaceM;
-  const normals = surfaceNormals(scene), skyStore = skyViewStore(scene);
+  const normals = normalsOf(scene), skyStore = skyViewStore(scene);
   const blocks = surfaceBlockMax(scene), blockSide = Math.ceil(n / HEIGHT_BLOCK_CELLS);
   const threshold = cloudThreshold(atmosphere.cloudCover, seed + 50);
   const never = () => false, sunBlocked = shadows ? shadowTracer(scene, sun) : never, moonBlocked = shadows && moon ? shadowTracer(scene, moon) : never;
@@ -730,23 +746,36 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
 /** Spreads some of every light over its surroundings, as haze and optics do. Worked out at a quarter of the resolution. */
 function addAureole(radiance: Float32Array, side: number, high: number): void {
   const step = 4, small = Math.ceil(side / step), low = Math.ceil(high / step), tight = new Float32Array(small * low * 3), counts = new Uint32Array(small * low);
-  for (let y = 0; y < high; y += 1) for (let x = 0; x < side; x += 1) {
+  for (let y = 0, index = 0; y < high; y += 1) for (let x = 0; x < side; x += 1, index += 3) {
     const to = Math.floor(y / step) * small + Math.floor(x / step);
     counts[to]! += 1;
-    for (let band = 0; band < 3; band += 1) tight[to * 3 + band]! += radiance[(y * side + x) * 3 + band]!;
+    tight[to * 3]! += radiance[index]!; tight[to * 3 + 1]! += radiance[index + 1]!; tight[to * 3 + 2]! += radiance[index + 2]!;
   }
   for (let index = 0; index < counts.length; index += 1) for (let band = 0; band < 3; band += 1) tight[index * 3 + band]! /= counts[index]!;
   const wide = tight.slice();
   for (let band = 0; band < 3; band += 1) { gaussianBlur(tight, small, low, 0.9, band); gaussianBlur(wide, small, low, 5, band); }
-  for (let y = 0; y < high; y += 1) for (let x = 0; x < side; x += 1) {
-    const fx = Math.min(small - 1, Math.max(0, (x + 0.5) / step - 0.5)), fy = Math.min(low - 1, Math.max(0, (y + 0.5) / step - 0.5));
-    const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(small - 1, x0 + 1), y1 = Math.min(low - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
-    for (let band = 0; band < 3; band += 1) {
-      const at = (from: Float32Array) => (from[(y0 * small + x0) * 3 + band]! * (1 - tx) + from[(y0 * small + x1) * 3 + band]! * tx) * (1 - ty) + (from[(y1 * small + x0) * 3 + band]! * (1 - tx) + from[(y1 * small + x1) * 3 + band]! * tx) * ty;
-      const index = (y * side + x) * 3 + band;
-      radiance[index] = 0.84 * radiance[index]! + 0.11 * at(tight) + 0.05 * at(wide);
+  const across = between(side, small, x => (x + 0.5) / step - 0.5), down = between(high, low, y => (y + 0.5) / step - 0.5);
+  for (let y = 0; y < high; y += 1) {
+    const ty = down.part[y]!, uy = 1 - ty, near = down.low[y]! * small * 3, far = down.high[y]! * small * 3;
+    for (let x = 0; x < side; x += 1) {
+      const tx = across.part[x]!, ux = 1 - tx, west = across.low[x]! * 3, east = across.high[x]! * 3;
+      for (let band = 0; band < 3; band += 1) {
+        const a = near + west + band, b = near + east + band, c = far + west + band, d = far + east + band, index = (y * side + x) * 3 + band;
+        const close = (tight[a]! * ux + tight[b]! * tx) * uy + (tight[c]! * ux + tight[d]! * tx) * ty, broad = (wide[a]! * ux + wide[b]! * tx) * uy + (wide[c]! * ux + wide[d]! * tx) * ty;
+        radiance[index] = 0.84 * radiance[index]! + 0.11 * close + 0.05 * broad;
+      }
     }
   }
+}
+
+/** For samples of a line of `length` values: the two values each lies between, held at the ends, and how far it is from the first to the second. */
+function between(count: number, length: number, place: (sample: number) => number): { readonly low: Int32Array; readonly high: Int32Array; readonly part: Float64Array } {
+  const low = new Int32Array(count), high = new Int32Array(count), part = new Float64Array(count);
+  for (let k = 0; k < count; k += 1) {
+    const at = Math.min(length - 1, Math.max(0, place(k)));
+    low[k] = Math.floor(at); high[k] = Math.min(length - 1, low[k]! + 1); part[k] = at - low[k]!;
+  }
+  return { low, high, part };
 }
 
 /** The Sun this far down leaves the picture to the lamps. */
@@ -776,45 +805,68 @@ export function renderOptical(scene: SyntheticScene, options: OpticalRenderOptio
   return finishOptical(scene, options, renderOpticalRows(scene, options));
 }
 
-/** The sensor half of a render: resampling, blur, noise and quantisation of the radiance `renderOpticalRows` gives for every row. */
-export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions, sceneRadiance: Float32Array): OpticalImage {
-  const { sensor, view, sun, moon, moonPhaseAngleRad, rangeM, seed, air } = prepare(scene, options);
-  const framed = options.frame !== undefined, { columns: n, rows, stepM: cell } = opticalRaster(scene, options);
-  const widthM = n * cell, heightM = rows * cell;
-  if (sceneRadiance.length !== n * rows * 3) throw new RangeError("sceneRadiance must cover the whole raster");
-  const horizontalPerMetre = Math.hypot(view[0], view[1]) / view[2];
-
-  // Resample to the sensor's own pixels, or its ground sample distance (row 0 = north, or the far edge).
+/** The sensor's own pixels over the samples of a scene: how many, and which samples each lies between. */
+function pixelsOver(scene: OpticalPatch, options: OpticalRenderOptions, { sensor, view, rangeM }: Pick<ReturnType<typeof prepare>, "sensor" | "view" | "rangeM">) {
+  const framed = options.frame !== undefined, { columns, rows, stepM: cell } = opticalRaster(scene, options), widthM = columns * cell, heightM = rows * cell;
+  // Its ground sample distance (row 0 = north, or the far edge).
   const gsdM = rangeM * sensor.ifovRad / Math.sqrt(view[2]);
-  const maxPixels = options.maxPixels ?? 1024;
-  const side = Math.max(16, Math.min(maxPixels, Math.round(widthM / (framed ? rangeM * sensor.ifovRad : gsdM))));
-  const pixelM = widthM / side, high = framed ? Math.max(1, Math.round(heightM / pixelM)) : side;
-  const sub = Math.max(1, Math.ceil(pixelM / cell));
-  const radiance = new Float32Array(side * high * 3);
-  for (let row = 0; row < high; row += 1) {
-    for (let col = 0; col < side; col += 1) {
-      const out = (row * side + col) * 3;
-      for (let sy = 0; sy < sub; sy += 1) {
-        for (let sx = 0; sx < sub; sx += 1) {
-          const e = (col + (sx + 0.5) / sub) * pixelM;
-          const nn = heightM - (row + (sy + 0.5) / sub) * pixelM;
-          // Bilinear between cell centres.
-          const fx = Math.min(n - 1, Math.max(0, e / cell - 0.5)), fy = Math.min(rows - 1, Math.max(0, nn / cell - 0.5));
-          const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(n - 1, x0 + 1), y1 = Math.min(rows - 1, y0 + 1);
-          const tx = fx - x0, ty = fy - y0;
-          for (let band = 0; band < 3; band += 1) {
-            const a = sceneRadiance[(y0 * n + x0) * 3 + band]!, b = sceneRadiance[(y0 * n + x1) * 3 + band]!;
-            const c = sceneRadiance[(y1 * n + x0) * 3 + band]!, d = sceneRadiance[(y1 * n + x1) * 3 + band]!;
-            radiance[out + band]! += ((a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty) / (sub * sub);
-          }
+  const side = Math.max(16, Math.min(options.maxPixels ?? 1024, Math.round(widthM / (framed ? rangeM * sensor.ifovRad : gsdM))));
+  const pixelM = widthM / side, high = framed ? Math.max(1, Math.round(heightM / pixelM)) : side, sub = Math.max(1, Math.ceil(pixelM / cell));
+  const metres = (at: number) => (Math.floor(at / sub) + (at % sub + 0.5) / sub) * pixelM;
+  const blurs = BAND_UM.map(um => gaussianKernel(Math.hypot(0.45 * um * 1e-6 / sensor.apertureDiameterM * rangeM / pixelM, 0.35)));
+  return {
+    columns, rows, gsdM, side, high, pixelM, sub, blurs, across: between(side * sub, columns, at => metres(at) / cell - 0.5), down: between(high * sub, rows, at => (heightM - metres(at)) / cell - 0.5),
+    /** Rows beside a row that blur into it. */
+    beside: Math.max(...blurs.map(kernel => kernel ? (kernel.length - 1) / 2 : 0)),
+  };
+}
+
+/** Rows of `opticalPart` in a picture. */
+export const opticalHeight = (scene: OpticalPatch, options: OpticalRenderOptions): number => pixelsOver(scene, options, prepare(scene, options)).high;
+
+/** What falls on the detector in rows `from` up to `to` of a picture, resampled and blurred. Rows on their own are the same as in the whole, so bands can be made in parallel and joined for `exposeOptical`. */
+export function opticalPart(scene: SyntheticScene, options: OpticalRenderOptions, from: number, to: number): Float32Array {
+  const pixels = pixelsOver(scene, options, prepare(scene, options)), { sub, down, side, high, beside } = pixels, first = Math.max(0, from - beside), last = Math.min(high, to + beside);
+  // The picture's rows run down, and the scene's up.
+  const low = down.low[last * sub - 1]!, top = down.high[first * sub]! + 1;
+  return sampled(pixels, renderOpticalRows(scene, options, low, top), low, first, last).slice((from - first) * side * 3, (to - first) * side * 3);
+}
+
+/** Rows `first` up to `last` of a picture, from the scene's rows from `low` on. */
+function sampled({ columns, side, sub, across, down, blurs }: ReturnType<typeof pixelsOver>, sceneRadiance: Float32Array, low: number, first: number, last: number): Float32Array {
+  const radiance = new Float32Array(side * (last - first) * 3), share = sub * sub;
+  for (let row = first; row < last; row += 1) {
+    for (let col = 0, out = (row - first) * side * 3; col < side; col += 1, out += 3) {
+      let red = 0, green = 0, blue = 0;
+      for (let sy = row * sub; sy < (row + 1) * sub; sy += 1) {
+        const ty = down.part[sy]!, uy = 1 - ty, near = (down.low[sy]! - low) * columns * 3, far = (down.high[sy]! - low) * columns * 3;
+        for (let sx = col * sub; sx < (col + 1) * sub; sx += 1) {
+          const tx = across.part[sx]!, ux = 1 - tx, west = across.low[sx]! * 3, east = across.high[sx]! * 3, a = near + west, b = near + east, c = far + west, d = far + east;
+          red = Math.fround(red + ((sceneRadiance[a]! * ux + sceneRadiance[b]! * tx) * uy + (sceneRadiance[c]! * ux + sceneRadiance[d]! * tx) * ty) / share);
+          green = Math.fround(green + ((sceneRadiance[a + 1]! * ux + sceneRadiance[b + 1]! * tx) * uy + (sceneRadiance[c + 1]! * ux + sceneRadiance[d + 1]! * tx) * ty) / share);
+          blue = Math.fround(blue + ((sceneRadiance[a + 2]! * ux + sceneRadiance[b + 2]! * tx) * uy + (sceneRadiance[c + 2]! * ux + sceneRadiance[d + 2]! * tx) * ty) / share);
         }
       }
+      radiance[out] = red; radiance[out + 1] = green; radiance[out + 2] = blue;
     }
   }
-  for (let band = 0; band < 3; band += 1) {
-    const diffractionM = 0.45 * BAND_UM[band]! * 1e-6 / sensor.apertureDiameterM * rangeM;
-    gaussianBlur(radiance, side, high, Math.hypot(diffractionM / pixelM, 0.35), band);
-  }
+  for (const [band, kernel] of blurs.entries()) if (kernel) convolveBand(radiance, side, last - first, band, kernel);
+  return radiance;
+}
+
+/** The sensor half of a render: resampling, blur, noise and quantisation of the radiance `renderOpticalRows` gives for every row. */
+export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions, sceneRadiance: Float32Array): OpticalImage {
+  const pixels = pixelsOver(scene, options, prepare(scene, options));
+  if (sceneRadiance.length !== pixels.columns * pixels.rows * 3) throw new RangeError("sceneRadiance must cover the whole raster");
+  return exposeOptical(scene, options, sampled(pixels, sceneRadiance, 0, 0, pixels.high));
+}
+
+/** A picture from what falls on the detector in all its rows (which it may change): the glow round lights, exposure, noise and quantisation. */
+export function exposeOptical(scene: OpticalPatch, options: OpticalRenderOptions, radiance: Float32Array): OpticalImage {
+  const prepared = prepare(scene, options), { sensor, view, sun, moon, moonPhaseAngleRad, rangeM, seed, air } = prepared;
+  const framed = options.frame !== undefined, { side, high, pixelM, gsdM } = pixelsOver(scene, options, prepared);
+  if (radiance.length !== side * high * 3) throw new RangeError("radiance must cover the whole picture");
+  const horizontalPerMetre = Math.hypot(view[0], view[1]) / view[2];
 
   const dark = isDark(sun);
   if (dark) addAureole(radiance, side, high);
@@ -824,17 +876,21 @@ export function finishOptical(scene: OpticalPatch, options: OpticalRenderOptions
   for (let index = 0; index < greens.length; index += 1) greens[index] = radiance[index * 9 + 1]!;
   const { gain, fixedGain } = detectorGain(greens, sensor, dark);
   const maxDn = 2 ** sensor.bits - 1;
-  const gaussian = gaussianTable(), random = seededRandom((options.noiseSeed ?? seed) + 99);
+  const gaussian = gaussianTable(), random = seededRandom((options.noiseSeed ?? seed) + 99), { fullWellElectrons } = sensor, readVariance = sensor.readNoiseElectrons ** 2;
   const dn = new Uint16Array(side * high * 3);
   let signalSum = 0, noiseSum = 0, saturated = 0, greenSum = 0;
-  for (let index = 0; index < side * high * 3; index += 1) {
-    const electrons = radiance[index]! * gain;
-    const noise = Math.sqrt(electrons + sensor.readNoiseElectrons ** 2);
-    const measured = Math.max(0, electrons + noise * gaussian[(random() * 65536) | 0]!);
-    const value = Math.round(Math.min(sensor.fullWellElectrons, measured) / sensor.fullWellElectrons * maxDn);
+  const record = (index: number): number => {
+    const electrons = radiance[index]! * gain, noise = Math.sqrt(electrons + readVariance), measured = Math.max(0, electrons + noise * gaussian[(random() * 65536) | 0]!);
+    const value = Math.round(Math.min(fullWellElectrons, measured) / fullWellElectrons * maxDn);
     dn[index] = value;
     if (value >= maxDn) saturated += 1;
-    if (index % 3 === 1) { signalSum += electrons; noiseSum += noise; greenSum += radiance[index]!; }
+    return noise;
+  };
+  for (let index = 0; index < side * high * 3; index += 3) {
+    record(index);
+    const green = radiance[index + 1]!;
+    signalSum += green * gain; noiseSum += record(index + 1); greenSum += green;
+    record(index + 2);
   }
   const pixels = side * high;
   const sunAngles = elevationAzimuth(sun);

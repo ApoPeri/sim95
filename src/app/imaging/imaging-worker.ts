@@ -3,7 +3,7 @@
 import { createIau76Fk5Model, type EopTable } from "../../core/frames/earth-orientation.ts";
 import { getEarthOrientationModel, setEarthOrientationModel } from "../../core/frames/frames.ts";
 import { renderNei } from "../../core/imaging/nei.ts";
-import { finishOptical, renderOptical, renderOpticalRows } from "../../core/imaging/optical.ts";
+import { exposeOptical, opticalPart, renderOptical } from "../../core/imaging/optical.ts";
 import { sarCollectionFromMission, type SarCollectionOptions, sarFromShares, sarShare, sarToRgba, simulateSar } from "../../core/imaging/sar.ts";
 import { type GroundMap, groundMapFromTiles, type GroundTiles } from "../../core/imaging/ground-map.ts";
 import { type EarthMap, renderSpaceView } from "../../core/imaging/space-view.ts";
@@ -80,8 +80,8 @@ type Done = { result: ImagingResults[keyof ImagingResults]; transfer: ArrayBuffe
 function run(job: ImagingJob): Done | Promise<Done> {
   switch (job.kind) {
     case "scene": if (current?.key !== job.source.key) { current = null; current = { key: job.source.key, scene: build(job.source) }; } return { result: null, transfer: [] };
-    case "opticalRows": { const rows = renderOpticalRows(scene(job.sceneKey), job.options, job.rowStart, job.rowEnd); return { result: rows, transfer: [rows.buffer] }; }
-    case "opticalFinish": { const image = finishOptical(job.patch, job.options, job.radiance); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
+    case "opticalPart": { const rows = opticalPart(scene(job.sceneKey), job.options, job.from, job.to); return { result: rows, transfer: [rows.buffer] }; }
+    case "opticalExpose": { const image = exposeOptical(job.patch, job.options, job.radiance); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "opticalFrame": { const image = renderOptical(scene(job.sceneKey), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "liveOptical": { const image = renderOptical(liveScene(job.source), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "groundTile": { const tile = groundTile(job.source); return { result: tile, transfer: [tile.colour.buffer, tile.heightM.buffer, tile.shape.buffer, tile.made.buffer, tile.lamps.buffer, tile.glow.buffer, tile.blockMaxM.buffer] }; }

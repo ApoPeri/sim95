@@ -1,7 +1,7 @@
 // Runs imaging jobs on a small pool of workers, so the globe keeps moving while an image renders.
 import { getEarthOrientationModel } from "../../core/frames/frames.ts";
 import type { NeiImage, NeiRenderOptions } from "../../core/imaging/nei.ts";
-import { type OpticalImage, opticalRaster, type OpticalRenderOptions } from "../../core/imaging/optical.ts";
+import { opticalHeight, type OpticalImage, type OpticalRenderOptions } from "../../core/imaging/optical.ts";
 import type { SpaceLook } from "../../core/imaging/space-view.ts";
 import type { SarImage, SarShare } from "../../core/imaging/sar.ts";
 import { NO_MAP_DATA } from "./imaging-protocol.ts";
@@ -64,17 +64,18 @@ export class ImagingClient {
   }
 
   async optical(source: SceneSource, options: OpticalRenderOptions): Promise<OpticalImage> {
-    const { seed, cells, sizeM } = source, patch = { seed, cells, sizeM, cellM: sizeM / cells }, { columns, rows } = opticalRaster(patch, options);
-    const bands = rowBands(rows, this.size * BANDS_PER_WORKER), radiance = new Float32Array(columns * rows * 3);
+    const { seed, cells, sizeM } = source, patch = { seed, cells, sizeM, cellM: sizeM / cells };
+    const bands = rowBands(opticalHeight(patch, options), this.size * BANDS_PER_WORKER), parts: Float32Array[] = [];
     let next = 0;
     await Promise.all(Array.from({ length: this.size }, async (_, index) => {
       const slot = this.slot(index);
       await this.load(slot, source);
-      for (let band = bands[next++]; band; band = bands[next++]) {
-        radiance.set(await this.post(slot, { kind: "opticalRows", sceneKey: source.key, options, rowStart: band.start, rowEnd: band.end }), band.start * columns * 3);
-      }
+      for (let at = next++; at < bands.length; at = next++) parts[at] = await this.post(slot, { kind: "opticalPart", sceneKey: source.key, options, from: bands[at]!.start, to: bands[at]!.end });
     }));
-    return this.post(this.slot(0), { kind: "opticalFinish", patch, options, radiance }, [radiance.buffer]);
+    const radiance = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0));
+    let at = 0;
+    for (const part of parts) { radiance.set(part, at); at += part.length; }
+    return this.post(this.slot(0), { kind: "opticalExpose", patch, options, radiance }, [radiance.buffer]);
   }
 
   async sar(source: SceneSource, job: SarJob): Promise<SarImage> {
