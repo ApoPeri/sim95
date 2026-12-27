@@ -31,13 +31,23 @@ export function keplerBasis(elements: KeplerElements): KeplerBasis {
   return { c: scale(p, -sma * e), a: scale(p, sma), b: scale(q, semiMinor) };
 }
 
+/** Cosine and sine of k·TAU/samples, k = 0 ... samples: the same for every orbit. */
+const circles = new Map<number, { readonly cos: Float64Array; readonly sin: Float64Array }>();
+function circle(samples: number): { readonly cos: Float64Array; readonly sin: Float64Array } {
+  const known = circles.get(samples);
+  if (known) return known;
+  const anomalies = Float64Array.from({ length: samples + 1 }, (_, k) => k * TAU / samples), made = { cos: anomalies.map(Math.cos), sin: anomalies.map(Math.sin) };
+  circles.set(samples, made);
+  return made;
+}
+
 /** Points (and tangents d/dE) at eccentric anomalies E_k = k·TAU/samples, k = from ... to. */
 export function keplerRun(basis: KeplerBasis, samples: number, from: number, to: number, colorVertex: number): CurveRun {
-  const n = to - from + 1;
+  const n = to - from + 1, { cos, sin } = circle(samples);
   const points = new Float64Array(n * 3), tangents = new Float64Array(n * 3), params = new Float64Array(n);
   for (let j = 0; j < n; j += 1) {
     const anomaly = (from + j) * TAU / samples;
-    const cosE = Math.cos(anomaly), sinE = Math.sin(anomaly);
+    const cosE = cos[from + j]!, sinE = sin[from + j]!;
     params[j] = anomaly;
     for (let axis = 0; axis < 3; axis += 1) {
       points[3 * j + axis] = basis.c[axis]! + basis.a[axis]! * cosE + basis.b[axis]! * sinE;
@@ -52,12 +62,14 @@ interface OrbitEntry {
   readonly firstVertex: number;
   readonly segments: number;
   readonly chunks: readonly CurveChunk[];
-  /** Run over segments from ... to-1, with colours from the coarse buffer. */
-  run(from: number, to: number): CurveRun;
+  readonly curve: OrbitCurve;
 }
 
 /** What an orbit is drawn from. */
 export type OrbitCurve = { readonly kind: "kepler"; readonly basis: KeplerBasis; readonly samples: number } | { readonly kind: "path"; readonly run: Omit<CurveRun, "colorVertex"> };
+/** Run over segments from ... to-1 of an orbit, with colours from the coarse buffer. */
+const runOf = ({ curve, firstVertex }: OrbitEntry, from: number, to: number): CurveRun => curve.kind === "kepler"
+  ? keplerRun(curve.basis, curve.samples, from, to, firstVertex + 2 * from) : sliceRun(curve.run, from, to, firstVertex + 2 * from);
 const segmentsOf = (curve: OrbitCurve): number => curve.kind === "kepler" ? curve.samples : curve.run.params.length - 1;
 
 /**
@@ -71,13 +83,21 @@ export class OrbitCurves {
   sags: Float32Array = new Float32Array(0);
   vertices = 0;
 
-  constructor(curves: readonly OrbitCurve[]) {
+  /** A number stands for the curve at that place in `before`, which is copied. */
+  constructor(curves: readonly (OrbitCurve | number)[], before: OrbitCurves | null = null) {
+    const kept = (curve: OrbitCurve | number): OrbitEntry | null => typeof curve === "number" ? before!.entries[curve]! : null;
     let total = 0;
-    for (const curve of curves) total += segmentsOf(curve) * 2;
+    for (const curve of curves) total += (kept(curve)?.segments ?? segmentsOf(curve as OrbitCurve)) * 2;
     this.positions = new Float32Array(Math.max(2, total) * 3);
     this.sags = new Float32Array(Math.max(2, total));
     for (const curve of curves) {
-      const entry = this.fill(curve, this.vertices);
+      const old = kept(curve);
+      if (old) {
+        const from = old.firstVertex, to = from + 2 * old.segments;
+        this.positions.set(before!.positions.subarray(from * 3, to * 3), this.vertices * 3);
+        this.sags.set(before!.sags.subarray(from, to), this.vertices);
+      }
+      const entry = old ? { ...old, firstVertex: this.vertices } : this.fill(curve as OrbitCurve, this.vertices);
       this.entries.push(entry);
       this.vertices += 2 * entry.segments;
     }
@@ -110,10 +130,7 @@ export class OrbitCurves {
       vertex += 2;
     }
     const chunks = curveChunks(full.points, segmentSags);
-    const run = curve.kind === "kepler"
-      ? (from: number, to: number) => keplerRun(curve.basis, curve.samples, from, to, firstVertex + 2 * from)
-      : (from: number, to: number) => sliceRun(full, from, to, firstVertex + 2 * from);
-    return { firstVertex, segments, chunks, run };
+    return { firstVertex, segments, chunks, curve };
   }
 
   /** The detail source: chunks of orbit near the camera, as runs. */
@@ -121,13 +138,13 @@ export class OrbitCurves {
     for (const entry of this.entries) {
       for (const chunk of entry.chunks) {
         if (!chunkNear(chunk, camera, kOverTolerance)) continue;
-        emit(entry.run(chunk.from, chunk.to), 0, chunk.to - chunk.from);
+        emit(runOf(entry, chunk.from, chunk.to), 0, chunk.to - chunk.from);
       }
     }
   };
 }
 
-function sliceRun(run: CurveRun, from: number, to: number, colorVertex: number): CurveRun {
+function sliceRun(run: Omit<CurveRun, "colorVertex">, from: number, to: number, colorVertex: number): CurveRun {
   return {
     points: (run.points as Float64Array).subarray(3 * from, 3 * (to + 1)),
     params: (run.params as Float64Array).subarray(from, to + 1),

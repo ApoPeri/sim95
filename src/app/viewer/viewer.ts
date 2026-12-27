@@ -2039,7 +2039,7 @@ export class OrbitViewer {
     for (const [index, satellite] of mission.satellites.entries()) {
       if (satellite === drawn[index]) continue;
       const written = curves.replace(index, orbitCurve(satellite));
-      if (!written) return false;
+      if (!written) { this.orbitsDrawn = []; return false; } // some may be replaced already
       const { from, count } = written, color = this.satelliteColors.get(satellite.id)!;
       positions.array.set(curves.positions.subarray(from * 3, (from + count) * 3), from * 3);
       sags.array.set(curves.sags.subarray(from, from + count), from);
@@ -2056,7 +2056,9 @@ export class OrbitViewer {
     // Keplerian orbits are the exact ellipse, sampled in eccentric anomaly; a table-driven
     // satellite draws the path it actually flies, end to end. Either way the stretch by the
     // camera is redrawn smooth (orbit-curves.ts).
-    const curves = new OrbitCurves(mission.satellites.map(orbitCurve));
+    // Orbits drawn already are copied: most stay as they were when satellites come or go.
+    const drawn = new Map(this.orbitCurves ? this.orbitsDrawn.map((satellite, index) => [satellite, index] as const) : []);
+    const curves = new OrbitCurves(mission.satellites.map(satellite => drawn.get(satellite) ?? orbitCurve(satellite)), this.orbitCurves);
     const geometry = createGeometry(curves.vertices, true, false);
     (geometry.getAttribute("position") as BufferAttribute).array.set(curves.positions.subarray(0, curves.vertices * 3));
     geometry.setAttribute("smoothSag", new BufferAttribute(curves.sags.slice(0, Math.max(2, curves.vertices)), 1));

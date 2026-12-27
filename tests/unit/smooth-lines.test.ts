@@ -104,6 +104,13 @@ test("an orbit put in another's place leaves the buffer as if it had been there 
   const near = (from: OrbitCurves): unknown[] => { const runs: unknown[] = []; from.source([other.basis.c[0] + other.basis.a[0], other.basis.c[1] + other.basis.a[1], other.basis.c[2] + other.basis.a[2]], 1000, (run, first, last) => runs.push([run.colorVertex, first, last, ...Array.from(run.points)])); return runs; };
   assert.ok(near(fresh).length > 0);
   assert.deepEqual(near(curves), near(fresh));
+  // Orbits copied from another buffer, some gone and one new, are as good as made afresh.
+  const path = { kind: "path", run: pathRun(t => ({ positionM: [7e6 * Math.cos(t), 7e6 * Math.sin(t), 0], velocityMps: [-7e6 * Math.sin(t), 7e6 * Math.cos(t), 0] }), 0, 3, 8) } as const;
+  const before = new OrbitCurves([a, path, b, c]), copied = new OrbitCurves([3, other, 1, 0], before), made = new OrbitCurves([c, other, path, a]);
+  assert.deepEqual(copied.positions, made.positions);
+  assert.deepEqual(copied.sags, made.sags);
+  assert.equal(copied.vertices, made.vertices);
+  assert.deepEqual(near(copied), near(made));
   // Another number of points does not fit.
   assert.equal(curves.replace(1, { ...other, samples: 32 }), null);
   assert.equal(curves.replace(3, other), null);
