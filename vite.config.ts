@@ -15,12 +15,15 @@ const LIBRARY_ID = "virtual:scenario-library";
 /** Buttons and desktop icons that open one scenario, each on a line of its own. */
 const SCENARIO_BUTTON = /^.*<button\b[^>]*\bdata-action="(?:scenario|start):([\w.-]+)".*<\/button>\n/gm;
 const SCENARIO_ICON = /^ *\{ name: .*\baction: "scenario:([\w.-]+)".*\},?\n/gm;
+/** What Getting Started does with a scenario, by its file: an entry of STORIES or STARTERS, on one line or up to its closing brace. */
+const SCENARIO_ENTRY = /^  "([\w.-]+\.json)": (?:.*\{\n[^]*?\n  \},|.*,)\n/gm;
+const LAUNCHERS: Readonly<Record<string, RegExp>> = { "/src/app/desktop.ts": SCENARIO_ICON, "/src/app/stories.ts": SCENARIO_ENTRY, "/src/app/classic-main.ts": SCENARIO_ENTRY };
 
 /**
  * The scenario files in examples/: their names for the Scenarios menu (virtual:scenario-library)
  * and plain files at scenarios/<name>.json, which the menu fetches when one is opened and a page
  * can open with ?scenario=scenarios/<name>.json.
- * A build made without some of them also leaves out the buttons and icons that open them.
+ * A build made without some of them also leaves out the buttons, icons and cards that go with them.
  */
 function scenarioFiles(): Plugin {
   let includePrivate = false;
@@ -48,7 +51,10 @@ function scenarioFiles(): Plugin {
     transformIndexHtml: { order: "pre", handler: html => withoutMissing(html, SCENARIO_BUTTON) },
     transform: {
       order: "pre",
-      handler(code, id) { return id.endsWith("/src/app/desktop.ts") ? { code: withoutMissing(code, SCENARIO_ICON), map: null } : undefined; },
+      handler(code, id) {
+        const file = Object.keys(LAUNCHERS).find(end => id.endsWith(end));
+        return file ? { code: withoutMissing(code, LAUNCHERS[file]!), map: null } : undefined;
+      },
     },
     configureServer(server) {
       server.watcher.add(examplesDir);
