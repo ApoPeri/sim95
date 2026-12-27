@@ -302,25 +302,15 @@ function pairModel(scene: SyntheticScene, options: SarCollectionOptions, receive
   };
 }
 
-interface Scatterer {
-  readonly e: number;
-  readonly n: number;
-  /** Height above the focus surface. */
-  readonly h: number;
-  /** Absolute height for line-of-sight tests and phase. */
-  readonly z: number;
-  readonly normal: Vector3;
-  readonly material: number;
-  readonly areaM2: number;
-  /** Texture: strength relative to the material's mean. */
-  readonly strength: number;
-  /** Complex reflectivity with unit mean power. */
-  readonly re: number;
-  readonly im: number;
-  readonly kind: "surface" | "facade" | "dihedral";
-  /** Wall height for dihedrals, m. */
-  readonly wallM: number;
-}
+const SURFACE = 0, FACADE = 1, DIHEDRAL = 2;
+
+/**
+ * Takes one scatterer: where it is (`z` its height, `h` that above the focus surface), its facet's normal and
+ * area, its strength against the material's mean, the two uniform draws its complex reflectivity comes from
+ * (unit mean power: strength −ln u, phase 2πv), and, for a dihedral, the height of its wall. They run to a million
+ * and more, so none is kept, and nothing is worked out for those the radar does not see.
+ */
+type ScattererSink = (kind: number, e: number, n: number, z: number, h: number, nx: number, ny: number, nz: number, material: number, areaM2: number, strength: number, u: number, v: number, wallM: number) => void;
 
 /** Diffuse strength of water against wind speed, relative to the table's 3.5 m/s, by the usual steps from calm (−35 dB) over light (−28) to fresh winds (−20). */
 export function windClutterDb(windSpeedMS: number): number {
@@ -356,112 +346,135 @@ function clutterTexture(scene: SyntheticScene, seed: number, waterPatchDb: numbe
   return texture;
 }
 
-function buildScatterers(scene: SyntheticScene, focus: "datum" | "terrain", seed: number, perCell: number, water: WaterField | null, texture: Float32Array | null, walls: number): Scatterer[] {
-  const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2;
+/** Hands every scatterer of the scene to `add`, always in the same order, and counts them. */
+function eachScatterer(scene: SyntheticScene, focus: "datum" | "terrain", seed: number, perCell: number, water: WaterField | null, texture: Float32Array | null, walls: number, add: ScattererSink): number {
+  const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2, { surfaceM, material } = scene;
   const normals = surfaceNormals(scene);
   const random = seededRandom(seed);
-  const gaussian = gaussianSource(seed + 1);
-  const scatterers: Scatterer[] = [];
+  const draw = seededRandom(seed + 1);
   const reference = (index: number) => focus === "terrain" ? scene.terrainM[index]! : 0;
-  const unitComplex = () => { const re = gaussian(), im = gaussian(); return { re: re / Math.SQRT2, im: im / Math.SQRT2 }; };
-  const sub = Math.max(1, Math.round(Math.sqrt(perCell)));
+  const sub = Math.max(1, Math.round(Math.sqrt(perCell))), areaM2 = cell * cell / (sub * sub);
+  let count = n * n * sub * sub;
   for (let iy = 0; iy < n; iy += 1) {
     for (let ix = 0; ix < n; ix += 1) {
       const index = iy * n + ix;
-      let normal: Vector3 = [normals[index * 3]!, normals[index * 3 + 1]!, normals[index * 3 + 2]!];
+      let nx = normals[index * 3]!, ny = normals[index * 3 + 1]!, nz = normals[index * 3 + 2]!;
       let strength = texture ? texture[index]! : 1;
-      if (water && scene.material[index] === MATERIAL.water) {
+      if (water && material[index] === MATERIAL.water) {
         // Waves tilt the surface toward and away from the radar; a ship's track is smoother, its foam rougher.
         const sE = water.slopeE[index]!, sN = water.slopeN[index]!, length = Math.hypot(sE, sN, 1);
-        normal = [-sE / length, -sN / length, 1 / length];
+        nx = -sE / length; ny = -sN / length; nz = 1 / length;
         strength *= water.roughness[index]! ** 2 + 6 * water.foam[index]!;
       }
+      const z = surfaceM[index]!, h = z - reference(index);
       for (let sy = 0; sy < sub; sy += 1) {
         for (let sx = 0; sx < sub; sx += 1) {
           const e = (ix + (sx + random()) / sub) * cell - half, nn = (iy + (sy + random()) / sub) * cell - half;
-          const z = scene.surfaceM[index]!;
-          scatterers.push({ e, n: nn, z, h: z - reference(index), normal, material: scene.material[index]!, areaM2: cell * cell / (sub * sub), strength, ...unitComplex(), kind: "surface", wallM: 0 });
+          add(SURFACE, e, nn, z, h, nx, ny, nz, material[index]!, areaM2, strength, draw(), draw(), 0);
         }
       }
     }
   }
   // Facades: scatterers up each wall (they lay over toward the radar), and a dihedral at each foot.
   for (const wall of wallFacets(scene)) {
-    const normal: Vector3 = [wall.normalEast, wall.normalNorth, 0];
-    const heightM = wall.topM - wall.baseM;
+    const { normalEast, normalNorth } = wall, heightM = wall.topM - wall.baseM;
     const levels = Math.max(1, Math.round(heightM / cell));
-    const footIndex = Math.min(n * n - 1, Math.max(0, wall.highIndex + wall.normalEast + wall.normalNorth * n));
+    const footIndex = Math.min(n * n - 1, Math.max(0, wall.highIndex + normalEast + normalNorth * n));
     for (let level = 0; level < levels; level += 1) {
       const z = wall.baseM + (level + random()) * heightM / levels;
       const along = (random() - 0.5) * cell;
-      const e = wall.eastM + (wall.normalNorth !== 0 ? along : 0), nn = wall.northM + (wall.normalEast !== 0 ? along : 0);
-      scatterers.push({ e, n: nn, z, h: z - reference(footIndex), normal, material: scene.material[wall.highIndex]!, areaM2: cell * heightM / levels, strength: walls, ...unitComplex(), kind: "facade", wallM: 0 });
+      const e = wall.eastM + (normalNorth !== 0 ? along : 0), nn = wall.northM + (normalEast !== 0 ? along : 0);
+      add(FACADE, e, nn, z, z - reference(footIndex), normalEast, normalNorth, 0, material[wall.highIndex]!, cell * heightM / levels, walls, draw(), draw(), 0);
     }
-    scatterers.push({
-      e: wall.eastM + wall.normalEast * 0.05, n: wall.northM + wall.normalNorth * 0.05, z: wall.baseM, h: wall.baseM - reference(footIndex),
-      normal, material: scene.material[footIndex]!, areaM2: cell, strength: 1, ...unitComplex(), kind: "dihedral", wallM: heightM,
-    });
+    add(DIHEDRAL, wall.eastM + normalEast * 0.05, wall.northM + normalNorth * 0.05, wall.baseM, wall.baseM - reference(footIndex),
+      normalEast, normalNorth, 0, material[footIndex]!, cell, 1, draw(), draw(), heightM);
+    count += levels + 1;
   }
-  return scatterers;
+  return count;
 }
 
 /** Bistatic sigma-nought of a facet (diffuse cosine law plus geometric-optics specular lobe). */
 export function bistaticSigma0(material: number, normal: Vector3, uT: Vector3, uR: Vector3, diffuseScale = 1): number {
-  const cosI = dot3(normal, uT), cosS = dot3(normal, uR);
+  const { gamma, fresnel, slopeVariance } = MATERIAL_PROPERTIES[MATERIAL_NAMES[material]!].radar, [hx, hy, hz] = normalize3([uT[0] + uR[0], uT[1] + uR[1], uT[2] + uR[2]]);
+  return facetSigma0(gamma, fresnel, slopeVariance, dot3(normal, uT), dot3(normal, uR), normal[0] * hx + normal[1] * hy + normal[2] * hz, diffuseScale);
+}
+
+/** The same from the cosines between the facet's normal and the transmitter, the receiver and the direction halfway between them. */
+function facetSigma0(gamma: number, fresnel: number, slopeVariance: number, cosI: number, cosS: number, cosB: number, diffuseScale: number): number {
   if (cosI <= 0 || cosS <= 0) return 0;
-  const radar = MATERIAL_PROPERTIES[MATERIAL_NAMES[material]!].radar;
-  let sigma = radar.gamma * diffuseScale * Math.sqrt(cosI * cosS);
-  if (radar.slopeVariance > 0) {
-    const half = normalize3([uT[0] + uR[0], uT[1] + uR[1], uT[2] + uR[2]]);
-    const cosB = dot3(normal, half);
-    if (cosB > 0) {
-      const tan2 = (1 - cosB * cosB) / (cosB * cosB);
-      sigma += radar.fresnel * Math.exp(-tan2 / (2 * radar.slopeVariance)) / (2 * radar.slopeVariance * cosB ** 4);
-    }
+  let sigma = gamma * diffuseScale * Math.sqrt(cosI * cosS);
+  if (slopeVariance > 0 && cosB > 0) {
+    const tan2 = (1 - cosB * cosB) / (cosB * cosB);
+    sigma += fresnel * Math.exp(-tan2 / (2 * slopeVariance)) / (2 * slopeVariance * cosB ** 4);
   }
   return sigma;
 }
 
-/** Bragg scattering from water falls steeply with incidence (about cos⁶), so wave slopes modulate it far more than land. */
-function waterTilt(normal: Vector3, uT: Vector3, uR: Vector3): number {
-  const cosine = (dot3(normal, uT) + dot3(normal, uR)) / (uT[2] + uR[2]);
-  return Math.min(6, Math.max(0, cosine) ** 5);
-}
-
-/** Radar cross-section of a wall–ground dihedral per metre of wall, for a pair. */
-function dihedralRcs(scatterer: Scatterer, uT: Vector3, uR: Vector3, lambda: number, corners: number): number {
+/** Radar cross-section of a wall–ground dihedral per metre of wall, for a pair. `nx`, `ny`: the wall's normal. */
+function dihedralRcs(nx: number, ny: number, material: number, wallM: number, areaM2: number, uT: Vector3, uR: Vector3, lambda: number, corners: number): number {
   const hT = Math.hypot(uT[0], uT[1]), hR = Math.hypot(uR[0], uR[1]);
   if (hT < 1e-6 || hR < 1e-6) return 0;
   // Both ends must be on the wall's open side, and the horizontal bisector near the wall normal.
-  const facingT = (uT[0] * scatterer.normal[0] + uT[1] * scatterer.normal[1]) / hT;
-  const facingR = (uR[0] * scatterer.normal[0] + uR[1] * scatterer.normal[1]) / hR;
+  const facingT = (uT[0] * nx + uT[1] * ny) / hT;
+  const facingR = (uR[0] * nx + uR[1] * ny) / hR;
   if (facingT <= 0 || facingR <= 0) return 0;
-  const bisector = [uT[0] / hT + uR[0] / hR, uT[1] / hT + uR[1] / hR];
-  const length = Math.hypot(bisector[0]!, bisector[1]!);
+  const bisectorE = uT[0] / hT + uR[0] / hR, bisectorN = uT[1] / hT + uR[1] / hR;
+  const length = Math.hypot(bisectorE, bisectorN);
   if (length < 1e-6) return 0;
-  const cosOff = (bisector[0]! * scatterer.normal[0] + bisector[1]! * scatterer.normal[1]) / length;
+  const cosOff = (bisectorE * nx + bisectorN * ny) / length;
   const offRad = Math.acos(Math.max(-1, Math.min(1, cosOff)));
-  const radar = MATERIAL_PROPERTIES[MATERIAL_NAMES[scatterer.material]!].radar;
+  const radar = MATERIAL_PROPERTIES[MATERIAL_NAMES[material]!].radar;
   // Peak per-metre RCS of a dihedral ~ 2π h² / λ · Fresnel, with an azimuth lobe a few degrees wide (rough walls).
   const lobe = Math.exp(-((offRad / (4 * DEG)) ** 2));
-  return Math.min(1e4, 2 * Math.PI * scatterer.wallM ** 2 / lambda * radar.fresnel * corners) * lobe * scatterer.areaM2;
+  return Math.min(1e4, 2 * Math.PI * wallM ** 2 / lambda * radar.fresnel * corners) * lobe * areaM2;
 }
 
-/** Adds one scatterer's point response, with carrier, over a pixel window. Kept small so the engine optimises it early. */
+/**
+ * Adds one scatterer's point response, with carrier, over a pixel window: s1 and s2, in resolution cells, change
+ * evenly along a row, so the pixels the response reaches are known beforehand. Kept small so the engine optimises it early.
+ */
 function splat(image: Float32Array, side: number, table: Float32Array, colRe: Float64Array, colIm: Float64Array, rowRe: Float64Array, rowIm: Float64Array,
   row0: number, row1: number, col0: number, col1: number, s1Start: number, s2Start: number, s1x: number, s1y: number, s2x: number, s2y: number, baseRe: number, baseIm: number): void {
-  const w = KERNEL_HALF_WIDTH, perUnit = KERNEL_SAMPLES_PER_UNIT;
+  const w = KERNEL_HALF_WIDTH, perUnit = KERNEL_SAMPLES_PER_UNIT, step1 = s1x * perUnit, step2 = s2x * perUnit, most = col1 - col0;
   for (let row = row0; row <= row1; row += 1) {
-    let s1 = s1Start + (row - row0) * s1y, s2 = s2Start + (row - row0) * s2y;
-    const rRe = rowRe[row]!, rIm = rowIm[row]!;
-    for (let col = col0; col <= col1; col += 1, s1 += s1x, s2 += s2x) {
-      if (s1 <= -w || s1 >= w || s2 <= -w || s2 >= w) continue;
-      const response = table[Math.round((s1 + w) * perUnit)]! * table[Math.round((s2 + w) * perUnit)]!;
-      const cRe = colRe[col]! * rRe - colIm[col]! * rIm, cIm = colRe[col]! * rIm + colIm[col]! * rRe;
-      const index = (row * side + col) * 2;
-      image[index]! += response * (baseRe * cRe - baseIm * cIm);
-      image[index + 1]! += response * (baseRe * cIm + baseIm * cRe);
+    const s1 = s1Start + (row - row0) * s1y, s2 = s2Start + (row - row0) * s2y;
+    let from = 0, to = most;
+    if (s1x !== 0) { const p = (-w - s1) / s1x, q = (w - s1) / s1x, low = p < q ? p : q, high = p < q ? q : p; if (low >= from) from = Math.floor(low) + 1; if (high <= to) to = Math.ceil(high) - 1; }
+    else if (s1 <= -w || s1 >= w) continue;
+    if (s2x !== 0) { const p = (-w - s2) / s2x, q = (w - s2) / s2x, low = p < q ? p : q, high = p < q ? q : p; if (low >= from) from = Math.floor(low) + 1; if (high <= to) to = Math.ceil(high) - 1; }
+    else if (s2 <= -w || s2 >= w) continue;
+    if (from > to) continue;
+    const rRe = rowRe[row]!, rIm = rowIm[row]!, bRe = baseRe * rRe - baseIm * rIm, bIm = baseRe * rIm + baseIm * rRe;
+    // Half a sample more, so that cutting off the fraction rounds.
+    let at1 = (s1 + from * s1x + w) * perUnit + 0.5, at2 = (s2 + from * s2x + w) * perUnit + 0.5;
+    for (let col = col0 + from, index = (row * side + col) * 2, end = col0 + to; col <= end; col += 1, index += 2, at1 += step1, at2 += step2) {
+      const response = table[at1 | 0]! * table[at2 | 0]!, cRe = colRe[col]!, cIm = colIm[col]!;
+      image[index]! += response * (bRe * cRe - bIm * cIm);
+      image[index + 1]! += response * (bRe * cIm + bIm * cRe);
     }
+  }
+}
+
+/** Remembers whole numbers against whole numbers of at least 1 in flat arrays: a Map of a million entries is slow. */
+class IntTable {
+  private keys = new Float64Array(1 << 12);
+  private values = new Uint8Array(1 << 12);
+  private used = 0;
+  /** 0 if the key is not there. */
+  get(key: number): number {
+    const mask = this.keys.length - 1;
+    for (let at = Math.imul(key | 0, 0x9e3779b1) >>> 8 & mask; ; at = at + 1 & mask) { const value = this.values[at]!; if (value === 0 || this.keys[at] === key) return value; }
+  }
+  set(key: number, value: number): void {
+    if (this.used * 2 > this.keys.length) {
+      const { keys, values } = this;
+      this.keys = new Float64Array(keys.length * 4); this.values = new Uint8Array(keys.length * 4); this.used = 0;
+      for (let at = 0; at < keys.length; at += 1) if (values[at]! > 0) this.set(keys[at]!, values[at]!);
+    }
+    const mask = this.keys.length - 1;
+    let at = Math.imul(key | 0, 0x9e3779b1) >>> 8 & mask;
+    while (this.values[at]! > 0) at = at + 1 & mask;
+    this.keys[at] = key; this.values[at] = value; this.used += 1;
   }
 }
 
@@ -504,13 +517,12 @@ export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions
   inRange(windSpeedMS, 0, 60, "windSpeedMS");
   const waterScale = 10 ** (windClutterDb(windSpeedMS) / 10);
   const water = waterField(scene, { windSpeedMS, windFromRad: options.windFromRad, timeS: ((options.timeUnixS % 86400) + 86400) % 86400 });
-  const scatterers = buildScatterers(scene, focus, seed + 11, perCell, water, options.texture ?? true ? clutterTexture(scene, seed + 31, surfaces.waterPatchDb) : null, walls);
-  const gaussian = gaussianSource(seed + 23);
-  const pairImages: Float32Array[] = [];
-  const complexImages: Float32Array[] = [];
+  const radar = MATERIAL_NAMES.map(name => MATERIAL_PROPERTIES[name].radar);
+  const gammas = Float64Array.from(radar, item => item.gamma), fresnels = Float64Array.from(radar, item => item.fresnel), slopeVariances = Float64Array.from(radar, item => item.slopeVariance);
 
-  for (const model of models) {
-    const { a1, a2, kc, uT, uR, layover } = model;
+  /** One pair's image, and what adds a scatterer to it. */
+  const pictures = models.map(model => {
+    const { a1, a2, kc, uT, uR, layover } = model, [uTx, uTy, uTz] = uT, [uRx, uRy, uRz] = uR, { monostatic } = model.geometry;
     // Integrated |response|² over the ground: converts image power to sigma-nought.
     const responseArea = 4 * Math.PI * Math.PI / Math.abs(a1[0] * a2[1] - a1[1] * a2[0]) * energy * energy;
     const image = new Float32Array(side * side * 2);
@@ -527,35 +539,47 @@ export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions
     const reachE = KERNEL_HALF_WIDTH * (Math.abs(b1[0]!) + Math.abs(b2[0]!)), reachN = KERNEL_HALF_WIDTH * (Math.abs(b1[1]!) + Math.abs(b2[1]!));
     const s1x = a1[0] * pixelM / (2 * Math.PI), s1y = -a1[1] * pixelM / (2 * Math.PI);
     const s2x = a2[0] * pixelM / (2 * Math.PI), s2y = -a2[1] * pixelM / (2 * Math.PI);
-    const visibleCache = new Map<number, boolean>();
-    for (const s of scatterers) {
+    const [halfE, halfN, halfU] = normalize3([uTx + uRx, uTy + uRy, uTz + uRz]), { cellM } = scene;
+    // Shadow: 1 if either end is out of sight of the point, 2 if both see it.
+    const seen = new IntTable();
+    const add: ScattererSink = (kind, e, n, z, h, nx, ny, nz, material, areaM2, strength, u, v, wallM) => {
       let sigma: number;
-      if (s.kind === "dihedral") sigma = dihedralRcs(s, uT, uR, lambda, corners);
-      else if (s.material === MATERIAL.water) sigma = bistaticSigma0(s.material, s.normal, uT, uR, brightness[s.material]! * waterScale * waterTilt(s.normal, uT, uR)) * s.areaM2 * s.strength;
-      else sigma = bistaticSigma0(s.material, s.normal, uT, uR, brightness[s.material]!) * s.areaM2 * s.strength;
-      if (!(sigma > 0)) continue;
-      // Shadow: both the transmitter and the receiver must see the point.
-      const key = Math.round((s.e + half) / scene.cellM) * 100003 + Math.round((s.n + half) / scene.cellM) * 7 + Math.round(s.z);
-      let visible = visibleCache.get(key);
-      if (visible === undefined) {
-        const offE = s.e + s.normal[0] * 0.4, offN = s.n + s.normal[1] * 0.4;
-        visible = !rayBlocked(scene, offE, offN, s.z, uT, 0.4) && (model.geometry.monostatic || !rayBlocked(scene, offE, offN, s.z, uR, 0.4));
-        visibleCache.set(key, visible);
+      if (kind === DIHEDRAL) sigma = dihedralRcs(nx, ny, material, wallM, areaM2, uT, uR, lambda, corners);
+      else {
+        const cosI = nx * uTx + ny * uTy + nz * uTz, cosS = nx * uRx + ny * uRy + nz * uRz;
+        // Bragg scattering from water falls steeply with incidence (about cos⁶), so wave slopes modulate it far more than land.
+        const scale = material === MATERIAL.water ? brightness[material]! * waterScale * Math.min(6, Math.max(0, (cosI + cosS) / (uTz + uRz)) ** 5) : brightness[material]!;
+        sigma = facetSigma0(gammas[material]!, fresnels[material]!, slopeVariances[material]!, cosI, cosS, nx * halfE + ny * halfN + nz * halfU, scale) * areaM2 * strength;
       }
-      if (!visible) continue;
-      const amplitude = Math.sqrt(sigma);
-      const pe = s.e + s.h * layover[0], pn = s.n + s.h * layover[1];
-      // Phase of the scatterer: its own random phase, less the carrier at its true 3D position.
-      const phase = -(kc[0] * s.e + kc[1] * s.n + kc[2] * s.z);
-      const cp = Math.cos(phase), sp = Math.sin(phase);
-      const baseRe = amplitude * (s.re * cp - s.im * sp), baseIm = amplitude * (s.re * sp + s.im * cp);
+      if (!(sigma > 0)) return;
+      const key = Math.round((e + half) / cellM) * 100003 + Math.round((n + half) / cellM) * 7 + Math.round(z);
+      let sight = seen.get(key);
+      if (sight === 0) {
+        const offE = e + nx * 0.4, offN = n + ny * 0.4;
+        sight = !rayBlocked(scene, offE, offN, z, uT, 0.4) && (monostatic || !rayBlocked(scene, offE, offN, z, uR, 0.4)) ? 2 : 1;
+        seen.set(key, sight);
+      }
+      if (sight === 1) return;
+      const pe = e + h * layover[0], pn = n + h * layover[1];
       const col0 = Math.max(0, Math.floor((pe - reachE + half) / pixelM)), col1 = Math.min(side - 1, Math.ceil((pe + reachE + half) / pixelM));
       const row0 = Math.max(0, Math.floor((half - pn - reachN) / pixelM)), row1 = Math.min(side - 1, Math.ceil((half - pn + reachN) / pixelM));
-      if (col0 > col1 || row0 > row1) continue;
+      if (col0 > col1 || row0 > row1) return;
+      // Phase of the scatterer: its own random phase, less the carrier at its true 3D position.
+      const phase = 2 * Math.PI * v - (kc[0] * e + kc[1] * n + kc[2] * z), amplitude = Math.sqrt(-sigma * Math.log(Math.max(1e-12, u)));
       const dx0 = (col0 + 0.5) * pixelM - half - pe, dy0 = half - (row0 + 0.5) * pixelM - pn;
       splat(image, side, table, colRe, colIm, rowRe, rowIm, row0, row1, col0, col1,
-        (a1[0] * dx0 + a1[1] * dy0) / (2 * Math.PI), (a2[0] * dx0 + a2[1] * dy0) / (2 * Math.PI), s1x, s1y, s2x, s2y, baseRe, baseIm);
-    }
+        (a1[0] * dx0 + a1[1] * dy0) / (2 * Math.PI), (a2[0] * dx0 + a2[1] * dy0) / (2 * Math.PI), s1x, s1y, s2x, s2y, amplitude * Math.cos(phase), amplitude * Math.sin(phase));
+    };
+    return { model, image, responseArea, add };
+  });
+  const sinks = pictures.map(picture => picture.add), only = sinks.length === 1 ? sinks[0]! : null;
+  const scatterers = eachScatterer(scene, focus, seed + 11, perCell, water, options.texture ?? true ? clutterTexture(scene, seed + 31, surfaces.waterPatchDb) : null, walls,
+    only ?? ((...of) => { for (const add of sinks) add(...of); }));
+
+  const gaussian = gaussianSource(seed + 23);
+  const pairImages: Float32Array[] = [];
+  const complexImages: Float32Array[] = [];
+  for (const { model, image, responseArea } of pictures) {
     // Receiver noise at the pair's NESZ (in image power units: NESZ × response area).
     if (options.thermalNoise ?? true) {
       const noiseSigma = Math.sqrt(model.neszLinear * responseArea / 2);
@@ -580,7 +604,7 @@ export function simulateSar(scene: SyntheticScene, options: SarCollectionOptions
       sigma0[index] = (re * re + im * im) / complexImages.length;
     }
   }
-  return { width: side, height: side, pixelM, sigma0, pairImages, pairs: models.map(model => model.geometry), combine, wavelengthM: lambda, scatterers: scatterers.length };
+  return { width: side, height: side, pixelM, sigma0, pairImages, pairs: models.map(model => model.geometry), combine, wavelengthM: lambda, scatterers };
 }
 
 /** Grey display bytes for a sigma-nought image over a dB window. */

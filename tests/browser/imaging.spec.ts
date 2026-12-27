@@ -333,6 +333,34 @@ test("without a graphics chip live views are drawn by the processor", async ({ p
   await expect(page.locator(".live-view canvas")).toHaveAttribute("data-drawn", "processor", { timeout: 60_000 });
 });
 
+test("a radar live view slides over the ground under a fast clock, and stands still on the clock's time when it stops", async ({ page }) => {
+  test.slow();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await fakeMap(page);
+  const mission = JSON.parse(readFileSync(new URL("../../examples/leo-imaging-passes.json", import.meta.url), "utf8")), seventh = mission.satellites.find((item: { name: string }) => item.name === "Imaging-20 2.2");
+  seventh.sensors[0].pointing = { mode: "custom", offNadirRad: 0.6, azimuthRad: Math.PI / 2 };
+  Object.assign(mission, { satellites: [seventh], analyses: [], cases: [], view: { ...mission.view, selectedId: seventh.id, startOffsetS: 900, playing: false, timeRate: 60 } });
+  await page.route(url => url.pathname === "/side.json", route => route.fulfill({ json: mission }));
+  await page.goto("/?scenario=/side.json");
+  await page.locator('[data-action="open-imaging"]').first().evaluate((node: HTMLElement) => node.click());
+  await page.locator("#img-tab-sar").click();
+  await page.locator("#img-target").selectOption(`imaging:boresight:${seventh.sensors[0].id}`);
+  await page.locator("#img-scene").selectOption("map");
+  await page.locator("#btn-img-live").click();
+  const canvas = page.locator(".live-view canvas"), caption = page.locator(".live-view-caption");
+  await expect(canvas).toHaveAttribute("data-drawn", "processor", { timeout: 60_000 });
+  await page.locator('[data-action="play"], #btn-play').first().evaluate((node: HTMLElement) => node.click());
+  await expect(canvas).toHaveAttribute("data-drawn", "strip", { timeout: 60_000 });
+  await expect(caption).toHaveText("Slowed");
+  const frames = async () => Number(await canvas.getAttribute("data-frames")), before = await frames();
+  await expect.poll(frames, { timeout: 20_000 }).toBeGreaterThan(before + 30);
+  await page.locator("#btn-pause").evaluate((node: HTMLElement) => node.click());
+  await expect(canvas).toHaveAttribute("data-drawn", "processor", { timeout: 30_000 });
+  await expect(caption).toHaveText("");
+  expect(errors).toEqual([]);
+});
+
 /** Satellite photos, half meadow and half sand, for a page that has opened. Which were asked for. */
 async function fakePhotos(page: Page): Promise<string[]> {
   const photo = await page.evaluate(() => {

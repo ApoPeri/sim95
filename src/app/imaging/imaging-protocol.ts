@@ -54,11 +54,14 @@ export type ImagingJob =
   /** Live views: the scene comes along, and is kept only if it can serve again. */
   | { readonly kind: "liveOptical"; readonly source: SceneSource; readonly options: OpticalRenderOptions }
   | { readonly kind: "groundTile"; readonly source: GroundTileSource }
-  | { readonly kind: "liveSar"; readonly source: SceneSource; readonly job: SarJob }
+  | { readonly kind: "liveSar"; readonly source: SceneSource; readonly job: SarJob; readonly minDb: number; readonly maxDb: number }
   | { readonly kind: "sar"; readonly sceneKey: string; readonly job: SarJob }
   /** A sensor that points off the Earth. `textures` is where the globe's maps are. */
   | { readonly kind: "space"; readonly look: SpaceLook; readonly sizePx: number; readonly highPx: number; readonly textures: string }
   | { readonly kind: "nei"; readonly options: NeiRenderOptions };
+
+/** A radar picture as it is shown. */
+export interface LiveSarPicture { readonly rgba: Uint8ClampedArray; readonly width: number; readonly height: number; readonly pixelM: number }
 
 export interface ImagingResults {
   scene: null;
@@ -67,7 +70,7 @@ export interface ImagingResults {
   opticalFrame: OpticalImage;
   liveOptical: OpticalImage;
   groundTile: GroundTile;
-  liveSar: SarImage;
+  liveSar: LiveSarPicture;
   sar: SarImage;
   space: Uint8ClampedArray;
   nei: NeiImage;

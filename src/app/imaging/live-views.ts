@@ -5,13 +5,13 @@ import { tilePosition } from "../../core/imaging/ground-map.ts";
 import { TILE_CELLS, tileSideM } from "../../core/imaging/ground-tile.ts";
 import { neiSceneFromMission, neiToRgba } from "../../core/imaging/nei.ts";
 import { lightingRegime, meanStretch, type OpticalFrame, opticalStretch, type OpticalStretch, opticalToRgba } from "../../core/imaging/optical.ts";
-import { sarToRgba } from "../../core/imaging/sar.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { errorText, format } from "../dom.ts";
 import { GPU_LEAST_SUN_RAD, GPU_MOST_PX, GpuLive, type GpuPicture, type GpuViewState, newGpuViewState } from "./gpu-live.ts";
 import { ImagingClient } from "./imaging-client.ts";
-import { missingTiles, PHOTO_CREDIT, PHOTO_LEAST_ZOOM, PHOTO_MOST_ZOOM } from "./map-source.ts";
-import { Skim, type SkimTrack, type Stretch } from "./skim.ts";
+import { FEATURE_ZOOM, missingTiles, PHOTO_CREDIT, PHOTO_LEAST_ZOOM, PHOTO_MOST_ZOOM } from "./map-source.ts";
+import { type Patch, patchSideM, RadarStrip } from "./radar-strip.ts";
+import { Skim, type SkimTrack, type Stretch, WIDTHS_PER_S } from "./skim.ts";
 import { drawOutline, outlined, type Sight, sightOf } from "./sight.ts";
 import { BORESIGHT, cameraAt, framedAcross, framedCells, frameOf, NoPicture, ownView, type Place, placeOf, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "./shot.ts";
 
@@ -54,6 +54,10 @@ const GPU_BLUR_PX = 3, PHOTO_CELLS = 256, SKIM_CELL_PX = 2.2;
 const DARK_LASTS_S = 3;
 /** A view that changed this lately may be drawn smaller by a slow chip. */
 const LIVELY_MS = 500;
+/** Ground cells of a radar strip across one of a still: it has more time. */
+const STRIP_FINER = 1.5;
+/** How long stills do for a radar view whose strip could not be imaged, ms. */
+const STRIP_REST_MS = 3000;
 /** How often the ground a skimming view goes to next is looked after, ms. */
 const AHEAD_MS = 50;
 
@@ -109,6 +113,9 @@ interface Running extends LiveView {
   origin: { readonly place: Place; readonly frame: ReturnType<typeof localFrame> } | null;
   /** While the clock runs too fast for the view to follow. */
   skim: { readonly by: Skim; since: number; aheadMs: number; /** Its ground is there. */ ready: Stretch | null } | null;
+  /** The same for a radar view, and until when stills are to do instead. */
+  strip: { readonly by: RadarStrip; readonly revision: number } | null;
+  stripFromMs: number;
 }
 
 /** The ground a view has at a time, and how the chip is to draw it. */
@@ -175,7 +182,7 @@ export class LiveViews {
     };
     // Lanes share the workers: a new view takes the first one free.
     const lane = Array.from({ length: MAX_LIVE_VIEWS }, (_, k) => k).find(k => !this.views.some(other => other.lane === k))!;
-    const running: Running = { ...view, lane, node, canvas, caption, credit, working: false, seen: "", startedMs: 0, frames: 0, stretches: [], gpu: newGpuViewState(), drew: "", changedMs: 0, settling: false, bareMs: null, origin: null, skim: null };
+    const running: Running = { ...view, lane, node, canvas, caption, credit, working: false, seen: "", startedMs: 0, frames: 0, stretches: [], gpu: newGpuViewState(), drew: "", changedMs: 0, settling: false, bareMs: null, origin: null, skim: null, strip: null, stripFromMs: 0 };
     button("Restore", "❐", "live-view-restore", () => { this.close(running); this.hooks.open(view); });
     button("Close", "×", "live-view-close", () => this.close(running));
     document.body.append(node);
@@ -187,7 +194,7 @@ export class LiveViews {
       node.animate([{ transformOrigin: "0 0", transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`, opacity: 0.4 }, { transformOrigin: "0 0", transform: "none", opacity: 1 }], { duration: 180, easing: "steps(6)" });
     }
     if (!this.timer) this.timer = window.setInterval(() => this.tick(), 30);
-    if (!this.gpuFrame && this.gpuSetting !== "off") this.gpuFrame = requestAnimationFrame(() => this.gpuTick());
+    if (!this.gpuFrame) this.gpuFrame = requestAnimationFrame(() => this.screenTick());
   }
 
   /** The views stay above the clock's bar. */
@@ -272,8 +279,8 @@ export class LiveViews {
     const now = performance.now(), timeUnixS = this.context.getTimeUnixS();
     this.watchClock(now, timeUnixS);
     for (const view of this.views) {
-      if (view.working || now - view.startedMs < FRAME_MS || this.gpuTakes(view, timeUnixS)) continue;
-      const cells = Math.round(Math.min(MOST_PX, Math.max(LEAST_PX, Math.min(view.canvas.clientWidth, view.canvas.clientHeight))) / 32) * 32;
+      if (view.working || now - view.startedMs < FRAME_MS || this.stripTakes(view, timeUnixS) || this.gpuTakes(view, timeUnixS)) continue;
+      const cells = this.cellsOf(view);
       const seen = `${timeUnixS}|${this.revision}|${cells}`;
       if (seen === view.seen) continue;
       view.working = true;
@@ -325,6 +332,71 @@ export class LiveViews {
     if (reach && Math.hypot(...reach) < ORIGIN_REACH_M) return [reach[0], reach[1]];
     view.origin = { place, frame: localFrame(place.position) };
     return [0, 0];
+  }
+
+  /** The pixels across a processor's picture in the room it has. */
+  private cellsOf({ canvas }: Running): number { return Math.round(Math.min(MOST_PX, Math.max(LEAST_PX, Math.min(canvas.clientWidth, canvas.clientHeight))) / 32) * 32; }
+
+  /** Whether a radar view goes over the ground too fast for stills. */
+  private stripTakes(view: Running, timeUnixS: number): boolean {
+    const { shot } = view;
+    if (!shot.sar || shot.ground.kind !== "map" || this.clockRate === 0 || !shot.targetId.startsWith(BORESIGHT) || performance.now() < view.stripFromMs) return false;
+    try {
+      const mission = this.context.getMission(), here = placeOf(mission, shot, timeUnixS), a = geodeticToEcef(here.position), b = geodeticToEcef(placeOf(mission, shot, timeUnixS + 1).position);
+      if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * Math.abs(this.clockRate) > WIDTHS_PER_S * sceneSizeM(shot, here)) return true;
+    } catch { /* The other path says what is wrong. */ }
+    view.strip = null;
+    return false;
+  }
+
+  /** Images the ground around a stretch of a radar view's track. */
+  private async patch(view: Running, { fromS, toS }: Stretch): Promise<Patch | null> {
+    const { shot, lane } = view, mission = this.context.getMission(), timeS = (fromS + toS) / 2, place = placeOf(mission, shot, timeS), frame = localFrame(place.position), sizeM = sceneSizeM(shot, place), cellM = sizeM / this.cellsOf(view) / STRIP_FINER;
+    const reach = (atS: number): [number, number] => { const [east, north] = ecefToLocal(frame, geodeticToEcef(placeOf(mission, shot, atS).position)); return [east, north]; };
+    viewOf(mission, shot, place, timeS); // Says so if the radar cannot see it.
+    const sideM = patchSideM([reach(fromS), reach(toS)], sizeM, cellM);
+    if (!this.spend(missingTiles(place.position, sideM, FRAME_TILES))) return null;
+    const { source } = await sceneOf(shot.ground, place, { sizeM: sideM, cellM, mostCells: Infinity, mostTiles: FRAME_TILES, signal: this.context.signal }), { receiverIds, systems, options, minDb, maxDb } = shot.sar!;
+    const { rgba, width, height, pixelM } = await this.client.liveSar(lane, source, { mission, transmitterId: shot.satelliteId, receiverIds, timeUnixS: timeS, systems, options: { ...options, pixelM: sizeM / this.cellsOf(view) / 2, maxPixels: Math.round(2 * sideM / cellM) } }, minDb, maxDb);
+    const picture = new OffscreenCanvas(width, height);
+    picture.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
+    return { picture, width, height, pixelM, reach };
+  }
+
+  /** Draws the radar views that slide over their strips. */
+  private stripTick(now: number, timeUnixS: number): void {
+    for (const view of this.views) {
+      if (!view.shot.sar || !this.stripTakes(view, timeUnixS)) continue;
+      const mission = this.context.getMission(), { shot, canvas } = view;
+      if (view.strip?.revision !== this.revision) view.strip = { by: new RadarStrip(stretch => this.patch(view, stretch)), revision: this.revision };
+      const { by } = view.strip, sizeM = sceneSizeM(shot, placeOf(mission, shot, timeUnixS));
+      const shown = by.at(now, timeUnixS, this.clockRate, {
+        sizeM,
+        at: timeS => {
+          try {
+            const { position } = placeOf(mission, shot, timeS), { x, y } = tilePosition(position.latitudeRad, position.longitudeRad, FEATURE_ZOOM);
+            return { x, y, tileM: tileSideM(position.latitudeRad, FEATURE_ZOOM) };
+          } catch { return null; }
+        },
+      });
+      // Out of the radar's sight, say: stills say why, and come back to this in a while.
+      if (by.failed !== null) { view.strip = null; view.stripFromMs = now + STRIP_REST_MS; continue; }
+      if (!shown || view.working) continue;
+      const { patch, timeS, sinceMs: skimmed } = shown, [east, north] = patch.reach(timeS), side = Math.min(patch.width, Math.round(sizeM / patch.pixelM));
+      const left = Math.round(patch.width / 2 + east / patch.pixelM - side / 2), top = Math.round(patch.height / 2 - north / patch.pixelM - side / 2);
+      const seen = `strip|${skimmed}|${left}|${top}|${side}`;
+      canvas.dataset.behindS = (timeUnixS - timeS).toFixed(3);
+      if (seen === view.seen) continue;
+      if (canvas.width !== side || canvas.height !== side) { canvas.width = side; canvas.height = side; }
+      canvas.getContext("2d")?.drawImage(patch.picture, left, top, side, side, 0, 0, side, side);
+      view.seen = seen;
+      view.frames += 1;
+      canvas.dataset.frames = String(view.frames);
+      canvas.dataset.drawn = "strip";
+      if (view.caption.textContent !== "Slowed") view.caption.textContent = "Slowed";
+      view.credit.hidden = false;
+      this.creditPhotos(view, false);
+    }
   }
 
   /** The chip's renderer, made when first wanted. */
@@ -443,10 +515,15 @@ export class LiveViews {
     try { return sightOf(this.context.getMission(), shot, shot.optical, shot.ground, timeUnixS); } catch { return null; } // The other path says what is wrong.
   }
 
-  private gpuTick(): void {
-    this.gpuFrame = this.views.length > 0 ? requestAnimationFrame(() => this.gpuTick()) : 0;
+  private screenTick(): void {
+    this.gpuFrame = this.views.length > 0 ? requestAnimationFrame(() => this.screenTick()) : 0;
     if (document.hidden || this.hooks.busy()) return;
     const now = performance.now();
+    this.stripTick(now, this.context.getTimeUnixS());
+    this.gpuTick(now);
+  }
+
+  private gpuTick(now: number): void {
     if (now - this.gpuRoundMs < GPU_ROUND_MS || !this.chipReady()) return;
     this.gpuRoundMs = now;
     const gpu = this.gpu!, timeUnixS = this.context.getTimeUnixS(), room = gpu.room(), count = this.views.length;
@@ -534,8 +611,7 @@ export class LiveViews {
     if (shot.sar) {
       const { source } = await sceneOf(shot.ground, place, { ...base, cellM: 1.6 });
       const { receiverIds, systems, options, minDb, maxDb } = shot.sar;
-      const image = await this.client.liveSar(lane, source, { mission, transmitterId: shot.satelliteId, receiverIds, timeUnixS, systems, options });
-      return { rgba: sarToRgba(image.sigma0, image.width, image.height, minDb, maxDb), width: image.width, height: image.height, caption: "", mapped };
+      return { ...await this.client.liveSar(lane, source, { mission, transmitterId: shot.satelliteId, receiverIds, timeUnixS, systems, options }, minDb, maxDb), caption: "", mapped };
     }
     const { stretch } = shot.optical!, settings = cameraAt(shot.optical!, looking);
     const anchorM = this.anchor(view, place);

@@ -6,7 +6,7 @@ import type { SpaceLook } from "../../core/imaging/space-view.ts";
 import type { SarImage } from "../../core/imaging/sar.ts";
 import { NO_MAP_DATA } from "./imaging-protocol.ts";
 import type { GroundTile } from "../../core/imaging/ground-tile.ts";
-import type { GroundTileSource, ImagingJob, ImagingRequest, ImagingResponse, ImagingResults, SarJob, SceneSource } from "./imaging-protocol.ts";
+import type { GroundTileSource, ImagingJob, ImagingRequest, ImagingResponse, ImagingResults, LiveSarPicture, SarJob, SceneSource } from "./imaging-protocol.ts";
 
 /** Rows go out in more bands than workers, so one slow band does not hold up the rest. */
 const BANDS_PER_WORKER = 3;
@@ -127,8 +127,8 @@ export class ImagingClient {
     return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveOptical", source: sent, options })));
   }
 
-  liveSar(lane: number, source: SceneSource, job: SarJob): Promise<SarImage> {
-    return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveSar", source: sent, job })));
+  liveSar(lane: number, source: SceneSource, job: SarJob, minDb: number, maxDb: number): Promise<LiveSarPicture> {
+    return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveSar", source: sent, job, minDb, maxDb })));
   }
 
   private readonly building: number[] = [];

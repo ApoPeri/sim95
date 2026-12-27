@@ -4,7 +4,7 @@ import { createIau76Fk5Model, type EopTable } from "../../core/frames/earth-orie
 import { getEarthOrientationModel, setEarthOrientationModel } from "../../core/frames/frames.ts";
 import { renderNei } from "../../core/imaging/nei.ts";
 import { finishOptical, renderOptical, renderOpticalRows } from "../../core/imaging/optical.ts";
-import { sarCollectionFromMission, type SarImage, simulateSar } from "../../core/imaging/sar.ts";
+import { sarCollectionFromMission, type SarImage, sarToRgba, simulateSar } from "../../core/imaging/sar.ts";
 import { type GroundMap, groundMapFromTiles, type GroundTiles } from "../../core/imaging/ground-map.ts";
 import { type EarthMap, renderSpaceView } from "../../core/imaging/space-view.ts";
 import { generateMapScene, generateScene, type SyntheticScene, YARDS } from "../../core/imaging/scene.ts";
@@ -85,7 +85,7 @@ function run(job: ImagingJob): Done | Promise<Done> {
     case "opticalFrame": { const image = renderOptical(scene(job.sceneKey), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "liveOptical": { const image = renderOptical(liveScene(job.source), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "groundTile": { const tile = groundTile(job.source); return { result: tile, transfer: [tile.colour.buffer, tile.heightM.buffer, tile.shape.buffer, tile.made.buffer, tile.lamps.buffer, tile.glow.buffer, tile.blockMaxM.buffer] }; }
-    case "liveSar": return { result: radar(liveScene(job.source), job.job), transfer: [] };
+    case "liveSar": { const { sigma0, width, height, pixelM } = radar(liveScene(job.source), job.job), rgba = sarToRgba(sigma0, width, height, job.minDb, job.maxDb); return { result: { rgba, width, height, pixelM }, transfer: [rgba.buffer] }; }
     case "sar": return { result: radar(scene(job.sceneKey), job.job), transfer: [] };
     case "space": return earthMaps(job.textures).then(maps => { const rgba = renderSpaceView(job.look, maps, job.sizePx, job.highPx); return { result: rgba, transfer: [rgba.buffer] }; });
     case "nei": return { result: renderNei(job.options), transfer: [] };

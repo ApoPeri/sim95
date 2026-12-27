@@ -117,7 +117,7 @@ function keep<T>(name: string, load: () => Promise<T>): Promise<T> {
   return loading;
 }
 
-const FEATURE_ZOOM = 14;
+export const FEATURE_ZOOM = 14;
 /** The heights hold the sea's bed everywhere at this zoom, 300 m a pixel at most; closer up they are often level there. */
 const SEA_BED_ZOOM = 9;
 /** Whether any of a tile is at sea level or under it. */

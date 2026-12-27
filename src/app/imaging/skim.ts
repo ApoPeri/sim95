@@ -23,7 +23,7 @@ export interface SkimTrack {
 /** How long a stretch shows at least, and how long one may take to get ready before another is tried, ms. */
 const LEAST_MS = 700, PATIENCE_MS = 4000;
 /** Of the view's width, how much passes in a second. */
-const WIDTHS_PER_S = 0.45;
+export const WIDTHS_PER_S = 0.45;
 /** A stretch may go on this many times as long while the next is not ready. */
 const OVERRUN = 3;
 /** Places looked at for the next stretch, over this much of our time either side of when it is due, ms. */
@@ -62,6 +62,8 @@ export class Skim {
   }
   private wasReady = false;
 
+  /** The stretch that shows. */
+  get stretch(): Stretch | null { return this.shown?.stretch ?? null; }
   /** Goes up by one with every stretch: the picture jumps. */
   get since(): number { return this.shown?.sinceMs ?? 0; }
 }
