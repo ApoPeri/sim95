@@ -516,6 +516,16 @@ function hermiteState(c: { readonly timesUnixS: Float64Array; readonly states: F
 }
 
 // ---------------------------------------------------------------- timeline
+/** The last of a list in time order that has started by `timeUnixS`, or −1. */
+function lastStarted(list: readonly { readonly startUnixS: number }[], timeUnixS: number): number {
+  let lo = -1, hi = list.length;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid]!.startUnixS <= timeUnixS) lo = mid; else hi = mid;
+  }
+  return lo;
+}
+
 export class ManeuverTimeline {
   readonly maneuvers: readonly ResolvedManeuver[];
   readonly dryMassKg: number;
@@ -806,14 +816,7 @@ export class ManeuverTimeline {
   }
 
   private phaseAt(timeUnixS: number): Phase {
-    let lo = 0;
-    let hi = this.phases.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (this.phases[mid]!.startUnixS <= timeUnixS) lo = mid;
-      else hi = mid - 1;
-    }
-    return this.phases[lo]!;
+    return this.phases[Math.max(0, lastStarted(this.phases, timeUnixS))]!;
   }
 
   /** Mean elements valid at `timeUnixS` and the propagator to apply them with. */
@@ -853,14 +856,11 @@ export class ManeuverTimeline {
   }
 
   massAt(timeUnixS: number): number {
-    let mass = this.dryMassKg + this.initialPropellantKg;
-    for (const knot of this.massKnots) {
-      if (knot.startUnixS > timeUnixS) break;
-      mass = timeUnixS >= knot.endUnixS ? knot.massEndKg
-        : knot.linear ? knot.massStartKg + (knot.massEndKg - knot.massStartKg) * (timeUnixS - knot.startUnixS) / (knot.endUnixS - knot.startUnixS)
-          : knot.massStartKg * Math.exp(-knot.decayPerS * (timeUnixS - knot.startUnixS));
-    }
-    return mass;
+    const knot = this.massKnots[lastStarted(this.massKnots, timeUnixS)];
+    if (!knot) return this.dryMassKg + this.initialPropellantKg;
+    return timeUnixS >= knot.endUnixS ? knot.massEndKg
+      : knot.linear ? knot.massStartKg + (knot.massEndKg - knot.massStartKg) * (timeUnixS - knot.startUnixS) / (knot.endUnixS - knot.startUnixS)
+        : knot.massStartKg * Math.exp(-knot.decayPerS * (timeUnixS - knot.startUnixS));
   }
 
   propellantAt(timeUnixS: number): number {
@@ -870,17 +870,13 @@ export class ManeuverTimeline {
   thrustAt(timeUnixS: number): ThrustState | null {
     const p = this.propulsion;
     if (!p) return null;
-    for (const arc of this.arcs) {
-      if (arc.startUnixS > timeUnixS) break;
-      if (timeUnixS < arc.endUnixS) {
-        if (arc.fullThrust) {
-          return { maneuverId: arc.maneuverId, law: arc.law, accelerationMps2: p.electricThrustN / this.massAt(timeUnixS), throttle: 1, powerW: p.electricPowerW };
-        }
-        const throttle = p.electricThrustN > 0 ? Math.min(1, this.massAt(timeUnixS) * arc.accelerationMps2 / p.electricThrustN) : 0;
-        return { maneuverId: arc.maneuverId, law: arc.law, accelerationMps2: arc.accelerationMps2, throttle, powerW: throttle * p.electricPowerW };
-      }
+    const arc = this.arcs[lastStarted(this.arcs, timeUnixS)];
+    if (!arc || timeUnixS >= arc.endUnixS) return null;
+    if (arc.fullThrust) {
+      return { maneuverId: arc.maneuverId, law: arc.law, accelerationMps2: p.electricThrustN / this.massAt(timeUnixS), throttle: 1, powerW: p.electricPowerW };
     }
-    return null;
+    const throttle = p.electricThrustN > 0 ? Math.min(1, this.massAt(timeUnixS) * arc.accelerationMps2 / p.electricThrustN) : 0;
+    return { maneuverId: arc.maneuverId, law: arc.law, accelerationMps2: arc.accelerationMps2, throttle, powerW: throttle * p.electricPowerW };
   }
 
   /** Memory its sampled orbits take. */
@@ -909,30 +905,45 @@ const timelinesByValue = new Map<string, ManeuverTimeline>();
 const VALUE_CACHE_BYTES = 64e6;
 let valueCacheBytes = 0;
 
+interface Maneuvering { readonly orbit: OrbitalElements; readonly propagator?: string; readonly propulsion?: PropulsionSystem; readonly maneuvers?: readonly Maneuver[] }
+const planKey = ({ orbit, propagator, propulsion, maneuvers }: Maneuvering): string => JSON.stringify([earthOrientationVersion(), orbit, propagator, propulsion, maneuvers]);
+
+/** Keeps a timeline as the newest by value, and lets the oldest go when they take too much room. */
+function keepByValue(key: string, timeline: ManeuverTimeline): void {
+  if (!timelinesByValue.delete(key)) valueCacheBytes += timeline.sampledBytes;
+  timelinesByValue.set(key, timeline);
+  for (const [oldest, { sampledBytes }] of timelinesByValue) {
+    if (oldest === key || (valueCacheBytes <= VALUE_CACHE_BYTES && timelinesByValue.size <= 1000)) break;
+    timelinesByValue.delete(oldest);
+    valueCacheBytes -= sampledBytes;
+  }
+}
+
 /** Cached timeline for a satellite object. */
-export function maneuverTimeline(satellite: { orbit: OrbitalElements; propagator?: string; propulsion?: PropulsionSystem; maneuvers?: readonly Maneuver[] }): ManeuverTimeline {
+export function maneuverTimeline(satellite: Maneuvering): ManeuverTimeline {
   let timeline = timelines.get(satellite);
   if (timeline) return timeline;
-  const { orbit, propagator, propulsion, maneuvers } = satellite;
   // Without maneuvers there is nothing to plan.
-  if (!maneuvers?.length) timeline = new ManeuverTimeline(satellite);
+  if (!satellite.maneuvers?.length) timeline = new ManeuverTimeline(satellite);
   else {
-    const key = JSON.stringify([earthOrientationVersion(), orbit, propagator, propulsion, maneuvers]);
-    timeline = timelinesByValue.get(key);
-    if (timeline) timelinesByValue.delete(key);
-    else {
-      timeline = new ManeuverTimeline(satellite);
-      valueCacheBytes += timeline.sampledBytes;
-    }
-    timelinesByValue.set(key, timeline);
-    for (const [oldest, { sampledBytes }] of timelinesByValue) {
-      if (oldest === key || (valueCacheBytes <= VALUE_CACHE_BYTES && timelinesByValue.size <= 1000)) break;
-      timelinesByValue.delete(oldest);
-      valueCacheBytes -= sampledBytes;
-    }
+    const key = planKey(satellite);
+    timeline = timelinesByValue.get(key) ?? new ManeuverTimeline(satellite);
+    keepByValue(key, timeline);
   }
   timelines.set(satellite, timeline);
   return timeline;
+}
+
+/** The key of a flight that takes long to plan (a low-thrust spiral) and is not planned yet, else null. */
+export function unplannedSpiral(satellite: Maneuvering): string | null {
+  if (timelines.has(satellite) || !satellite.maneuvers?.some(({ kind }) => kind === "qLaw" || kind === "lunarTransfer")) return null;
+  const key = planKey(satellite);
+  return timelinesByValue.has(key) ? null : key;
+}
+
+/** Keeps a timeline planned in a worker, which arrives as its data alone, under the key unplannedSpiral gave. */
+export function keepPlannedTimeline(key: string, data: object): void {
+  if (!timelinesByValue.has(key)) keepByValue(key, Object.assign(Object.create(ManeuverTimeline.prototype) as ManeuverTimeline, data));
 }
 
 export function propagateManeuveredSatellite(satellite: { orbit: OrbitalElements; propagator?: string; propulsion?: PropulsionSystem; maneuvers?: readonly Maneuver[] }, timeUnixS: number): CartesianState<"ECI"> {

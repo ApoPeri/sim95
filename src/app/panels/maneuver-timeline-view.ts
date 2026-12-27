@@ -5,7 +5,7 @@
 // just the requested goals. Clicking a burn moves the clock to a minute before it.
 import type { BusReadout } from "../../core/spacecraft/bus.ts";
 import { maneuverTimeline, type ManeuverTimeline, type ResolvedManeuver } from "../../core/maneuvers/propulsion.ts";
-import type { Maneuver, SatelliteAsset } from "../../core/types.ts";
+import type { CartesianState, Maneuver, SatelliteAsset } from "../../core/types.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { element } from "../dom.ts";
 import { relativeTime, timeLabel, timeStep, type Band, type Marker } from "./strip-chart.ts";
@@ -96,13 +96,16 @@ function sampleArc(timeline: ManeuverTimeline, from: number, to: number, count: 
  */
 const SPIRAL_STEP_RAD = 0.05;
 const MAX_ADAPTIVE_SAMPLES = 40_000;
+/** The Moon never comes nearer the Earth, nor moves faster, than these. */
+const NEAREST_MOON_M = 350e6, FASTEST_MOON_MPS = 1200;
 function sampleSpiral(timeline: ManeuverTimeline, from: number, to: number, color: string): ManeuverSceneArc {
   const pad = (to - from) * 0.0005;
   const start = from + pad, end = to - pad;
-  const turnTime = (t: number): number => {
-    const { positionM: r, velocityMps: v } = timeline.stateAt(t);
-    const moon = moonStateEci(t);
-    const earth = magnitude(r) / Math.max(1, magnitude(v));
+  const turnTime = ({ timeUnixS, positionM: r, velocityMps: v }: CartesianState<"ECI">): number => {
+    const distance = magnitude(r), speed = magnitude(v), earth = distance / Math.max(1, speed);
+    // Even at its nearest and with the Moon flying against it, the path turns no faster about the Moon.
+    if (earth <= (NEAREST_MOON_M - distance) / (speed + FASTEST_MOON_MPS)) return earth;
+    const moon = moonStateEci(timeUnixS);
     const rm: Vector3 = [r[0] - moon.positionM[0], r[1] - moon.positionM[1], r[2] - moon.positionM[2]];
     const vm: Vector3 = [v[0] - moon.velocityMps[0], v[1] - moon.velocityMps[1], v[2] - moon.velocityMps[2]];
     return Math.min(earth, magnitude(rm) / Math.max(1, magnitude(vm)));
@@ -112,9 +115,10 @@ function sampleSpiral(timeline: ManeuverTimeline, from: number, to: number, colo
     const pointsM: Vector3[] = [], timesUnixS: number[] = [];
     let t = start;
     while (t < end && pointsM.length < MAX_ADAPTIVE_SAMPLES) {
-      pointsM.push(timeline.stateAt(t).positionM);
+      const state = timeline.stateAt(t);
+      pointsM.push(state.positionM);
       timesUnixS.push(t);
-      t += Math.max(1, step * turnTime(t));
+      t += Math.max(1, step * turnTime(state));
     }
     if (t < end) { step *= 2; continue; }
     pointsM.push(timeline.stateAt(end).positionM);

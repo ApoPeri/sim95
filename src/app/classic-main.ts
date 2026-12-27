@@ -31,6 +31,7 @@ import { initClassicSweep } from "./panels/classic-sweep.ts";
 import { initClassicReport } from "./panels/classic-report.ts";
 import { initClassicTle } from "./panels/classic-tle.ts";
 import { TLE_CONSTELLATIONS } from "./tle-catalog.ts";
+import { planFlights, unplannedFlights } from "./flight-plans.ts";
 import { initClassicView } from "./panels/classic-view.ts";
 import { initSatelliteMenu } from "./panels/satellite-menu.ts";
 import { parseEmbedOptions, type EmbedOptions } from "./embed/embed-options.ts";
@@ -507,6 +508,7 @@ initSatelliteMenu(context, () => viewer);
 }
 cinematic = initClassicCinematic(context, () => viewer, async path => {
   const { label, text, mission } = await fetchScenario(new URL(path, location.href));
+  if (!disposed) await planAhead(mission, label);
   if (!disposed) openScenario(mission, `${label} opened`, store.revision, text);
 });
 cinematicLook = initCinematicLook(context, {
@@ -651,10 +653,18 @@ function ignoredFields(text: string): string | null {
   } catch { return null; }
 }
 /** Opens a scenario (File → Open or the Scenarios menu); unsaved edits stay reachable through Undo. */
+/** The case a file names as active; its own values are the base, so opening it applies the case. */
+const activeCase = (mission: Mission) => mission.activeCase ? resolveStudyCases(mission.cases, mission.parameters).find(item => item.id === mission.activeCase) : undefined;
+/** Plans a scenario's low-thrust flights before openScenario needs them, away from the page. */
+async function planAhead(next: Mission, name: string): Promise<void> {
+  const active = activeCase(next), flights = unplannedFlights(active ? applyStudyCase(next, active) : next);
+  if (flights.size === 0) return;
+  shell.report(`Opening ${name}…`);
+  await planFlights(flights);
+}
 function openScenario(next: Mission, message: string, revision = store.revision, text?: string): boolean {
   if ((store.revision !== revision || unsaved()) && !confirm("Discard unsaved changes?")) return false;
-  // A file names its active case; its own values are the base, so apply the case here.
-  const active = next.activeCase ? resolveStudyCases(next.cases, next.parameters).find(item => item.id === next.activeCase) : undefined;
+  const active = activeCase(next);
   const previous = { studyBaseline, studyParameters };
   studyBaseline = active ? studyCaseBaseline(next, active) : {};
   studyParameters = {};
@@ -720,6 +730,7 @@ fileInput.addEventListener("change", async () => {
       return;
     }
     const next = parseMission(text);
+    if (!disposed && generation === importGeneration) await planAhead(next, next.name);
     if (disposed || generation !== importGeneration) return;
     openScenario(next, "Scenario opened", revision, text);
   } catch (error) { if (!disposed) shell.report(`Import rejected: ${errorText(error)}`); }
@@ -727,6 +738,7 @@ fileInput.addEventListener("change", async () => {
 }, { signal: events.signal });
 // Scenarios menu: the default demo plus every scenario file in examples/.
 shell.registerAction("scenario-default", () => {
+  importGeneration += 1;
   if (!openScenario(createDefaultMission(), "Default demo opened")) return;
   setDemoLayers(true);
   viewer?.focusEarth();
@@ -762,10 +774,12 @@ const STARTERS: Readonly<Record<string, () => void>> = {
     const open = async (then?: () => void): Promise<void> => {
       const generation = ++importGeneration;
       try {
-        const text = await scenarioText(scenario.file);
+        const text = await scenarioText(scenario.file), mission = parseMission(text);
         // Another one may have been chosen meanwhile.
-        if (disposed || generation !== importGeneration) return;
-        if (openScenario(parseMission(text), `${scenario.name} opened`, store.revision, text)) then?.();
+        const current = (): boolean => !disposed && generation === importGeneration;
+        if (current()) await planAhead(mission, scenario.name);
+        if (!current()) return;
+        if (openScenario(mission, `${scenario.name} opened`, store.revision, text)) then?.();
       } catch (error) { if (!disposed) shell.report(`Scenario not opened: ${errorText(error)}`); }
     };
     shell.registerAction(item.dataset.action, () => void open());
@@ -845,6 +859,7 @@ async function startFromUrl(options: EmbedOptions): Promise<void> {
   if (urlProblems.length > 0) shell.report(`Link options ignored: ${urlProblems.join("; ")}`);
   if (urlScenario) {
     const { label, text, mission } = await urlScenario;
+    if (!disposed) await planAhead(mission, label);
     if (disposed) return;
     openScenario(mission, `${label} opened`, store.revision, text);
   }

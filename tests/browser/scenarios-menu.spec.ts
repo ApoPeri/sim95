@@ -26,3 +26,22 @@ test("the Scenarios menu opens every example scenario and the default demo", asy
   await page.locator('[data-menu="scenarios"] [data-action="scenario-default"]').click();
   await expect(page).toHaveTitle(/\[Demo\]/);
 });
+
+test("a scenario with low-thrust flights opens with them planned, also where the planner cannot load", async ({ page }) => {
+  page.on("dialog", dialog => dialog.accept());
+  const messages: string[] = [];
+  for (const works of [true, false]) {
+    if (!works) await page.route(/flight-plan-worker/, route => route.abort());
+    const planner = works ? page.waitForEvent("worker", worker => worker.url().includes("flight-plan-worker")) : null;
+    await page.goto("/");
+    await expect(page.locator(".orbit-canvas")).toBeVisible();
+    await page.locator('[data-menu="scenarios"]').click();
+    await page.locator('[data-action="scenario:lowthrust-moon-spiral.json"]').click();
+    await planner;
+    await expect(page).toHaveTitle(/Electric spiral/);
+    await expect(page.locator("#burn-hud")).toBeVisible();
+    messages.push(await page.locator("#mnv-list").innerText());
+  }
+  expect(messages[0]).toContain("Electric");
+  expect(messages[1]).toBe(messages[0]);
+});
