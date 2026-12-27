@@ -62,12 +62,12 @@ import { type CapEdge, CapLayout, closedCapEdge, createCapGeometry, MOST_CAP_RIN
 import { capGrid, castCapRays, RAY_EARTH, RAY_MOON, RAY_SPACE } from "../../core/sensors/cap-rays.ts";
 import { boundaryDirection, intersectEarthRay, mountedSensors, sensorBasis, sensorCutoutHalfAngleRad, sensorFootprint, sensorRayEnd, type SensorSurfaces, type SensorTargetResolver } from "../../core/sensors/sensors.ts";
 import { buildCoverageSurface, type CoverageSurface } from "../../core/access/coverage-surface.ts";
-import { computeCustomFootprint, computeGsdFootprint, scalarToColor, type FootprintField } from "../../core/sensors/footprint-fields.ts";
+import { scalarToColor } from "../../core/sensors/footprint-fields.ts";
 import type { FieldJob, FieldReply } from "./field-worker.ts";
-import { computeRequiredEirpFootprint, type RequiredEirpFootprint } from "../../core/network/rf.ts";
 import { buildFoldGrid, computeFoldCounts, FOLD_COLORS, type FoldGrid, type FoldSatellite } from "../../core/access/fold.ts";
 import { add, magnitude, scale, subtract } from "../../core/vector.ts";
 import type { CartesianState, CentralBody, Frame, Mission, MissionSnapshot, SatelliteAsset, SatelliteSnapshot, Sensor, Vector3 } from "../../core/types.ts";
+import { drawnField, type DrawnField, type FieldKind, type FieldMesh, type FieldScale, type FieldSource } from "./field-mesh.ts";
 import { fromRenderCoordinates, liftRenderPointAboveEarth, toRenderCoordinates } from "./render-frame.ts";
 import { atmosphereShader, cloudShader, dayNightShader, surfaceShader } from "./earth-shaders.ts";
 import { DEFAULT_LINK_STYLE, DEFAULT_SENSOR_STYLE, inkColor, loadWorldMap, MAP_THEME_STYLES, mapLines, themeMaterial, themeTexture, type LinkStyle, type MapTheme, type SensorStyle } from "./map-theme.ts";
@@ -117,7 +117,7 @@ import { ManeuverOverlay, type ManeuverScenePlan } from "./maneuver-overlay.ts";
 import { MoonOverlay } from "./moon-overlay.ts";
 import { MOON_GM_M3_S2, MOON_RADIUS_M, moonPositionEciM, moonStateEci } from "../../core/environment/moon.ts";
 import { attitudeCentre, satelliteBody } from "../../core/scenario/central-body.ts";
-import { moonPoleEci, selenographicToMoonFixed } from "../../core/environment/moon-orientation.ts";
+import { moonPoleEci } from "../../core/environment/moon-orientation.ts";
 import { moonSurface } from "../../core/frames/body-surface.ts";
 import { coneWallDistance, leastConeWallDistance } from "./near-plane.ts";
 
@@ -400,15 +400,6 @@ function writeRenderPoint(attribute: BufferAttribute, index: number, positionM: 
 // latitude/longitude grid. They are drawn as a filled contour: neighbouring samples are
 // joined into triangles whose vertex colours blend across each cell, so the field reads
 // as a continuous surface rather than a cloud of dots.
-// Contour fields sit this far above the ellipsoid. Their triangles are flat chords between
-// surface points (a 2° cell's chord sags about 1 km), so on the ground they would dip under the
-// Earth's own mesh and vanish at grazing angles near the footprint's rim.
-const FIELD_LIFT_M = 2000;
-/** Where a field sample sits: just above the Earth's ellipsoid (ECEF) or the Moon's sphere (Moon-fixed). */
-type FieldPoint = (latitudeRad: number, longitudeRad: number) => Vector3;
-const earthFieldPoint: FieldPoint = (latitudeRad, longitudeRad) => geodeticToEcef({ latitudeRad, longitudeRad, heightM: FIELD_LIFT_M });
-const moonFieldPoint: FieldPoint = (latitudeRad, longitudeRad) => selenographicToMoonFixed(latitudeRad, longitudeRad, FIELD_LIFT_M, MOON_RADIUS_M);
-
 const WHITE = new Color("#ffffff");
 
 /** Electric thrust arcs of a satellite as sorted [start, end) pairs, or null if it never thrusts. */
@@ -431,36 +422,10 @@ function insideArc(arcs: ThrustArcs, timeUnixS: number): boolean {
   return lo > 0 && timeUnixS < arcs.ends[lo - 1]!;
 }
 
-/** How a sampled field's values map onto colours (the arguments of scalarToColor). */
-interface FieldRequest {
-  readonly kind: "custom" | "gsd";
-  readonly sensor: Sensor;
-  readonly state: CartesianState<"ECI">;
-  readonly basis: FieldJob["basis"];
-  readonly scale: FieldScale;
+const FIELD_KINDS = ["rf", "gsd", "custom"] as const satisfies readonly FieldKind[];
+interface FieldRequest extends FieldSource {
   readonly satelliteId: string;
-  readonly ecefPositionM: Vector3;
   readonly ecefVelocityMps: Vector3;
-}
-
-export interface FieldScale {
-  readonly minValue: number;
-  readonly maxValue: number;
-  readonly colorScale: string;
-  readonly steps: number;
-  readonly logarithmic: boolean;
-}
-
-/**
- * Where a value sits on its colour scale, 0 to 1, or −1 where it has no colour. The same
- * mapping as scalarToColor before quantisation: the colour is applied per pixel, not per vertex.
- */
-export function fieldUnit(value: number, scale: FieldScale): number {
-  if (!Number.isFinite(value) || (scale.logarithmic && value <= 0)) return -1;
-  const map = (v: number): number => scale.logarithmic ? Math.log10(Math.max(v, 1e-12)) : v;
-  const low = map(scale.minValue);
-  const span = Math.max(map(scale.maxValue) - low, 1e-6);
-  return Math.min(Math.max((map(value) - low) / span, 0), 1);
 }
 
 // A colour scale as a 1-D texture. A banded scale is sampled nearest-neighbour, so each band edge
@@ -511,53 +476,6 @@ function fieldContourMaterial(): ShaderMaterial {
   });
 }
 
-interface FieldSample { readonly latitudeRad: number; readonly longitudeRad: number; readonly unit: number }
-
-// Smallest positive spacing in a list of coordinates (the grid step), or 0.
-function gridStep(values: readonly number[]): number {
-  const sorted = [...new Set(values.map(value => Math.round(value * 1e9) / 1e9))].sort((a, b) => a - b);
-  let step = Infinity;
-  for (let index = 1; index < sorted.length; index += 1) step = Math.min(step, sorted[index]! - sorted[index - 1]!);
-  return Number.isFinite(step) ? step : 0;
-}
-
-export function fieldContourGeometry(samples: readonly FieldSample[], point: FieldPoint = earthFieldPoint): BufferGeometry {
-  const geometry = new BufferGeometry();
-  if (samples.length < 3) return geometry;
-  const latStep = gridStep(samples.map(sample => sample.latitudeRad));
-  const lonStep = gridStep(samples.map(sample => sample.longitudeRad));
-  if (!(latStep > 0) || !(lonStep > 0)) return geometry;
-  let lat0 = Infinity, lon0 = Infinity;
-  for (const sample of samples) { lat0 = Math.min(lat0, sample.latitudeRad); lon0 = Math.min(lon0, sample.longitudeRad); }
-  const positions = new Float32Array(samples.length * 3);
-  const units = new Float32Array(samples.length);
-  const slots = new Map<number, number>();
-  const stride = 1 << 16;
-  samples.forEach((sample, index) => {
-    const row = Math.round((sample.latitudeRad - lat0) / latStep);
-    const column = Math.round((sample.longitudeRad - lon0) / lonStep);
-    slots.set(row * stride + column, index);
-    const [x, y, z] = toRenderCoordinates(point(sample.latitudeRad, sample.longitudeRad));
-    positions[index * 3] = x; positions[index * 3 + 1] = y; positions[index * 3 + 2] = z;
-    units[index] = sample.unit;
-  });
-  const indices: number[] = [];
-  for (const [key, a] of slots) {
-    const b = slots.get(key + 1);
-    const c = slots.get(key + stride);
-    const d = slots.get(key + stride + 1);
-    if (b !== undefined && c !== undefined && d !== undefined) indices.push(a, b, d, a, d, c);
-    // Edge cells with three samples keep the outline smooth instead of stair-stepped.
-    else if (b !== undefined && c !== undefined) indices.push(a, b, c);
-    else if (b !== undefined && d !== undefined) indices.push(a, b, d);
-    else if (c !== undefined && d !== undefined) indices.push(a, d, c);
-  }
-  geometry.setAttribute("position", new BufferAttribute(positions, 3));
-  geometry.setAttribute("fieldUnit", new BufferAttribute(units, 1));
-  geometry.setIndex(indices);
-  return geometry;
-}
-
 /**
  * An Earth-fixed basis that rides with a satellite, in render coordinates: x up through the
  * sub-satellite point, y along the ground track, z completing the right-handed set. Turning a
@@ -573,20 +491,13 @@ export function groundTrackBasis(positionEcefM: Vector3, velocityEcefMps: Vector
   return out.makeBasis(up, along, new ThreeVector3().crossVectors(up, along));
 }
 
-/** A field already meshed up to its footprint's edge (see core/sensors/footprint-grid.ts). */
-export function fieldMeshGeometry(vertices: readonly FieldSample[], triangles: readonly number[], point: FieldPoint = earthFieldPoint): BufferGeometry {
+/** The arrays of field-mesh.ts as a geometry; empty where there is nothing to draw. */
+function fieldMeshGeometry(mesh: FieldMesh | null): BufferGeometry {
   const geometry = new BufferGeometry();
-  if (vertices.length < 3 || triangles.length < 3) return geometry;
-  const positions = new Float32Array(vertices.length * 3);
-  const units = new Float32Array(vertices.length);
-  vertices.forEach((vertex, index) => {
-    const [x, y, z] = toRenderCoordinates(point(vertex.latitudeRad, vertex.longitudeRad));
-    positions[index * 3] = x; positions[index * 3 + 1] = y; positions[index * 3 + 2] = z;
-    units[index] = vertex.unit;
-  });
-  geometry.setAttribute("position", new BufferAttribute(positions, 3));
-  geometry.setAttribute("fieldUnit", new BufferAttribute(units, 1));
-  geometry.setIndex([...triangles]);
+  if (!mesh) return geometry;
+  geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
+  geometry.setAttribute("fieldUnit", new BufferAttribute(mesh.units, 1));
+  geometry.setIndex(new BufferAttribute(mesh.indices, 1));
   return geometry;
 }
 
@@ -2261,53 +2172,31 @@ export class OrbitViewer {
     colors.needsUpdate = true;
   }
 
-  setRfFootprint(result: RequiredEirpFootprint | null, colorScale: string, minDbm: number, maxDbm: number, steps = 0): void {
-    if (this.disposed) return;
-    if (result === null || result.points.length === 0) {
-      this.rfFootprint.geometry.dispose();
-      this.rfFootprint.geometry = new BufferGeometry();
-      this.rfFootprint.visible = false;
-      return;
-    }
-    const scale: FieldScale = { minValue: minDbm, maxValue: maxDbm, colorScale, steps, logarithmic: false };
-    const sample = (point: RequiredEirpFootprint["points"][number]) => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, unit: fieldUnit(point.requiredEirpDbm, scale) });
-    const point = this.placeSurfaceLayer(this.rfFootprint, result.body ?? "earth");
-    const geometry = result.mesh ? fieldMeshGeometry(result.mesh.vertices.map(sample), result.mesh.triangles, point) : fieldContourGeometry(result.points.map(sample), point);
-    (this.rfFootprint.material as ShaderMaterial).uniforms.ramp!.value = fieldRampTexture(colorScale, steps);
-    this.rfFootprint.geometry.dispose();
-    this.rfFootprint.geometry = geometry;
-    this.rfFootprint.visible = true;
-    this.rfFootprint.userData = { minEirpDbm: result.minEirpDbm, maxEirpDbm: result.maxEirpDbm, samples: result.points.length, body: result.body ?? "earth" };
-  }
-
-  private setFieldFootprint(layer: Mesh, result: FootprintField | null, scale?: FieldScale): void {
+  private setFieldFootprint(layer: Mesh, result: DrawnField | null, scale?: FieldScale): void {
     if (this.disposed) return;
     layer.geometry.dispose();
-    if (result === null || result.points.length === 0 || !scale) {
+    if (result === null || !scale) {
       layer.geometry = new BufferGeometry();
       layer.visible = false;
       layer.userData = {};
       return;
     }
-    const sample = (point: { latitudeRad: number; longitudeRad: number; value: number }) => ({ latitudeRad: point.latitudeRad, longitudeRad: point.longitudeRad, unit: fieldUnit(point.value, scale) });
     (layer.material as ShaderMaterial).uniforms.ramp!.value = fieldRampTexture(scale.colorScale, scale.steps);
-    const point = this.placeSurfaceLayer(layer, result.body ?? "earth");
-    layer.geometry = result.mesh ? fieldMeshGeometry(result.mesh.vertices.map(sample), result.mesh.triangles, point) : fieldContourGeometry(result.points.map(sample), point);
+    this.placeSurfaceLayer(layer, result.body);
+    layer.geometry = fieldMeshGeometry(result.mesh);
     layer.visible = true;
-    layer.userData = { minValue: result.minValue, maxValue: result.maxValue, samples: result.points.length, body: result.body ?? "earth" };
+    layer.userData = { minValue: result.minValue, maxValue: result.maxValue, samples: result.samples, body: result.body };
   }
 
   /**
    * Puts a surface overlay on the body its data lies on: in the Earth-fixed group, scaled just
    * above the ground, or in the Moon's fixed frame, where its points are already lifted.
-   * Returns where its field samples go.
    */
-  private placeSurfaceLayer(layer: Mesh, body: "earth" | "moon"): FieldPoint {
+  private placeSurfaceLayer(layer: Mesh, body: "earth" | "moon"): void {
     const parent = body === "moon" ? this.moonOverlay.surface : this.earth;
     if (layer.parent !== parent) parent.add(layer);
     layer.quaternion.identity();
     layer.scale.setScalar(body === "moon" ? 1 : surfaceOverlayScale);
-    return body === "moon" ? moonFieldPoint : earthFieldPoint;
   }
 
   fieldFootprintStats(kind: "gsd" | "custom"): { minValue: number; maxValue: number; samples: number } | null {
@@ -2316,7 +2205,9 @@ export class OrbitViewer {
   }
 
   rfFootprintStats(): { minEirpDbm: number; maxEirpDbm: number; samples: number } | null {
-    return this.rfFootprint.visible ? (this.rfFootprint.userData as { minEirpDbm: number; maxEirpDbm: number; samples: number }) : null;
+    if (!this.rfFootprint.visible) return null;
+    const { minValue, maxValue, samples } = this.rfFootprint.userData as { minValue: number; maxValue: number; samples: number };
+    return { minEirpDbm: minValue, maxEirpDbm: maxValue, samples };
   }
 
   // Translucent reachable-domain surfaces: triangle soups in ECI metres (9 numbers per
@@ -2473,10 +2364,7 @@ export class OrbitViewer {
     if (!selected) {
       this.footprints.geometry.setDrawRange(0, 0);
       this.lastFootprintSatelliteId = null;
-      if (this.lastRfKey) this.setRfFootprint(null, "rdylgn", 0, 1);
-      if (this.lastGsdKey) this.clearField("gsd");
-      if (this.lastCustomKey) this.clearField("custom");
-      this.lastRfKey = this.lastGsdKey = this.lastCustomKey = "";
+      for (const kind of FIELD_KINDS) this.clearField(kind);
       return;
     }
     if (selected.id === this.lastFootprintSatelliteId && selected.eci.timeUnixS === this.lastFootprintTimeUnixS && !this.fieldsPending) return;
@@ -2538,7 +2426,6 @@ export class OrbitViewer {
     this.fieldsPending = false;
     this.fieldFrameOpen = this.now() - this.lastFieldComputeMs >= 80;
     this.fieldComputedThisFrame = false;
-    this.updateRfFootprint(selected, asset, resolveTarget);
     this.updateFieldFootprints(selected, asset, resolveTarget);
     if (this.fieldComputedThisFrame) this.lastFieldComputeMs = this.now();
     this.carryFieldFootprints(selected);
@@ -2564,8 +2451,8 @@ export class OrbitViewer {
     }
   }
 
-  private lastGsdKey = "";
-  private lastCustomKey = "";
+  /** What each field was last sampled for; "" while it is off. */
+  private readonly fieldKeys: Record<FieldKind, string> = { rf: "", gsd: "", custom: "" };
   private fieldsPending = false;
   private lastFieldComputeMs = 0;
   // Cache key for a sampled footprint field: where the boresight meets the ground, quantised
@@ -2605,21 +2492,16 @@ export class OrbitViewer {
   }
   private markFieldComputed(): void { this.fieldComputedThisFrame = true; }
   private updateFieldFootprints(selected: SatelliteSnapshot, asset: SatelliteAsset, resolveTarget: SensorTargetResolver): void {
-    const gsdSensor = this.sensorsOf(asset).find(item => item.advanced?.gsd.enabled);
-    if (!gsdSensor?.advanced) { if (this.lastGsdKey) this.clearField("gsd"); this.lastGsdKey = ""; }
-    else {
-      const gsd = gsdSensor.advanced.gsd;
-      const key = this.fieldKey(gsdSensor, selected, resolveTarget, gsd.resolutionDeg);
-      if (key !== this.lastGsdKey) {
-        this.requestField("gsd", gsdSensor, selected, resolveTarget, { minValue: gsd.minGsd, maxValue: gsd.maxGsd, colorScale: gsd.colorScale, steps: gsd.steps, logarithmic: true }, key);
-      }
+    const sensors = this.sensorsOf(asset);
+    for (const kind of FIELD_KINDS) {
+      const sensor = sensors.find(({ advanced }) => advanced?.[kind].enabled && (kind !== "custom" || advanced.custom.expression.trim()));
+      if (!sensor?.advanced) { this.clearField(kind); continue; }
+      const { gsd, rf, custom } = sensor.advanced, { resolutionDeg, colorScale, steps } = sensor.advanced[kind];
+      const key = this.fieldKey(sensor, selected, resolveTarget, resolutionDeg);
+      if (key === this.fieldKeys[kind]) continue;
+      const [minValue, maxValue] = kind === "gsd" ? [gsd.minGsd, gsd.maxGsd] : kind === "rf" ? [rf.minEirpDbm, rf.maxEirpDbm] : [custom.minValue, custom.maxValue];
+      this.requestField(kind, sensor, selected, resolveTarget, { minValue, maxValue, colorScale, steps, logarithmic: kind === "gsd" }, key);
     }
-    const customSensor = this.sensorsOf(asset).find(item => item.advanced?.custom.enabled && item.advanced.custom.expression.trim());
-    if (!customSensor?.advanced) { if (this.lastCustomKey) this.clearField("custom"); this.lastCustomKey = ""; return; }
-    const custom = customSensor.advanced.custom;
-    const key = this.fieldKey(customSensor, selected, resolveTarget, custom.resolutionDeg);
-    if (key === this.lastCustomKey) return;
-    this.requestField("custom", customSensor, selected, resolveTarget, { minValue: custom.minValue, maxValue: custom.maxValue, colorScale: custom.colorScale, steps: custom.steps, logarithmic: false }, key);
   }
 
   // Coloured fields are sampled in a worker (field-worker.ts): at a fine grid under a high
@@ -2628,11 +2510,11 @@ export class OrbitViewer {
   // workers are unavailable, fields are sampled here, at most every ~80 ms.
   private fieldWorker: Worker | null | undefined;
   private fieldJobId = 0;
-  private readonly fieldSlots = new Map<"custom" | "gsd", { generation: number; inFlight: { id: number; generation: number; request: FieldRequest } | null; queued: FieldRequest | null }>();
+  private readonly fieldSlots = new Map<FieldKind, { generation: number; inFlight: { id: number; generation: number; request: FieldRequest } | null; queued: FieldRequest | null }>();
 
-  private fieldLayer(kind: "custom" | "gsd"): Mesh { return kind === "gsd" ? this.gsdFootprint : this.customFootprint; }
+  private fieldLayer(kind: FieldKind): Mesh { return kind === "gsd" ? this.gsdFootprint : kind === "rf" ? this.rfFootprint : this.customFootprint; }
 
-  private fieldSlot(kind: "custom" | "gsd") {
+  private fieldSlot(kind: FieldKind) {
     let slot = this.fieldSlots.get(kind);
     if (!slot) this.fieldSlots.set(kind, slot = { generation: 0, inFlight: null, queued: null });
     return slot;
@@ -2644,27 +2526,26 @@ export class OrbitViewer {
       const worker = new Worker(new URL("./field-worker.ts", import.meta.url), { type: "module" });
       worker.onmessage = (event: MessageEvent<FieldReply>) => this.receiveField(event.data);
       // A worker that fails to start leaves fields to the main thread.
-      worker.onerror = () => { worker.terminate(); this.fieldWorker = null; for (const slot of this.fieldSlots.values()) { slot.inFlight = null; slot.queued = null; } this.lastGsdKey = this.lastCustomKey = ""; this.fieldsPending = true; };
+      worker.onerror = () => { worker.terminate(); this.fieldWorker = null; for (const slot of this.fieldSlots.values()) { slot.inFlight = null; slot.queued = null; } for (const kind of FIELD_KINDS) this.fieldKeys[kind] = ""; this.fieldsPending = true; };
       this.fieldWorker = worker;
     } catch { this.fieldWorker = null; }
     return this.fieldWorker;
   }
 
-  private requestField(kind: "custom" | "gsd", sensor: Sensor, selected: SatelliteSnapshot, resolveTarget: SensorTargetResolver, scale: FieldScale, key: string): void {
+  private requestField(kind: FieldKind, sensor: Sensor, selected: SatelliteSnapshot, resolveTarget: SensorTargetResolver, scale: FieldScale, key: string): void {
     const worker = this.getFieldWorker();
+    if (!worker && this.fieldThrottled()) return;
+    let basis: FieldSource["basis"];
+    try { basis = sensorBasis(sensor, selected.eci, resolveTarget); } catch { return; }
+    this.fieldKeys[kind] = key;
+    const request: FieldRequest = { kind, sensor, state: selected.eci, basis, scale, satelliteId: selected.id, ecefPositionM: selected.ecef.positionM, ecefVelocityMps: selected.ecef.velocityMps };
     if (!worker) {
-      if (this.fieldThrottled()) return;
-      if (kind === "gsd") this.lastGsdKey = key; else this.lastCustomKey = key;
       this.markFieldComputed();
-      let field: FootprintField | null = null;
-      try { field = kind === "gsd" ? computeGsdFootprint(sensor, selected.eci, sensor.advanced!.gsd, resolveTarget) : computeCustomFootprint(sensor, selected.eci, sensor.advanced!.custom, resolveTarget); } catch { field = null; }
+      let field: DrawnField | null = null;
+      try { field = drawnField(request); } catch { field = null; }
       this.setFieldFootprint(this.fieldLayer(kind), field, scale);
       return;
     }
-    let basis: FieldJob["basis"];
-    try { basis = sensorBasis(sensor, selected.eci, resolveTarget); } catch { return; }
-    if (kind === "gsd") this.lastGsdKey = key; else this.lastCustomKey = key;
-    const request: FieldRequest = { kind, sensor, state: selected.eci, basis, scale, satelliteId: selected.id, ecefPositionM: selected.ecef.positionM, ecefVelocityMps: selected.ecef.velocityMps };
     const slot = this.fieldSlot(kind);
     if (slot.inFlight) { slot.queued = request; return; }
     this.postField(worker, request);
@@ -2674,7 +2555,8 @@ export class OrbitViewer {
     const slot = this.fieldSlot(request.kind);
     const id = ++this.fieldJobId;
     slot.inFlight = { id, generation: slot.generation, request };
-    worker.postMessage({ id, kind: request.kind, sensor: request.sensor, state: request.state, basis: request.basis } satisfies FieldJob);
+    const { kind, sensor, state, basis, scale, ecefPositionM } = request;
+    worker.postMessage({ id, kind, sensor, state, basis, scale, ecefPositionM } satisfies FieldJob);
   }
 
   private receiveField(reply: FieldReply): void {
@@ -2688,7 +2570,7 @@ export class OrbitViewer {
       const layer = this.fieldLayer(request.kind);
       this.setFieldFootprint(layer, reply.field, request.scale);
       // The field was sampled where the satellite was then: carry it from there.
-      if (reply.field && (reply.field.body ?? "earth") === "earth") {
+      if (reply.field?.body === "earth") {
         const basis = groundTrackBasis(request.ecefPositionM, request.ecefVelocityMps, new Matrix4());
         this.fieldAnchors.set(layer, { geometry: layer.geometry, satelliteId: request.satelliteId, inverse: basis.transpose() });
       }
@@ -2698,29 +2580,15 @@ export class OrbitViewer {
     if (next && this.fieldWorker) this.postField(this.fieldWorker, next);
   }
 
-  private clearField(kind: "custom" | "gsd"): void {
+  private clearField(kind: FieldKind): void {
+    if (!this.fieldKeys[kind]) return;
+    this.fieldKeys[kind] = "";
     const slot = this.fieldSlot(kind);
     slot.generation += 1;
     slot.queued = null;
     this.setFieldFootprint(this.fieldLayer(kind), null);
   }
 
-
-  private lastRfKey = "";
-  private updateRfFootprint(selected: SatelliteSnapshot, asset: SatelliteAsset, resolveTarget: SensorTargetResolver): void {
-    const sensor = this.sensorsOf(asset).find(item => item.advanced?.rf.enabled);
-    if (!sensor?.advanced) { this.setRfFootprint(null, "rdylgn", 0, 1); this.lastRfKey = ""; return; }
-    const rf = sensor.advanced.rf;
-    // Recompute when the boresight's ground point moves ~half a grid cell (or sensor/params change).
-    const key = this.fieldKey(sensor, selected, resolveTarget, rf.resolutionDeg);
-    if (key === this.lastRfKey || this.fieldThrottled()) return;
-    this.lastRfKey = key;
-    this.markFieldComputed();
-    const footprint = computeRequiredEirpFootprint(sensor, selected.eci, selected.ecef.positionM, rf, resolveTarget);
-    const minDbm = rf.minEirpDbm < rf.maxEirpDbm ? rf.minEirpDbm : footprint.minEirpDbm;
-    const maxDbm = rf.minEirpDbm < rf.maxEirpDbm ? rf.maxEirpDbm : footprint.maxEirpDbm;
-    this.setRfFootprint(footprint, rf.colorScale, minDbm, maxDbm, rf.steps);
-  }
 
   private updateChain(chain: readonly string[] | null | undefined): boolean {
     this.chainNodes.length = 0;

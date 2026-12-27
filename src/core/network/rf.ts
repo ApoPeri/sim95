@@ -1,7 +1,7 @@
 import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "../constants.ts";
 import { geodeticToEcef } from "../frames/geodesy.ts";
 import { observeGroundStation } from "../environment/observation.ts";
-import { sensorCoversTarget, type SensorTargetResolver } from "../sensors/sensors.ts";
+import { sensorBasis, sensorCoversTarget, type SensorTargetResolver } from "../sensors/sensors.ts";
 import { sampleGridField } from "../sensors/footprint-grid.ts";
 import { ecefToEci } from "../frames/frames.ts";
 import { dot, magnitude, subtract } from "../vector.ts";
@@ -251,7 +251,7 @@ function maxHalfAngleRad(geometry: SensorGeometry): number {
   return geometry.halfAngleRad;
 }
 
-export function computeRequiredEirpFootprint(sensor: Sensor, stateECI: CartesianState<"ECI">, earthFixedM: Vector3, rf: SensorRfAdvanced, resolveTarget?: SensorTargetResolver): RequiredEirpFootprint {
+export function computeRequiredEirpFootprint(sensor: Sensor, stateECI: CartesianState<"ECI">, earthFixedM: Vector3, rf: SensorRfAdvanced, resolveTarget?: SensorTargetResolver, knownBasis?: ReturnType<typeof sensorBasis>): RequiredEirpFootprint {
   // A sensor on a satellite orbiting the Moon maps the Moon: the grid is selenographic and the
   // satellite is placed in Moon-fixed coordinates.
   const body: CentralBody = sensor.referenceBody === "moon" ? "moon" : "earth";
@@ -285,12 +285,13 @@ export function computeRequiredEirpFootprint(sensor: Sensor, stateECI: Cartesian
   // Test the geometric FOV + line-of-sight only (matching the drawn footprint boundary);
   // operational constraints are left out so the grid fills the same area as the outline.
   const { constraints: _constraints, ...fovSensor } = sensor;
+  const basis = knownBasis ?? sensorBasis(sensor, stateECI, resolveTarget);
   const grid = sampleGridField<RequiredEirpFootprintPoint>({
     latMinDeg: latMin, latMaxDeg: latMax, lonMinDeg: lonMin, lonMaxDeg: lonMax, stepDeg: gridResDeg,
     inside: (latitudeRad, longitudeRad) => {
       const groundEciM = moon ? moon.toEci(selenographicToMoonFixed(latitudeRad, longitudeRad, 0, MOON_RADIUS_M))
         : ecefToEci({ frame: "ECEF", timeUnixS: stateECI.timeUnixS, positionM: geodeticToEcef({ latitudeRad, longitudeRad, heightM: 0 }), velocityMps: [0, 0, 0] }).positionM;
-      return requiredEirp(satEcefM, latitudeRad, longitudeRad, rf, 0, body).visible && sensorCoversTarget(fovSensor, stateECI, groundEciM, resolveTarget);
+      return requiredEirp(satEcefM, latitudeRad, longitudeRad, rf, 0, body).visible && sensorCoversTarget(fovSensor, stateECI, groundEciM, resolveTarget, undefined, basis);
     },
     value: (latitudeRad, longitudeRad) => {
       const link = requiredEirp(satEcefM, latitudeRad, longitudeRad, rf, 0, body);
