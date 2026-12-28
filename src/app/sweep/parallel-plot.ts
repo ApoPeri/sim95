@@ -9,7 +9,8 @@ export interface PlotAxis {
   /** Tick values, for a variable with few of them. */
   readonly ticks?: readonly number[];
 }
-export interface PlotRow { readonly id: number; readonly values: ReadonlyMap<string, number | null> }
+/** `out` leaves a run out of those kept, as if a range did not reach it. */
+export interface PlotRow { readonly id: number; readonly values: ReadonlyMap<string, number | null>; readonly out?: boolean }
 
 export interface ParallelPlot {
   show(axes: readonly PlotAxis[], rows: readonly PlotRow[]): void;
@@ -79,7 +80,7 @@ export function createParallelPlot(host: HTMLElement, changed: { select(id: numb
     const [low, high] = domains.get(id)!;
     return low + (BOTTOM - Math.max(TOP, Math.min(BOTTOM, y))) / (BOTTOM - TOP) * (high - low);
   };
-  const passes = (row: PlotRow): boolean => [...ranges].every(([id, [low, high]]) => {
+  const passes = (row: PlotRow): boolean => !row.out && [...ranges].every(([id, [low, high]]) => {
     const value = row.values.get(id);
     return value !== null && value !== undefined && value >= low && value <= high;
   });
@@ -101,7 +102,7 @@ export function createParallelPlot(host: HTMLElement, changed: { select(id: numb
       path.classList.toggle("dropped", !on);
       if (on) front.push(path);
     }
-    if (ranges.size) parent?.append(...front);
+    if (front.length < rows.length) parent?.append(...front);
     overlay?.replaceChildren();
     for (const [id, ink] of [[picked, PICKED], [hovered === picked ? null : hovered, HOVER]] as const) {
       const row = id === null ? undefined : rows.find(item => item.id === id);

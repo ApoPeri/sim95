@@ -9,8 +9,9 @@ export interface SweepHandlers {
   failed(message: string): void;
 }
 
-/** Starts the runs 0 to `count` − 1 and returns a function that stops them. */
-export function runSweep(job: SweepJob, count: number, handlers: SweepHandlers): () => void {
+/** Starts a run for each of the job's points and returns a function that stops them. */
+export function runSweep(job: SweepJob, handlers: SweepHandlers): () => void {
+  const count = job.points.length;
   // One processor is left for the page, and memory limits how many copies of the scenario help.
   const size = Math.min(count, 6, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
   let next = 0, finished = 0, stopped = false;

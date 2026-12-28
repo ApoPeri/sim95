@@ -5203,10 +5203,16 @@ radialAccelMps2</textarea
             <fieldset id="sweep-variables">
               <legend>Variables</legend>
               <table>
-                <thead><tr><th>Object</th><th>Variable</th><th>From</th><th>To</th><th>Steps</th><th></th></tr></thead>
+                <thead><tr><th>Object</th><th>Variable</th><th>Name</th><th>Spacing</th><th>From</th><th>To</th><th>Steps</th><th></th></tr></thead>
                 <tbody id="sweep-rows"></tbody>
               </table>
-              <button class="btn" id="sweep-add" type="button">Add Variable</button>
+              <div class="sweep-line">
+                <button class="btn" id="sweep-add" type="button">Add Variable</button>
+                <label for="sweep-sampling">Runs:</label>
+                <select id="sweep-sampling"><option value="grid">Every combination</option><option value="random">Random sample</option></select>
+                <span id="sweep-random" hidden><label for="sweep-count">of</label> <input type="number" id="sweep-count" value="200" min="1" max="2000" step="1" />
+                <label for="sweep-seed" title="Another whole number gives another sample">Seed:</label> <input type="number" id="sweep-seed" value="1" min="1" step="1" /></span>
+              </div>
             </fieldset>
             <fieldset id="sweep-results">
               <legend>Analyses</legend>
@@ -5214,14 +5220,41 @@ radialAccelMps2</textarea
               <div id="sweep-duration-row"><label for="sweep-duration">Duration (h):</label> <input type="number" id="sweep-duration" value="24" min="0.1" max="168" step="1" /></div>
             </fieldset>
           </div>
+          <div id="sweep-formulas">
+            <fieldset>
+              <legend title="Values of your own, worked out for each run">Calculated Values</legend>
+              <div id="sweep-values"></div>
+              <button class="btn" id="sweep-add-value" type="button">Add Value</button>
+            </fieldset>
+            <fieldset>
+              <legend title="Settings that follow a formula of the variables">Settings by Formula</legend>
+              <div id="sweep-settings"></div>
+              <button class="btn" id="sweep-add-setting" type="button">Add Setting</button>
+            </fieldset>
+            <fieldset>
+              <legend>Constraints</legend>
+              <div id="sweep-constraints"></div>
+              <button class="btn" id="sweep-add-constraint" type="button">Add Constraint</button>
+            </fieldset>
+            <fieldset>
+              <legend>Objectives</legend>
+              <div id="sweep-objectives"></div>
+              <button class="btn" id="sweep-add-objective" type="button">Add Objective</button>
+            </fieldset>
+          </div>
           <div id="sweep-actions">
             <button class="btn" id="sweep-run" type="button">Run</button>
             <button class="btn" id="sweep-load" type="button" disabled>Load Run</button>
             <button class="btn" id="sweep-csv" type="button" disabled>Export CSV</button>
+            <button class="btn" id="sweep-save" type="button" title="Keep this setup in the scenario file">Save Setup</button>
             <progress id="sweep-progress" max="1" value="0" hidden></progress>
             <span id="sweep-status" role="status"></span>
           </div>
           <div id="sweep-output" hidden>
+            <div class="sweep-line" id="sweep-show-row" hidden>
+              <label for="sweep-show">Show:</label>
+              <select id="sweep-show"><option value="all">All runs</option><option value="meets" disabled>Runs that meet the constraints</option><option value="pareto" disabled>Pareto front (★)</option></select>
+            </div>
             <div id="sweep-plot" role="group" aria-label="Parallel coordinates plot, one line per run"></div>
             <div id="sweep-axes" role="group" aria-label="Axes"></div>
             <div id="sweep-table-wrap"><table class="report-table" id="sweep-table"></table></div>

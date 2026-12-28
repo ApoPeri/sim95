@@ -1,7 +1,7 @@
 // Runs a scenario file's declared analyses for every case and gathers the results into one
 // report. Pure and deterministic: the app runs it in the analysis worker and
 // `node src/cli/sim95.ts run` runs it from the command line.
-import { compareControlLoop } from "../maneuvers/control-loop.ts";
+import { commandPathName, compareControlLoop } from "../maneuvers/control-loop.ts";
 const RAD_TO_DEG = 180 / Math.PI;
 import { predictContacts } from "../access/contacts.ts";
 import { analyzeCoverage, type AnalysisProgress, type CoverageOptions } from "../access/coverage.ts";
@@ -158,6 +158,23 @@ function longestGapS(startUnixS: number, endUnixS: number, intervals: readonly {
 }
 
 const figure = (label: string, value: number, unit = ""): StudyFigure => ({ label, value: Number.isFinite(value) ? value : null, unit });
+
+/** The figures an analysis will report, in order, before it is run: what a sweep's formulas can use. */
+export function analysisFigures(mission: Mission, analysis: StudyAnalysis): readonly Omit<StudyFigure, "value">[] {
+  const list = (...pairs: readonly (readonly [string, string])[]) => pairs.map(([label, unit]) => ({ label, unit }));
+  switch (analysis.kind) {
+    case "contacts": return list(["Passes", ""], ["Total contact", "h"], ["Longest gap", "h"]);
+    case "coverage": return list(["Time covered", "%"], ["Area seen", "%"], ["Mean revisit gap", "h"], ["Worst revisit gap", "h"]);
+    case "sensorContacts": return list(["Windows", ""], ["Sensor time", "min"], ...analysis.targetIds.map(id => [`Longest gap, ${name(mission, id)}`, "h"] as const));
+    case "network": return list(["Route available", "%"], ["Mean latency", "ms"], ["p95 latency", "ms"], ["Mean hops", ""], ["Longest outage", "min"], ["Worst link margin", "dB"]);
+    case "lighting": return list(...(analysis.stationIds ?? mission.stations.map(item => item.id)).map(id => [`Daylight, ${name(mission, id)}`, "%"] as const));
+    case "controlLoop": return list(...mission.controlLoop!.paths.map(path => [`Hold, ${commandPathName(path)}`, "%"] as const));
+    case "metric": {
+      const unit = analysis.unit ?? "";
+      return list(["Minimum", unit], ["Maximum", unit], ["Mean", unit], ...(analysis.condition === undefined ? [] : [["Condition holds", "%"], ["Intervals", ""], ["Longest interval", "h"], ["Longest gap", "h"]] as const));
+    }
+  }
+}
 
 /** Runs one analysis on one scenario. */
 export function runAnalysis(mission: Mission, analysis: StudyAnalysis, coverageKernel?: CoverageVisibilityKernel): Required<Pick<StudyAnalysisResult, "summary" | "figures" | "table">> {

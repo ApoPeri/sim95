@@ -2,6 +2,7 @@ import type { ControlLoopConfig } from "./maneuvers/control-loop.ts";
 import type { SatelliteEphemeris } from "./propagation/ephemeris.ts";
 import type { VehicleShape } from "./spacecraft/vehicle-shape.ts";
 import type { ExtensionFields } from "./scenario/extension-fields.ts";
+import type { SweepSetup } from "./study/sweep-setup.ts";
 import type { AssetDescription, StudyAnalysis, StudyCase, StudyEvent, StudyInfo, StudyParameter, StudyView } from "./study/study.ts";
 export type Vector3 = readonly [number, number, number];
 export type Frame = "ECI" | "ECEF";
@@ -681,6 +682,8 @@ export interface Mission extends ExtensionFields {
   readonly activeCase?: string;
   /** Analyses that produce the study's results, run for every case. */
   readonly analyses?: readonly StudyAnalysis[];
+  /** The parameter sweep: variables, formulas, constraints and objectives (docs/studies.md, "Parameter sweeps"). */
+  readonly sweep?: SweepSetup;
   /** Coordinate frames of the author's own (docs/authoring.md, "Coordinate frames"). */
   readonly frames?: readonly UserFrame[];
 }

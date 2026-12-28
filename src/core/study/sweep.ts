@@ -6,6 +6,7 @@ import type { CoverageVisibilityKernel } from "../access/coverage-kernel.ts";
 import type { Mission } from "../types.ts";
 import { analysisTitle, runAnalysis } from "./study-runner.ts";
 import { applyStudyCase, getStudyPath, parameterChoices, type StudyAnalysis } from "./study.ts";
+import { sweepName } from "./sweep-setup.ts";
 
 const DEG = Math.PI / 180;
 export const MAX_SWEEP_RUNS = 2000;
@@ -15,6 +16,8 @@ const MAX_LISTED_MEMBERS = 500;
 /** Something in the scenario a sweep can vary, with a range to start from. Values are in `unit`. */
 export interface SweepVariable {
   readonly id: string;
+  /** What a scenario file calls it, different from the object's others: "altitude", "inc". */
+  readonly key: string;
   readonly label: string;
   readonly unit: string;
   /** Where the value goes; more than one for a constellation whose satellites are listed. */
@@ -39,11 +42,19 @@ export interface SweepSubject {
 
 export interface SweepAxis {
   readonly id: string;
+  /** What formulas call it. */
+  readonly name?: string;
   readonly label: string;
   readonly unit: string;
   readonly paths: readonly string[];
   readonly scale: number;
   readonly values: readonly number[];
+}
+
+/** One run to make: a value per axis, and what the settings that follow a formula get. */
+export interface SweepPoint {
+  readonly inputs: readonly number[];
+  readonly set?: readonly (readonly [string, number])[];
 }
 
 export interface SweepOutput {
@@ -63,15 +74,21 @@ export interface SweepRun {
 }
 
 const tidy = (value: number): number => Number(value.toPrecision(10));
+type Found = Omit<SweepVariable, "key"> & { readonly key?: string };
 
 export function sweepSubjects(mission: Mission): readonly SweepSubject[] {
   const subjects: SweepSubject[] = [];
-  const add = (id: string, name: string, variables: readonly (SweepVariable | null)[]): void => {
-    const found = variables.filter((item): item is SweepVariable => item !== null);
+  const add = (id: string, name: string, variables: readonly (Found | null)[]): void => {
+    const keys = new Set<string>();
+    const found = variables.filter((item): item is Found => item !== null).map(item => {
+      const key = item.key ?? sweepName(item.label, keys);
+      keys.add(key);
+      return { ...item, key };
+    });
     if (found.length) subjects.push({ id, name, variables: found });
   };
   /** A variable whose paths all hold the same number, or null. */
-  const variable = (label: string, unit: string, scale: number, paths: readonly string[], range: (value: number) => readonly [number, number], more: Partial<SweepVariable> = {}): SweepVariable | null => {
+  const variable = (label: string, unit: string, scale: number, paths: readonly string[], range: (value: number) => readonly [number, number], more: Partial<SweepVariable> = {}): Found | null => {
     const stored = paths.map(path => getStudyPath(mission, path));
     const first = stored[0];
     if (typeof first !== "number" || stored.some(value => typeof value !== "number" || Math.abs(value - first) > 1e-9 * Math.max(1, Math.abs(first)))) return null;
@@ -84,6 +101,23 @@ export function sweepSubjects(mission: Mission): readonly SweepSubject[] {
   const inclination = (paths: readonly string[]) => variable("Inc", "deg", DEG, paths, about(20, 0, 180));
   const halfAngle = (name: string, paths: readonly string[]) => variable(`${name} half-angle`, "deg", DEG, paths, scaled(0.5, 1.5));
   const full = (): readonly [number, number] => [0, 300];
+  const half = scaled(0.5, 1.5);
+  const decibels = (value: number): readonly [number, number] => [value - 6, value + 6];
+  /** What a constellation's links depend on, when it has a network. */
+  const network = (group: Mission["groups"][number]): (Found | null)[] => {
+    const at = `groups[${group.id}].network`;
+    return group.network ? [
+      variable("Max link range", "km", 1000, [`${at}.maximumRangeM`], half),
+      variable("Links per satellite", "", 1, [`${at}.maxIslPerSatellite`], value => [1, Math.max(4, value)], { multipleOf: 1 }),
+      variable("Downlink min elevation", "deg", DEG, [`${at}.downlinkMinimumElevationRad`], () => [0, 30]),
+      ...(group.network.rf ? [
+        variable("Transmit power", "W", 1, [`${at}.rf.transmitPowerW`], scaled(0.25, 4)),
+        variable("Antenna gain", "dBi", 1, [`${at}.rf.antennaGainDbi`], decibels),
+        variable("Data rate", "Mbps", 1e6, [`${at}.rf.dataRateBps`], scaled(0.25, 4)),
+        variable("Frequency", "GHz", 1e9, [`${at}.rf.frequencyHz`], half),
+      ] : []),
+    ] : [];
+  };
 
   add("parameters", "Study parameters", (mission.parameters ?? []).map(item => {
     const choices = parameterChoices(item);
@@ -91,7 +125,7 @@ export function sweepSubjects(mission: Mission): readonly SweepSubject[] {
     const numbers = choices as readonly number[] | null, scale = item.scale ?? 1;
     const stored = getStudyPath(mission, item.path);
     return {
-      id: item.id, label: item.label, unit: item.unit ?? "", paths: [item.path], scale, current: typeof stored === "number" ? tidy(stored / scale) : null,
+      id: item.id, key: item.id, label: item.label, unit: item.unit ?? "", paths: [item.path], scale, current: typeof stored === "number" ? tidy(stored / scale) : null,
       from: numbers ? Math.min(...numbers) : item.min!, to: numbers ? Math.max(...numbers) : item.max!, ...(numbers ? { choices: numbers } : {}),
     };
   }));
@@ -106,15 +140,19 @@ export function sweepSubjects(mission: Mission): readonly SweepSubject[] {
         inclination([`${at}.inclinationRad`]),
         planes > 1 ? variable("Phasing", "", 1, [`${at}.phasing`], () => [0, planes - 1], { multipleOf: 1 }) : null,
         ...(group.walker.member?.sensors ?? []).map((sensor, k) => halfAngle(sensor.name, [`${at}.member.sensors[${k}].geometry.halfAngleRad`])),
+        variable("RAAN", "deg", DEG, [`${at}.raanRad`], full),
+        variable("Stagger phase", "deg", DEG, [`${at}.stagger.phaseRad`], about(15, -180, 180)),
+        variable("Stagger RAAN", "deg", DEG, [`${at}.stagger.raanRad`], about(15, -180, 180)),
+        ...network(group),
       ]);
       continue;
     }
     const members = mission.satellites.filter(item => item.groupId === group.id && !item.tle && !item.ephemeris);
-    if (members.length < 2 || members.length > MAX_LISTED_MEMBERS) continue;
+    if (members.length < 2 || members.length > MAX_LISTED_MEMBERS) { add(group.id, group.name, network(group)); continue; }
     const each = (path: string): string[] => members.map(item => `satellites[${item.id}].${path}`);
     // Only what the satellites have in common, so varying it keeps the constellation's shape.
     add(group.id, group.name, [semiMajor(each("orbit.semiMajorAxisM")), inclination(each("orbit.inclinationRad")),
-      ...members[0]!.sensors.map((sensor, k) => halfAngle(sensor.name, each(`sensors[${k}].geometry.halfAngleRad`)))]);
+      ...members[0]!.sensors.map((sensor, k) => halfAngle(sensor.name, each(`sensors[${k}].geometry.halfAngleRad`))), ...network(group)]);
   }
   const generated = new Set(mission.groups.filter(group => group.walker).map(group => group.id));
   for (const item of mission.satellites) {
@@ -128,6 +166,13 @@ export function sweepSubjects(mission: Mission): readonly SweepSubject[] {
       variable("AoP", "deg", DEG, [`${at}.orbit.argumentOfPeriapsisRad`], full),
       variable("MA", "deg", DEG, [`${at}.orbit.meanAnomalyRad`], full),
       ...item.sensors.map((sensor, k) => halfAngle(sensor.name, [`${at}.sensors[${k}].geometry.halfAngleRad`])),
+      ...(item.propulsion ? [
+        variable("Propellant", "kg", 1, [`${at}.propulsion.propellantMassKg`], half),
+        variable("Dry mass", "kg", 1, [`${at}.propulsion.dryMassKg`], half),
+        variable("Chemical Isp", "s", 1, [`${at}.propulsion.chemicalIspS`], scaled(0.8, 1.2)),
+        variable("Electric thrust", "mN", 1e-3, [`${at}.propulsion.electricThrustN`], half),
+        variable("Electric Isp", "s", 1, [`${at}.propulsion.electricIspS`], half),
+      ] : []),
     ]);
   }
   for (const item of mission.stations) {
@@ -136,19 +181,39 @@ export function sweepSubjects(mission: Mission): readonly SweepSubject[] {
       variable("Min elevation", "deg", DEG, [`${at}.minimumElevationRad`], () => [0, 30]),
       variable("Latitude", "deg", DEG, [`${at}.latitudeRad`], about(30, -90, 90)),
       variable("Longitude", "deg", DEG, [`${at}.longitudeRad`], about(30, -180, 180)),
+      variable("Antenna gain", "dBi", 1, [`stations[${item.id}].rf.antennaGainDbi`], decibels),
+      variable("Noise temperature", "K", 1, [`stations[${item.id}].rf.systemNoiseTemperatureK`], half),
     ]);
   }
   return subjects;
 }
 
-/** `count` even steps between two ends, moved to values the variable can take, without repeats. */
-export function sweepValues(variable: Pick<SweepVariable, "choices" | "multipleOf">, from: number, to: number, count: number): readonly number[] {
+const PATH_UNITS: readonly (readonly [RegExp, string, number])[] = [
+  [/Rad$/, "deg", DEG], [/Mps$/, "m/s", 1], [/Gbps$/, "Gbps", 1], [/Bps$/, "bps", 1], [/M2$/, "m²", 1], [/M$/, "m", 1], [/Kg$/, "kg", 1],
+  [/Hz$/, "Hz", 1], [/Dbi$/, "dBi", 1], [/Db$/, "dB", 1], [/W$/, "W", 1], [/N$/, "N", 1], [/K$/, "K", 1], [/S$/, "s", 1],
+];
+
+/** Any number in the scenario as something to vary, by its path. Angles are shown in degrees. */
+export function sweepPathVariable(mission: Mission, path: string): SweepVariable {
+  const stored = getStudyPath(mission, path);
+  if (typeof stored !== "number") throw new RangeError(`${path} is not a number in this scenario`);
+  const field = /([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?$/.exec(path)?.[1] ?? path;
+  const [suffix, unit, scale] = PATH_UNITS.find(([pattern]) => pattern.test(field)) ?? [null, "", 1];
+  const words = (suffix ? field.replace(suffix, "") : field).replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  const label = words.charAt(0).toUpperCase() + words.slice(1), current = tidy(stored / scale);
+  const ends = current === 0 ? [0, 1] : [current * 0.5, current * 1.5].map(value => Number(value.toPrecision(3))).sort((a, b) => a - b);
+  return { id: path, key: sweepName(label), label, unit, paths: [path], scale, current, from: ends[0]!, to: ends[1]! };
+}
+
+/** `count` steps between two ends, even or by equal ratios, moved to values the variable can take, without repeats. */
+export function sweepValues(variable: Pick<SweepVariable, "choices" | "multipleOf">, from: number, to: number, count: number, spacing: "linear" | "log" = "linear"): readonly number[] {
   if (![from, to].every(Number.isFinite)) throw new RangeError("Enter a range");
+  if (spacing === "log" && !(from > 0 && to > 0)) throw new RangeError("Log spacing needs a range above 0");
   if (!Number.isInteger(count) || count < 1 || count > 50) throw new RangeError("Steps must be 1 to 50");
   const { choices, multipleOf } = variable;
   const inside = choices?.filter(value => value >= Math.min(from, to) - 1e-9 && value <= Math.max(from, to) + 1e-9);
   if (inside && inside.length <= count) { if (!inside.length) throw new RangeError("No values in this range"); return inside; }
-  const raw = Array.from({ length: count }, (_, k) => count === 1 ? from : from + (to - from) * k / (count - 1));
+  const raw = Array.from({ length: count }, (_, k) => count === 1 ? from : spacing === "log" ? from * (to / from) ** (k / (count - 1)) : from + (to - from) * k / (count - 1));
   return [...new Set(raw.map(value => inside ? inside.reduce((best, choice) => Math.abs(choice - value) < Math.abs(best - value) ? choice : best)
     : multipleOf ? Math.max(multipleOf === 1 ? 0 : multipleOf, Math.round(value / multipleOf) * multipleOf) : tidy(value)))];
 }
@@ -167,19 +232,19 @@ export function sweepInputs(axes: readonly SweepAxis[], index: number): readonly
   return inputs;
 }
 
-/** The scenario with one combination applied. Throws when a value does not fit the scenario. */
-export function sweepMission(mission: Mission, axes: readonly SweepAxis[], inputs: readonly number[]): Mission {
+/** The scenario with one combination applied, and what formulas set. Throws when a value does not fit the scenario. */
+export function sweepMission(mission: Mission, axes: readonly SweepAxis[], inputs: readonly number[], set: SweepPoint["set"] = []): Mission {
   const assignments = axes.flatMap((axis, k) => axis.paths.map(path => [path, inputs[k]! * axis.scale] as const));
-  return applyStudyCase(mission, { id: "sweep", name: "Sweep", assignments });
+  return applyStudyCase(mission, { id: "sweep", name: "Sweep", assignments: [...assignments, ...set] });
 }
 
-/** Runs one combination. A combination that is not a valid scenario comes back with its error. */
-export function runSweepPoint(mission: Mission, axes: readonly SweepAxis[], analyses: readonly StudyAnalysis[], index: number, coverageKernel?: CoverageVisibilityKernel): SweepRun {
-  const inputs = sweepInputs(axes, index);
+/** Runs one combination: number `index` of them all, or `point`. One that is not a valid scenario comes back with its error. */
+export function runSweepPoint(mission: Mission, axes: readonly SweepAxis[], analyses: readonly StudyAnalysis[], index: number, coverageKernel?: CoverageVisibilityKernel, point?: SweepPoint): SweepRun {
+  const inputs = point?.inputs ?? sweepInputs(axes, index);
   let variant: Mission;
   try {
     // The study around the assets can name satellites a smaller constellation no longer has.
-    const { cases: _cases, parameters: _parameters, view: _view, events: _events, analyses: _analyses, activeCase: _active, ...rest } = sweepMission(mission, axes, inputs);
+    const { cases: _cases, parameters: _parameters, view: _view, events: _events, analyses: _analyses, activeCase: _active, sweep: _sweep, ...rest } = sweepMission(mission, axes, inputs, point?.set);
     variant = rest;
     validateMission(variant);
   } catch (error) { return { index, inputs, outputs: [], error: error instanceof Error ? error.message : String(error) }; }

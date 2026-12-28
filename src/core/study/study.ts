@@ -421,7 +421,7 @@ export function parseStudyPath(path: string): readonly Segment[] {
   }
   if (pattern.lastIndex !== path.length || expectKey) throw new RangeError(`Malformed case path: ${path}`);
   const root = (segments[0] as { key?: string }).key;
-  if (root === "version" || root === "cases" || root === "analyses" || root === "parameters") throw new RangeError(`A case cannot change ${root}`);
+  if (root === "version" || root === "cases" || root === "analyses" || root === "parameters" || root === "sweep") throw new RangeError(`A case cannot change ${root}`);
   return segments;
 }
 
@@ -537,6 +537,7 @@ export function cloneStudyFields(mission: Mission): Partial<Mission> {
     ...(mission.parameters ? { parameters: jsonClone(mission.parameters) } : {}),
     ...(mission.cases ? { cases: jsonClone(mission.cases) } : {}),
     ...(mission.analyses ? { analyses: jsonClone(mission.analyses) } : {}),
+    ...(mission.sweep ? { sweep: jsonClone(mission.sweep) } : {}),
     ...(mission.activeCase !== undefined ? { activeCase: mission.activeCase } : {}),
   };
 }

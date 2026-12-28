@@ -223,23 +223,109 @@ command line prints.
 
 ## Parameter sweeps
 
-**Analysis > Parameter Sweep** (Advanced) varies up to six settings together and runs every
-combination, up to 2,000. Nothing needs declaring in the file: it offers the study's `parameters`,
-each constellation's size, planes, phasing, altitude and inclination, and each satellite's elements,
-sensor half-angles and site positions and masks. The runs start from the scenario as shown, with the
-active case applied. Choose from the analyses the file declares, plus ground contacts, coverage,
-sensor coverage and sensor contacts. **Duration** applies to those four; declared analyses keep their
-own.
+**Analysis > Parameter Sweep** (Advanced) varies up to 12 variables together and makes up to 2,000
+runs. The runs start from the scenario as shown, with the active case applied. Choose from the
+analyses the file declares, plus ground contacts, coverage, sensor coverage and sensor contacts.
+**Duration** applies to those four; declared analyses keep their own.
+
+### Variables
+
+A variable's **Object** decides what it does:
+
+- An object in the scenario: the study's `parameters`; a constellation's size, planes, phasing,
+  altitude, inclination, RAAN, stagger, links and radio; a satellite's elements, sensor half-angles
+  and propulsion; a site's position, mask and antenna.
+- **Any setting**: any number in the file, by the path a case would use, such as
+  `satellites[sat-1].forceModel.dragCoefficient`. Paths ending in `Rad` are in degrees; everything
+  else is in the file's units.
+- **My variable**: a variable of your own. It does nothing until a formula uses it.
+
+**Spacing** is even, by equal ratios (log), or a list of values. **Runs** is every combination, or a
+random sample that spreads evenly over each range (a Latin hypercube). A sample suits many
+variables, and the same **Seed** gives the same sample.
+
+### Formulas
+
+Every variable has a **Name** for use in formulas, and **Insert…** lists every name available.
+Formulas use the same language as sensor and `metric` formulas ([authoring.md](authoring.md)).
+
+- **Calculated Values** are your own quantities, worked out for each run from variables, results and
+  each other: `total = planes * per_plane`, `cost = 40 + 12 * total`.
+- **Settings by Formula** make a setting follow a formula instead of varying by itself. They can use
+  variables, and values that need no results. For example, a camera that keeps a 200 km swath at any
+  altitude has the half-angle `atand(100 / altitude)`.
+
+### Constraints and objectives
+
+A **constraint** holds a variable, value, result or formula at least, at most, between or equal to
+limits, or needs a formula to be true. Constraints on what is known beforehand rule combinations out
+before they run. A result with no value, such as a latency with no route, does not meet a constraint.
+
+An **objective** maximizes or minimizes a quantity, or brings it close to a target. With objectives,
+every run that meets the constraints gets:
+
+- a **score** from 0 to 100. Each objective counts from 0 for the worst of those runs to 1 for the
+  best, and the score is their average by weight. It compares the runs of one sweep only.
+- a **★** when it is on the Pareto front: no other run is at least as good in every objective and
+  better in one. The front does not depend on the weights.
+
+Calculated values, constraints and objectives can be changed after the runs are made, and judge them
+again at once. A result from an analysis that was not chosen needs a new run.
+
+### Results
 
 Results appear in a parallel coordinates plot, one line per run and one axis per variable or result:
 
+- **Show** picks all runs, those that meet the constraints, or the Pareto front.
 - Drag along an axis to keep only the runs that pass through that range. Click the axis to clear it.
 - Click an axis title to colour the runs by it, or drag the title to move the axis.
 - Click a line or a table row to pick a run. **Load Run** applies it to the scenario (Undo reverts it).
 
 Combinations that are not a valid scenario, such as 10 satellites in 4 planes, are counted and left
-out of the plot. **Export CSV** lists them with the reason. A sweep's settings and results are not
-saved in the file.
+out of the plot. **Export CSV** lists them with the reason.
+
+### In the file: `sweep`
+
+**Save Setup** keeps the setup in the scenario (the runs are not kept). It can also be written by hand:
+
+```json
+"sweep": {
+  "variables": [
+    { "name": "planes", "values": [2, 3, 4] },
+    { "name": "per_plane", "from": 3, "to": 6, "steps": 4 },
+    { "name": "altitude", "object": "imagers", "setting": "altitude", "from": 450, "to": 800, "steps": 5 }
+  ],
+  "values": [{ "name": "total", "formula": "planes * per_plane" }],
+  "settings": [
+    { "object": "imagers", "setting": "satellites", "formula": "total" },
+    { "object": "imagers", "setting": "planes", "formula": "planes" }
+  ],
+  "constraints": [{ "of": "total", "max": 20 }, { "of": "coverage_time_covered", "min": 15 }],
+  "objectives": [
+    { "of": "coverage_time_covered", "goal": "max", "weight": 2 },
+    { "of": "total", "goal": "min" }
+  ],
+  "analyses": ["sweep-coverage"],
+  "durationS": 21600
+}
+```
+
+- `setting` is the variable's label in lower case with `_` for spaces (`min_elevation`), or a study
+  parameter's id with `"object": "parameters"`. Give `path` instead for any other number.
+- A result's name is its analysis's id, without `sweep-`, then its label: `coverage_time_covered`,
+  `contacts_longest_gap`.
+- A constraint with neither `min` nor `max` needs `of` to be true: `{ "of": "total < 12 || altitude > 600" }`.
+- `"goal": "target"` needs a `target`.
+- `"spacing": "log"` spaces a variable by equal ratios. `"sampling": "random"` with `runs` and `seed`
+  takes a random sample.
+- `sim95 validate` checks the setup against the scenario. The app opens a file whose sweep names
+  something since deleted, and leaves that part out of the form.
+
+Run it from the command line, which prints the best runs:
+
+```bash
+node src/cli/sim95.ts sweep my-study.json --csv runs.csv --top 10
+```
 
 ## Saved view: `view`
 

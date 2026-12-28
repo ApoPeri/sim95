@@ -14,6 +14,7 @@ import { cloneManeuver, validateManeuvers, validatePropulsion } from "../maneuve
 import { validateSensor, type SensorTargetResolver } from "../sensors/sensors.ts";
 import { cloneUserFrame, validateUserFrames } from "../frames/frame-graph.ts";
 import type { ConstellationGroup, ConstellationNetwork, GeodeticPosition, Mission, MissionSnapshot, OrbitalElements, SatelliteAsset, SatelliteSnapshot, Sensor, SensorAdvanced, ConstellationWalker } from "../types.ts";
+import { validateSweepSetup } from "../study/sweep-setup.ts";
 import { applyStudyCase, cloneStudyFields, parameterAssignment, parameterTestValues, validateStudyParameters, describedAsset, resolveStudyCases, validateAssetDescription, validateStudyAnalyses, validateStudyEvents, validateStudyInfo, validateStudyView } from "../study/study.ts";
 import { validateGroundRadio, validateLinkRf } from "../network/link-budget.ts";
 import { sitePosition, siteBody } from "./ground-sites.ts";
@@ -306,12 +307,13 @@ function validateStudy(mission: Mission, assetIds: ReadonlySet<string>): void {
   if (mission.events !== undefined) validateStudyEvents(mission.events, assetIds);
   if (mission.view !== undefined) validateStudyView(mission.view, assetIds);
   if (mission.parameters !== undefined) validateStudyParameters(mission.parameters);
+  if (mission.sweep !== undefined) validateSweepSetup(mission.sweep);
   const cases = resolveStudyCases(mission.cases, mission.parameters);
   if (mission.activeCase !== undefined && !cases.some(item => item.id === mission.activeCase)) throw new RangeError(`activeCase names an unknown case: ${mission.activeCase}`);
   for (const item of cases) {
     let variant: Mission;
     try { variant = applyStudyCase(mission, item); } catch (error) { throw new RangeError(`case ${item.id}: ${error instanceof Error ? error.message : String(error)}`); }
-    const { cases: _cases, analyses: _analyses, activeCase: _active, parameters: _parameters, ...plain } = variant;
+    const { cases: _cases, analyses: _analyses, activeCase: _active, parameters: _parameters, sweep: _sweep, ...plain } = variant;
     try { validateMission(plain); } catch (error) { throw new RangeError(`case ${item.id} does not produce a valid scenario: ${error instanceof Error ? error.message : String(error)}`); }
   }
   // Each choice a parameter offers (or a range's two ends) must give a valid scenario on its own.
@@ -320,7 +322,7 @@ function validateStudy(mission: Mission, assetIds: ReadonlySet<string>): void {
       const where = `parameter ${parameter.id} = ${JSON.stringify(value)}`;
       let variant: Mission;
       try { variant = applyStudyCase(mission, { id: parameter.id, name: parameter.label, assignments: [parameterAssignment(parameter, value)] }); } catch (error) { throw new RangeError(`${where}: ${error instanceof Error ? error.message : String(error)}`); }
-      const { cases: _cases, analyses: _analyses, activeCase: _active, parameters: _parameters, ...plain } = variant;
+      const { cases: _cases, analyses: _analyses, activeCase: _active, parameters: _parameters, sweep: _sweep, ...plain } = variant;
       try { validateMission(plain); } catch (error) { throw new RangeError(`${where} does not produce a valid scenario: ${error instanceof Error ? error.message : String(error)}`); }
     }
   }

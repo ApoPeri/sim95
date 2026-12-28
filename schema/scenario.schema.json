@@ -1532,6 +1532,14 @@
             "$ref": "#/$defs/StudyAnalysis"
           }
         },
+        "sweep": {
+          "description": "The parameter sweep: variables, formulas, constraints and objectives (docs/studies.md, \"Parameter sweeps\").",
+          "allOf": [
+            {
+              "$ref": "#/$defs/SweepSetup"
+            }
+          ]
+        },
         "frames": {
           "description": "Coordinate frames of the author's own (docs/authoring.md, \"Coordinate frames\").",
           "type": "array",
@@ -3730,6 +3738,235 @@
           "type": "string"
         }
       },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "SweepConstraint": {
+      "description": "What a run must meet: `of` within `min` and `max`, or, with neither, `of` true.",
+      "type": "object",
+      "properties": {
+        "of": {
+          "description": "A variable, value or result by name, or a formula of them.",
+          "type": "string"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "of"
+      ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "SweepObjective": {
+      "description": "What makes a run better.",
+      "type": "object",
+      "properties": {
+        "of": {
+          "description": "A variable, value or result by name, or a formula of them.",
+          "type": "string"
+        },
+        "goal": {
+          "enum": [
+            "target",
+            "min",
+            "max"
+          ]
+        },
+        "target": {
+          "description": "The value to come close to, for the goal \"target\".",
+          "type": "number"
+        },
+        "weight": {
+          "description": "Share of the score, relative to the other objectives. Default 1.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "of",
+        "goal"
+      ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "SweepSetting": {
+      "description": "A setting of the scenario that follows a formula instead of varying by itself.",
+      "type": "object",
+      "properties": {
+        "formula": {
+          "description": "Uses variables, and values that need no results. In the setting's own units.",
+          "type": "string"
+        },
+        "object": {
+          "description": "Id of a constellation, satellite or site, or \"parameters\" for the study's own parameters.",
+          "type": "string"
+        },
+        "setting": {
+          "description": "The setting on `object`, such as \"altitude\", \"inc\" or a parameter's id.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Any number in the scenario, by the path a case would use. Paths ending in Rad are in degrees.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "formula"
+      ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "SweepSetup": {
+      "type": "object",
+      "properties": {
+        "variables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SweepSetupVariable"
+          }
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SweepValue"
+          }
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SweepSetting"
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SweepConstraint"
+          }
+        },
+        "objectives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SweepObjective"
+          }
+        },
+        "analyses": {
+          "description": "Ids of declared analyses, or \"sweep-contacts\", \"sweep-coverage\", \"sweep-sensor-coverage\", \"sweep-sensor-contacts\".",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "durationS": {
+          "description": "Span of the four built-in analyses. Default: the study's span.",
+          "type": "number"
+        },
+        "sampling": {
+          "description": "\"grid\" (the default) runs every combination; \"random\" spreads `runs` runs over the ranges.",
+          "enum": [
+            "grid",
+            "random"
+          ]
+        },
+        "runs": {
+          "description": "Size of a random sample (default 200).",
+          "type": "number"
+        },
+        "seed": {
+          "description": "Another whole number gives another random sample (default 1).",
+          "type": "number"
+        }
+      },
+      "required": [
+        "variables"
+      ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "SweepSetupVariable": {
+      "description": "Something that varies. With an `object` and `setting`, or a `path`, it sets the scenario\ndirectly. With neither it is a variable of your own, which does nothing until a formula uses it.\nGive `values`, or `from` and `to`.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "What formulas call it. Needed for a variable of your own; otherwise made from the setting.",
+          "type": "string"
+        },
+        "unit": {
+          "description": "Unit label of a variable of your own.",
+          "type": "string"
+        },
+        "from": {
+          "type": "number"
+        },
+        "to": {
+          "type": "number"
+        },
+        "steps": {
+          "description": "How many values from `from` to `to` (default 5). A random sample ignores it.",
+          "type": "number"
+        },
+        "spacing": {
+          "description": "\"log\" spaces the values by equal ratios. Default \"linear\".",
+          "enum": [
+            "linear",
+            "log"
+          ]
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "object": {
+          "description": "Id of a constellation, satellite or site, or \"parameters\" for the study's own parameters.",
+          "type": "string"
+        },
+        "setting": {
+          "description": "The setting on `object`, such as \"altitude\", \"inc\" or a parameter's id.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Any number in the scenario, by the path a case would use. Paths ending in Rad are in degrees.",
+          "type": "string"
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "SweepValue": {
+      "description": "A value of your own, worked out for each run from variables, results and other values.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "formula": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "formula"
+      ],
       "patternProperties": {
         "^x-": {}
       },

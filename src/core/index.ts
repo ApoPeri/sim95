@@ -49,6 +49,8 @@ export * from "./scenario/schema-check.ts";
 export * from "./study/study.ts";
 export * from "./study/study-runner.ts";
 export * from "./study/sweep.ts";
+export * from "./study/sweep-setup.ts";
+export * from "./study/sweep-plan.ts";
 export * from "./study/metric.ts";
 export * from "./study/metric-run.ts";
 export * from "./spacecraft/vehicle-shape.ts";

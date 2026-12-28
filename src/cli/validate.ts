@@ -13,6 +13,7 @@ import { parseMission, simulateMission } from "../core/scenario/mission.ts";
 import { checkSchema } from "../core/scenario/schema-check.ts";
 import { megaconstellationTotal } from "../core/propagation/megaconstellation.ts";
 import { resolveStudyCases } from "../core/study/study.ts";
+import { planSweep } from "../core/study/sweep-plan.ts";
 import { DEFAULT_STUDY_DURATION_S } from "../core/study/study-runner.ts";
 import { schemaPath } from "./paths.ts";
 
@@ -33,6 +34,7 @@ export function validateScenarioText(file: string, text: string): ValidationRepo
         simulateMission(mission, mission.epochUnixS);
         simulateMission(mission, end);
         const cases = resolveStudyCases(mission.cases, mission.parameters);
+        if (mission.sweep) try { planSweep(mission, mission.sweep); } catch (error) { throw new RangeError(`sweep: ${(error as Error).message}`); }
         report.summary = [
           `${mission.satellites.length} satellites`, `${mission.stations.length} ground sites`, `${mission.movers.length} movers`,
           `${mission.satellites.filter(item => item.ephemeris).length} from ephemeris`,
