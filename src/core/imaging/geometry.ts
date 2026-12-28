@@ -207,6 +207,67 @@ function clearHeights(blocks: Float32Array, side: number, dx: number, dy: number
   return clear;
 }
 
+/** What a view ray meets first. */
+export interface ViewHit {
+  index: number;
+  eastM: number;
+  northM: number;
+  heightM: number;
+  /** The outward side of the cell it came in by, where that is a wall: −1, 0 or 1 each. */
+  wallEast: number;
+  wallNorth: number;
+}
+
+/**
+ * Marches rays down a line of sight (`view`, a unit vector toward the sensor) from above the tallest
+ * object to the first surface. A ray is named by where it would meet the scene's mean ground: in cells
+ * (`u`, `v`) and in metres, and by the cell `under` that point. The answer is one object, used again.
+ * `slanted` allows for rays that start far outside the scene.
+ */
+export function viewTracer(scene: SyntheticScene, view: Vector3, slanted: boolean): (u: number, v: number, eastM: number, northM: number, under: number) => ViewHit {
+  const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2, surface = scene.surfaceM, blocks = surfaceBlockMax(scene), blockSide = Math.ceil(n / HEIGHT_BLOCK_CELLS);
+  const kx = view[0] / view[2], ky = view[1] / view[2], horizontalPerMetre = Math.hypot(kx, ky), reference = scene.meanTerrainM;
+  const dz = horizontalPerMetre > 1e-6 ? Math.min(cell * 0.5 / horizontalPerMetre, 1) : 0;
+  // One step down the view ray, in cells.
+  const stepX = -dz * kx / cell, stepY = -dz * ky / cell, wallStepM = 1.5 * cell, top = scene.maxSurfaceM + 0.01;
+  const clamp = (value: number) => value < 0 ? 0 : value >= n ? n - 1 : Math.floor(value);
+  const enter = (from: number, step: number) => step > 0 ? -from / step : step < 0 ? (n - from) / step : 0;
+  const hit: ViewHit = { index: 0, eastM: 0, northM: 0, heightM: 0, wallEast: 0, wallNorth: 0 };
+  return (u, v, eastM, northM, under) => {
+    hit.index = under; hit.eastM = eastM; hit.northM = northM; hit.heightM = surface[under]!; hit.wallEast = 0; hit.wallNorth = 0;
+    if (dz === 0) return hit;
+    const x0 = u + (top - reference) * kx / cell, y0 = v + (top - reference) * ky / cell;
+    // A slanting ray may start far outside the scene, over ground with nothing on it.
+    const first = slanted ? Math.max(0, Math.min(Math.floor(Math.max(enter(x0, stepX), enter(y0, stepY))), Math.floor((top - reference) / dz))) : 0;
+    for (let k = first; k < 100_000; ) {
+      const z = top - k * dz, px = x0 + k * stepX, py = y0 + k * stepY;
+      if (px >= 0 && py >= 0 && px < n && py < n) {
+        // Skip air above everything in this block.
+        const bx = Math.floor(px / HEIGHT_BLOCK_CELLS), by = Math.floor(py / HEIGHT_BLOCK_CELLS);
+        const clear = Math.ceil((z - blocks[by * blockSide + bx]!) / dz);
+        if (clear > 1) { k += Math.max(1, Math.min(clear, stepsInBlock(px, bx, stepX), stepsInBlock(py, by, stepY))); continue; }
+      }
+      const index = clamp(py) * n + clamp(px), height = slanted && (px < 0 || py < 0 || px >= n || py >= n) ? scene.terrainM[index]! : surface[index]!;
+      if (height >= z) {
+        hit.index = index; hit.eastM = px * cell - half; hit.northM = py * cell - half; hit.heightM = height;
+        if (k > 0) {
+          const previousX = clamp(px - stepX), previousY = clamp(py - stepY), previousIndex = previousY * n + previousX;
+          // Entered the cell through its side: a wall facing the sensor. Gentle terrain steps are not walls.
+          if (index !== previousIndex && height > z + dz && height - surface[previousIndex]! > wallStepM && !naturalGround(scene, index)) {
+            hit.heightM = z;
+            const dxCells = previousX - index % n, dyCells = previousY - Math.floor(index / n);
+            if (dxCells !== 0 && (dyCells === 0 || Math.abs(kx) >= Math.abs(ky))) hit.wallEast = Math.sign(dxCells);
+            else hit.wallNorth = Math.sign(dyCells);
+          }
+        }
+        break;
+      }
+      k += 1;
+    }
+    return hit;
+  };
+}
+
 /** Which materials are bare ground: 1 where a step in height is a slope, however steep, and not a wall. */
 export const NATURAL = Uint8Array.from({ length: Object.keys(MATERIAL).length }, (_, material) => material === MATERIAL.grass || material === MATERIAL.soil || material === MATERIAL.rock || material === MATERIAL.sand ? 1 : 0);
 export const naturalGround = ({ material, surfaceM, terrainM }: SyntheticScene, index: number): boolean => NATURAL[material[index]!] === 1 && surfaceM[index]! - terrainM[index]! < 0.5;

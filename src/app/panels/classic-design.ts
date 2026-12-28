@@ -8,11 +8,12 @@ import { DEFAULT_NUMERICAL_FORCE_MODEL } from "../../core/propagation/numerical-
 import { cr3bpToEci, lagrangePoints, type LagrangePointName } from "../../core/environment/cr3bp.ts";
 import { elementsFromState } from "../../core/propagation/orbit.ts";
 import { createDefaultConstellationNetwork, createDefaultSensorAdvanced, validateMission } from "../../core/scenario/mission.ts";
-import type { CentralBody, LightingRequirement, SensorConstraints, ConstellationGroup, GainPattern, ConstellationNetwork, Mission, MoverAsset, MoverWaypoint, NumericalForceModel, OrbitPropagator, SatelliteAsset, Sensor, SensorAdvanced, SensorGeometry, SensorPointing, SlewStep } from "../../core/types.ts";
+import type { CentralBody, LightingRequirement, SensorConstraints, ConstellationGroup, GainPattern, ConstellationNetwork, Mission, MoverAsset, MoverWaypoint, NumericalForceModel, OrbitPropagator, SatelliteAsset, Sensor, SensorPayload, SensorAdvanced, SensorGeometry, SensorPointing, SlewStep } from "../../core/types.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { changeTo } from "../satellite-edits.ts";
 import { download, element, errorText, format, input, options, readNumber, readUtc, select, text, utc } from "../dom.ts";
 import { COLOR_SCALES, gainPatternCsvTemplate, parseGainPatternCsv } from "../../core/network/rf.ts";
+import { DEFAULT_THERMAL_SENSORS } from "../../core/imaging/thermal.ts";
 import { quantizeUnit } from "../../core/sensors/footprint-fields.ts";
 import { SENSOR_DISPLAY_LIMIT } from "../viewer/render-limits.ts";
 import { moverIcon, TREE_ICONS } from "./tree-icons.ts";
@@ -29,8 +30,16 @@ function id(prefix: string): string { return `${prefix}-${crypto.randomUUID()}`;
 function sensor(name = "Sensor", halfAngleDeg = 60): Sensor {
   return { id: id("sensor"), name, geometry: { shape: "cone", halfAngleRad: halfAngleDeg * DEG_TO_RAD }, pointing: { mode: "nadir" } };
 }
+/** What the sensor detects, from its fields; blank ones are left to the usual values. */
+function readPayload(): SensorPayload | undefined {
+  const type = select("prop-sensor-type").value as SensorPayload["type"] | "", given = (id: string, by: number) => input(id).value.trim() === "" ? undefined : readNumber(id) / by;
+  if (type === "") return undefined;
+  if (type === "sar") return { type };
+  const ifovRad = given("prop-sensor-ifov", 1e6), apertureDiameterM = given("prop-sensor-aperture", 1), netdK = type === "visible" ? undefined : given("prop-sensor-netd", 1000);
+  return { type, ...(ifovRad === undefined ? {} : { ifovRad }), ...(apertureDiameterM === undefined ? {} : { apertureDiameterM }), ...(netdK === undefined ? {} : { netdK }) };
+}
 function copySensor(value: Sensor): Sensor {
-  return { ...value, id: id("sensor"), geometry: { ...value.geometry }, pointing: { ...value.pointing }, ...(value.advanced ? { advanced: { ...value.advanced, gsd: { ...value.advanced.gsd }, rf: { ...value.advanced.rf }, custom: { ...value.advanced.custom } } } : {}) };
+  return { ...value, id: id("sensor"), geometry: { ...value.geometry }, pointing: { ...value.pointing }, ...(value.payload ? { payload: { ...value.payload } } : {}), ...(value.advanced ? { advanced: { ...value.advanced, gsd: { ...value.advanced.gsd }, rf: { ...value.advanced.rf }, custom: { ...value.advanced.custom } } } : {}) };
 }
 function copyName(name: string): string { return `${name.slice(0, 115)}-copy`; }
 function set(id: string, value: string | number): void { input(id).value = typeof value === "number" ? String(Number(value.toPrecision(12))) : value; }
@@ -656,6 +665,9 @@ export function initClassicDesign(context: ClassicContext): void {
   function sensorFields(): void {
     visible("sensor-rect-group", select("prop-sensor-shape").value === "rect");
     visible("sensor-axe-group", select("prop-sensor-shape").value === "axeBlade");
+    const type = select("prop-sensor-type").value;
+    visible("sensor-camera-group", type !== "" && type !== "sar");
+    visible("sensor-netd-group", type === "lwir" || type === "mwir");
     const anglesMode = select("prop-sensor-pointing").value;
     visible("sensor-custom-angles", anglesMode === "custom" || anglesMode === "limb");
     const elevationLabel = element("prop-sensor-el-label");
@@ -710,6 +722,11 @@ export function initClassicDesign(context: ClassicContext): void {
       set("prop-lon", asset.position.longitudeRad / DEG_TO_RAD);
     } else if (selected?.type === "sensor") {
       const payload = satellite().sensors.find(asset => asset.id === selected?.id)!;
+      const instrument = payload.payload, scaled = (value: number | undefined, by: number) => value === undefined ? "" : Number((value * by).toPrecision(9));
+      select("prop-sensor-type").value = instrument?.type ?? "";
+      set("prop-sensor-ifov", scaled(instrument?.ifovRad, 1e6));
+      set("prop-sensor-aperture", scaled(instrument?.apertureDiameterM, 1));
+      set("prop-sensor-netd", scaled(instrument?.netdK, 1000));
       select("prop-sensor-shape").value = payload.geometry.shape === "rectangular" ? "rect" : payload.geometry.shape;
       set("prop-sensor-halfangle", (payload.geometry.shape === "rectangular" ? payload.geometry.alongTrackHalfAngleRad : payload.geometry.halfAngleRad) / DEG_TO_RAD);
       set("prop-sensor-crossangle", (payload.geometry.shape === "rectangular" ? payload.geometry.crossTrackHalfAngleRad : payload.geometry.halfAngleRad) / DEG_TO_RAD);
@@ -1058,10 +1075,21 @@ export function initClassicDesign(context: ClassicContext): void {
       innerCutoutHalfAngleRad: readNumber("prop-sensor-inner-cutout") * DEG_TO_RAD,
       ...readExtendedConstraints(),
     };
-    const updated: Sensor = { ...payload, geometry: geometry(shape, readNumber("prop-sensor-halfangle"), shape === "rect" ? readNumber("prop-sensor-crossangle") : 0, shape === "axeBlade" ? readNumber("prop-sensor-blade") : 120, shape === "axeBlade" ? readNumber("prop-sensor-cutout") : 40), pointing: mode === "target" && payload.pointing.mode === "track" ? payload.pointing : pointing(mode, mode === "custom" || mode === "limb" ? readNumber("prop-sensor-el") : -90, mode === "custom" || mode === "limb" ? readNumber("prop-sensor-az") : 0, context.getMission().epochUnixS), constraints, advanced: withGainPattern(readSensorAdvanced(), payload.advanced?.rf.gainPattern) };
+    const { payload: _, ...rest } = payload, instrument = readPayload();
+    const updated: Sensor = { ...rest, ...(instrument ? { payload: instrument } : {}), geometry: geometry(shape, readNumber("prop-sensor-halfangle"), shape === "rect" ? readNumber("prop-sensor-crossangle") : 0, shape === "axeBlade" ? readNumber("prop-sensor-blade") : 120, shape === "axeBlade" ? readNumber("prop-sensor-cutout") : 40), pointing: mode === "target" && payload.pointing.mode === "track" ? payload.pointing : pointing(mode, mode === "custom" || mode === "limb" ? readNumber("prop-sensor-el") : -90, mode === "custom" || mode === "limb" ? readNumber("prop-sensor-az") : 0, context.getMission().epochUnixS), constraints, advanced: withGainPattern(readSensorAdvanced(), payload.advanced?.rf.gainPattern) };
     replaceSatellite({ ...asset, sensors: asset.sensors.map(item => item.id === payload.id ? updated : item) }, "Sensor updated");
   };
-  live(applySensor, ["prop-sensor-shape", "prop-sensor-pointing", "prop-sensor-halfangle", "prop-sensor-crossangle", "prop-sensor-blade", "prop-sensor-cutout", "prop-sensor-az", "prop-sensor-el", "prop-sensor-sweeprate", "prop-sensor-sweepradius", "prop-sensor-sweepdirection", "prop-sensor-sweepphase", "prop-sensor-raster-az-step", "prop-sensor-raster-el-step", "prop-sensor-raster-az-count", "prop-sensor-raster-el-count", "prop-sensor-raster-dwell", "prop-sensor-minrange", "prop-sensor-minelev", "prop-sensor-maxrange", "prop-sensor-inner-cutout", ...EXTENDED_CONSTRAINT_FIELDS,
+  // A sensor of another kind has other optics, and the footprint's GSD goes by its wavelength.
+  select("prop-sensor-type").addEventListener("change", () => {
+    const type = select("prop-sensor-type").value as SensorPayload["type"] | "";
+    for (const id of ["prop-sensor-ifov", "prop-sensor-aperture", "prop-sensor-netd"]) set(id, "");
+    if (type === "visible") set("prop-sensor-adv-gsd-wavelength", 550);
+    if (type === "lwir" || type === "mwir") {
+      set("prop-sensor-adv-gsd-wavelength", type === "lwir" ? 10_000 : 4250);
+      set("prop-sensor-adv-gsd-mirror", DEFAULT_THERMAL_SENSORS[type].apertureDiameterM * 1000);
+    }
+  }, events);
+  live(applySensor, ["prop-sensor-type", "prop-sensor-ifov", "prop-sensor-aperture", "prop-sensor-netd", "prop-sensor-shape", "prop-sensor-pointing", "prop-sensor-halfangle", "prop-sensor-crossangle", "prop-sensor-blade", "prop-sensor-cutout", "prop-sensor-az", "prop-sensor-el", "prop-sensor-sweeprate", "prop-sensor-sweepradius", "prop-sensor-sweepdirection", "prop-sensor-sweepphase", "prop-sensor-raster-az-step", "prop-sensor-raster-el-step", "prop-sensor-raster-az-count", "prop-sensor-raster-el-count", "prop-sensor-raster-dwell", "prop-sensor-minrange", "prop-sensor-minelev", "prop-sensor-maxrange", "prop-sensor-inner-cutout", ...EXTENDED_CONSTRAINT_FIELDS,
     "prop-sensor-adv-mask-pointing", "prop-sensor-adv-render",
     "prop-sensor-adv-gsd-enabled", "prop-sensor-adv-gsd-use-pixels", "prop-sensor-adv-gsd-wavelength", "prop-sensor-adv-gsd-focal", "prop-sensor-adv-gsd-mirror", "prop-sensor-adv-gsd-width", "prop-sensor-adv-gsd-pixels", "prop-sensor-adv-gsd-res", "prop-sensor-adv-gsd-scale", "prop-sensor-adv-gsd-min", "prop-sensor-adv-gsd-max", "prop-sensor-adv-gsd-steps",
     "prop-sensor-adv-rf-enabled", "prop-sensor-adv-rf-band", "prop-sensor-adv-rf-target-snr", "prop-sensor-adv-rf-rx-gain", "prop-sensor-adv-rf-nf", "prop-sensor-adv-rf-bw", "prop-sensor-adv-rf-rate", "prop-sensor-adv-rf-losses", "prop-sensor-adv-rf-atm", "prop-sensor-adv-rf-rain", "prop-sensor-adv-rf-iono", "prop-sensor-adv-rf-res", "prop-sensor-adv-rf-scale", "prop-sensor-adv-rf-min-dbm", "prop-sensor-adv-rf-max-dbm", "prop-sensor-adv-rf-steps",

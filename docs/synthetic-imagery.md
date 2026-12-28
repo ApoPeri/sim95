@@ -1,6 +1,6 @@
 # Synthetic imagery
 
-**Imagery** in the toolbar (or Analysis → **Synthetic Imagery...**) renders what a satellite would see of a ground target at the clock time. There are two sensors: an RGB optical camera with full lighting, and a synthetic aperture radar that can be monostatic, bistatic or multistatic. A third mode, **NEI** (non-Earth imaging), renders what one satellite's telescope sees of another spacecraft ([below](#non-earth-imaging-nei)). The models live in `src/core/imaging/` and have no DOM dependencies, so they run the same in the app, in tests and from scripts.
+**Imagery** in the toolbar (or Analysis → **Synthetic Imagery...**) renders what a satellite would see of a ground target at the clock time. There are three sensors: an RGB optical camera with full lighting, a [thermal infrared camera](#infrared-imagery), and a synthetic aperture radar that can be monostatic, bistatic or multistatic. A fourth mode, **NEI** (non-Earth imaging), renders what one satellite's telescope sees of another spacecraft ([below](#non-earth-imaging-nei)). The models live in `src/core/imaging/` and have no DOM dependencies, so they run the same in the app, in tests and from scripts.
 
 ```text
 src/core/imaging/scene.ts     procedural ground: DTM, DSM, materials, reflectance, lights
@@ -9,16 +9,20 @@ src/core/imaging/ocean.ts     wind waves, ship wakes and foam on a scene's water
 src/core/imaging/hills.ts     which height tiles a slanted satellite photo takes, and their decoding
 src/core/imaging/geometry.ts  local ENU frame, platform tracks, Sun/Moon, heightfield rays, walls
 src/core/imaging/optical.ts   radiometric optical renderer and sensor model
+src/core/imaging/thermal.ts   surface temperatures, thermal infrared renderer and sensor model, palettes
+src/core/imaging/heat-events.ts  fires to find: how hot, how large, where
 src/core/imaging/sar.ts       pair geometry (k-space, resolution, layover, NESZ) and SAR image simulation
 src/core/imaging/mesh.ts      triangle meshes: procedural spaceplane, vehicle shapes, OBJ/MTL import, BVH ray queries
 src/core/imaging/nei.ts       NEI: pair geometry, next opportunity, ray-traced render and sensor chain
 src/app/panels/classic-imaging.ts   the window
 src/app/imaging/              worker pool that renders off the main thread, and the map fetcher
-examples/synthetic-imagery.json     optical imager, SAR transmitter, two passive receivers, a hilltop receiver
+examples/synthetic-imagery.json     optical imager, thermal infrared imager, SAR transmitter, two passive receivers, a hilltop receiver
 examples/nei-spaceplane.json        a high-resolution imager passing 196 km above a spaceplane
 ```
 
 Open `examples/synthetic-imagery.json`, choose a target, press **Next Pass** to move the clock to the next pass, then **Render**.
+
+The everyday choices are at the top of the window. **More options** lists the rest in sections that fold. A folded section says what is set in it; one with changed settings is bold and has a **Reset**. The window remembers which sections were open.
 
 ## Scenes
 
@@ -157,6 +161,72 @@ The shaders follow `renderOpticalRows` and `finishOptical` step for step, with t
 ### Video
 
 Video renders the seconds after the clock time: span ÷ speed × frame rate gives the frames, at most 160, each up to 512 pixels across. The satellite, the Sun, the waves and, on a real map, the traffic move. Ships and vehicles of the synthetic scenes do not. A boresight that sweeps over the ground gets the map under each frame, at most 300 tiles a clip; ground patterns are fixed to the clip's ground (`anchorM`) so they do not swim. NEI makes video too, SAR does not. Save writes MP4 or WebM, whichever the browser records, in real time.
+
+## Infrared imagery
+
+The **Infrared** tab shows how warm things are, by day or by night. Two bands: longwave (8–12 µm), which sees the ground's own warmth and hardly any sunlight, and midwave (3.7–4.8 µm), which is sharper for the same aperture, shows hot things far more strongly, and by day also sees some reflected sunlight. **Next Pass** keeps night passes. The scale beside the picture gives temperatures, and pointing at the picture reads one.
+
+A sensor can say what it is: **Sensor Type** in its properties, or `payload` in the scenario file.
+
+```json
+{ "id": "ir", "name": "Longwave IR", "geometry": { "shape": "cone", "halfAngleRad": 0.0087 }, "pointing": { "mode": "nadir" },
+  "payload": { "type": "lwir", "ifovRad": 1e-5, "apertureDiameterM": 0.7, "netdK": 0.05 } }
+```
+
+`type` is `visible`, `lwir`, `mwir` or `sar`; the rest is optional. The window opens on the tab of the sensor you look through, with its optics filled in. The Infrared tab picks a satellite that has such a sensor, if the current one has none.
+
+### Temperatures
+
+Each surface follows its sol-air temperature: the air's, plus what absorbed sunlight adds, less what the cold sky and evaporation take. It follows with its material's step response, so concrete and rock lag by hours and a metal roof by minutes. The last 24 hours are cut into 16 steps, each with the Sun where it was then, and with its own shadows. So a shadow that has moved on leaves a cool patch, land is warmer than water by day and colder before dawn, and metal roofs under a clear night sky fall below the air's temperature.
+
+**Local time** shows the ground as at another solar hour, seen from the same place. Under **More options**, in *Weather and air*, *Ground heat* and *Thermal camera*:
+
+| Setting | What it does |
+|---|---|
+| Air, Water | Temperatures now. Blank: climatology by latitude, season, height and hour |
+| Day–night swing | How far the air goes either side of the day's mean |
+| Humidity | Water vapour, which hides the ground from the longwave most in the tropics, and warms the night sky |
+| Heat sources | Engines, funnels, roof machinery, and heat through walls and roofs |
+| Thermal inertia | How long ground and roofs hold the day's heat |
+| Evaporation | How much plants and wet ground cool themselves |
+| NETD | The camera's noise, as a temperature difference |
+
+Cloud, wind and visibility are shared with the optical tab. Cloud hides the ground and reads as cold as the air at its height.
+
+### Heat events
+
+**Heat event** puts something hot at the target, or all seven in two rows. They span five orders of magnitude:
+
+| Event | Radiates | Temperature | Size |
+|---|---|---|---|
+| Campfire | 25 kW | 1000 K | 0.5 m² |
+| Burning car | 520 kW | 1100 K | 7 m² |
+| House fire | 9.7 MW | 1100 K | 130 m² |
+| Gas flare | 70 MW | 1800 K | 130 m² |
+| Rocket launch | 320 MW | 1800 K | 600 m² |
+| Wildfire front | 610 MW | 1000 K | 400 × 30 m |
+| Fuel explosion | 3.5 GW | 1700 K | 90 × 90 m |
+
+*Event size* under **Ground heat** makes them up to 100 times stronger, or 10,000 times weaker. The status gives each one's contrast and signal-to-noise ratio, measured in the finished picture: its brightest pixel against the noise and the unevenness of the ground about it. An SNR of 5 counts as seen, and its corners are green; red ones are not seen. So range, optics, noise, daylight, cloud and a busy background all count. Ground that happens to be hot there can pass for a faint event: in about 2% of trials with nothing burning (0–6% by scene).
+
+The values are round and typical, not measurements; real ones vary tenfold either way. Trees close by do not hide an event, but buildings and hills do. Events do not flicker, grow, rise or smoke, and each stays on for as long as you look. In code they are `events` of `renderThermal`, from `placeHeatEvents` or placed one by one.
+
+### What the camera reads
+
+Radiance is `τ · [ε B(T) + (1 − ε) L_sky + reflected sunlight] + (1 − τ) B(T_air column)`, blurred by the aperture's diffraction, with noise, saturation and 14-bit steps. The picture shows it as brightness temperature: that of a black body as bright. It is lower than the true temperature on a warm day, because emissivity is below 1 and the air between is colder; no atmospheric correction is made.
+
+### What it is not
+
+Material properties are typical textbook values and the climate is a zonal mean, so read the temperatures as plausible, not as a forecast for a place. They have not been fitted to measured thermal images. Left out: lateral heat flow, rain and dew, snow melt, sea ice, temperature inversions, and the spectrum inside a band. Live infrared views are drawn on the processor.
+
+From code:
+
+```ts
+import { atSolarHour, renderThermal, thermalRange, thermalToRgba } from "sim95";
+
+const image = renderThermal(scene, { sensorLocalM: [0, 0, 520e3], timeUnixS: atSolarHour(scene.center, time, 5), sensor: { band: "lwir" } });
+const rgba = thermalToRgba(image, "iron", thermalRange(image));   // image.brightnessK holds kelvins
+```
 
 ## SAR
 

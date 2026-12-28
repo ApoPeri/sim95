@@ -68,6 +68,9 @@ export interface SceneObject {
   readonly key?: number;
 }
 
+/** Something hot that is smaller than what stands about it, for the infrared: a running engine's bonnet, or a ship's funnel. */
+export interface HeatSource { readonly kind: "engine" | "funnel" | "idleFunnel"; readonly eastM: number; readonly northM: number; readonly radiusM: number }
+
 export interface SyntheticScene {
   /** A procedural kind, or "map" for real ground (generateMapScene). */
   readonly kind: SceneKind | "map";
@@ -94,6 +97,7 @@ export interface SyntheticScene {
   /** How far each cell of water is open sea, 0–1, by its depth: swell reaches it, and the wind has had room. Absent where none is. */
   readonly openSea?: Float32Array;
   readonly objects: readonly SceneObject[];
+  readonly heat?: readonly HeatSource[];
   readonly maxSurfaceM: number;
   /** Mean height of the ground in the middle ninth, where a sensor is aimed. */
   readonly meanTerrainM: number;
@@ -198,6 +202,7 @@ interface Builder {
   /** Made with the first deep water. */
   openSea?: Float32Array;
   readonly objects: SceneObject[];
+  readonly heat: HeatSource[];
   readonly random: () => number;
   readonly seed: number;
 }
@@ -436,6 +441,7 @@ function vehicle(b: Builder, eastM: number, northM: number, headingRad: number, 
   if (!moving) return;
   // Dipped headlamps throw a pool some 25 m ahead; tail lamps are two small red lights.
   const sinH = Math.sin(headingRad), cosH = Math.cos(headingRad), reachM = 24, centre = lengthM / 2 + reachM / 2;
+  b.heat.push({ kind: "engine", eastM: eastM + (lengthM / 2 - 0.9) * sinH, northM: northM + (lengthM / 2 - 0.9) * cosH, radiusM: truck ? 0.9 : 0.6 });
   forBox(b, eastM + centre * sinH, northM + centre * cosH, reachM, 7, headingRad, (index, along, across) => {
     if (b.surface[index]! > b.terrain[index]! + 2) return;
     const ahead = (along + reachM / 2) / reachM, spread = 1 + 2.4 * ahead;
@@ -507,6 +513,8 @@ function ship(b: Builder, eastM: number, northM: number, lengthM: number, widthM
     const [e, n] = at(along, across);
     forBox(b, e, n, length, width, headingRad, index => { raise(b, index, waterM, topM); setMaterial(b, index, "metal", brightness, rgb); });
   };
+  /** Main engines under way; alongside only the generators run. */
+  const funnel = (along: number, radiusM: number) => { const [e, n] = at(along); b.heat.push({ kind: speedMS > 0 ? "funnel" : "idleFunnel", eastM: e, northM: n, radiusM }); };
   forBox(b, eastM, northM, lengthM, widthM, headingRad, (index, along, across, e, n) => {
     const foredeck = along > lengthM * 0.42 ? 2.5 : 0;
     b.surface[index] = Math.max(b.surface[index]!, waterM + freeboardM + foredeck);
@@ -519,6 +527,7 @@ function ship(b: Builder, eastM: number, northM: number, lengthM: number, widthM
     part(lengthM * 0.06, 0, lengthM * 0.3, widthM * 0.55, freeboardM + 5, white);
     part(lengthM * 0.09, 0, lengthM * 0.12, widthM * 0.4, freeboardM + 8, [0.5, 0.5, 0.5]);
     part(-lengthM * 0.12, 0, 1.5, 1.5, freeboardM + 8, [0.5, 0.2, 0.03]);
+    funnel(-lengthM * 0.12, 0.35);
     forBox(b, eastM, northM, lengthM * 0.3, widthM * 0.5, headingRad, index => addLight(b, index, 0.02, LED));
     return;
   }
@@ -529,6 +538,7 @@ function ship(b: Builder, eastM: number, northM: number, lengthM: number, widthM
   part(superAlong + 2, 0, 4.5, widthM, freeboardM + superM + 3, white, 1.05);
   part(superAlong - 1, 0, 6, widthM * 0.35, freeboardM + superM + 5, [0.3, 0.3, 0.31]);
   part(superAlong - 13, 0, 8, 7, freeboardM + superM - 2, cargo === "tanker" ? [0.4, 0.13, 0.03] : [0.05, 0.12, 0.3]);
+  funnel(superAlong - 13, 0.9);
   forBox(b, se, sn, 14, widthM * 0.8, headingRad, index => addLight(b, index, 0.02, LED));
   b.objects.push({ kind: "superstructure", eastM: se, northM: sn, lengthM: 14, widthM: widthM * 0.8, heightM: freeboardM + superM, headingRad });
   if (cargo === "containers") {
@@ -1515,7 +1525,7 @@ function checkGrid(center: GeodeticPosition, sizeM: number, cells: number, seed:
 
 function newBuilder(sizeM: number, n: number, seed: number): Builder {
   return {
-    n, sizeM, cellM: sizeM / n, seed, random: seededRandom(seed * 7919 + 17), objects: [],
+    n, sizeM, cellM: sizeM / n, seed, random: seededRandom(seed * 7919 + 17), objects: [], heat: [],
     terrain: new Float32Array(n * n), surface: new Float32Array(n * n), material: new Uint8Array(n * n),
     albedo: new Float32Array(n * n * 3), lights: new Float32Array(n * n * 3), windows: new Float32Array(n * n), built: new Uint32Array(n * n),
   };
@@ -1534,7 +1544,7 @@ function finishScene(b: Builder, kind: SyntheticScene["kind"], center: GeodeticP
   return {
     kind, seed: b.seed, center, sizeM: b.sizeM, cells: n, cellM: b.cellM,
     terrainM: b.terrain, surfaceM: b.surface, material: b.material, albedo: b.albedo, lights: b.lights, windows: b.windows, built: b.built, ...(b.openSea ? { openSea: b.openSea } : {}),
-    objects: b.objects, maxSurfaceM, meanTerrainM: terrainSum / middle,
+    objects: b.objects, heat: b.heat, maxSurfaceM, meanTerrainM: terrainSum / middle,
   };
 }
 

@@ -1,10 +1,12 @@
 import { DEG_TO_RAD } from "../../core/constants.ts";
 import { predictContacts } from "../../core/access/contacts.ts";
 import { framedGround, meanStretch, type OpticalPicture, opticalStretch, type OpticalStretch, opticalToRgba, opticalViewFromMission } from "../../core/imaging/optical.ts";
+import { HEAT_EVENT_KINDS, HEAT_EVENTS, heatEventPowerW } from "../../core/imaging/heat-events.ts";
+import { DEFAULT_THERMAL_SENSORS, type HeatDetection, type ThermalBand, thermalColour, type ThermalImage, type ThermalPalette, type ThermalRange, thermalRange, thermalToRgba } from "../../core/imaging/thermal.ts";
 import { sarToRgba, SAR_BANDS, type SarImage } from "../../core/imaging/sar.ts";
 import { meshToObj, parseObj, vehicleShapeMesh, type SignedAxis, type TriangleMesh } from "../../core/imaging/mesh.ts";
 import { findNeiOpportunity, neiModelMesh, neiSceneFromMission, neiToRgba, type NeiImage, type NeiModel } from "../../core/imaging/nei.ts";
-import type { GeodeticPosition, GroundAsset, Mission, Vector3 } from "../../core/types.ts";
+import type { GeodeticPosition, GroundAsset, Mission, SatelliteAsset, SensorPayload, Vector3 } from "../../core/types.ts";
 import { MAX_SCENE_CELLS } from "../../core/imaging/scene.ts";
 import { ImagingClient } from "../imaging/imaging-client.ts";
 import type { ShownOptical } from "../imaging/imaging-protocol.ts";
@@ -17,7 +19,8 @@ import { isCredit, PHOTO_NOTE, TERRAIN_CREDIT, tileCount } from "../imaging/map-
 import { GPU_LEAST_SUN_RAD, GPU_MOST_PX, type GpuViewState, newGpuViewState } from "../imaging/gpu-live.ts";
 import { outlined, type Sight, sightOf } from "../imaging/sight.ts";
 import { widerSight } from "../../core/imaging/sensor-view.ts";
-import { type Aim, ANY_PLACE, NIGHT_GAIN, BORESIGHT, cameraAt, framedCells, framedAcross, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, ownView, type Place, placeOf, type SarShot, sceneOf, radarView, type SceneRequest, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "../imaging/shot.ts";
+import { type Aim, ANY_PLACE, NIGHT_GAIN, BORESIGHT, cameraAt, framedCells, framedAcross, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, ownView, type Place, placeOf, type SarShot, sceneOf, radarView, type SceneRequest, sceneSizeM, type Shot, thermalAt, thermalCellM, type ThermalShot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "../imaging/shot.ts";
+import { fillUsual, initSections } from "./imaging-sections.ts";
 import { DETAIL_LEVEL_EVENT, isSimple } from "../detail-level.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { download, element, errorText, format, input, options, readNumber, select, text, utc } from "../dom.ts";
@@ -31,9 +34,16 @@ interface Clip { readonly frames: (ImageData | undefined)[]; readonly times: rea
 
 const PAIR_COLOURS = ["#c00000", "#0040c0", "#008000", "#a000a0", "#c06000", "#007080", "#606000", "#404040"];
 const deg = (radians: number, digits = 1) => format(radians / DEG_TO_RAD, digits);
+const KELVIN = 273.15, celsius = (kelvin: number, digits = 1) => format(kelvin - KELVIN, digits);
+/** A thermal camera sees more coarsely than a colour one, so its pictures start wider, m; and a named place is shown this many times wider. */
+const IR_WIDTH_M = 3000, IR_WIDER = 2.5;
+/** The tab for each kind of instrument. */
+const MODE_OF = { visible: "optical", sar: "sar", lwir: "ir", mwir: "ir" } as const satisfies Record<SensorPayload["type"], Mode>;
+/** 25 kW, 9.7 MW, 3.5 GW. */
+const power = (watts: number): string => { const step = Math.max(0, Math.min(3, Math.floor(Math.log10(watts) / 3))); return `${Number((watts / 1000 ** step).toPrecision(2))} ${["W", "kW", "MW", "GW"][step]}`; };
 const km = (metres: number) => format(metres / 1000, 0);
 
-/** Analysis → Synthetic Imagery: optical and (multistatic) SAR images of a ground target, and NEI images of one satellite by another, at the clock time. */
+/** Analysis → Synthetic Imagery: optical, infrared and (multistatic) SAR images of a ground target, and NEI images of one satellite by another, at the clock time. */
 export function initClassicImaging(context: ClassicContext, openModal: (id: string) => void): void {
   if (context.signal.aborted) return;
   const eventOptions = { signal: context.signal };
@@ -43,6 +53,9 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   /** Where the camera stood for that image, and for the picture on show, if it is the camera's own view and not a map. */
   let opticalLook: Vector3 | null = null, lastLook: Vector3 | null = null;
   let lastNei: NeiImage | null = null;
+  /** The infrared picture on show: what is under the pointer is read from it. */
+  let lastThermal: { readonly image: ThermalImage; readonly look: Vector3 | null } | null = null;
+  let thermalShown = false;
   let neiTargetSeen = "";
   let objFile: { name: string; obj: string; mtl?: string } | null = null;
   let objCache: { key: string; mesh: TriangleMesh } | null = null;
@@ -64,8 +77,12 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     text("img-status", lines.filter(line => !isCredit(line)).join("\n"));
     text("img-credits-text", credits.join("\n"));
     element("img-credits").hidden = credits.length === 0;
+    showSections();
   };
   const status = (full: string, plain = full): void => { report = { full, plain }; showReport(); };
+  // Before the fields are read: the events by name and power.
+  select("img-ir-event").append(...HEAT_EVENT_KINDS.map(kind => new Option(`${HEAT_EVENTS[kind].name}, ${power(heatEventPowerW({ kind }))}`, kind)));
+  const showSections = initSections(element("img-setup"), context.signal);
   const setFewer = (on: boolean): void => {
     element("imaging-modal").classList.toggle("fewer-options", on);
     element("btn-img-more").setAttribute("aria-expanded", String(!on));
@@ -109,8 +126,50 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     showPlaceRow();
   };
 
+  const sensorsOf = (satelliteId: string): SatelliteAsset["sensors"] => earthSatellites().find(item => item.id === satelliteId)?.sensors ?? [];
+  /** The tabs that a satellite's sensors are for; none if they do not say. */
+  const kindsOf = (satelliteId: string): Mode[] => sensorsOf(satelliteId).flatMap(({ payload }) => payload ? [MODE_OF[payload.type]] : []);
+  /** The sensor picked as the target, to look through. */
+  const sensorChosen = () => { const id = select("img-target").value; return id.startsWith(BORESIGHT) ? sensorsOf(imagingSatelliteId()).find(sensor => `${BORESIGHT}${sensor.id}` === id) : undefined; };
+  const fillThermal = ({ ifovRad, apertureDiameterM, netdK, saturationK }: typeof DEFAULT_THERMAL_SENSORS[ThermalBand]): void => {
+    for (const [id, value] of [["img-ir-ifov", ifovRad * 1e6], ["img-ir-aperture", apertureDiameterM], ["img-ir-netd", netdK * 1000], ["img-ir-saturation", saturationK - KELVIN]] as const) fillUsual(input(id), value);
+  };
+  /** Sets the camera's fields to those of the sensor that is to take the picture, where it says what it is. */
+  const fitPayload = (): void => {
+    const payload = (sensorChosen() ?? sensorsOf(imagingSatelliteId()).find(sensor => sensor.payload && MODE_OF[sensor.payload.type] === mode))?.payload;
+    if (!payload || MODE_OF[payload.type] !== mode) return;
+    const { type, ifovRad, apertureDiameterM, netdK } = payload;
+    if (type === "lwir" || type === "mwir") {
+      const usual = DEFAULT_THERMAL_SENSORS[type];
+      select("img-ir-band").value = type;
+      fillThermal({ ...usual, ifovRad: ifovRad ?? usual.ifovRad, apertureDiameterM: apertureDiameterM ?? usual.apertureDiameterM, netdK: netdK ?? usual.netdK });
+    } else if (type === "visible") {
+      if (ifovRad) fillUsual(input("img-opt-ifov"), ifovRad * 1e6);
+      if (apertureDiameterM) fillUsual(input("img-opt-aperture"), apertureDiameterM);
+    }
+  };
+  /** Looks through a sensor of this tab's kind, if the one looked through is of another. */
+  const pickSensor = (): void => {
+    const chosen = sensorChosen(), suits = sensorsOf(imagingSatelliteId()).find(sensor => sensor.payload && MODE_OF[sensor.payload.type] === mode);
+    if (chosen?.payload && MODE_OF[chosen.payload.type] !== mode && suits) { select("img-target").value = `${BORESIGHT}${suits.id}`; showPlaceRow(); }
+    fitPayload();
+  };
+  /** Goes to the tab of the sensor just picked, or of a satellite with sensors of other kinds only. */
+  const followPayload = (): void => {
+    const satelliteId = imagingSatelliteId(), type = sensorChosen()?.payload?.type, kinds = kindsOf(satelliteId), next = type ? MODE_OF[type] : kinds.length > 0 && !kinds.includes(mode) ? kinds[0]! : mode;
+    if (next !== mode && mode !== "nei") {
+      const target = select("img-target").value;
+      if (next === "sar") select("img-sar-tx").value = satelliteId; else select("img-opt-sat").value = satelliteId;
+      setMode(next);
+      if ([...select("img-target").options].some(option => option.value === target)) select("img-target").value = target;
+      populateReceivers();
+      showPlaceRow();
+    }
+    fitPayload();
+  };
+
   /** Only a camera aimed by a sensor of the satellite's has a field of view to match. */
-  const matchable = (): boolean => mode === "optical" && select("img-target").value.length > BORESIGHT.length && select("img-target").value.startsWith(BORESIGHT);
+  const matchable = (): boolean => (mode === "optical" || mode === "ir") && select("img-target").value.length > BORESIGHT.length && select("img-target").value.startsWith(BORESIGHT);
   /** The sensor sets the width while the picture matches it. */
   const showFov = (): void => {
     const box = input("img-sensor-fov");
@@ -133,7 +192,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   };
 
   const nameIn = (id: string): string => select(id).selectedOptions[0]?.textContent ?? "";
-  const satelliteField = (): string => mode === "optical" ? "img-opt-sat" : mode === "sar" ? "img-sar-tx" : "img-nei-observer";
+  const satelliteField = (): string => mode === "optical" || mode === "ir" ? "img-opt-sat" : mode === "sar" ? "img-sar-tx" : "img-nei-observer";
   const targetField = (): string => mode === "nei" ? "img-nei-target" : "img-target";
   const aim = (): Aim => ({
     mode, satelliteId: select(satelliteField()).value, satelliteName: nameIn(satelliteField()),
@@ -235,6 +294,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   };
 
   const paint = (picture: ImageData): void => {
+    element("img-canvas").classList.remove("stale");
     const canvas = element<HTMLCanvasElement>("img-canvas");
     if (canvas.width !== picture.width || canvas.height !== picture.height) { canvas.width = picture.width; canvas.height = picture.height; }
     canvas.getContext("2d")?.putImageData(picture, 0, 0);
@@ -245,6 +305,8 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   const draw = (rgba: Uint8ClampedArray, width: number, height: number): void => {
     setClip(null);
     lastLook = null;
+    thermalShown = false;
+    text("img-ir-readout", "");
     paint(new ImageData(new Uint8ClampedArray(rgba), width, height));
   };
 
@@ -307,6 +369,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
         await client.neiClip(count, index => ({ scene: neiSceneFromMission(flown, observer, seen, times[index]!), model, ...settings, noiseSeed: settings.seed + index }), (index, image) => arrived(index, neiToRgba(image, upsample)), signal);
         return;
       }
+      if (mode === "ir") { note = await renderThermalClip(times, arrived, signal); return; }
       const at = aim(), under = ground(), lens = opticalShot(), { sun, stretch: stretched } = lens, flown = mission();
       if (!at.satelliteId) throw new Error("Add a satellite to carry the camera.");
       const sights = times.map(time => sightOf(flown, at, lens, under, time)), seen = sights.filter(item => item !== null);
@@ -499,6 +562,112 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     lastLook = opticalLook;
   };
 
+  /** The scale beside the picture. */
+  const showScale = (palette: ThermalPalette, { minK, maxK }: ThermalRange): void => {
+    text("img-ir-scale-min", `${celsius(minK, 0)} °C`); text("img-ir-scale-max", `${celsius(maxK, 0)} °C`);
+    const legend = element<HTMLCanvasElement>("img-ir-legend"), strip = new ImageData(legend.width, 1);
+    for (let k = 0; k < legend.width; k += 1) strip.data.set([...thermalColour(palette, k / (legend.width - 1)), 255], k * 4);
+    legend.getContext("2d")?.putImageData(strip, 0, 0);
+  };
+  const thermalShot = (): ThermalShot => {
+    const band = select("img-ir-band").value as ThermalBand, hour = select("img-ir-hour").value, given = (id: string) => input(id).value.trim() === "" ? null : readNumber(id) + KELVIN;
+    const range = input("img-ir-auto").checked ? null : { minK: readNumber("img-ir-min") + KELVIN, maxK: readNumber("img-ir-max") + KELVIN };
+    if (range && range.maxK <= range.minK) throw new Error("The scale's maximum must be above its minimum.");
+    return {
+      settings: {
+        sensor: { band, ifovRad: readNumber("img-ir-ifov") * 1e-6, apertureDiameterM: readNumber("img-ir-aperture"), netdK: readNumber("img-ir-netd") / 1000, saturationK: readNumber("img-ir-saturation") + KELVIN },
+        weather: {
+          visibilityKm: readNumber("img-opt-visibility"), cloudCover: readNumber("img-opt-cloud") / 100, windSpeedMS: readNumber("img-opt-wind"),
+          airTemperatureK: given("img-ir-air"), waterTemperatureK: given("img-ir-water"), daySwingK: readNumber("img-ir-swing"), humidity: readNumber("img-ir-humidity") / 100,
+        },
+        ground: { heatSources: readNumber("img-ir-heat") / 100, inertia: readNumber("img-ir-inertia") / 100, evaporation: readNumber("img-ir-evaporation") / 100, indoorK: readNumber("img-ir-indoor") + KELVIN },
+        shadows: input("img-ir-shadows").checked,
+      },
+      event: (select("img-ir-event").value || null) as ThermalShot["event"], eventSize: readNumber("img-ir-event-size") / 100,
+      hour: hour === "" ? undefined : Number(hour), palette: select("img-ir-palette").value as ThermalPalette, range,
+      fit: input("img-ir-fit").checked, northUp: input("img-ir-north").checked,
+    };
+  };
+  /** Corners about each event, and its name: green where the sensor finds it, red where it does not. */
+  const markEvents = (events: readonly HeatDetection[]): void => {
+    const canvas = element<HTMLCanvasElement>("img-canvas"), context2d = canvas.getContext("2d");
+    if (!context2d) return;
+    // Sized for the screen, however fine the picture is.
+    const unit = Math.max(1, canvas.width / 560), reach = 9 * unit;
+    context2d.font = `${11 * unit}px Tahoma, sans-serif`; context2d.textAlign = "center"; context2d.lineJoin = "round";
+    for (const { x, y, name, detected, inPicture } of events) {
+      if (!inPicture) continue;
+      const corners = new Path2D(), label = detected ? name : `${name}: not seen`, edge = context2d.measureText(label).width / 2 + 2 * unit, below = y + reach + 13 * unit < canvas.height;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) { corners.moveTo(x + sx * reach, y + sy * reach / 2); corners.lineTo(x + sx * reach, y + sy * reach); corners.lineTo(x + sx * reach / 2, y + sy * reach); }
+      const at = [Math.max(edge, Math.min(canvas.width - edge, x)), below ? y + reach + 11 * unit : y - reach - 4 * unit] as const;
+      context2d.strokeStyle = "#000"; context2d.lineWidth = 3.5 * unit; context2d.stroke(corners); context2d.strokeText(label, ...at);
+      context2d.strokeStyle = context2d.fillStyle = detected ? "#5f5" : "#f77"; context2d.lineWidth = 1.5 * unit; context2d.stroke(corners); context2d.fillText(label, ...at);
+    }
+  };
+  const drawThermal = (): void => {
+    if (!lastThermal) return;
+    const { image, look } = lastThermal, { palette, range } = thermalShot(), scale = range ?? thermalRange(image);
+    // Marks need finer pixels than a coarse camera's: each of its own then becomes a square of them.
+    const marked = image.events.length > 0 && input("img-ir-event-marks").checked, zoom = marked ? Math.ceil(560 / image.width) : 1, rgba = thermalToRgba(image, palette, scale), width = image.width * zoom, height = image.height * zoom;
+    if (zoom === 1) draw(rgba, width, height); else {
+      const from = new Uint32Array(rgba.buffer), to = new Uint32Array(width * height);
+      for (let y = 0, k = 0; y < height; y += 1) for (let x = 0; x < width; x += 1, k += 1) to[k] = from[Math.floor(y / zoom) * image.width + Math.floor(x / zoom)]!;
+      draw(new Uint8ClampedArray(to.buffer), width, height);
+    }
+    if (marked) markEvents(image.events.map(event => ({ ...event, x: event.x * zoom, y: event.y * zoom })));
+    lastLook = look;
+    thermalShown = true;
+    showScale(palette, scale);
+  };
+  const renderThermalImage = async (): Promise<void> => {
+    const at = aim(), time = context.getTimeUnixS(), shot = thermalShot();
+    if (!at.satelliteId) throw new Error("Add a satellite to carry the camera.");
+    const place = placeOf(mission(), at, time), view = viewOf(mission(), at, place, time), own = ownView(at, [place]), widthM = sceneSizeM(at, place), framed = frameOf(shot, [view], widthM, own), settings = thermalAt(shot, view, place, time, framed?.frame.widthM ?? widthM);
+    const { source, note, marginCells } = await still(at, place, thermalCellM(settings), framed ? MAX_SCENE_CELLS : 1024, framed?.sideM, { ...view, frame: framed?.frame });
+    const image = await client.thermal(source, { ...settings, seed: source.seed, maxPixels: framed ? framedAcross(1024, framed.frame) : 1024, ...(framed ? { frame: framed.frame } : { marginCells }) });
+    lastThermal = { image, look: framed ? view.sensorLocalM : null };
+    drawThermal();
+    const { conditions: c, geometry: g, radiometry: r } = image, whole = own && (framed ? own.widthM : place.widthM!), shownM = framed?.frame.widthM ?? widthM, minutes = Math.round(c.solarHour * 60) % 1440, clock = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+    const sees = whole ? `Sensor sees ${format(whole / 1000, 1)}${framed ? ` × ${format(own.heightM / 1000, 1)}` : ""} km${whole > shownM * 1.02 ? `: the middle ${format(shownM / 1000, 1)} km shown` : ""}` : "";
+    const seen = image.events.filter(({ detected }) => detected).length, found = image.events.length === 0 ? [] : image.events.map(({ name, powerW, contrastK, snr, detected, saturated, inPicture }) => !inPicture ? `${name}: outside the picture`
+      : `${detected ? "SEEN    " : "NOT SEEN"}  ${name.padEnd(14)} ${power(powerW).padStart(7)}  +${format(contrastK, 1)} K  SNR ${format(snr, snr < 100 ? 1 : 0)}${saturated ? "  saturated" : ""}`);
+    const band = image.band === "lwir" ? "LONGWAVE IR" : "MIDWAVE IR", when = `${clock} solar time${shot.hour === undefined ? "" : " (set)"}`;
+    status([
+      `${utc(time).slice(0, 19)}Z  ${band}  ${when}  Sun el ${deg(c.sunElevationRad)}°`,
+      `Reads ${celsius(r.minK)} to ${celsius(r.maxK)} °C, mean ${celsius(r.meanK)} °C${r.saturatedFraction > 0 ? `   saturated ${format(r.saturatedFraction * 100, 2)}%` : ""}${r.cloudFraction > 0.005 ? `   cloud hides ${format(r.cloudFraction * 100, 0)}%` : ""}`,
+      `Air ${celsius(c.airK)} °C  water ${celsius(c.waterK)} °C   the air lets ${format(c.transmittance * 100, 0)}% through (${format(c.precipitableWaterCm, 1)} cm of water vapour)`,
+      `View  zenith ${deg(g.viewZenithRad)}°  az ${deg(g.viewAzimuthRad, 0)}°  range ${km(g.rangeM)} km   ${framed ? "as the camera sees it" : "north up"}`,
+      `GSD ${format(g.gsdM, 1)} m  pixel ${format(image.pixelM, 1)} m  diffraction limit ${format(g.diffractionM, 1)} m`,
+      ...found, sees, note,
+    ].filter(Boolean).join("\n"), [image.events.length === 0 ? "" : image.events.length === 1 ? found[0]! : `${seen} of ${image.events.length} heat events seen`, `${utc(time).slice(0, 16)}Z  ${when}  ${celsius(r.minK, 0)} to ${celsius(r.maxK, 0)} °C  air ${celsius(c.airK, 0)} °C  detail ${format(Math.max(g.gsdM, g.diffractionM), 0)} m`, sees, note].filter(Boolean).join("\n"));
+  };
+  /** The seconds after the clock time in the infrared, all on the first frame's scale. Returns the map's credits. */
+  const renderThermalClip = async (times: readonly number[], arrived: (index: number, picture: { rgba: Uint8ClampedArray; width: number; height: number }) => void, signal: AbortSignal): Promise<string> => {
+    const at = aim(), under = ground(), shot = thermalShot(), flown = mission();
+    if (!at.satelliteId) throw new Error("Add a satellite to carry the camera.");
+    const places = times.map(time => placeOf(flown, at, time)), views = places.map((place, index) => viewOf(flown, at, place, times[index]!));
+    const widthM = Math.max(...places.map(place => sceneSizeM(at, place))), framed = frameOf(shot, views, widthM, ownView(at, places)), sizeM = framed?.sideM ?? widthM, origin = localFrame(places[0]!.position);
+    const tiles = under.kind === "map" ? tileCount(places.map(place => place.position), sizeM) : 0;
+    if (tiles > MAX_CLIP_TILES) throw new Error(`This clip crosses ${tiles} map tiles: at most ${MAX_CLIP_TILES}. Shorten the span.`);
+    let scale = shot.range, note = "";
+    const early = new Map<number, ThermalImage>(), develop = (index: number, image: ThermalImage): void => arrived(index, { rgba: thermalToRgba(image, shot.palette, scale!), width: image.width, height: image.height });
+    status("Rendering…");
+    await client.thermalClip(times.length, async index => {
+      const place = places[index]!, [east, north] = ecefToLocal(origin, geodeticToEcef(place.position)), settings = thermalAt(shot, views[index]!, place, times[index]!, framed?.frame.widthM ?? widthM);
+      const built = await sceneOf(under, place, { sizeM, cellM: thermalCellM(settings), mostCells: framed ? framedCells(512, sizeM, widthM) : 512, view: { ...views[index]!, frame: framed?.frame }, signal, motion: { timeS: times[index]!, anchorM: [east, north], from: places[0]!.position } });
+      note = built.note;
+      return { source: built.source, options: { ...settings, seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: framed ? framedAcross(512, framed.frame) : 512, ...(framed ? { frame: framed.frame } : { marginCells: built.marginCells }) } };
+    }, (index, image) => {
+      if (index === 0) scale ??= thermalRange(image);
+      if (!scale) { early.set(index, image); return; }
+      if (index === 0) showScale(shot.palette, scale);
+      develop(index, image);
+      for (const [waiting, picture] of early) develop(waiting, picture);
+      early.clear();
+    }, signal);
+    return note;
+  };
+
   const neiSettings = (): NeiShot["settings"] => ({
     sensor: {
       apertureDiameterM: readNumber("img-nei-aperture"), focalLengthM: readNumber("img-nei-focal"), pixelPitchM: readNumber("img-nei-pitch") * 1e-6,
@@ -687,8 +856,10 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
         first = videoNext = false;
         status("Rendering…");
         try {
-          if (videoNow) await renderClip(); else if (rendered === "optical") await renderOpticalImage(); else if (rendered === "sar") await renderSarImage(); else await renderNeiImage();
+          if (videoNow) await renderClip(); else if (rendered === "optical") await renderOpticalImage(); else if (rendered === "ir") await renderThermalImage(); else if (rendered === "sar") await renderSarImage(); else await renderNeiImage();
           pictured = rendered;
+          // Another tab was picked meanwhile: this is not its picture.
+          element("img-canvas").classList.toggle("stale", rendered !== mode);
           if (moved.timeUnixS === context.getTimeUnixS() && !videoNow) status(`${moved.note}\n${report.full}`, `${moved.note}\n${report.plain}`);
         } catch (error) {
           if (context.signal.aborted) return;
@@ -722,14 +893,23 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     pendingTimer = setTimeout(() => { pendingTimer = null; if (element("imaging-modal").style.display !== "none" && !clipping) void run(); }, waitMs);
   };
 
+  /** The infrared has a width of its own: this is the one of the two that is not in the field. */
+  let wide = false, otherWidth = String(IR_WIDTH_M);
   const setMode = (next: Mode): void => {
+    if (mode !== next) element("img-canvas").classList.add("stale");
     mode = next;
     element("img-scene-controls").style.display = next === "nei" ? "none" : "block";
-    for (const row of element("imaging-modal").querySelectorAll<HTMLElement>("[data-mode]")) row.hidden = row.dataset.mode !== next;
+    for (const row of element("imaging-modal").querySelectorAll<HTMLElement>("[data-mode]")) row.hidden = !row.dataset.mode!.split(" ").includes(next);
+    if ((next === "ir") !== wide) {
+      wide = next === "ir";
+      const width = input("img-size"), before = width.value;
+      width.value = otherWidth; otherWidth = before;
+    }
+    element("img-ir-controls").style.display = next === "ir" ? "block" : "none";
     element("img-places").hidden = next === "nei";
     element("img-optical-controls").style.display = next === "optical" ? "block" : "none";
     element("img-sar-controls").style.display = next === "sar" ? "block" : "none";
-    element("img-nei-controls").style.display = next === "nei" ? "block" : "none";
+    element("img-nei-main").style.display = element("img-nei-controls").style.display = next === "nei" ? "block" : "none";
     element("img-kspace").style.display = next === "sar" && lastSar ? "block" : "none";
     // NEI products are already resampled smoothly; ground images show their pixels.
     element("img-canvas").style.imageRendering = next === "nei" ? "auto" : "pixelated";
@@ -739,10 +919,10 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     element("btn-img-pass").title = next === "nei"
       ? "Move the clock to the next closest approach with the target in range, sunlit and seen from its lit side"
       : "Move the clock to the next highest pass of the imaging satellite over the target";
-    for (const [id, tab] of [["img-tab-optical", "optical"], ["img-tab-sar", "sar"], ["img-tab-nei", "nei"]] as const) {
+    for (const [id, tab] of [["img-tab-optical", "optical"], ["img-tab-ir", "ir"], ["img-tab-sar", "sar"], ["img-tab-nei", "nei"]] as const) {
       element(id).setAttribute("aria-pressed", String(next === tab));
-      element(id).style.fontWeight = next === tab ? "bold" : "normal";
     }
+    showSections();
   };
 
   const nextOpportunity = (): void => {
@@ -778,7 +958,8 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       try { return opticalViewFromMission(base, { center: place.position }, satelliteId, timeUnixS).illumination.sunLocal[2] > Math.sin(8 * DEG_TO_RAD); } catch { return true; }
     };
     const wanted = mode === "sar" ? (window: typeof windows[number]) => window.maxElevationRad < MOST_SAR_ELEVATION_RAD
-      : select("img-opt-exposure").value === "night" || input("img-opt-sun-override").checked ? () => true : (window: typeof windows[number]) => sunUp(window.timeOfMaxElevationUnixS);
+      // Things are as warm by night.
+      : mode === "ir" || select("img-opt-exposure").value === "night" || input("img-opt-sun-override").checked ? () => true : (window: typeof windows[number]) => sunUp(window.timeOfMaxElevationUnixS);
     const usable = windows.findIndex(wanted), skipped = Math.max(0, usable);
     return { best: windows[skipped], skipped, usable };
   };
@@ -811,7 +992,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     if (mode === "nei") setMode("optical");
     select("img-target").value = ANY_PLACE;
     input("img-place").value = place;
-    if (sizeM) input("img-size").value = String(sizeM);
+    if (sizeM) input("img-size").value = String(sizeM * (mode === "ir" ? IR_WIDER : 1));
     if (select("img-scene").value !== "map") select("img-scene").value = "map";
     showPlaceRow();
     seek = false;
@@ -895,13 +1076,13 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   const fieldNodes = (): (HTMLInputElement | HTMLSelectElement)[] => [...element("imaging-modal").querySelectorAll<HTMLInputElement | HTMLSelectElement>("input[id]:not([type=file]), select[id]")].filter(node => node.id !== "img-frame");
   const isBox = (node: Element): node is HTMLInputElement => node instanceof HTMLInputElement && node.type === "checkbox";
   const liveView = (): LiveView => {
-    const at = aim(), shot: Shot = { ...at, ground: ground(), optical: mode === "optical" ? opticalShot() : null, sar: mode === "sar" ? sarShot() : null, nei: mode === "nei" ? { model: neiModel(), settings: neiSettings() } : null };
+    const at = aim(), shot: Shot = { ...at, ground: ground(), optical: mode === "optical" ? opticalShot() : null, thermal: mode === "ir" ? thermalShot() : null, sar: mode === "sar" ? sarShot() : null, nei: mode === "nei" ? { model: neiModel(), settings: neiSettings() } : null };
     if (!at.satelliteId || !at.targetId) throw new Error(mode === "nei" ? "NEI needs two satellites in the scenario: an observer and a target." : "Add a satellite first.");
     if (at.targetId === ANY_PLACE) placeOf(mission(), at, context.getTimeUnixS());
     return { shot, fields: Object.fromEntries(fieldNodes().map(node => [node.id, isBox(node) ? node.checked : node.value])) };
   };
   const reopen = ({ shot, fields }: LiveView): void => {
-    mode = shot.mode;
+    setMode(shot.mode);
     populate();
     // The satellite first: the targets offered depend on it.
     select(satelliteField()).value = shot.satelliteId;
@@ -938,12 +1119,16 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const { satelliteId } = context.getSelection();
     try {
       if (!satelliteId || !earthSatellites().some(item => item.id === satelliteId)) throw new Error("Imagery is of the Earth: pick a satellite that orbits it.");
-      mode = "optical";
+      const kinds = kindsOf(satelliteId);
+      setMode(kinds.length > 0 && !kinds.includes("optical") && kinds.includes("ir") ? "ir" : "optical");
       populate();
       select("img-opt-sat").value = satelliteId;
       populateTargets();
-      select("img-target").value = [...select("img-target").options].find(option => option.value.startsWith(BORESIGHT))!.value;
-      setMode("optical");
+      // The first sensor of the kind that is wanted, or the first.
+      const suits = sensorsOf(satelliteId).find(sensor => sensor.payload && MODE_OF[sensor.payload.type] === mode);
+      select("img-target").value = suits ? `${BORESIGHT}${suits.id}` : [...select("img-target").options].find(option => option.value.startsWith(BORESIGHT))!.value;
+      showPlaceRow();
+      fitPayload();
       views.add(liveView());
     } catch (error) { context.report(errorText(error)); }
   });
@@ -998,9 +1183,18 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   const movable = (): boolean => mode !== "nei" && select("img-scene").value === "map" && !clip && !clipping;
   /** The ground now shown: its middle, and its width. */
   const shownGround = () => { const at = aim(), place = placeOf(mission(), at, context.getTimeUnixS()); return { position: place.position, sizeM: at.sensorFov && lastLook && place.viewM ? place.viewM.widthM : sceneSizeM(at, place, WIDEST_PHOTO_M) }; };
+  /** What the thermal camera reads under the pointer. */
+  const readTemperature = (event: PointerEvent): void => {
+    if (!lastThermal || !thermalShown || clip) return;
+    const { image: { width, height, brightnessK } } = lastThermal, box = picture.getBoundingClientRect(), scale = Math.min(box.width / width, box.height / height);
+    const x = Math.floor((event.clientX - box.left - (box.width - width * scale) / 2) / scale), y = Math.floor((event.clientY - box.top - (box.height - height * scale) / 2) / scale);
+    text("img-ir-readout", x >= 0 && y >= 0 && x < width && y < height ? `Here: ${celsius(brightnessK[y * width + x]!)} °C` : "");
+  };
+  picture.addEventListener("pointerleave", () => text("img-ir-readout", ""), eventOptions);
   let grip: { x: number; y: number; dx: number; dy: number } | null = null;
   picture.addEventListener("pointermove", event => {
     picture.classList.toggle("movable", movable());
+    readTemperature(event);
     if (!grip) return;
     grip.dx = event.clientX - grip.x; grip.dy = event.clientY - grip.y;
     picture.style.transform = `translate(${grip.dx}px, ${grip.dy}px)`;
@@ -1040,7 +1234,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   // Any change renders again, but for the video's settings and what is only display.
   element("imaging-modal").addEventListener("change", event => {
     const node = event.target;
-    if (node instanceof HTMLElement && !/^img-(video-|frame$|nei-upsample|nei-obj-file|nei-max-range|opt-stretch|sar-(show|min|max)$)/.test(node.id)) {
+    if (node instanceof HTMLElement && !/^img-(video-|frame$|nei-upsample|nei-obj-file|nei-max-range|opt-stretch|ir-(palette|auto|min|max|event-marks)$|sar-(show|min|max)$)/.test(node.id)) {
       if (/^img-(opt-sat|sar-tx|target|place)$/.test(node.id)) seekPass();
       // Arrow keys and the wheel step a number many times.
       schedule(node instanceof HTMLInputElement && node.type === "number" ? undefined : 0);
@@ -1049,9 +1243,13 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
 
   context.registerAction("open-imaging", () => {
     // The satellite last picked in the scenario, if it was picked since.
-    const { satelliteId } = context.getSelection();
-    if (satelliteId && satelliteId !== offered && earthSatellites().some(item => item.id === satelliteId)) { options("img-opt-sat", earthSatellites(), satelliteId); offered = satelliteId; }
-    const opened = select("img-target").value !== "";
+    const { satelliteId } = context.getSelection(), opened = select("img-target").value !== "";
+    if (satelliteId && satelliteId !== offered && earthSatellites().some(item => item.id === satelliteId)) {
+      options("img-opt-sat", earthSatellites(), satelliteId);
+      offered = satelliteId;
+      populateTargets();
+      if (kindsOf(satelliteId).length > 0) followPayload();
+    }
     show();
     // The first time, Simple starts with a picture of the scenario's ground target if the satellite has no sensor to look through.
     const stations = earthStations();
@@ -1062,7 +1260,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   });
   // Getting Started: straight to a picture of the scenario's target, on the camera's next pass over it.
   context.registerAction("image-target", () => {
-    mode = "optical";
+    setMode("optical");
     populate();
     const stations = earthStations();
     select("img-target").value = preferred(stations, "", /target/i) ?? stations[0]?.id ?? "";
@@ -1071,17 +1269,25 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     try { nextPass(); } catch (error) { status(errorText(error)); }
   });
   /** The camera and the radar look from the same satellite at the same place. */
-  const toGround = (next: "optical" | "sar"): void => {
+  const toGround = (next: "optical" | "ir" | "sar"): void => {
+    const was = mode;
     if (mode !== "nei" && mode !== next) {
       const satelliteId = imagingSatelliteId(), field = next === "sar" ? "img-sar-tx" : "img-opt-sat";
       if ([...select(field).options].some(option => option.value === satelliteId)) select(field).value = satelliteId;
       seekPass();
     }
+    // A satellite whose sensors are all of other kinds gives way to one that has the right one.
+    const satellites = earthSatellites(), kinds = kindsOf(select("img-opt-sat").value), better = next !== "sar" && was !== next && !kinds.includes(next) && (kinds.length > 0 || next === "ir")
+      ? satellites.find(item => kindsOf(item.id).includes(next))?.id ?? (next === "optical" ? preferred(satellites.filter(item => kindsOf(item.id).length === 0), "", /optical|imager|camera/i) : undefined) : undefined;
+    if (better) select("img-opt-sat").value = better;
     setMode(next);
+    if (better) populateTargets();
+    if (next !== "sar") pickSensor();
     populateReceivers();
     schedule(0);
   };
   on("img-tab-optical", "click", () => toGround("optical"));
+  on("img-tab-ir", "click", () => toGround("ir"));
   on("img-tab-sar", "click", () => toGround("sar"));
   on("img-tab-nei", "click", () => { setMode("nei"); schedule(0); });
   on("img-nei-observer", "change", populateNei);
@@ -1101,9 +1307,14 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   on("btn-img-pass", "click", () => { nextPass(); void run(); });
   on("btn-img-save", "click", save);
   on("img-sar-tx", "change", () => { populateTargets(); populateReceivers(); });
-  on("img-opt-sat", "change", populateTargets);
+  on("img-opt-sat", "change", () => { populateTargets(); followPayload(); });
+  on("img-ir-band", "change", () => fillThermal(DEFAULT_THERMAL_SENSORS[select("img-ir-band").value as ThermalBand]));
+  for (const id of ["img-ir-palette", "img-ir-auto", "img-ir-min", "img-ir-max", "img-ir-event-marks"]) on(id, "change", () => {
+    if (id === "img-ir-min" || id === "img-ir-max") input("img-ir-auto").checked = false;
+    if (mode === "ir" && !clip) drawThermal();
+  });
   on("img-place", "change", markPlaces);
-  on("img-target", "change", () => { populateReceivers(); showPlaceRow(); });
+  on("img-target", "change", () => { populateReceivers(); showPlaceRow(); if (sensorChosen()) followPayload(); });
   on("img-scene", "change", showPlaceRow);
   input("img-place").addEventListener("keydown", event => { if (event.key === "Enter") { seekPass(); schedule(0); } }, eventOptions);
   on("img-sar-show", "change", drawSar);

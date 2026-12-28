@@ -5,6 +5,7 @@ import { getEarthOrientationModel, setEarthOrientationModel } from "../../core/f
 import { renderNei } from "../../core/imaging/nei.ts";
 import { exposeOptical, opticalPart, opticalToRgba, renderOptical } from "../../core/imaging/optical.ts";
 import { sarCollectionFromMission, type SarCollectionOptions, sarFromShares, type SarImage, sarShare, sarToRgba, simulateSar } from "../../core/imaging/sar.ts";
+import { exposeThermal, renderThermal, type ThermalImage, thermalPart } from "../../core/imaging/thermal.ts";
 import { type GroundMap, groundMapFromTiles, type GroundTiles } from "../../core/imaging/ground-map.ts";
 import { type EarthMap, renderSpaceView } from "../../core/imaging/space-view.ts";
 import { generateMapScene, generateScene, SCRUB, type SyntheticScene, TINT, YARDS } from "../../core/imaging/scene.ts";
@@ -81,19 +82,28 @@ function shownSar({ sigma0, width, height, pixelM }: SarImage, { minDb, maxDb }:
   const rgba = sarToRgba(sigma0, width, height, minDb, maxDb);
   return { result: { rgba, width, height, pixelM }, transfer: [rgba.buffer] };
 }
+const shownThermal = (image: ThermalImage): Done => ({ result: image, transfer: [image.brightnessK.buffer, image.surfaceK.buffer] });
+/** Pieces joined end to end. */
+function joined(parts: readonly Float32Array[]): Float32Array {
+  const whole = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) { whole.set(part, at); at += part.length; }
+  return whole;
+}
 function run(job: ImagingJob): Done | Promise<Done> {
   switch (job.kind) {
     case "scene": if (current?.key !== job.source.key) { current = null; current = { key: job.source.key, scene: build(job.source) }; } return { result: null, transfer: [] };
     case "opticalPart": { const rows = opticalPart(scene(job.sceneKey), job.options, job.from, job.to); return { result: rows, transfer: [rows.buffer] }; }
     case "opticalExpose": {
-      const radiance = new Float32Array(job.parts.reduce((sum, part) => sum + part.length, 0));
-      let at = 0;
-      for (const part of job.parts) { radiance.set(part, at); at += part.length; }
-      const image = exposeOptical(job.patch, job.options, radiance), rgba = opticalToRgba(image, job.stretch);
+      const image = exposeOptical(job.patch, job.options, joined(job.parts)), rgba = opticalToRgba(image, job.stretch);
       return { result: { ...image, rgba, stretch: job.stretch }, transfer: [image.dn.buffer, image.radiance.buffer, rgba.buffer] };
     }
     case "opticalFrame": { const image = renderOptical(scene(job.sceneKey), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
     case "liveOptical": { const image = renderOptical(liveScene(job.source), job.options); return { result: image, transfer: [image.dn.buffer, image.radiance.buffer] }; }
+    case "thermalPart": { const rows = thermalPart(scene(job.sceneKey), job.options, job.from, job.to); return { result: rows, transfer: [rows.data.buffer] }; }
+    case "thermalExpose": return shownThermal(exposeThermal(job.patch, job.options, { data: joined(job.parts.map(({ data }) => data)), conditions: job.parts[0]!.conditions, places: job.parts[0]!.places }));
+    case "thermalFrame": return shownThermal(renderThermal(scene(job.sceneKey), job.options));
+    case "liveThermal": return shownThermal(renderThermal(liveScene(job.source), job.options));
     case "groundTile": { const tile = groundTile(job.source); return { result: tile, transfer: [tile.colour.buffer, tile.heightM.buffer, tile.shape.buffer, tile.made.buffer, tile.lamps.buffer, tile.glow.buffer, tile.blockMaxM.buffer] }; }
     case "liveSar": return shownSar(simulateSar(liveScene(job.source), collection(job.job)), job);
     case "liveScene": liveScene(job.source); return { result: null, transfer: [] };

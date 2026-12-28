@@ -19,7 +19,9 @@ interface Story {
 }
 
 /** Another light, or another sensor, in the imagery window. */
-const picture = (tab: "optical" | "sar", light?: string) => (): void => {
+const picture = (tab: "optical" | "ir" | "sar", light?: string, hour?: string, event = "") => (): void => {
+  select("img-ir-event").value = event;
+  if (hour !== undefined) select("img-ir-hour").value = hour;
   if (light) select("img-light").value = light;
   if (light) select("img-light").dispatchEvent(new Event("change", { bubbles: true }));
   element(`img-tab-${tab}`).click();
@@ -50,6 +52,9 @@ export const STORIES: Readonly<Record<string, Story>> = {
     steps: [
       { label: "By day", text: "Sunlight as it is at the time of the pass.", go: picture("optical", "real") },
       { label: "Low Sun", text: "The same place with the Sun low: long shadows, less light.", go: picture("optical", "low") },
+      { label: "Heat by day", text: "The same place in thermal infrared after a day of sunshine: bright is hot. Water stays cool.", go: picture("ir", undefined, "14") },
+      { label: "Heat before dawn", text: "After a night without the Sun, the land is colder than the water.", go: picture("ir", undefined, "5") },
+      { label: "Fires", text: "Seven fires in the infrared, from a campfire to a fuel explosion 100,000 times as strong. Green ones are found.", go: picture("ir", undefined, "14", "all") },
       { label: "Radar", text: "The same place by radar, which needs no light and sees through cloud. Smooth water is dark.", go: picture("sar") },
     ],
   },

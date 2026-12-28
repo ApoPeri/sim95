@@ -244,15 +244,46 @@ body.simple [data-advanced]:not(.panel-tab.active), .fewer-options [data-more] {
 @media (hover: none) { .live-view-buttons { opacity: 1; } .live-view-buttons button { width: 28px; height: 28px; line-height: 28px; } }
 body.embed .live-view { display: none; }
 
-#img-places { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 6px 0 4px; }
+#img-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
+#img-places { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; margin: 6px 0; }
 #img-places[hidden] { display: none; }
-#img-places .btn { width: 100%; }
-#img-places [aria-pressed="true"] { font-weight: bold; border-color: #000 #fff #fff #000; box-shadow: inset 1px 1px var(--win95-dark); background: var(--checkerboard); }
+#img-places .btn { width: 100%; min-width: 0; padding: 3px 1px; white-space: nowrap; }
+#img-tabs [aria-pressed="true"], #img-places [aria-pressed="true"] { font-weight: bold; border-color: #000 #fff #fff #000; box-shadow: inset 1px 1px var(--win95-dark); background: var(--checkerboard); }
 #img-canvas { touch-action: none; }
 #img-canvas.movable { cursor: grab; }
 #img-canvas.movable:active { cursor: grabbing; }
 #img-layout { display: flex; gap: 8px; padding: 8px; background: var(--win95-bg); color: #000; font-size: 11px; }
 #img-setup { width: 290px; flex: none; }
+/* Settings: one to a row, its name on the left. */
+#img-setup .form-group { display: grid; align-items: center; gap: 6px; margin: 0 0 4px; }
+#img-setup .form-group label { margin: 0; }
+#img-setup .form-group :is(input, select) { width: 100%; min-width: 0; margin: 0; }
+.img-main { margin: 0 0 6px; padding: 7px 8px 4px; }
+.img-main .form-group { grid-template-columns: 68px minmax(0, 1fr); }
+.img-check { display: flex; align-items: center; gap: 4px; margin: 0 0 4px; }
+.img-main .img-check { margin-left: 74px; }
+#img-setup .img-check input { margin: 0; }
+#btn-img-more { width: 100%; margin-bottom: 6px; }
+.img-section { min-width: 0; margin: 0; padding: 0 0 4px; border-width: 1px 0 0; box-shadow: inset 0 1px #fff; }
+.img-section.folded { padding: 0; }
+.img-section.folded > :not(legend) { display: none !important; }
+.img-section > legend { display: flex; align-items: center; float: left; width: 100%; padding: 0; margin-bottom: 1px; }
+.img-section > legend + * { clear: both; }
+.img-section > :not(legend) { margin-left: 16px !important; }
+.img-section .form-group { grid-template-columns: minmax(0, 1fr) 112px; }
+.img-section .form-group:has(select) { grid-template-columns: minmax(0, 1fr) 150px; }
+#img-nei-main > .btn { margin: 0 0 4px 74px; }
+/* The last instrument's picture, until this one's is made. */
+#img-canvas.stale { opacity: .35; }
+#img-setup .img-slider { grid-template-columns: 68px minmax(0, 1fr) 30px; }
+.img-section-header { display: flex; flex: 1; align-items: baseline; min-width: 0; padding: 5px 2px; border: 0; background: none; color: #000; font: inherit; text-align: left; cursor: pointer; }
+.img-section-header .fold-marker { flex: none; align-self: center; }
+.img-section-header:hover .img-section-name { color: var(--win95-blue); }
+.img-section-header:focus-visible { outline: 1px dotted #000; outline-offset: -1px; }
+.img-section-name { flex: none; }
+.img-section.changed .img-section-name { font-weight: bold; }
+.img-section-brief { flex: 1; margin-left: 10px; overflow: hidden; color: #404040; font-size: 10px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.img-section-reset { flex: none; padding: 2px; border: 0; background: none; color: var(--win95-blue); font: inherit; font-size: 10px; text-decoration: underline; cursor: pointer; }
 [aria-modal="true"] .window-titlebar { touch-action: none; user-select: none; }
 @media (min-width: 721px) and (min-height: 600px) {
   /* The picture stays in sight while the settings scroll. */
@@ -263,8 +294,8 @@ body.embed .live-view { display: none; }
   /* The picture first, its settings under it. */
   #img-layout { flex-direction: column-reverse; }
   #img-setup { width: auto; }
-  #img-places { grid-template-columns: repeat(4, 1fr); }
-  #img-places .btn { padding: 4px 1px; min-width: 0; }
+  #img-places .btn { padding: 4px 1px; }
+  .img-section-header { padding: 9px 2px; }
 }
 
 /* The desktop: mission icons down the left, beside the window (desktop.ts). */

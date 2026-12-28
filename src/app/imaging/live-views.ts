@@ -6,6 +6,7 @@ import { TINT } from "../../core/imaging/scene.ts";
 import { TILE_CELLS, tileSideM } from "../../core/imaging/ground-tile.ts";
 import { neiSceneFromMission, neiToRgba } from "../../core/imaging/nei.ts";
 import { lightingRegime, meanStretch, type OpticalFrame, opticalStretch, type OpticalStretch, opticalToRgba } from "../../core/imaging/optical.ts";
+import { type ThermalRange, thermalRange, thermalToRgba } from "../../core/imaging/thermal.ts";
 import type { ClassicContext } from "../classic-context.ts";
 import { errorText, format } from "../dom.ts";
 import { GPU_LEAST_SUN_RAD, GPU_MOST_PX, GpuLive, type GpuPicture, type GpuViewState, newGpuViewState } from "./gpu-live.ts";
@@ -14,7 +15,7 @@ import { FEATURE_ZOOM, missingTiles, PHOTO_CREDIT, PHOTO_LEAST_ZOOM, PHOTO_MOST_
 import { type Patch, patchSideM, RadarStrip } from "./radar-strip.ts";
 import { Skim, type SkimTrack, type Stretch, WIDTHS_PER_S } from "./skim.ts";
 import { drawOutline, outlined, type Sight, sightOf } from "./sight.ts";
-import { BORESIGHT, cameraAt, framedAcross, framedCells, frameOf, NoPicture, ownView, type Place, placeOf, radarView, sceneOf, sceneSizeM, type Shot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "./shot.ts";
+import { BORESIGHT, cameraAt, framedAcross, framedCells, frameOf, NoPicture, ownView, type Place, placeOf, radarView, sceneOf, sceneSizeM, type Shot, thermalAt, thermalCellM, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "./shot.ts";
 
 export const MAX_LIVE_VIEWS = 6;
 /** Picture sizes, px: they follow the window's, between these. */
@@ -108,6 +109,8 @@ interface Running extends LiveView {
   startedMs: number;
   frames: number;
   stretches: OpticalStretch[];
+  /** The same for the infrared: the scales of the last frames. */
+  ranges: ThermalRange[];
   /** The graphics chip's side of the view, whether its latest picture can still get better, and since when it has had no ground. */
   gpu: GpuViewState;
   /** The clock and scenario the chip last drew, and when they last changed. */
@@ -189,7 +192,7 @@ export class LiveViews {
     };
     // Lanes share the workers: a new view takes the first one free.
     const lane = Array.from({ length: MAX_LIVE_VIEWS }, (_, k) => k).find(k => !this.views.some(other => other.lane === k))!;
-    const running: Running = { ...view, lane, node, canvas, caption, credit, working: false, seen: "", startedMs: 0, frames: 0, stretches: [], gpu: newGpuViewState(), drew: "", changedMs: 0, settling: false, bareMs: null, origin: null, skim: null, strip: null, stripFromMs: 0 };
+    const running: Running = { ...view, lane, node, canvas, caption, credit, working: false, seen: "", startedMs: 0, frames: 0, stretches: [], ranges: [], gpu: newGpuViewState(), drew: "", changedMs: 0, settling: false, bareMs: null, origin: null, skim: null, strip: null, stripFromMs: 0 };
     button("Restore", "❐", "live-view-restore", () => { this.close(running); this.hooks.open(view); });
     button("Close", "×", "live-view-close", () => this.close(running));
     document.body.append(node);
@@ -623,13 +626,21 @@ export class LiveViews {
     if (space) return { rgba: await this.client.liveSpace(space, cells), width: cells, height: cells, caption: "" };
     const mapped = shot.ground.kind === "map";
     const place = placeOf(mission, shot, timeUnixS), sizeM = sceneSizeM(shot, place), looking = viewOf(mission, shot, place, timeUnixS, shot.optical?.sun);
-    const framed = shot.optical ? frameOf(shot.optical, [looking], sizeM, ownView(shot, [place])) : undefined, sideM = framed?.sideM ?? sizeM;
+    const camera = shot.optical ?? shot.thermal, framed = camera ? frameOf(camera, [looking], sizeM, ownView(shot, [place])) : undefined, sideM = framed?.sideM ?? sizeM;
     if (mapped && !this.spend(missingTiles(place.position, sideM, FRAME_TILES, !shot.sar && (shot.ground.tint ?? TINT) > 0))) return null;
     const base = { sizeM: sideM, mostCells: framed ? framedCells(cells, sideM, sizeM) : cells, mostTiles: FRAME_TILES, signal };
     if (shot.sar) {
       const { receiverIds, systems, options, minDb, maxDb } = shot.sar;
       const { source } = await sceneOf({ ...shot.ground, tint: 0 }, place, { ...base, cellM: 1.6, ...radarView(looking, options, 1.6) });
       return { ...await this.client.liveSar(lane, source, { mission, transmitterId: shot.satelliteId, receiverIds, timeUnixS, systems, options: { ...options, pictureM: sizeM } }, minDb, maxDb), caption: "", mapped };
+    }
+    if (shot.thermal) {
+      const { palette, range: fixed } = shot.thermal, options = thermalAt(shot.thermal, looking, place, timeUnixS, framed?.frame.widthM ?? sizeM), anchorM = this.anchor(view, place);
+      const { source, marginCells } = await sceneOf(shot.ground, place, { ...base, cellM: thermalCellM(options), view: { ...looking, frame: framed?.frame }, motion: { timeS: timeUnixS, anchorM, from: (shot.targetId.startsWith(BORESIGHT) && view.origin ? view.origin.place : place).position } });
+      const image = await this.client.liveThermal(lane, source, { ...options, seed: source.seed, noiseSeed: source.seed + view.frames, maxPixels: framed ? framedAcross(cells, framed.frame) : cells, ...(framed ? { frame: framed.frame } : { marginCells }) });
+      view.ranges = [...view.ranges.slice(1 - STRETCH_FRAMES), thermalRange(image)];
+      const mean = (of: (range: ThermalRange) => number) => view.ranges.reduce((sum, range) => sum + of(range), 0) / view.ranges.length, range = fixed ?? { minK: mean(item => item.minK), maxK: mean(item => item.maxK) };
+      return { rgba: thermalToRgba(image, palette, range), width: image.width, height: image.height, caption: [shot.sensorFov ? partOf(place, framed?.frame.widthM ?? sizeM, framed !== undefined) : "", `${format(range.minK - 273.15, 0)} to ${format(range.maxK - 273.15, 0)} °C`].filter(Boolean).join("  "), mapped };
     }
     const { stretch } = shot.optical!, settings = cameraAt(shot.optical!, looking);
     const anchorM = this.anchor(view, place);

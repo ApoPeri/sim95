@@ -51,6 +51,7 @@ test("the Simple view opens on a target, and picking another takes its picture, 
   await expect(status).toContainText(/Clock moved to the next pass[^]*pixel [\d.]+ m/, { timeout: 20_000 });
   await expect(status).not.toContainText("Irradiance");
   await page.locator("#btn-img-more").click();
+  await page.locator("#img-setup").getByRole("button", { name: "Camera", exact: true }).click();
   await expect(page.locator("#img-opt-ifov")).toBeVisible();
   await expect(status).toContainText("Irradiance");
   await page.locator("#img-opt-north").check();

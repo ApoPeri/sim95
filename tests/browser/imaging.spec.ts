@@ -11,6 +11,9 @@ async function openImaging(page: Page, scene = "canal"): Promise<void> {
   await expect(page.locator("#imaging-modal")).toBeVisible();
 }
 
+/** Unfolds a section of settings. */
+const openSection = (page: Page, name: string): Promise<void> => page.locator("#img-setup").getByRole("button", { name, exact: true }).click();
+
 /** Distinct grey levels in the image: a blank or failed one has next to none. */
 const tones = (page: Page): Promise<number> => page.locator("#img-canvas").evaluate((canvas: HTMLCanvasElement) => {
   const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height), seen = new Set<number>();
@@ -100,6 +103,7 @@ test("the sensor's own view is imaged, and a video plays, stops and saves", asyn
   await expect(page.locator("#img-status")).toContainText("Clock moved");
   await expect(page.locator("#btn-img-render")).toBeEnabled({ timeout: 30_000 });
   await page.locator("#img-size").fill("300");
+  await openSection(page, "Video");
   await page.locator("#img-video-span").fill("1");
   await page.locator("#img-video-fps").fill("4");
   await page.locator("#btn-img-video").click();
@@ -279,6 +283,7 @@ test("a slanted view, by day and by night, is drawn on the graphics chip, and ni
   expect(await elevation(), "a pass low enough for the camera's own view").toBeLessThan(55);
   await page.locator("#img-light").selectOption("night");
   // Night light without the night exposure of its own choice: the one the window starts with does it.
+  await openSection(page, "Sun and exposure");
   await page.locator("#img-opt-exposure").selectOption("light");
   await page.locator("#btn-img-live").click();
   const view = page.locator(".live-view"), canvas = view.locator("canvas");
@@ -574,6 +579,7 @@ test("a place button sets everything up; dragging, scrolling and light change th
   await page.locator("#img-light").selectOption("night");
   await expect(page.locator("#img-opt-exposure")).toHaveValue("night");
   await expect(status).toContainText("NIGHT", { timeout: 30_000 });
+  await openSection(page, "Weather and air");
   await page.locator("#img-opt-cloud").fill("20");
   await page.locator("#img-opt-cloud").blur();
   await expect(page.locator("#img-weather")).toHaveValue("custom");
@@ -624,4 +630,130 @@ test("one satellite images another: the spaceplane renders and saves as a model,
   const saved = page.waitForEvent("download");
   await page.locator("#btn-img-nei-obj").click();
   expect((await saved).suggestedFilename()).toBe("sim95-nei-spaceplane.obj");
+});
+
+test("the infrared tab goes to the thermal satellite, keeps night passes, and reads temperatures", async ({ page }) => {
+  await openImaging(page);
+  await page.locator("#img-target").selectOption({ index: 0 });
+  await page.locator("#img-tab-ir").click();
+  await expect(page.locator("#img-opt-sat option:checked")).toHaveText("IR-1");
+  await expect(page.locator("#img-size")).toHaveValue("3000");
+  await page.locator("#btn-img-pass").click();
+  await expect(page.locator("#img-status")).toContainText("LONGWAVE IR", { timeout: 20_000 });
+  expect(await tones(page)).toBeGreaterThan(40);
+  await page.locator("#img-canvas").hover();
+  await expect(page.locator("#img-ir-readout")).toHaveText(/Here: -?\d+\.\d °C/);
+  await page.locator("#img-ir-band").selectOption("mwir");
+  await expect(page.locator("#img-status")).toContainText("MIDWAVE IR", { timeout: 20_000 });
+  await expect(page.locator("#img-ir-ifov")).toHaveValue("7");
+  await page.locator("#img-ir-hour").selectOption("5");
+  await expect(page.locator("#img-status")).toContainText("05:00 solar time (set)", { timeout: 20_000 });
+  await page.locator("#img-tab-optical").click();
+  await expect(page.locator("#img-opt-sat option:checked")).toHaveText("Optical-1");
+  await expect(page.locator("#img-size")).toHaveValue("800");
+});
+
+test("a sensor's type is set in its properties", async ({ page }) => {
+  await openImaging(page);
+  await page.locator("#imaging-modal-close").click();
+  await page.locator(".tree-item", { hasText: "IR-1" }).first().click();
+  await page.evaluate(() => { for (const toggle of document.querySelectorAll<HTMLElement>(".tree-item")) if (toggle.textContent?.includes("Longwave IR")) toggle.click(); });
+  await expect(page.locator("#prop-sensor-type")).toHaveValue("lwir");
+  await expect(page.locator("#prop-sensor-netd")).toHaveValue("50");
+  await page.locator("#prop-sensor-type").selectOption("sar");
+  await expect(page.locator("#sensor-camera-group")).toBeHidden();
+  await page.locator("#prop-sensor-type").selectOption("mwir");
+  await expect(page.locator("#prop-sensor-netd")).toHaveValue("");
+  await expect(page.locator("#prop-sensor-adv-gsd-wavelength")).toHaveValue("4250");
+});
+
+test("settings fold into sections that say what is set, show what was changed, and can be reset", async ({ page }) => {
+  await openImaging(page);
+  const camera = page.locator(".img-section", { has: page.locator("#img-opt-aperture") }), weather = page.locator(".img-section", { has: page.locator("#img-opt-cloud") });
+  await expect(page.locator("#img-opt-aperture")).toBeHidden();
+  await expect(camera.locator(".img-section-brief")).toHaveText("0.7 µrad · 1.1 m");
+  await expect(camera.getByRole("button", { name: "Reset Camera" })).toBeHidden();
+  await openSection(page, "Camera");
+  await page.locator("#img-opt-aperture").fill("2");
+  await page.locator("#img-opt-aperture").blur();
+  await expect(camera).toHaveClass(/changed/);
+  await camera.getByRole("button", { name: "Reset Camera" }).click();
+  await expect(page.locator("#img-opt-aperture")).toHaveValue("1.1");
+  await expect(camera).not.toHaveClass(/changed/);
+  // A choice above sets a section's fields, and goes back with them.
+  await page.locator("#img-weather").selectOption("cloud");
+  await expect(weather).toHaveClass(/changed/);
+  await weather.getByRole("button", { name: "Reset Weather and air" }).click();
+  await expect(page.locator("#img-weather")).toHaveValue("clear");
+  await expect(page.locator("#img-opt-cloud")).toHaveValue("0");
+  // What a sensor brings is not a change.
+  await page.locator("#img-tab-ir").click();
+  await page.locator("#img-ir-band").selectOption("mwir");
+  const thermal = page.locator(".img-section", { has: page.locator("#img-ir-netd") });
+  await expect(thermal.locator(".img-section-brief")).toHaveText("7 µrad · 0.5 m · 30 mK");
+  await expect(thermal).not.toHaveClass(/changed/);
+  // An open section is open the next time.
+  await openImaging(page);
+  await expect(page.locator("#img-opt-aperture")).toBeVisible();
+});
+
+test("infrared pictures make a video and a live view, which opens again as infrared", async ({ page }) => {
+  await openImaging(page);
+  await page.locator("#img-target").selectOption({ index: 0 });
+  await page.locator("#img-tab-ir").click();
+  await page.locator("#btn-img-pass").click();
+  await expect(page.locator("#img-status")).toContainText("LONGWAVE IR", { timeout: 20_000 });
+  await expect(page.locator("#img-canvas")).not.toHaveClass(/stale/);
+  await openSection(page, "Video");
+  await page.locator("#img-video-span").fill("1");
+  await page.locator("#img-video-fps").fill("3");
+  await page.locator("#btn-img-video").click();
+  await expect(page.locator("#img-status")).toContainText("3 frames", { timeout: 40_000 });
+  expect(await tones(page)).toBeGreaterThan(40);
+  await page.locator("#btn-img-live").click();
+  const view = page.locator(".live-view");
+  await expect.poll(async () => Number(await view.locator("canvas").getAttribute("data-frames")), { timeout: 20_000 }).toBeGreaterThan(0);
+  await expect(view.locator(".live-view-caption")).toContainText(/-?\d+ to -?\d+ °C/);
+  await view.hover();
+  await view.locator(".live-view-restore").click();
+  await expect(page.locator("#imaging-modal")).toBeVisible();
+  await expect(page.locator("#img-tab-ir")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#img-size")).toHaveValue("3000");
+});
+
+test("a live view from an infrared satellite looks through its thermal sensor", async ({ page }) => {
+  await openImaging(page);
+  await page.locator("#imaging-modal-close").click();
+  await page.locator(".tree-item", { hasText: "IR-1" }).first().click({ button: "right" });
+  await page.getByText("Live View", { exact: true }).filter({ visible: true }).first().click();
+  const view = page.locator(".live-view");
+  await expect.poll(async () => Number(await view.locator("canvas").getAttribute("data-frames")), { timeout: 20_000 }).toBeGreaterThan(0);
+  await expect(view.locator(".live-view-caption")).toContainText("°C");
+  await view.hover();
+  await view.locator(".live-view-restore").click();
+  await expect(page.locator("#img-tab-ir")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#img-target option:checked")).toHaveText("Boresight: Longwave IR");
+});
+
+test("heat events show in the infrared, with which of them the sensor finds", async ({ page }) => {
+  await openImaging(page, "rural");
+  await page.locator("#img-target").selectOption({ index: 0 });
+  await page.locator("#img-tab-ir").click();
+  await page.locator("#btn-img-pass").click();
+  await page.locator("#img-ir-band").selectOption("mwir");
+  await page.locator("#img-ir-event").selectOption("all");
+  const status = page.locator("#img-status");
+  await expect(status).toContainText(/SEEN +Fuel explosion +3\.5 GW/, { timeout: 20_000 });
+  await expect(status).toContainText(/Campfire +25 kW/);
+  expect((await status.innerText()).match(/^(NOT )?SEEN/gm)).toHaveLength(7);
+  const green = () => page.locator("#img-canvas").evaluate((canvas: HTMLCanvasElement) => { const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height); let count = 0; for (let k = 0; k < data.length; k += 4) if (data[k + 1]! > data[k]! + 60) count += 1; return count; });
+  expect(await green()).toBeGreaterThan(100);
+  await openSection(page, "Ground heat");
+  await page.locator("#img-ir-event-marks").uncheck();
+  expect(await green()).toBe(0);
+  // A ten-thousandth of a campfire.
+  await page.locator("#img-ir-event").selectOption("campfire");
+  await page.locator("#img-ir-event-size").fill("0.01");
+  await page.locator("#img-ir-event-size").blur();
+  await expect(status).toContainText(/Campfire +2\.5 W/, { timeout: 20_000 });
 });

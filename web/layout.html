@@ -2077,6 +2077,24 @@
               </div>
               <div id="props-sensor" style="display: none">
                 <fieldset>
+                  <legend>Sensor Type</legend>
+                  <div class="form-group">
+                    <label for="prop-sensor-type">Type:</label>
+                    <select id="prop-sensor-type" title="What the sensor detects: Synthetic Imagery opens on the picture it takes">
+                      <option value="">Not specified</option>
+                      <option value="visible">Visible camera</option>
+                      <option value="lwir">Longwave infrared, 8–12 µm</option>
+                      <option value="mwir">Midwave infrared, 3.7–4.8 µm</option>
+                      <option value="sar">Radar (SAR)</option>
+                    </select>
+                  </div>
+                  <div id="sensor-camera-group" style="display: none">
+                    <div class="form-group"><label for="prop-sensor-ifov">Pixel angle (µrad):</label><input type="number" id="prop-sensor-ifov" min="0.01" max="1000" step="any" placeholder="usual" /></div>
+                    <div class="form-group"><label for="prop-sensor-aperture">Aperture (m):</label><input type="number" id="prop-sensor-aperture" min="0.01" max="50" step="any" placeholder="usual" /></div>
+                    <div class="form-group" id="sensor-netd-group"><label for="prop-sensor-netd">NETD (mK):</label><input type="number" id="prop-sensor-netd" min="0" max="10000" step="any" placeholder="usual" title="Noise, as a temperature difference" /></div>
+                  </div>
+                </fieldset>
+                <fieldset>
                   <legend>Sensor Geometry</legend>
                   <div class="form-group">
                     <label for="prop-sensor-shape">Shape:</label>
@@ -2437,7 +2455,7 @@
                       id="prop-sensor-adv-gsd-wavelength"
                       value="550"
                       min="1"
-                      max="2500"
+                      max="20000"
                       step="1"
                     />
                   </div>
@@ -5211,7 +5229,7 @@ radialAccelMps2</textarea
         </div>
       </div>
     </div>
-    <!-- Synthetic Imagery (optical and SAR, src/app/panels/classic-imaging.ts) -->
+    <!-- Synthetic Imagery (optical, infrared and SAR, src/app/panels/classic-imaging.ts) -->
     <div
       id="imaging-modal"
       style="
@@ -5237,71 +5255,32 @@ radialAccelMps2</textarea
         </div>
         <div id="img-layout">
           <div id="img-setup">
-            <div style="display: flex; gap: 2px; margin: 4px 0">
-              <button class="btn" id="img-tab-optical" type="button" style="flex: 1" aria-pressed="true">Optical</button>
-              <button class="btn" id="img-tab-sar" type="button" style="flex: 1" aria-pressed="false">SAR</button>
-              <button class="btn" id="img-tab-nei" type="button" style="flex: 1" aria-pressed="false" title="Non-Earth imaging: one satellite photographs another">NEI</button>
+            <div id="img-tabs" role="group" aria-label="Instrument">
+              <button class="btn" id="img-tab-optical" type="button" aria-pressed="true">Optical</button>
+              <button class="btn" id="img-tab-ir" type="button" aria-pressed="false" title="Thermal infrared: how warm things are, day or night">Infrared</button>
+              <button class="btn" id="img-tab-sar" type="button" aria-pressed="false">SAR</button>
+              <button class="btn" id="img-tab-nei" type="button" aria-pressed="false" title="Non-Earth imaging: one satellite photographs another">NEI</button>
             </div>
             <div id="img-places" role="group" aria-label="Places"></div>
-            <fieldset id="img-scene-controls">
-              <div class="form-group" data-mode="optical"><label for="img-opt-sat">Satellite:</label><select id="img-opt-sat" style="width: 100%"></select></div>
-              <div class="form-group" data-mode="sar"><label for="img-sar-tx">Transmitter:</label><select id="img-sar-tx" style="width: 100%"></select></div>
-              <div class="form-group"><label for="img-target">Target:</label><select id="img-target" style="width: 100%"></select></div>
-              <div class="form-group" id="img-place-row" style="display: none">
-                <label for="img-place">Latitude, longitude (°):</label>
-                <input type="text" id="img-place" value="51.5007, -0.1246" style="width: 100%" autocomplete="off" spellcheck="false" />
-              </div>
-              <div style="display: flex; gap: 4px">
-                <div class="form-group" style="flex: 1">
-                  <label for="img-scene">Scene:</label>
-                  <select id="img-scene" style="width: 100%">
-                    <option value="map" selected title="Tiles from openfreemap.org and s3.amazonaws.com">Real map</option>
-                    <option value="canal">Canal + ships</option>
-                    <option value="port">Port</option>
-                    <option value="urban">Urban</option>
-                    <option value="rural">Rural</option>
-                  </select>
-                </div>
-                <div class="form-group" style="width: 84px"><label for="img-size">Width (m):</label><input type="number" id="img-size" value="800" min="200" max="20000" step="100" style="width: 100%" /></div>
-              </div>
-              <label data-mode="optical" style="margin-bottom: 8px" title="Take in all that the sensor sees. The target must be one of the satellite's own sensors."><input type="checkbox" id="img-sensor-fov" checked /> Match sensor's field of view</label>
-              <div style="display: flex; gap: 4px" data-mode="optical">
-                <div class="form-group" style="flex: 1">
-                  <label for="img-light">Light:</label>
-                  <select id="img-light" style="width: 100%">
-                    <option value="real" selected>Clock time</option>
-                    <option value="midday">Midday</option>
-                    <option value="low">Low Sun</option>
-                    <option value="night">Night</option>
-                    <option value="custom" hidden>Custom</option>
-                  </select>
-                </div>
-                <div class="form-group" style="flex: 1">
-                  <label for="img-weather">Weather:</label>
-                  <select id="img-weather" style="width: 100%">
-                    <option value="clear" selected>Clear</option>
-                    <option value="haze">Haze</option>
-                    <option value="cloud">Clouds</option>
-                    <option value="wind">Windy</option>
-                    <option value="custom" hidden>Custom</option>
-                  </select>
-                </div>
-              </div>
+            <fieldset id="img-scene-controls" class="img-main">
+              <div class="form-group" data-mode="optical ir"><label for="img-opt-sat">Satellite:</label><select id="img-opt-sat"></select></div>
+              <div class="form-group" data-mode="sar"><label for="img-sar-tx">Transmitter:</label><select id="img-sar-tx"></select></div>
+              <div class="form-group"><label for="img-target">Target:</label><select id="img-target"></select></div>
+              <div class="form-group" id="img-place-row" style="display: none"><label for="img-place">Lat, long (°):</label><input type="text" id="img-place" value="51.5007, -0.1246" autocomplete="off" spellcheck="false" /></div>
+              <div class="form-group"><label for="img-scene">Scene:</label><select id="img-scene"><option value="map" selected title="Tiles from openfreemap.org and s3.amazonaws.com">Real map</option><option value="canal">Canal + ships</option><option value="port">Port</option><option value="urban">Urban</option><option value="rural">Rural</option></select></div>
+              <div class="form-group"><label for="img-size">Width (m):</label><input type="number" id="img-size" value="800" min="200" max="20000" step="100" /></div>
+              <label class="img-check" data-mode="optical ir" title="Take in all that the sensor sees. The target must be one of the satellite's own sensors."><input type="checkbox" id="img-sensor-fov" checked /> Match sensor's field of view</label>
+              <div class="form-group" data-mode="ir"><label for="img-ir-band">Band:</label><select id="img-ir-band"><option value="lwir" selected>Longwave, 8–12 µm</option><option value="mwir">Midwave, 3.7–4.8 µm</option></select></div>
+              <div class="form-group" data-mode="ir"><label for="img-ir-palette">Colours:</label><select id="img-ir-palette"><option value="white" selected>White hot</option><option value="black">Black hot</option><option value="iron">Iron</option></select></div>
+              <div class="form-group" data-mode="ir"><label for="img-ir-hour">Local time:</label><select id="img-ir-hour" title="Solar time of the ground's temperatures; the satellite stays where the clock has it"><option value="" selected>Clock time</option><option value="5">Before dawn, 5:00</option><option value="9">Morning, 9:00</option><option value="14">Afternoon, 14:00</option><option value="20">Evening, 20:00</option><option value="0">Midnight</option></select></div>
+              <div class="form-group" data-mode="ir" title="Something hot to find, at the target"><label for="img-ir-event">Heat event:</label><select id="img-ir-event"><option value="" selected>None</option><option value="all">All, weakest to strongest</option></select></div>
+              <div class="form-group" data-mode="optical"><label for="img-light">Light:</label><select id="img-light"><option value="real" selected>Clock time</option><option value="midday">Midday</option><option value="low">Low Sun</option><option value="night">Night</option><option value="custom" hidden>Custom</option></select></div>
+              <div class="form-group" data-mode="optical ir"><label for="img-weather">Weather:</label><select id="img-weather"><option value="clear" selected>Clear</option><option value="haze">Haze</option><option value="cloud">Clouds</option><option value="wind">Windy</option><option value="custom" hidden>Custom</option></select></div>
             </fieldset>
-            <div id="img-nei-controls" style="display: none">
-              <fieldset>
-                <legend>Satellites</legend>
-                <div class="form-group"><label for="img-nei-observer">Observer (camera):</label><select id="img-nei-observer" style="width: 100%"></select></div>
-                <div class="form-group"><label for="img-nei-target">Target:</label><select id="img-nei-target" style="width: 100%"></select></div>
-                <div class="form-group">
-                  <label for="img-nei-model">Target model:</label>
-                  <select id="img-nei-model" style="width: 100%">
-                    <option value="spaceplane" selected>Spaceplane (procedural)</option>
-                    <option value="shape">Scenario vehicle shape</option>
-                    <option value="box">Box bus 2 × 1 m</option>
-                    <option value="obj">OBJ file...</option>
-                  </select>
-                </div>
+            <fieldset id="img-nei-main" class="img-main" style="display: none">
+              <div class="form-group"><label for="img-nei-observer">Observer:</label><select id="img-nei-observer"></select></div>
+              <div class="form-group"><label for="img-nei-target">Target:</label><select id="img-nei-target"></select></div>
+              <div class="form-group"><label for="img-nei-model">Model:</label><select id="img-nei-model"><option value="spaceplane" selected>Spaceplane (procedural)</option><option value="shape">Scenario vehicle shape</option><option value="box">Box bus 2 × 1 m</option><option value="obj">OBJ file...</option></select></div>
                 <div id="img-nei-obj-row" style="display: none">
                   <div style="display: flex; gap: 4px; align-items: flex-end">
                     <div class="form-group" style="flex: 1">
@@ -5319,217 +5298,171 @@ radialAccelMps2</textarea
                   <input type="file" id="img-nei-obj-file" aria-label="Model file" accept=".obj,.mtl" multiple style="width: 100%; font-size: 10px" />
                   <div id="img-nei-obj-name" style="font-size: 9px; color: #444">Pick an .obj, and its .mtl if it has one.</div>
                 </div>
-              </fieldset>
-              <fieldset data-more>
-                <legend>Telescope</legend>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-nei-aperture">Aperture (m):</label><input type="number" id="img-nei-aperture" value="1.1" min="0.05" max="10" step="0.05" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-focal">Focal (m):</label><input type="number" id="img-nei-focal" value="13.3" min="0.1" max="100" step="0.1" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-pitch">Pixel (µm):</label><input type="number" id="img-nei-pitch" value="8" min="1" max="50" step="0.5" /></div>
-                </div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1">
-                    <label for="img-nei-bands">Bands:</label>
-                    <select id="img-nei-bands" style="width: 100%"><option value="rgb" selected>RGB</option><option value="pan">Pan</option></select>
-                  </div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-mtf">MTF blur (px):</label><input type="number" id="img-nei-mtf" value="0.55" min="0" max="5" step="0.05" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-jitter">Jitter (µrad):</label><input type="number" id="img-nei-jitter" value="0.1" min="0" max="20" step="0.05" /></div>
-                </div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-nei-exposure">Exposure (ms):</label><input type="number" id="img-nei-exposure" value="0.4" min="0" max="50" step="0.1" /></div>
-                  <label style="flex: 1; align-self: flex-end"><input type="checkbox" id="img-nei-noise" checked /> Noise</label>
-                </div>
-              </fieldset>
-              <fieldset data-more>
-                <legend>Frame and lighting</legend>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1">
-                    <label for="img-nei-frame">Frame (px):</label>
-                    <select id="img-nei-frame" style="width: 100%"><option value="128">128</option><option value="160" selected>160</option><option value="192">192</option><option value="256">256</option><option value="384">384</option></select>
-                  </div>
-                  <div class="form-group" style="flex: 1">
-                    <label for="img-nei-upsample">Enlarge:</label>
-                    <select id="img-nei-upsample" style="width: 100%"><option value="1">×1</option><option value="2">×2</option><option value="3">×3</option><option value="4" selected>×4</option><option value="6">×6</option></select>
-                  </div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-rotation">Rotate (°):</label><input type="number" id="img-nei-rotation" value="35" min="-180" max="180" step="5" /></div>
-                </div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-nei-cloud">Cloud (%):</label><input type="number" id="img-nei-cloud" value="30" min="0" max="100" step="5" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-seed">Seed:</label><input type="number" id="img-nei-seed" value="1" min="1" max="9999" step="1" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-max-range">Max range (km):</label><input type="number" id="img-nei-max-range" value="300" min="5" max="5000" step="10" title="Next Opportunity looks for the target within this range, sunlit and seen from its lit side" /></div>
-                </div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-nei-sea">Sea (R, G, B %):</label><input type="text" id="img-nei-sea" value="0.26, 1.48, 7.3" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-fill">Fill light (%):</label><input type="number" id="img-nei-fill" value="2" min="0" max="100" step="0.5" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-black-point">Black point (%):</label><input type="number" id="img-nei-black-point" value="0.2" min="0" max="50" step="0.1" /></div>
-                </div>
-                <label><input type="checkbox" id="img-nei-shadows" checked /> Shadows</label>
-                <label style="margin-left: 6px"><input type="checkbox" id="img-nei-earthshine" checked /> Earth-shine</label>
-                <button class="btn" id="btn-img-nei-obj" type="button" style="margin-left: 6px; font-size: 10px" title="Download the target model as OBJ, e.g. to edit it in Blender">Model OBJ...</button>
-              </fieldset>
-              <fieldset id="img-nei-finish" data-more>
-                <legend>Spaceplane finish (R, G, B %)</legend>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-nei-white">White tiles:</label><input type="text" id="img-nei-white" value="74, 66, 57" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-black">Black tiles:</label><input type="text" id="img-nei-black" value="1.9, 3.4, 4.5" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-wing">Wing tops:</label><input type="text" id="img-nei-wing" value="1.3, 1.8, 2.2" style="width: 100%" /></div>
-                </div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-nei-radiator">Radiators:</label><input type="text" id="img-nei-radiator" value="79, 72, 61" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-liner">Bay lining:</label><input type="text" id="img-nei-liner" value="20, 15, 6.5" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-cell">Solar cells:</label><input type="text" id="img-nei-cell" value="0.3, 0.35, 0.4" style="width: 100%" /></div>
-                </div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-nei-array-frame">Array frame:</label><input type="text" id="img-nei-array-frame" value="2.5, 2.5, 2.7" style="width: 100%" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-boom">Array boom:</label><select id="img-nei-boom" style="width: 100%"><option value="middle" selected>Middle</option><option value="edge">Edge</option></select></div>
-                  <div class="form-group" style="flex: 1"><label for="img-nei-payload">Payload:</label><select id="img-nei-payload" style="width: 100%"><option value="matte" selected>Matte</option><option value="foil">Gold foil</option></select></div>
-                </div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-nei-nose">Nose cap (m):</label><input type="number" id="img-nei-nose" value="0.9" min="0" max="3" step="0.1" /></div>
-                  <div style="flex: 2"></div>
-                </div>
-              </fieldset>
+              <button class="btn" id="btn-img-nei-obj" type="button" title="Download the target model as OBJ, e.g. to edit it in Blender">Model OBJ...</button>
+            </fieldset>
+            <button class="btn" id="btn-img-more" type="button" aria-expanded="true">Fewer options &lt;&lt;</button>
+            <div id="img-nei-controls" style="display: none">
+            <fieldset class="img-section" data-more>
+              <legend>Telescope</legend>
+              <div class="form-group"><label for="img-nei-aperture">Aperture (m):</label><input type="number" id="img-nei-aperture" data-brief="{} m" value="1.1" min="0.05" max="10" step="0.05" /></div>
+              <div class="form-group"><label for="img-nei-focal">Focal length (m):</label><input type="number" id="img-nei-focal" data-brief="f = {} m" value="13.3" min="0.1" max="100" step="0.1" /></div>
+              <div class="form-group"><label for="img-nei-pitch">Pixel (µm):</label><input type="number" id="img-nei-pitch" value="8" min="1" max="50" step="0.5" /></div>
+              <div class="form-group"><label for="img-nei-bands">Bands:</label><select id="img-nei-bands" data-brief="{}"><option value="rgb" selected>RGB</option><option value="pan">Pan</option></select></div>
+              <div class="form-group"><label for="img-nei-exposure">Exposure (ms):</label><input type="number" id="img-nei-exposure" value="0.4" min="0" max="50" step="0.1" /></div>
+              <div class="form-group"><label for="img-nei-mtf">MTF blur (px):</label><input type="number" id="img-nei-mtf" value="0.55" min="0" max="5" step="0.05" /></div>
+              <div class="form-group"><label for="img-nei-jitter">Jitter (µrad):</label><input type="number" id="img-nei-jitter" value="0.1" min="0" max="20" step="0.05" /></div>
+              <label class="img-check"><input type="checkbox" id="img-nei-noise" checked /> Noise</label>
+            </fieldset>
+            <fieldset class="img-section" data-more>
+              <legend>Frame</legend>
+              <div class="form-group"><label for="img-nei-frame">Size (px):</label><select id="img-nei-frame" data-brief="{} px"><option value="128">128</option><option value="160" selected>160</option><option value="192">192</option><option value="256">256</option><option value="384">384</option></select></div>
+              <div class="form-group"><label for="img-nei-upsample">Enlarge:</label><select id="img-nei-upsample" data-brief="{}"><option value="1">×1</option><option value="2">×2</option><option value="3">×3</option><option value="4" selected>×4</option><option value="6">×6</option></select></div>
+              <div class="form-group"><label for="img-nei-rotation">Rotate (°):</label><input type="number" id="img-nei-rotation" data-brief="{}°" value="35" min="-180" max="180" step="5" /></div>
+              <div class="form-group"><label for="img-nei-max-range">Next Opportunity within (km):</label><input type="number" id="img-nei-max-range" value="300" min="5" max="5000" step="10" title="Next Opportunity looks for the target within this range, sunlit and seen from its lit side" /></div>
+            </fieldset>
+            <fieldset class="img-section" data-more>
+              <legend>Light and background</legend>
+              <div class="form-group"><label for="img-nei-cloud">Cloud (%):</label><input type="number" id="img-nei-cloud" data-brief="{}% cloud" value="30" min="0" max="100" step="5" /></div>
+              <div class="form-group"><label for="img-nei-sea">Sea (R, G, B %):</label><input type="text" id="img-nei-sea" value="0.26, 1.48, 7.3" /></div>
+              <div class="form-group"><label for="img-nei-fill">Fill light (%):</label><input type="number" id="img-nei-fill" value="2" min="0" max="100" step="0.5" /></div>
+              <div class="form-group"><label for="img-nei-black-point">Black point (%):</label><input type="number" id="img-nei-black-point" value="0.2" min="0" max="50" step="0.1" /></div>
+              <div class="form-group"><label for="img-nei-seed">Seed:</label><input type="number" id="img-nei-seed" data-brief="seed {}" value="1" min="1" max="9999" step="1" /></div>
+              <label class="img-check"><input type="checkbox" id="img-nei-shadows" checked /> Shadows</label>
+              <label class="img-check"><input type="checkbox" id="img-nei-earthshine" checked /> Earth-shine</label>
+            </fieldset>
+            <fieldset class="img-section" data-more id="img-nei-finish">
+              <legend>Spaceplane finish (R, G, B %)</legend>
+              <div class="form-group"><label for="img-nei-white">White tiles:</label><input type="text" id="img-nei-white" value="74, 66, 57" /></div>
+              <div class="form-group"><label for="img-nei-black">Black tiles:</label><input type="text" id="img-nei-black" value="1.9, 3.4, 4.5" /></div>
+              <div class="form-group"><label for="img-nei-wing">Wing tops:</label><input type="text" id="img-nei-wing" value="1.3, 1.8, 2.2" /></div>
+              <div class="form-group"><label for="img-nei-radiator">Radiators:</label><input type="text" id="img-nei-radiator" value="79, 72, 61" /></div>
+              <div class="form-group"><label for="img-nei-liner">Bay lining:</label><input type="text" id="img-nei-liner" value="20, 15, 6.5" /></div>
+              <div class="form-group"><label for="img-nei-cell">Solar cells:</label><input type="text" id="img-nei-cell" value="0.3, 0.35, 0.4" /></div>
+              <div class="form-group"><label for="img-nei-array-frame">Array frame:</label><input type="text" id="img-nei-array-frame" value="2.5, 2.5, 2.7" /></div>
+              <div class="form-group"><label for="img-nei-boom">Array boom:</label><select id="img-nei-boom"><option value="middle" selected>Middle</option><option value="edge">Edge</option></select></div>
+              <div class="form-group"><label for="img-nei-payload">Payload:</label><select id="img-nei-payload"><option value="matte" selected>Matte</option><option value="foil">Gold foil</option></select></div>
+              <div class="form-group"><label for="img-nei-nose">Nose cap (m):</label><input type="number" id="img-nei-nose" value="0.9" min="0" max="3" step="0.1" /></div>
+            </fieldset>
+            </div>
+            <div id="img-ir-controls" style="display: none">
+            <fieldset class="img-section" data-more>
+              <legend>Thermal camera</legend>
+              <div class="form-group"><label for="img-ir-ifov">Pixel angle, IFOV (µrad):</label><input type="number" id="img-ir-ifov" data-brief="{} µrad" value="10" min="0.01" max="1000" step="any" /></div>
+              <div class="form-group"><label for="img-ir-aperture">Aperture (m):</label><input type="number" id="img-ir-aperture" data-brief="{} m" value="0.7" min="0.02" max="5" step="0.05" /></div>
+              <div class="form-group"><label for="img-ir-netd">Noise, NETD (mK):</label><input type="number" id="img-ir-netd" data-brief="{} mK" value="50" min="0" max="5000" step="5" title="Noise, as a temperature difference at 27 °C" /></div>
+              <div class="form-group"><label for="img-ir-saturation">Saturates at (°C):</label><input type="number" id="img-ir-saturation" value="127" min="0" max="1200" step="10" title="The hottest scene the detector can measure" /></div>
+              <label class="img-check"><input type="checkbox" id="img-ir-fit" checked /> Scale with altitude</label>
+              <label class="img-check" title="Lay every picture out on the ground, even when the satellite is low"><input type="checkbox" id="img-ir-north" /> Always north up</label>
+            </fieldset>
+            <fieldset class="img-section" data-more>
+              <legend>Temperature scale</legend>
+              <label class="img-check"><input type="checkbox" id="img-ir-auto" data-brief="fits each picture" data-brief-off="set by hand" checked /> Fit to each picture</label>
+              <div class="form-group"><label for="img-ir-min">Coldest (°C):</label><input type="number" id="img-ir-min" value="0" min="-150" max="1200" step="1" /></div>
+              <div class="form-group"><label for="img-ir-max">Hottest (°C):</label><input type="number" id="img-ir-max" value="40" min="-150" max="1200" step="1" /></div>
+            </fieldset>
+            <fieldset class="img-section" data-more>
+              <legend>Ground heat</legend>
+              <div class="form-group"><label for="img-ir-event-size">Event size (%):</label><input type="number" id="img-ir-event-size" value="100" min="0.01" max="10000" step="any" title="Its area, and so its power, beside the usual" /></div>
+              <label class="img-check"><input type="checkbox" id="img-ir-event-marks" checked /> Mark events in the picture</label>
+              <div class="form-group"><label for="img-ir-heat">Heat sources (%):</label><input type="number" id="img-ir-heat" data-brief="{}% sources" value="100" min="0" max="1000" step="25" title="Engines, funnels, roof machinery, and heat through walls and roofs" /></div>
+              <div class="form-group"><label for="img-ir-inertia">Thermal inertia (%):</label><input type="number" id="img-ir-inertia" value="100" min="10" max="1000" step="10" title="How long the ground holds the day's heat" /></div>
+              <div class="form-group"><label for="img-ir-evaporation">Evaporation (%):</label><input type="number" id="img-ir-evaporation" value="100" min="0" max="300" step="10" title="How much plants and wet ground cool themselves" /></div>
+              <div class="form-group"><label for="img-ir-indoor">Inside buildings (°C):</label><input type="number" id="img-ir-indoor" value="20" min="-20" max="50" step="1" /></div>
+              <label class="img-check"><input type="checkbox" id="img-ir-shadows" checked /> Cast shadows</label>
+            </fieldset>
             </div>
             <div id="img-optical-controls">
-              <fieldset data-more>
-                <legend>Camera</legend>
-                <div style="display: flex; gap: 4px" data-more>
-                  <div class="form-group" style="flex: 1"><label for="img-opt-ifov">IFOV (µrad):</label><input type="number" id="img-opt-ifov" value="0.7" min="0.01" max="1000" step="any" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-opt-aperture">Aperture (m):</label><input type="number" id="img-opt-aperture" value="1.1" min="0.02" max="5" step="0.05" /></div>
-                </div>
-                <label data-more><input type="checkbox" id="img-opt-fit" checked /> Scale with altitude</label>
-                <label data-more title="Lay every picture out on the ground, even when the satellite is low"><input type="checkbox" id="img-opt-north" /> Always north up</label>
-                <label data-more style="display: block" title="Draw real hills on slanted satellite photos. Your browser downloads their heights, about 1 to 3 MB for each new view."><input type="checkbox" id="img-opt-terrain" /> Terrain on satellite photos</label>
-                <div class="form-group" data-more>
-                  <label for="img-opt-exposure">Exposure:</label>
-                  <select id="img-opt-exposure" style="width: 100%">
-                    <option value="light" selected>Automatic after dark</option>
-                    <option value="fixed">Fixed (daytime gain)</option>
-                    <option value="auto">Auto (gain up to 64×)</option>
-                    <option value="night">Night mode (gain up to 5000×)</option>
-                  </select>
-                </div>
-              </fieldset>
-              <fieldset data-more>
-                <legend>Light and weather</legend>
-                <label><input type="checkbox" id="img-opt-sun-override" /> Override the Sun</label>
-                <div class="form-group" style="display: flex; align-items: center; gap: 4px">
-                  <label for="img-opt-sun-el" style="width: 64px">Elevation</label><input type="range" id="img-opt-sun-el" min="-30" max="90" step="1" value="35" style="flex: 1" disabled /><span id="img-opt-sun-el-value" style="width: 32px">35°</span>
-                </div>
-                <div class="form-group" style="display: flex; align-items: center; gap: 4px">
-                  <label for="img-opt-sun-az" style="width: 64px">Azimuth</label><input type="range" id="img-opt-sun-az" min="0" max="359" step="1" value="135" style="flex: 1" disabled /><span id="img-opt-sun-az-value" style="width: 32px">135°</span>
-                </div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-opt-visibility">Visibility (km):</label><input type="number" id="img-opt-visibility" value="23" min="1" max="200" step="1" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-opt-cloud">Cloud (%):</label><input type="number" id="img-opt-cloud" value="0" min="0" max="100" step="5" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-opt-wind">Wind (m/s):</label><input type="number" id="img-opt-wind" value="5" min="0" max="30" step="1" /></div>
-                </div>
-                <label><input type="checkbox" id="img-opt-shadows" checked /> Cast shadows</label>
-                <label style="margin-left: 8px"><input type="checkbox" id="img-opt-stretch" checked /> Stretch for display</label>
-              </fieldset>
+            <fieldset class="img-section" data-more>
+              <legend>Camera</legend>
+              <div class="form-group"><label for="img-opt-ifov">Pixel angle, IFOV (µrad):</label><input type="number" id="img-opt-ifov" data-brief="{} µrad" value="0.7" min="0.01" max="1000" step="any" /></div>
+              <div class="form-group"><label for="img-opt-aperture">Aperture (m):</label><input type="number" id="img-opt-aperture" data-brief="{} m" value="1.1" min="0.02" max="5" step="0.05" /></div>
+              <label class="img-check"><input type="checkbox" id="img-opt-fit" checked /> Scale with altitude</label>
+              <label class="img-check" title="Lay every picture out on the ground, even when the satellite is low"><input type="checkbox" id="img-opt-north" /> Always north up</label>
+              <label class="img-check" title="Draw real hills on slanted satellite photos. Your browser downloads their heights, about 1 to 3 MB for each new view."><input type="checkbox" id="img-opt-terrain" /> Terrain on satellite photos</label>
+              <label class="img-check"><input type="checkbox" id="img-opt-stretch" checked /> Stretch for display</label>
+            </fieldset>
+            <fieldset class="img-section" data-more data-preset="img-light">
+              <legend>Sun and exposure</legend>
+              <label class="img-check"><input type="checkbox" id="img-opt-sun-override" data-brief="Sun set by hand" data-brief-off="Sun at clock time" /> Override the Sun</label>
+              <div class="form-group img-slider"><label for="img-opt-sun-el">Elevation:</label><input type="range" id="img-opt-sun-el" min="-30" max="90" step="1" value="35" disabled /><span id="img-opt-sun-el-value">35°</span></div>
+              <div class="form-group img-slider"><label for="img-opt-sun-az">Azimuth:</label><input type="range" id="img-opt-sun-az" min="0" max="359" step="1" value="135" disabled /><span id="img-opt-sun-az-value">135°</span></div>
+              <div class="form-group"><label for="img-opt-exposure">Exposure:</label><select id="img-opt-exposure"><option value="light" selected>Automatic after dark</option><option value="fixed">Fixed (daytime gain)</option><option value="auto">Auto (gain up to 64×)</option><option value="night">Night mode (gain up to 5000×)</option></select></div>
+              <label class="img-check"><input type="checkbox" id="img-opt-shadows" checked /> Cast shadows</label>
+            </fieldset>
             </div>
             <div id="img-sar-controls" style="display: none">
-              <fieldset data-more>
-                <legend>Radar</legend>
-                <div style="display: flex; gap: 4px" data-more>
-                  <div class="form-group" style="flex: 1">
-                    <label for="img-sar-band">Band:</label>
-                    <select id="img-sar-band" style="width: 100%">
-                      <option value="L">L 1.27 GHz</option>
-                      <option value="S">S 3.2 GHz</option>
-                      <option value="C">C 5.405 GHz</option>
-                      <option value="X" selected>X 9.65 GHz</option>
-                      <option value="Ku">Ku 13.5 GHz</option>
-                      <option value="Ka">Ka 35.75 GHz</option>
-                    </select>
-                  </div>
-                  <div class="form-group" style="flex: 1"><label for="img-sar-bw">Bandwidth (MHz):</label><input type="number" id="img-sar-bw" value="150" min="5" max="1200" step="5" /></div>
-                </div>
-                <div style="display: flex; gap: 4px" data-more>
-                  <div class="form-group" style="flex: 1"><label for="img-sar-power">Avg power (W):</label><input type="number" id="img-sar-power" value="500" min="1" max="20000" step="50" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-sar-tx-area">Antenna (m²):</label><input type="number" id="img-sar-tx-area" value="3.2" min="0.05" max="100" step="0.1" /></div>
-                </div>
-              </fieldset>
-              <fieldset data-more>
-                <legend>Receivers (multistatic)</legend>
-                <div id="img-sar-receivers" style="background: white; border: 2px inset var(--win95-bg); padding: 2px 4px; height: 84px; overflow-y: auto"></div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-sar-rx-area">Passive rx antenna (m²):</label><input type="number" id="img-sar-rx-area" value="1" min="0.01" max="100" step="0.1" /></div>
-                  <div class="form-group" style="flex: 1">
-                    <label for="img-sar-combine">Combine:</label>
-                    <select id="img-sar-combine" style="width: 100%">
-                      <option value="incoherent" selected>Incoherent</option>
-                      <option value="coherent">Coherent (synchronised)</option>
-                    </select>
-                  </div>
-                </div>
-              </fieldset>
-              <fieldset data-more>
-                <legend>Image formation</legend>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-sar-res">Doppler res (m):</label><input type="number" id="img-sar-res" value="1.5" min="0.2" max="50" step="0.1" /></div>
-                  <div class="form-group" style="flex: 1">
-                    <label for="img-sar-weighting">Weighting:</label>
-                    <select id="img-sar-weighting" style="width: 100%"><option value="hann" selected>Hann</option><option value="uniform">Uniform</option></select>
-                  </div>
-                  <div class="form-group" style="flex: 1">
-                    <label for="img-sar-focus">Focus on:</label>
-                    <select id="img-sar-focus" style="width: 100%"><option value="datum" selected>Datum</option><option value="terrain">Terrain</option></select>
-                  </div>
-                </div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1">
-                    <label for="img-sar-show">Show:</label>
-                    <select id="img-sar-show" style="width: 100%"><option value="combined">Combined</option></select>
-                  </div>
-                  <div class="form-group" style="width: 56px"><label for="img-sar-min">Min dB:</label><input type="number" id="img-sar-min" value="-25" min="-60" max="20" step="1" /></div>
-                  <div class="form-group" style="width: 56px"><label for="img-sar-max">Max dB:</label><input type="number" id="img-sar-max" value="5" min="-40" max="40" step="1" /></div>
-                </div>
-                <label><input type="checkbox" id="img-sar-noise" checked /> Receiver noise (NESZ)</label>
-              </fieldset>
-              <fieldset data-more>
-                <legend>Surfaces</legend>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-sar-water">Water (dB):</label><input type="number" id="img-sar-water" value="-24.2" min="-60" max="10" step="0.1" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-sar-water-patch">Patches (dB):</label><input type="number" id="img-sar-water-patch" value="4" min="0" max="15" step="0.5" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-sar-soil">Soil (dB):</label><input type="number" id="img-sar-soil" value="-14" min="-60" max="10" step="0.1" /></div>
-                </div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-sar-rock">Rock (dB):</label><input type="number" id="img-sar-rock" value="-12" min="-60" max="10" step="0.1" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-sar-asphalt">Asphalt (dB):</label><input type="number" id="img-sar-asphalt" value="-14.2" min="-60" max="10" step="0.1" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-sar-concrete">Concrete (dB):</label><input type="number" id="img-sar-concrete" value="-12" min="-60" max="10" step="0.1" /></div>
-                </div>
-                <div style="display: flex; gap: 4px">
-                  <div class="form-group" style="flex: 1"><label for="img-sar-walls">Walls (×):</label><input type="number" id="img-sar-walls" value="2" min="0" max="20" step="0.5" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-sar-corners">Corners (%):</label><input type="number" id="img-sar-corners" value="1" min="0" max="100" step="0.5" /></div>
-                  <div class="form-group" style="flex: 1"><label for="img-sar-shadows">Shadows (%):</label><input type="number" id="img-sar-shadows" value="10" min="0" max="100" step="5" /></div>
-                </div>
-              </fieldset>
+            <fieldset class="img-section" data-more>
+              <legend>Radar</legend>
+              <div class="form-group"><label for="img-sar-band">Band:</label><select id="img-sar-band" data-brief="{}"><option value="L">L 1.27 GHz</option><option value="S">S 3.2 GHz</option><option value="C">C 5.405 GHz</option><option value="X" selected>X 9.65 GHz</option><option value="Ku">Ku 13.5 GHz</option><option value="Ka">Ka 35.75 GHz</option></select></div>
+              <div class="form-group"><label for="img-sar-bw">Bandwidth (MHz):</label><input type="number" id="img-sar-bw" data-brief="{} MHz" value="150" min="5" max="1200" step="5" /></div>
+              <div class="form-group"><label for="img-sar-power">Average power (W):</label><input type="number" id="img-sar-power" value="500" min="1" max="20000" step="50" /></div>
+              <div class="form-group"><label for="img-sar-tx-area">Antenna (m²):</label><input type="number" id="img-sar-tx-area" value="3.2" min="0.05" max="100" step="0.1" /></div>
+            </fieldset>
+            <fieldset class="img-section" data-more>
+              <legend>Receivers</legend>
+              <div id="img-sar-receivers" style="background: white; border: 2px inset var(--win95-bg); padding: 2px 4px; height: 84px; overflow-y: auto"></div>
+              <div class="form-group"><label for="img-sar-combine">Combine:</label><select id="img-sar-combine" data-brief="{}"><option value="incoherent" selected>Incoherent</option><option value="coherent">Coherent (synchronised)</option></select></div>
+              <div class="form-group"><label for="img-sar-rx-area">Passive antenna (m²):</label><input type="number" id="img-sar-rx-area" value="1" min="0.01" max="100" step="0.1" /></div>
+            </fieldset>
+            <fieldset class="img-section" data-more>
+              <legend>Image formation</legend>
+              <div class="form-group"><label for="img-sar-res">Doppler resolution (m):</label><input type="number" id="img-sar-res" data-brief="{} m" value="1.5" min="0.2" max="50" step="0.1" /></div>
+              <div class="form-group"><label for="img-sar-weighting">Weighting:</label><select id="img-sar-weighting" data-brief="{}"><option value="hann" selected>Hann</option><option value="uniform">Uniform</option></select></div>
+              <div class="form-group"><label for="img-sar-focus">Focus on:</label><select id="img-sar-focus"><option value="datum" selected>Datum</option><option value="terrain">Terrain</option></select></div>
+              <label class="img-check"><input type="checkbox" id="img-sar-noise" checked /> Receiver noise (NESZ)</label>
+            </fieldset>
+            <fieldset class="img-section" data-more>
+              <legend>Brightness scale</legend>
+              <div class="form-group"><label for="img-sar-show">Show:</label><select id="img-sar-show" data-brief="{}"><option value="combined">Combined</option></select></div>
+              <div class="form-group"><label for="img-sar-min">Darkest (dB):</label><input type="number" id="img-sar-min" value="-25" min="-60" max="20" step="1" /></div>
+              <div class="form-group"><label for="img-sar-max">Brightest (dB):</label><input type="number" id="img-sar-max" data-brief="up to {} dB" value="5" min="-40" max="40" step="1" /></div>
+            </fieldset>
+            <fieldset class="img-section" data-more>
+              <legend>Surfaces</legend>
+              <div class="form-group"><label for="img-sar-water">Water (dB):</label><input type="number" id="img-sar-water" value="-24.2" min="-60" max="10" step="0.1" /></div>
+              <div class="form-group"><label for="img-sar-water-patch">Water patches (dB):</label><input type="number" id="img-sar-water-patch" value="4" min="0" max="15" step="0.5" /></div>
+              <div class="form-group"><label for="img-sar-soil">Soil (dB):</label><input type="number" id="img-sar-soil" value="-14" min="-60" max="10" step="0.1" /></div>
+              <div class="form-group"><label for="img-sar-rock">Rock (dB):</label><input type="number" id="img-sar-rock" value="-12" min="-60" max="10" step="0.1" /></div>
+              <div class="form-group"><label for="img-sar-asphalt">Asphalt (dB):</label><input type="number" id="img-sar-asphalt" value="-14.2" min="-60" max="10" step="0.1" /></div>
+              <div class="form-group"><label for="img-sar-concrete">Concrete (dB):</label><input type="number" id="img-sar-concrete" value="-12" min="-60" max="10" step="0.1" /></div>
+              <div class="form-group"><label for="img-sar-walls">Walls (×):</label><input type="number" id="img-sar-walls" value="2" min="0" max="20" step="0.5" /></div>
+              <div class="form-group"><label for="img-sar-corners">Corners (%):</label><input type="number" id="img-sar-corners" value="1" min="0" max="100" step="0.5" /></div>
+              <div class="form-group"><label for="img-sar-shadows">Shadows (%):</label><input type="number" id="img-sar-shadows" value="10" min="0" max="100" step="5" /></div>
+            </fieldset>
             </div>
-            <fieldset id="img-extent" data-more>
+            <fieldset class="img-section" data-more data-mode="optical ir" data-preset="img-weather">
+              <legend>Weather and air</legend>
+              <div class="form-group"><label for="img-opt-visibility">Visibility (km):</label><input type="number" id="img-opt-visibility" data-brief="{} km" value="23" min="1" max="200" step="1" /></div>
+              <div class="form-group"><label for="img-opt-cloud">Cloud (%):</label><input type="number" id="img-opt-cloud" data-brief="{}% cloud" value="0" min="0" max="100" step="5" /></div>
+              <div class="form-group"><label for="img-opt-wind">Wind (m/s):</label><input type="number" id="img-opt-wind" data-brief="{} m/s" value="5" min="0" max="30" step="1" /></div>
+              <div class="form-group" data-mode="ir"><label for="img-ir-air">Air (°C):</label><input type="number" id="img-ir-air" min="-90" max="60" step="1" placeholder="usual" title="Blank: usual for the latitude, season, height and hour" /></div>
+              <div class="form-group" data-mode="ir"><label for="img-ir-water">Water (°C):</label><input type="number" id="img-ir-water" min="-2" max="45" step="1" placeholder="usual" title="Blank: usual for the latitude and season" /></div>
+              <div class="form-group" data-mode="ir"><label for="img-ir-swing">Day–night swing (±K):</label><input type="number" id="img-ir-swing" value="5" min="0" max="25" step="1" title="How far the air's temperature goes either side of the day's mean" /></div>
+              <div class="form-group" data-mode="ir"><label for="img-ir-humidity">Humidity (%):</label><input type="number" id="img-ir-humidity" value="55" min="1" max="100" step="5" /></div>
+            </fieldset>
+            <fieldset class="img-section" data-more id="img-extent" data-mode="optical ir sar">
               <legend>Scene</legend>
-              <div style="display: flex; gap: 4px">
-                <div class="form-group" style="flex: 1"><label for="img-seed">Seed:</label><input type="number" id="img-seed" value="1" min="1" max="9999" step="1" /></div>
-                <div class="form-group" style="flex: 1"><label for="img-yards">Yards (%):</label><input type="number" id="img-yards" value="85" min="0" max="100" step="5" /></div>
-                <div class="form-group" style="flex: 1"><label for="img-scrub">Scrub (%):</label><input type="number" id="img-scrub" value="40" min="0" max="100" step="5" title="Unmapped ground, where it is greenest" /></div>
-                <div class="form-group" style="flex: 1"><label for="img-greenness">Green (%):</label><input type="number" id="img-greenness" value="100" min="0" max="200" step="10" title="100 is usual for the place" /></div>
-                <div class="form-group" style="flex: 1"><label for="img-snow">Snow (m):</label><input type="number" id="img-snow" value="0" min="-3000" max="3000" step="100" title="Snow line above or below the usual for the latitude" /></div>
-                <div class="form-group" style="flex: 1"><label for="img-tint">Photo (%):</label><input type="number" id="img-tint" value="80" min="0" max="100" step="10" title="Share of the ground's colour from satellite photos" /></div>
-              </div>
+              <div class="form-group"><label for="img-seed">Seed:</label><input type="number" id="img-seed" data-brief="seed {}" value="1" min="1" max="9999" step="1" /></div>
+              <div class="form-group"><label for="img-yards">Yards (%):</label><input type="number" id="img-yards" value="85" min="0" max="100" step="5" /></div>
+              <div class="form-group"><label for="img-scrub">Scrub (%):</label><input type="number" id="img-scrub" value="40" min="0" max="100" step="5" title="Unmapped ground, where it is greenest" /></div>
+              <div class="form-group"><label for="img-greenness">Greenness (%):</label><input type="number" id="img-greenness" value="100" min="0" max="200" step="10" title="100 is usual for the place" /></div>
+              <div class="form-group"><label for="img-snow">Snow line (m):</label><input type="number" id="img-snow" value="0" min="-3000" max="3000" step="100" title="Snow line above or below the usual for the latitude" /></div>
+              <div class="form-group"><label for="img-tint">Colour from photos (%):</label><input type="number" id="img-tint" value="80" min="0" max="100" step="10" title="Share of the ground's colour from satellite photos" /></div>
             </fieldset>
-            <fieldset id="img-video-options" data-more>
+            <fieldset class="img-section" data-more id="img-video-options" data-mode="optical ir nei">
               <legend>Video</legend>
-              <div style="display: flex; gap: 4px">
-                <div class="form-group" style="flex: 1"><label for="img-video-span">Span (s):</label><input type="number" id="img-video-span" value="10" min="1" max="600" step="1" /></div>
-                <div class="form-group" style="flex: 1"><label for="img-video-speed">Speed (×):</label><input type="number" id="img-video-speed" value="1" min="0.1" max="100" step="1" /></div>
-                <div class="form-group" style="flex: 1"><label for="img-video-fps">Frames/s:</label><input type="number" id="img-video-fps" value="8" min="1" max="30" step="1" /></div>
-              </div>
+              <div class="form-group"><label for="img-video-span">Length (s):</label><input type="number" id="img-video-span" data-brief="{} s" value="10" min="1" max="600" step="1" /></div>
+              <div class="form-group"><label for="img-video-speed">Speed (×):</label><input type="number" id="img-video-speed" data-brief="×{}" value="1" min="0.1" max="100" step="1" /></div>
+              <div class="form-group"><label for="img-video-fps">Frames per second:</label><input type="number" id="img-video-fps" data-brief="{} fps" value="8" min="1" max="30" step="1" /></div>
             </fieldset>
-            <button class="btn" id="btn-img-more" type="button" aria-expanded="true" style="width: 100%">Fewer options &lt;&lt;</button>
           </div>
           <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px">
             <div style="background: #000; overflow: hidden; border: 2px inset var(--win95-bg); aspect-ratio: 1; max-height: 70vh; display: flex; align-items: center; justify-content: center">
               <canvas id="img-canvas" width="512" height="512" style="width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated" aria-label="Synthetic image"></canvas>
+            </div>
+            <div id="img-ir-scale" data-mode="ir" style="display: flex; align-items: center; gap: 6px" hidden>
+              <span id="img-ir-scale-min"></span><canvas id="img-ir-legend" width="256" height="1" style="flex: 1; min-width: 0; height: 10px; border: 1px inset var(--win95-bg)" aria-hidden="true"></canvas><span id="img-ir-scale-max"></span>
+              <span id="img-ir-readout" style="width: 124px; text-align: right; font-variant-numeric: tabular-nums"></span>
             </div>
             <div style="display: flex; gap: 4px">
               <button class="btn" id="btn-img-live" type="button" style="flex: 1; font-weight: bold">Live View</button>

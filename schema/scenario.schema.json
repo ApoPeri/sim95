@@ -2140,6 +2140,9 @@
         "name": {
           "type": "string"
         },
+        "payload": {
+          "$ref": "#/$defs/SensorPayload"
+        },
         "geometry": {
           "$ref": "#/$defs/SensorGeometry"
         },
@@ -2473,6 +2476,43 @@
         "^x-": {}
       },
       "additionalProperties": false
+    },
+    "SensorPayload": {
+      "description": "The instrument behind a sensor's field of view. What is left out takes the type's usual value.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/SensorPayloadType"
+        },
+        "ifovRad": {
+          "description": "Cameras: angle one detector sees, rad. Ground sample distance is about range × this.",
+          "type": "number"
+        },
+        "apertureDiameterM": {
+          "description": "Cameras: aperture diameter, m, which sets the diffraction blur.",
+          "type": "number"
+        },
+        "netdK": {
+          "description": "Infrared: noise-equivalent temperature difference at 300 K, K.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "SensorPayloadType": {
+      "description": "What kind of instrument a sensor is: a colour camera, an imaging radar, or a thermal camera in the\nlongwave (8–12 µm) or midwave (3.7–4.8 µm) infrared. Synthetic Imagery opens on that kind of picture.",
+      "enum": [
+        "visible",
+        "sar",
+        "lwir",
+        "mwir"
+      ]
     },
     "SensorPointing": {
       "anyOf": [

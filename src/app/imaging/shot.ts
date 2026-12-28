@@ -9,13 +9,15 @@ import { sarSceneSide } from "../../core/imaging/sar.ts";
 import { MAX_SCENE_CELLS, type SceneKind, SCRUB, TINT, YARDS } from "../../core/imaging/scene.ts";
 import { radarLooksAside, radarSideView, sensorGroundView } from "../../core/imaging/sensor-view.ts";
 import { type SpaceLook, spaceLook } from "../../core/imaging/space-view.ts";
+import { type HeatEventKind, placeHeatEvents } from "../../core/imaging/heat-events.ts";
+import { atSolarHour, DEFAULT_THERMAL_SENSORS, type ThermalPalette, type ThermalRange, type ThermalRenderOptions, type ThermalSensor } from "../../core/imaging/thermal.ts";
 import type { GeodeticPosition, GroundAsset, Mission, Vector3 } from "../../core/types.ts";
 import { format } from "../dom.ts";
 import type { SarJob, SceneSource } from "./imaging-protocol.ts";
 import { fetchGround, MAP_ATTRIBUTION, PHOTO_NOTE } from "./map-source.ts";
 import { parsePlace } from "./place.ts";
 
-export type Mode = "optical" | "sar" | "nei";
+export type Mode = "optical" | "ir" | "sar" | "nei";
 
 /** The target list's entry for a typed latitude and longitude, and the id its stand-in station carries. */
 export const ANY_PLACE = "imaging:any-place";
@@ -59,11 +61,25 @@ export interface OpticalShot {
   /** Hills on slanted satellite photos, for which the browser fetches heights. */
   readonly terrain?: boolean;
 }
+export interface ThermalShot {
+  readonly settings: Pick<ThermalRenderOptions, "weather" | "ground" | "shadows"> & { readonly sensor: Partial<ThermalSensor> & Pick<ThermalSensor, "band"> };
+  /** The ground as at this solar time instead of the clock's, hours. */
+  readonly hour: number | undefined;
+  readonly palette: ThermalPalette;
+  /** Fires and the like in the picture, and their area beside the usual. */
+  readonly event: HeatEventKind | "all" | null;
+  readonly eventSize: number;
+  /** Null for a scale that fits each picture. */
+  readonly range: ThermalRange | null;
+  readonly fit: boolean;
+  readonly northUp: boolean;
+}
 export interface SarShot extends Pick<SarJob, "receiverIds" | "systems" | "options"> { readonly minDb: number; readonly maxDb: number }
 export interface NeiShot { readonly model: NeiModel; readonly settings: Omit<NeiRenderOptions, "scene" | "model" | "noiseSeed"> & { readonly seed: number } }
 export interface Shot extends Aim {
   readonly ground: Ground;
   readonly optical: OpticalShot | null;
+  readonly thermal: ThermalShot | null;
   readonly sar: SarShot | null;
   readonly nei: NeiShot | null;
 }
@@ -109,6 +125,14 @@ export function cameraAt({ settings: given, fit, nightGain }: OpticalShot, { sen
   return growth === 1 || !sensor ? settings : { ...settings, sensor: { ...sensor, ...(sensor.ifovRad ? { ifovRad: sensor.ifovRad / growth } : {}), ...(sensor.apertureDiameterM ? { apertureDiameterM: sensor.apertureDiameterM * growth } : {}) } };
 }
 
+/** What a thermal camera's render needs besides the scene: grown with the range like `cameraAt`, and the ground at the hour asked for. */
+export function thermalAt({ settings, fit, hour, event, eventSize }: ThermalShot, { sensorLocalM }: Pick<OpticalView, "sensorLocalM">, { position }: Place, timeUnixS: number, widthM: number): ThermalRenderOptions {
+  const sensor = { ...DEFAULT_THERMAL_SENSORS[settings.sensor.band], ...settings.sensor }, growth = fit ? Math.max(1, Math.min(Math.hypot(...sensorLocalM) / CAMERA_RANGE_M, sensor.ifovRad / FINEST_IFOV_RAD, WIDEST_MIRROR_M / sensor.apertureDiameterM)) : 1;
+  return { ...settings, sensor: { ...sensor, ifovRad: sensor.ifovRad / growth, apertureDiameterM: sensor.apertureDiameterM * growth }, sensorLocalM, ...(event ? { events: placeHeatEvents(event, widthM, eventSize) } : {}), timeUnixS: hour === undefined ? timeUnixS : atSolarHour(position, timeUnixS, hour) };
+}
+/** The ground cells a thermal camera can use: a few to each of its pixels, m. */
+export const thermalCellM = ({ sensor, sensorLocalM }: ThermalRenderOptions): number => Math.max(0.8, Math.min(8, Math.hypot(...sensorLocalM) * sensor!.ifovRad! / 2.5));
+
 /** Side of the square to image: a sensor's whole footprint if it is to be matched, or else the Size field, or the footprint if that is smaller. */
 export const sceneSizeM = (aim: Aim, place: Place, mostM = WIDEST_BUILT_M): number => aim.sensorFov && place.widthM ? Math.min(mostM, Math.max(200, place.widthM)) : place.widthM ? Math.min(aim.sizeM, Math.max(200, Math.round(place.widthM / 100) * 100)) : aim.sizeM;
 
@@ -123,7 +147,7 @@ export function holds(own: ViewM, sensorLocalM: Vector3): boolean {
 }
 
 /** The camera's frame for a picture this wide, or for a whole clip of them; undefined for a north-up map. Low pictures are wide rather than square, so the ground behind them stays sharp. */
-export function frameOf({ northUp }: OpticalShot, looks: readonly OpticalView[], widthM: number, own?: ViewM | null): { frame: OpticalFrame; sideM: number } | undefined {
+export function frameOf({ northUp }: Pick<OpticalShot, "northUp">, looks: readonly OpticalView[], widthM: number, own?: ViewM | null): { frame: OpticalFrame; sideM: number } | undefined {
   const lowest = Math.min(...looks.map(({ sensorLocalM }) => sensorLocalM[2] / Math.hypot(...sensorLocalM)));
   if (northUp || lowest >= Math.sin(FRAMED_BELOW_RAD)) return undefined;
   if (own) {

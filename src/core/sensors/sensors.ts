@@ -9,7 +9,7 @@ import { compileSensorExpression, evaluateSensorExpression } from "./sensor-expr
 import { sunPositionEciM } from "../environment/sun.ts";
 import { ecefToGeodetic } from "../frames/geodesy.ts";
 import { hasEarthLineOfSight } from "../environment/observation.ts";
-import type { AttitudeOffset, AttitudeProfile, CartesianState, Sensor, SensorGeometry, Vector3 } from "../types.ts";
+import type { AttitudeOffset, AttitudeProfile, CartesianState, Sensor, SensorGeometry, SensorPayload, SensorPayloadType, Vector3 } from "../types.ts";
 import { finite, finiteVector, inRange, positive } from "../validation.ts";
 import { add, cross, dot, magnitude, scale, subtract } from "../vector.ts";
 
@@ -111,6 +111,16 @@ export function earthLimbOffNadirRad(positionM: Vector3): number {
   return Math.asin(Math.min(1, WGS84_SEMI_MAJOR_AXIS_M / magnitude(positionM)));
 }
 
+export const SENSOR_PAYLOAD_TYPES = ["visible", "sar", "lwir", "mwir"] as const satisfies readonly SensorPayloadType[];
+
+function validatePayload(payload: SensorPayload): void {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new RangeError("sensor.payload must be an object");
+  if (!SENSOR_PAYLOAD_TYPES.includes(payload.type)) throw new RangeError(`payload.type must be one of ${SENSOR_PAYLOAD_TYPES.join(", ")}`);
+  if (payload.ifovRad !== undefined) inRange(payload.ifovRad, 1e-8, 1e-3, "payload.ifovRad");
+  if (payload.apertureDiameterM !== undefined) inRange(payload.apertureDiameterM, 0.01, 50, "payload.apertureDiameterM");
+  if (payload.netdK !== undefined) inRange(payload.netdK, 0, 10, "payload.netdK");
+}
+
 export function validateSensor(sensor: Sensor): void {
   if (!sensor || typeof sensor !== "object" || Array.isArray(sensor)) throw new RangeError("sensor must be an object");
   validateLabel(sensor.id, 128, "sensor.id");
@@ -136,6 +146,7 @@ export function validateSensor(sensor: Sensor): void {
       throw new RangeError("sensor geometry shape must be cone, rectangular or axeBlade");
   }
   validatePointing(sensor.pointing);
+  if (sensor.payload !== undefined) validatePayload(sensor.payload);
   const slew = sensor.slew;
   if (slew !== undefined) {
     if (!Array.isArray(slew)) throw new RangeError("sensor.slew must be an array");

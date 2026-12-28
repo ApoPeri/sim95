@@ -1,7 +1,8 @@
 // Runs imaging jobs on a small pool of workers, so the globe keeps moving while an image renders.
 import { getEarthOrientationModel } from "../../core/frames/frames.ts";
 import type { NeiImage, NeiRenderOptions } from "../../core/imaging/nei.ts";
-import { opticalHeight, type OpticalImage, type OpticalRenderOptions } from "../../core/imaging/optical.ts";
+import { thermalHeight, type ThermalImage, type ThermalRenderOptions } from "../../core/imaging/thermal.ts";
+import { opticalHeight, type OpticalImage, type OpticalPatch, type OpticalRenderOptions } from "../../core/imaging/optical.ts";
 import type { SpaceLook } from "../../core/imaging/space-view.ts";
 import type { SarImage, SarShare } from "../../core/imaging/sar.ts";
 import { NO_MAP_DATA } from "./imaging-protocol.ts";
@@ -26,6 +27,9 @@ export function rowBands(rows: number, bands: number): { start: number; end: num
 
 interface Slot { readonly worker: Worker; sceneKey: string | null; groundKey: string | null }
 
+const patchOf = ({ seed, cells, sizeM }: SceneSource): OpticalPatch => ({ seed, cells, sizeM, cellM: sizeM / cells });
+
+export interface ThermalClipFrame { readonly source: SceneSource; readonly options: ThermalRenderOptions }
 export interface ClipFrame { readonly source: SceneSource; readonly options: OpticalRenderOptions }
 
 export class ImagingClient {
@@ -68,16 +72,26 @@ export class ImagingClient {
     try { await this.post(slot, { kind: "scene", source: known || !ground ? rest : source }); } catch (error) { slot.sceneKey = slot.groundKey = null; throw error; }
   }
 
-  async optical(source: SceneSource, options: OpticalRenderOptions, stretch: "linear" | "auto" = "auto"): Promise<ShownOptical> {
-    const { seed, cells, sizeM } = source, patch = { seed, cells, sizeM, cellM: sizeM / cells };
-    const bands = rowBands(opticalHeight(patch, options), this.size * BANDS_PER_WORKER), parts: Float32Array[] = [];
+  /** A picture's rows, made in bands by all the workers, in order. */
+  private async inBands<T>(source: SceneSource, rows: number, make: (slot: Slot, from: number, to: number) => Promise<T>): Promise<T[]> {
+    const bands = rowBands(rows, this.size * BANDS_PER_WORKER), parts: T[] = [];
     let next = 0;
     await Promise.all(Array.from({ length: this.size }, async (_, index) => {
       const slot = this.slot(index);
       await this.load(slot, source);
-      for (let at = next++; at < bands.length; at = next++) parts[at] = await this.post(slot, { kind: "opticalPart", sceneKey: source.key, options, from: bands[at]!.start, to: bands[at]!.end });
+      for (let at = next++; at < bands.length; at = next++) parts[at] = await make(slot, bands[at]!.start, bands[at]!.end);
     }));
+    return parts;
+  }
+
+  async optical(source: SceneSource, options: OpticalRenderOptions, stretch: "linear" | "auto" = "auto"): Promise<ShownOptical> {
+    const patch = patchOf(source), parts = await this.inBands(source, opticalHeight(patch, options), (slot, from, to) => this.post(slot, { kind: "opticalPart", sceneKey: source.key, options, from, to }));
     return this.post(this.slot(0), { kind: "opticalExpose", patch, options, parts, stretch }, parts.map(part => part.buffer as ArrayBuffer));
+  }
+
+  async thermal(source: SceneSource, options: ThermalRenderOptions): Promise<ThermalImage> {
+    const patch = patchOf(source), parts = await this.inBands(source, thermalHeight(patch, options), (slot, from, to) => this.post(slot, { kind: "thermalPart", sceneKey: source.key, options, from, to }));
+    return this.post(this.slot(0), { kind: "thermalExpose", patch, options, parts }, parts.map(({ data }) => data.buffer as ArrayBuffer));
   }
 
   async sar(source: SceneSource, job: SarJob): Promise<SarImage> {
@@ -100,6 +114,16 @@ export class ImagingClient {
       signal.throwIfAborted();
       await this.load(slot, source);
       onFrame(index, await this.post(slot, { kind: "opticalFrame", sceneKey: source.key, options }));
+    });
+  }
+
+  /** The same for the infrared. */
+  async thermalClip(count: number, frame: (index: number) => Promise<ThermalClipFrame>, onFrame: (index: number, image: ThermalImage) => void, signal: AbortSignal): Promise<void> {
+    await this.each(count, signal, async (slot, index) => {
+      const { source, options } = await frame(index);
+      signal.throwIfAborted();
+      await this.load(slot, source);
+      onFrame(index, await this.post(slot, { kind: "thermalFrame", sceneKey: source.key, options }));
     });
   }
 
@@ -139,6 +163,11 @@ export class ImagingClient {
   liveOptical(lane: number, source: SceneSource, options: OpticalRenderOptions): Promise<OpticalImage> {
     this.serves[lane % this.size] = { key: source.key, atMs: performance.now() };
     return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveOptical", source: sent, options })));
+  }
+
+  liveThermal(lane: number, source: SceneSource, options: ThermalRenderOptions): Promise<ThermalImage> {
+    this.serves[lane % this.size] = { key: source.key, atMs: performance.now() };
+    return this.live(lane, slot => this.withGround(source, slot, sent => this.post(slot, { kind: "liveThermal", source: sent, options })));
   }
 
   /** The scene each worker is for: that of its own live view, or of one that it helps. */

@@ -4,7 +4,7 @@ import type { Mission, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
 import {
   directionFromElevationAzimuth, ecefToLocal, elevationAzimuth, illuminatorsAt, localFrame, missionPlatform, normalize3,
-  HEIGHT_BLOCK_CELLS, naturalGround, shadowTracer, stepsInBlock, surfaceBlockMax, surfaceNormals,
+  naturalGround, shadowTracer, surfaceNormals, viewTracer,
 } from "./geometry.ts";
 import { waterField } from "./ocean.ts";
 import type { GroundElevation } from "./ground-map.ts";
@@ -283,13 +283,13 @@ const SKY_DIRECTIONS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, 
 const SKY_REACH_M = 40;
 
 /** Values not worked out yet are −1. */
-function skyViewStore(scene: SyntheticScene): Float32Array {
+export function skyViewStore(scene: SyntheticScene): Float32Array {
   let store = skyViewCache.get(scene);
   if (!store) { store = new Float32Array(scene.cells * scene.cells).fill(-1); skyViewCache.set(scene, store); }
   return store;
 }
 
-function skyViewAt(scene: SyntheticScene, store: Float32Array, index: number): number {
+export function skyViewAt(scene: SyntheticScene, store: Float32Array, index: number): number {
   const known = store[index]!;
   if (known >= 0) return known;
   const n = scene.cells, h = scene.surfaceM, cell = scene.cellM;
@@ -368,7 +368,7 @@ export function cloudThreshold(cover: number, seed: number): number {
   return samples[Math.min(samples.length - 1, Math.floor((1 - cover) * samples.length))]!;
 }
 
-function cloudDensity(eastM: number, northM: number, threshold: number, seed: number): number {
+export function cloudDensity(eastM: number, northM: number, threshold: number, seed: number): number {
   if (threshold === Infinity) return 0;
   if (threshold === -Infinity) return 1;
   const value = fbm(eastM, northM, 900, seed, 5);
@@ -410,7 +410,7 @@ export function gaussianSource(seed: number, skip = 0): () => number {
 let gaussianDraws: Float32Array | null = null;
 
 /** 65,536 normal draws to pick from: image noise needs millions, and Box–Muller for each is slow. */
-function gaussianTable(): Float32Array {
+export function gaussianTable(): Float32Array {
   if (!gaussianDraws) { const source = gaussianSource(12345); gaussianDraws = Float32Array.from({ length: 65536 }, source); }
   return gaussianDraws;
 }
@@ -594,7 +594,7 @@ export const SKYGLOW = 0.16;
 
 const normalsKept = new WeakMap<Float32Array, Float32Array>();
 /** `surfaceNormals`, kept for a scene's next rows. */
-function normalsOf(scene: SyntheticScene): Float32Array {
+export function normalsOf(scene: SyntheticScene): Float32Array {
   let normals = normalsKept.get(scene.surfaceM);
   if (!normals) normalsKept.set(scene.surfaceM, normals = surfaceNormals(scene));
   return normals;
@@ -609,9 +609,8 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
   const framed = options.frame !== undefined, { columns, rows, stepM } = opticalRaster(scene, options);
   const { atmosphere, view, sun, moon, seed, air } = prepare(scene, options);
   const shadows = options.shadows ?? true;
-  const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2, surface = scene.surfaceM;
+  const n = scene.cells, cell = scene.cellM, half = scene.sizeM / 2;
   const normals = normalsOf(scene), skyStore = skyViewStore(scene);
-  const blocks = surfaceBlockMax(scene), blockSide = Math.ceil(n / HEIGHT_BLOCK_CELLS);
   const threshold = cloudThreshold(atmosphere.cloudCover, seed + 50);
   const never = () => false, sunBlocked = shadows ? shadowTracer(scene, sun) : never, moonBlocked = shadows && moon ? shadowTracer(scene, moon) : never;
   const cloudSeed = seed + 50, [anchorE, anchorN] = scene.anchorM ?? [0, 0];
@@ -624,12 +623,7 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
 
   // Ground radiance at scene resolution, from parallel view rays through each cell.
   const kx = view[0] / view[2], ky = view[1] / view[2];
-  const horizontalPerMetre = Math.hypot(kx, ky);
-  const reference = scene.meanTerrainM, margin = options.marginCells ?? 0;
-  const dz = horizontalPerMetre > 1e-6 ? Math.min(cell * 0.5 / horizontalPerMetre, 1) : 0;
-  // One step down the view ray, in cells.
-  const stepX = -dz * kx / cell, stepY = -dz * ky / cell;
-  const wallStepM = 1.5 * cell;
+  const margin = options.marginCells ?? 0, trace = viewTracer(scene, view, framed);
   const out = new Float32Array((rowEnd - rowStart) * columns * 3);
   const [rightE, rightN] = framedGround(options.sensorLocalM, stepM, 0), [upE, upN] = framedGround(options.sensorLocalM, 0, stepM);
   const upStepM = Math.min(stepM / Math.max(0.2, Math.sqrt(1 - view[2] ** 2)), 50);
@@ -645,43 +639,7 @@ export function renderOpticalRows(scene: SyntheticScene, options: OpticalRenderO
       const x = framed ? right * rightE + above * upE : (ix + margin + 0.5) * cell - half, y = framed ? right * rightN + above * upN : (iy + margin + 0.5) * cell - half;
       // March down the view ray from above the tallest object to the first surface hit.
       const under = framed ? clamp((y + half) / cell) * n + clamp((x + half) / cell) : (iy + margin) * n + ix + margin;
-      let hitIndex = under, hitE = x, hitN = y, hitZ = surface[hitIndex]!;
-      let wallEast = 0, wallNorth = 0;
-      if (dz > 0) {
-        const top = scene.maxSurfaceM + 0.01;
-        const x0 = (framed ? (x + half) / cell : ix + margin + 0.5) + (top - reference) * kx / cell, y0 = (framed ? (y + half) / cell : iy + margin + 0.5) + (top - reference) * ky / cell;
-        // A slanting ray may start far outside the scene, over ground with nothing on it.
-        let first = 0;
-        if (framed) {
-          const enter = (from: number, step: number) => step > 0 ? -from / step : step < 0 ? (n - from) / step : 0;
-          first = Math.max(0, Math.min(Math.floor(Math.max(enter(x0, stepX), enter(y0, stepY))), Math.floor((top - reference) / dz)));
-        }
-        for (let k = first; k < 100_000; ) {
-          const z = top - k * dz, px = x0 + k * stepX, py = y0 + k * stepY;
-          if (px >= 0 && py >= 0 && px < n && py < n) {
-            // Skip air above everything in this block.
-            const bx = Math.floor(px / HEIGHT_BLOCK_CELLS), by = Math.floor(py / HEIGHT_BLOCK_CELLS);
-            const clear = Math.ceil((z - blocks[by * blockSide + bx]!) / dz);
-            if (clear > 1) { k += Math.max(1, Math.min(clear, stepsInBlock(px, bx, stepX), stepsInBlock(py, by, stepY))); continue; }
-          }
-          const index = clamp(py) * n + clamp(px), height = framed && (px < 0 || py < 0 || px >= n || py >= n) ? scene.terrainM[index]! : surface[index]!;
-          if (height >= z) {
-            hitIndex = index; hitE = px * cell - half; hitN = py * cell - half; hitZ = height;
-            if (k > 0) {
-              const previousX = clamp(px - stepX), previousY = clamp(py - stepY), previousIndex = previousY * n + previousX;
-              // Entered the cell through its side: a wall facing the sensor. Gentle terrain steps are not walls.
-              if (index !== previousIndex && height > z + dz && height - surface[previousIndex]! > wallStepM && !naturalGround(scene, index)) {
-                hitZ = z;
-                const dxCells = previousX - index % n, dyCells = previousY - Math.floor(index / n);
-                if (dxCells !== 0 && (dyCells === 0 || Math.abs(kx) >= Math.abs(ky))) wallEast = Math.sign(dxCells);
-                else wallNorth = Math.sign(dyCells);
-              }
-            }
-            break;
-          }
-          k += 1;
-        }
-      }
+      const { index: hitIndex, eastM: hitE, northM: hitN, heightM: hitZ, wallEast, wallNorth } = trace(framed ? (x + half) / cell : ix + margin + 0.5, framed ? (y + half) / cell : iy + margin + 0.5, x, y, under);
       const wall = wallEast !== 0 || wallNorth !== 0;
       const material = scene.material[hitIndex]!, isWater = material === MATERIAL.water && !wall;
       let nx: number, ny: number, nz: number, glass = 0, painted = false, alongM = 0, side = 0;
@@ -846,14 +804,14 @@ export function renderOptical(scene: SyntheticScene, options: OpticalRenderOptio
 }
 
 /** The sensor's own pixels over the samples of a scene: how many, and which samples each lies between. */
-function pixelsOver(scene: OpticalPatch, options: OpticalRenderOptions, { sensor, view, rangeM }: Pick<ReturnType<typeof prepare>, "sensor" | "view" | "rangeM">) {
+export function pixelsOver(scene: OpticalPatch, options: OpticalRenderOptions, { sensor, view, rangeM }: { readonly sensor: Pick<OpticalSensor, "ifovRad" | "apertureDiameterM">; readonly view: Vector3; readonly rangeM: number }, bandsUm: readonly number[] = BAND_UM) {
   const framed = options.frame !== undefined, { columns, rows, stepM: cell } = opticalRaster(scene, options), widthM = columns * cell, heightM = rows * cell;
   // Its ground sample distance (row 0 = north, or the far edge).
   const gsdM = rangeM * sensor.ifovRad / Math.sqrt(view[2]);
   const side = Math.max(16, Math.min(options.maxPixels ?? 1024, Math.round(widthM / (framed ? rangeM * sensor.ifovRad : gsdM))));
   const pixelM = widthM / side, high = framed ? Math.max(1, Math.round(heightM / pixelM)) : side, sub = Math.max(1, Math.ceil(pixelM / cell));
   const metres = (at: number) => (Math.floor(at / sub) + (at % sub + 0.5) / sub) * pixelM;
-  const blurs = BAND_UM.map(um => gaussianKernel(Math.hypot(0.45 * um * 1e-6 / sensor.apertureDiameterM * rangeM / pixelM, 0.35)));
+  const blurs = bandsUm.map(um => gaussianKernel(Math.hypot(0.45 * um * 1e-6 / sensor.apertureDiameterM * rangeM / pixelM, 0.35)));
   return {
     columns, rows, gsdM, side, high, pixelM, sub, blurs, across: between(side * sub, columns, at => metres(at) / cell - 0.5), down: between(high * sub, rows, at => (heightM - metres(at)) / cell - 0.5),
     /** Rows beside a row that blur into it. */
@@ -873,7 +831,7 @@ export function opticalPart(scene: SyntheticScene, options: OpticalRenderOptions
 }
 
 /** Rows `first` up to `last` of a picture, from the scene's rows from `low` on. */
-function sampled({ columns, side, sub, across, down, blurs }: ReturnType<typeof pixelsOver>, sceneRadiance: Float32Array, low: number, first: number, last: number): Float32Array {
+export function sampled({ columns, side, sub, across, down, blurs }: ReturnType<typeof pixelsOver>, sceneRadiance: Float32Array, low: number, first: number, last: number): Float32Array {
   const radiance = new Float32Array(side * (last - first) * 3), share = sub * sub;
   for (let row = first; row < last; row += 1) {
     for (let col = 0, out = (row - first) * side * 3; col < side; col += 1, out += 3) {

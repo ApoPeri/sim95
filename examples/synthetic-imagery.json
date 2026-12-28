@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "name": "Synthetic imagery: optical and multistatic SAR",
+  "name": "Synthetic imagery: optical, infrared and multistatic SAR",
   "epochUnixS": 1796428800,
   "groups": [],
   "satellites": [
@@ -79,6 +79,60 @@
       "sensors": [],
       "role": "Passive SAR receiver",
       "notes": "Orbit plane 1.6° east of SAR-Tx: a cross-track baseline of about 180 km, so a wider bistatic angle and different layover."
+    },
+    {
+      "id": "ir-1",
+      "name": "IR-1",
+      "color": "#ff9ad5",
+      "groupId": null,
+      "orbit": {
+        "semiMajorAxisM": 6898137,
+        "eccentricity": 0.0001,
+        "inclinationRad": 1.7008233560684742,
+        "raanRad": 4.780572168056287,
+        "argumentOfPeriapsisRad": 0,
+        "meanAnomalyRad": 0,
+        "epochUnixS": 1796428800
+      },
+      "propagator": "j2",
+      "sensors": [
+        {
+          "id": "ir-1-lwir",
+          "name": "Longwave IR",
+          "payload": {
+            "type": "lwir",
+            "ifovRad": 0.00001,
+            "apertureDiameterM": 0.7,
+            "netdK": 0.05
+          },
+          "geometry": {
+            "shape": "cone",
+            "halfAngleRad": 0.008726646259971648
+          },
+          "pointing": {
+            "mode": "nadir"
+          }
+        },
+        {
+          "id": "ir-1-mwir",
+          "name": "Midwave IR",
+          "payload": {
+            "type": "mwir",
+            "ifovRad": 0.000007,
+            "apertureDiameterM": 0.5,
+            "netdK": 0.03
+          },
+          "geometry": {
+            "shape": "cone",
+            "halfAngleRad": 0.006108652381980153
+          },
+          "pointing": {
+            "mode": "nadir"
+          }
+        }
+      ],
+      "role": "Thermal infrared imager",
+      "notes": "520 km sun-synchronous, passing about 13:30 and 01:30 local time. A longwave camera (8–12 µm, 5 m pixels) and a sharper midwave one (3.7–4.8 µm, 3.5 m)."
     }
   ],
   "stations": [
@@ -119,10 +173,11 @@
   ],
   "movers": [],
   "study": {
-    "summary": "Satellites and ground targets for synthetic imagery. Open Analysis → Synthetic Imagery, pick a target and a satellite, use Next Pass, and render optical or SAR images at the clock time.",
+    "summary": "Satellites and ground targets for synthetic imagery. Open Analysis → Synthetic Imagery, pick a target and a satellite, use Next Pass, and render optical, infrared or SAR images at the clock time.",
     "objective": "Show how lighting changes an optical image and how receiver geometry changes a multistatic SAR image of the same scene.",
     "questions": [
       "How do shadow length, haze and noise change from noon to dusk for the optical imager?",
+      "What is warm by day and cool by night, and the other way round, in the infrared?",
       "How do resolution, layover and NESZ differ between the monostatic, along-track and cross-track receivers?",
       "What does combining the receivers incoherently or coherently do to speckle and resolution?"
     ],
@@ -135,6 +190,7 @@
     ],
     "tags": [
       "imaging",
+      "infrared",
       "SAR",
       "multistatic",
       "optical",

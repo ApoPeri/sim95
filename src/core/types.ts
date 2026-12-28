@@ -155,9 +155,27 @@ export interface SensorAdvanced {
   readonly custom: SensorCustomAdvanced;
 }
 
+/**
+ * What kind of instrument a sensor is: a colour camera, an imaging radar, or a thermal camera in the
+ * longwave (8–12 µm) or midwave (3.7–4.8 µm) infrared. Synthetic Imagery opens on that kind of picture.
+ */
+export type SensorPayloadType = "visible" | "sar" | "lwir" | "mwir";
+
+/** The instrument behind a sensor's field of view. What is left out takes the type's usual value. */
+export interface SensorPayload {
+  readonly type: SensorPayloadType;
+  /** Cameras: angle one detector sees, rad. Ground sample distance is about range × this. */
+  readonly ifovRad?: number;
+  /** Cameras: aperture diameter, m, which sets the diffraction blur. */
+  readonly apertureDiameterM?: number;
+  /** Infrared: noise-equivalent temperature difference at 300 K, K. */
+  readonly netdK?: number;
+}
+
 export interface Sensor extends ExtensionFields {
   readonly id: string;
   readonly name: string;
+  readonly payload?: SensorPayload;
   readonly geometry: SensorGeometry;
   readonly pointing: SensorPointing;
   readonly slew?: readonly SlewStep[];
