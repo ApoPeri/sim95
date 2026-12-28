@@ -571,6 +571,8 @@ function fileMission(mission: Mission): Mission {
   return mission.activeCase ? { ...base, activeCase: mission.activeCase } : base;
 }
 const unsaved = (): boolean => !sameValue(store.mission, savedMission);
+// Closing or reloading the tab asks first, as New and Open do. An embedded view has nothing to lose.
+window.addEventListener("beforeunload", event => { if (!document.body.classList.contains("embed") && unsaved()) event.preventDefault(); }, { signal: events.signal });
 /** Downloads the scenario in a file named after it. */
 function save(): void {
   const filename = `${store.mission.name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "scenario"}.json`;

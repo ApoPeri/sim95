@@ -85,7 +85,7 @@ export function initSatelliteMenu(context: ClassicContext, getViewer: () => Orbi
   colorInput.addEventListener("change", () => {
     try {
       const asset = satellite();
-      replace({ ...asset, color: colorInput.value }, `${asset.name} colour set to ${colorInput.value}`);
+      replace({ ...asset, color: colorInput.value }, `${asset.name} color set to ${colorInput.value}`);
     } catch (error) { context.report(error instanceof Error ? error.message : String(error)); }
   }, options);
 

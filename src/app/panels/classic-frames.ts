@@ -153,7 +153,7 @@ export function initClassicFrames(context: ClassicContext, onFramesChanged: (mes
     const free = satellites.length - tleCount - lunarCount;
     const parts = [`${free} satellite${free === 1 ? "" : "s"}`];
     if (tleCount) parts.push(`${tleCount} TLE on SGP4`);
-    if (lunarCount) parts.push(`${lunarCount} Moon-centred on numerical`);
+    if (lunarCount) parts.push(`${lunarCount} Moon-centered on numerical`);
     propagatorNote.textContent = parts.join(" · ");
   };
   const summaryText = overlay.querySelector<HTMLElement>("#frames-summary")!;

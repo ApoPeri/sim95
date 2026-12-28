@@ -36,7 +36,8 @@ test("first launch is non-blocking and the dismissed guide can be reopened from 
   await expect(page.locator("#getting-started")).toBeHidden();
   await page.locator('[data-menu="help"]').click();
   await page.locator('[data-action="getting-started"]').click();
-  await page.locator('#getting-started [data-action="frames-settings"]').click();
+  await page.locator('[data-menu="view"]').click();
+  await page.locator('[data-menu="view"] [data-action="frames-settings"]').click();
   await expect(modal).toBeVisible();
   await expect(modal).toContainText("Frames & Propagator");
   await page.locator("#frames-modal-remember").check();
@@ -51,7 +52,8 @@ test("first launch is non-blocking and the dismissed guide can be reopened from 
 test("accepting downloads the EOP table, switches to GCRF/ITRF and reuses the cached table", async ({ page }) => {
   const requests = await serveEop(page);
   await page.goto("/");
-  await page.locator('#getting-started [data-action="frames-settings"]').click();
+  await page.locator('[data-menu="view"]').click();
+  await page.locator('[data-menu="view"] [data-action="frames-settings"]').click();
   await page.locator("#frames-modal-remember").check();
   await page.locator("#frames-advanced").check();
   await page.locator("#frames-apply").click();
@@ -78,7 +80,8 @@ test("accepting downloads the EOP table, switches to GCRF/ITRF and reuses the ca
 test("a failed download keeps the simplified frames and explains why", async ({ page }) => {
   await page.route(EOP_URL, route => route.abort("internetdisconnected"));
   await page.goto("/");
-  await page.locator('#getting-started [data-action="frames-settings"]').click();
+  await page.locator('[data-menu="view"]').click();
+  await page.locator('[data-menu="view"] [data-action="frames-settings"]').click();
   await page.locator("#frames-advanced").check();
   await page.locator("#frames-apply").click();
   await expect(page.locator("#frames-modal-status")).toContainText("Could not load the tables");
@@ -89,7 +92,8 @@ test("a failed download keeps the simplified frames and explains why", async ({ 
 test("the same dialog switches every orbit-propagated satellite's propagator", async ({ page }) => {
   await serveEop(page);
   await page.goto("/");
-  await page.locator('#getting-started [data-action="frames-settings"]').click();
+  await page.locator('[data-menu="view"]').click();
+  await page.locator('[data-menu="view"] [data-action="frames-settings"]').click();
   // The propagator is under the expandable current selection.
   await page.locator("#frames-details summary").click();
   const select = page.locator("#frames-propagator");
@@ -108,7 +112,8 @@ test("the same dialog switches every orbit-propagated satellite's propagator", a
 test("Simple and Advanced each pick a propagator, which applies to the mission", async ({ page }) => {
   await serveEop(page);
   await page.goto("/");
-  await page.locator('#getting-started [data-action="frames-settings"]').click();
+  await page.locator('[data-menu="view"]').click();
+  await page.locator('[data-menu="view"] [data-action="frames-settings"]').click();
   await page.locator("#frames-details summary").click();
   const select = page.locator("#frames-propagator");
   await expect(select).toHaveValue("j2");

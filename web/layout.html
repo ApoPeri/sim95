@@ -150,10 +150,6 @@
         justify-content: center;
         cursor: pointer;
       }
-      .toolbar-btn.paused {
-        background: #ff0000;
-        color: white;
-      }
       .toolbar-btn.active {
         border-color: var(--win95-darker) var(--win95-light) var(--win95-light)
           var(--win95-darker);
@@ -255,7 +251,7 @@
       }
       .toolbar-popover {
         position: absolute;
-        top: calc(100% + 2px);
+        top: 100%;
         left: 0;
         z-index: 1000;
         min-width: 170px;
@@ -1012,10 +1008,12 @@
         box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.3);
         z-index: 1000;
         display: none;
-        min-width: 120px;
+        min-width: 160px;
       }
       .context-menu-item {
-        padding: 4px 16px 4px 8px;
+        position: relative;
+        padding: 4px 24px;
+        white-space: nowrap;
         cursor: pointer;
       }
       .context-menu-item:hover {
@@ -1274,24 +1272,24 @@
           View
           <div class="menu-dropdown">
             <div class="menu-dropdown-item" data-action="view-eci" data-advanced>
-              ☐ ECI Axes
+              ECI Axes
             </div>
             <div class="menu-dropdown-item" data-action="view-ecef" data-advanced>
-              ☐ ECEF Axes
+              ECEF Axes
             </div>
             <div class="menu-dropdown-separator" data-advanced></div>
             <div class="menu-dropdown-item" data-action="view-moon">
-              ☑ Moon
+              Moon
             </div>
             <div class="menu-dropdown-item" data-action="view-lagrange" data-advanced>
-              ☐ Lagrange Points
+              Lagrange Points
             </div>
             <div class="menu-dropdown-item" data-action="view-em-rotating" data-advanced>
-              ☐ Rotating Earth–Moon Frame
+              Rotating Earth–Moon Frame
             </div>
             <div class="menu-dropdown-separator"></div>
             <div class="menu-dropdown-item" data-action="view-trails">
-              ☑ Trails
+              Trails
             </div>
             <div class="menu-dropdown-separator"></div>
             <div class="menu-dropdown-item" data-action="view-reset">
@@ -1311,7 +1309,7 @@
             <div class="menu-dropdown-item" data-action="start-screensaver">Start Screensaver</div>
             <div class="menu-dropdown-separator" data-advanced></div>
             <div class="menu-dropdown-item" data-action="frames-settings" data-advanced>
-              Frames &amp; Propagator…
+              Frames &amp; Propagator...
             </div>
           </div>
         </div>
@@ -1374,23 +1372,9 @@
           id="btn-add-constellation"
           title="Add Constellation"
         >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-          >
-            <circle cx="12" cy="12" r="3" />
-            <line x1="12" y1="2" x2="12" y2="6" />
-            <line x1="12" y1="18" x2="12" y2="22" />
-            <line x1="4.22" y1="4.22" x2="7.05" y2="7.05" />
-            <line x1="16.95" y1="16.95" x2="19.78" y2="19.78" />
-            <line x1="2" y1="12" x2="6" y2="12" />
-            <line x1="18" y1="12" x2="22" y2="12" />
-            <line x1="4.22" y1="19.78" x2="7.05" y2="16.95" />
-            <line x1="16.95" y1="7.05" x2="19.78" y2="4.22" />
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-dasharray="2 1.5" />
+            <g fill="currentColor" stroke="#000" stroke-width=".6"><circle cx="8" cy="2.5" r="1.8" /><circle cx="12.8" cy="10.8" r="1.8" /><circle cx="3.2" cy="10.8" r="1.8" /></g>
           </svg>
         </div>
         <div
@@ -1480,8 +1464,8 @@
           </svg>
         </div>
         <div class="toolbar-btn" id="btn-reset" title="Back to start">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-            <rect x="6" y="6" width="12" height="12" />
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M3 3h2v10H3zM13 3v10h-1v-1h-1v-1H9v-1H8V9H6V7h2V6h1V5h2V4h1V3z" />
           </svg>
         </div>
         <div class="toolbar-separator"></div>
@@ -1490,7 +1474,7 @@
         </div>
         <span
           id="speed-display"
-          style="min-width: 50px; text-align: center; font-size: 10px"
+          style="min-width: 50px; text-align: center; font-size: 11px"
           >10x</span
         >
         <div class="toolbar-btn" id="btn-speed-up" title="Faster (×10)">
@@ -1613,13 +1597,10 @@
           <button type="button" class="toolbar-text-btn" id="btn-level-simple" data-action="level-simple" aria-pressed="true">Simple</button>
           <button type="button" class="toolbar-text-btn" id="btn-level-advanced" data-action="level-advanced" aria-pressed="false">Advanced</button>
         </div>
-        <div class="toolbar-btn" id="btn-tutorial" title="Guided tour">
-          <img
-            src="textures/earthy-256.webp"
-            alt="Tutorial"
-            style="width: 16px; height: 16px; image-rendering: auto"
-          />
-        </div>
+        <button type="button" class="toolbar-text-btn" id="btn-tutorial" title="Guided tour">
+          <img src="textures/earthy-256.webp" alt="" width="16" height="16" style="image-rendering: auto" />
+          Tour
+        </button>
       </div>
       <div id="tour-overlay" class="tour-overlay">
         <div class="tour-backdrop"></div>
@@ -1645,13 +1626,13 @@
             </div>
             <div class="start-content">
               <img src="textures/earthy-256.webp" width="32" height="32" alt="" />
-              Drag to rotate, scroll to zoom. Right-click for actions.
+              <span class="hint-mouse">Drag to rotate, scroll to zoom. Right-click for actions.</span>
+              <span class="hint-touch">Drag to rotate, pinch to zoom.</span>
               <button class="btn" id="start-tour">Guided tour</button>
               <b>Try a mission:</b>
               <button class="btn" data-action="start:free-return.json">Lunar free return</button>
               <button class="btn" data-action="start:leo-imaging-passes.json">LEO imaging passes</button>
               <button class="btn" data-action="start:synthetic-imagery.json">Satellite pictures</button>
-              <button class="btn" data-action="frames-settings" data-advanced>Frames &amp; Propagator...</button>
             </div>
           </section>
           <section id="story" aria-label="About this demo" hidden>
@@ -1738,15 +1719,15 @@
                   <legend>Orbital Elements</legend>
                   <div class="orbit-pairs">
                   <div class="form-group">
-                    <label for="prop-sma" title="Semi-major axis: half the long axis of the orbit, measured from the body's center, not its surface.">SMA (km):</label
+                    <label for="prop-sma" title="Semi-major axis: half the long axis of the orbit, measured from the body's center, not its surface.">Semi-major axis (km):</label
                     ><input type="number" id="prop-sma" step="1" />
                   </div>
                   <div class="form-group">
-                    <label for="prop-ecc" title="Eccentricity: 0 is circular. Elliptical orbits require a value below 1.">Ecc:</label
+                    <label for="prop-ecc" title="Eccentricity: 0 is circular. Elliptical orbits require a value below 1.">Eccentricity:</label
                     ><input type="number" id="prop-ecc" step="0.001" />
                   </div>
                   <div class="form-group">
-                    <label for="prop-inc" title="Inclination: angle of the orbital plane to the equator. 90 degrees is polar.">Inc (deg):</label
+                    <label for="prop-inc" title="Inclination: angle of the orbital plane to the equator. 90 degrees is polar.">Inclination (deg):</label
                     ><input type="number" id="prop-inc" step="0.1" min="0" max="180" />
                   </div>
                   <div class="form-group">
@@ -1754,11 +1735,11 @@
                     ><input type="number" id="prop-raan" step="0.1" />
                   </div>
                   <div class="form-group">
-                    <label for="prop-argp" title="Argument of periapsis: angle from the ascending node to the closest approach.">AoP (deg):</label
+                    <label for="prop-argp" title="Argument of periapsis: angle from the ascending node to the closest approach.">Arg. of periapsis (deg):</label
                     ><input type="number" id="prop-argp" step="0.1" />
                   </div>
                   <div class="form-group">
-                    <label for="prop-ma" title="Mean anomaly: orbital phase at the epoch, measured from periapsis.">MA (deg):</label
+                    <label for="prop-ma" title="Mean anomaly: orbital phase at the epoch, measured from periapsis.">Mean anomaly (deg):</label
                     ><input type="number" id="prop-ma" step="0.1" />
                   </div>
                   </div>
@@ -1769,7 +1750,7 @@
                       type="datetime-local"
                       id="prop-epoch"
                       step="1"
-                      style="width: 100%; font-size: 10px"
+                      style="width: 100%; font-size: 11px"
                     />
                   </div>
                   <div class="form-group" data-advanced>
@@ -1815,7 +1796,7 @@
                     </div>
                     <div class="form-group">
                       <label>Forces:</label
-                      ><span style="display: flex; flex-wrap: wrap; gap: 0 6px; font-size: 10px"
+                      ><span style="display: flex; flex-wrap: wrap; gap: 0 6px; font-size: 11px"
                         ><label title="Solar point-mass gravity"><input type="checkbox" id="prop-fm-sun" />Sun</label
                         ><label title="Lunar point-mass gravity"><input type="checkbox" id="prop-fm-moon" />Moon</label
                         ><label title="Harris-Priester atmospheric drag"><input type="checkbox" id="prop-fm-drag" />Drag</label
@@ -2085,11 +2066,11 @@
                     </select>
                   </div>
                   <div class="form-group">
-                    <label for="prop-lat">Lat (deg):</label
+                    <label for="prop-lat">Latitude (deg):</label
                     ><input type="number" id="prop-lat" step="0.01" />
                   </div>
                   <div class="form-group">
-                    <label for="prop-lon">Lon (deg):</label
+                    <label for="prop-lon">Longitude (deg):</label
                     ><input type="number" id="prop-lon" step="0.01" />
                   </div>
                 </fieldset>
@@ -2392,7 +2373,7 @@
                           background: white;
                           border: 1px inset;
                           padding: 4px;
-                          font-size: 10px;
+                          font-size: 11px;
                           margin-bottom: 4px;
                         "
                       >
@@ -2445,7 +2426,7 @@
                       />
                       From focal length and pixels
                     </label>
-                    <div style="font-size: 9px; color: #555; margin-top: 2px">
+                    <div style="font-size: 11px; color: #555; margin-top: 2px">
                       Otherwise diffraction-limited.
                     </div>
                   </div>
@@ -2578,7 +2559,7 @@
                           type="button"
                           class="btn"
                           id="prop-sensor-adv-gsd-fit"
-                          style="font-size: 9px; padding: 1px 6px"
+                          style="font-size: 11px; padding: 1px 6px"
                           title="Set Min/Max from current footprint data"
                         >
                           Fit
@@ -2600,7 +2581,7 @@
                         style="
                           display: flex;
                           justify-content: space-between;
-                          font-size: 9px;
+                          font-size: 11px;
                           color: #555;
                           margin-top: 2px;
                         "
@@ -2783,7 +2764,7 @@
                           type="button"
                           class="btn"
                           id="prop-sensor-adv-rf-fit"
-                          style="font-size: 9px; padding: 1px 6px"
+                          style="font-size: 11px; padding: 1px 6px"
                           title="Set Min/Max from current footprint data"
                         >
                           Fit
@@ -2805,17 +2786,17 @@
                         style="
                           display: flex;
                           justify-content: space-between;
-                          font-size: 9px;
+                          font-size: 11px;
                           color: #555;
                           margin-top: 2px;
                         "
                       ></div>
                     </div>
                     <fieldset style="margin-top: 4px">
-                      <legend style="font-size: 10px">Gain Pattern</legend>
+                      <legend style="font-size: 11px">Gain Pattern</legend>
                       <div
                         id="prop-sensor-adv-rf-gp-status"
-                        style="font-size: 10px; color: #444; margin-bottom: 4px"
+                        style="font-size: 11px; color: #444; margin-bottom: 4px"
                       >
                         Constant gain
                       </div>
@@ -2823,14 +2804,14 @@
                         type="file"
                         id="prop-sensor-adv-rf-gp-file" aria-label="Gain pattern file"
                         accept=".csv,.txt"
-                        style="width: 100%; font-size: 10px; margin-bottom: 4px"
+                        style="width: 100%; font-size: 11px; margin-bottom: 4px"
                       />
                       <div style="display: flex; gap: 4px">
                         <button
                           type="button"
                           class="btn"
                           id="prop-sensor-adv-rf-gp-template"
-                          style="flex: 1; font-size: 10px"
+                          style="flex: 1; font-size: 11px"
                         >
                           CSV Template
                         </button>
@@ -2838,7 +2819,7 @@
                           type="button"
                           class="btn"
                           id="prop-sensor-adv-rf-gp-clear"
-                          style="flex: 1; font-size: 10px"
+                          style="flex: 1; font-size: 11px"
                         >
                           Clear
                         </button>
@@ -2872,7 +2853,7 @@
                           type="button"
                           class="btn"
                           id="prop-sensor-adv-custom-vars"
-                          style="font-size: 10px; padding: 2px 8px"
+                          style="font-size: 11px; padding: 2px 8px"
                           
                         >
                           Variables
@@ -2987,7 +2968,7 @@ radialAccelMps2</textarea
                           type="button"
                           class="btn"
                           id="prop-sensor-adv-custom-fit"
-                          style="font-size: 9px; padding: 1px 6px"
+                          style="font-size: 11px; padding: 1px 6px"
                           title="Set Min/Max from current custom contour data"
                         >
                           Fit
@@ -3009,7 +2990,7 @@ radialAccelMps2</textarea
                         style="
                           display: flex;
                           justify-content: space-between;
-                          font-size: 9px;
+                          font-size: 11px;
                           color: #555;
                           margin-top: 2px;
                         "
@@ -3054,7 +3035,7 @@ radialAccelMps2</textarea
                     <button
                       class="btn"
                       id="btn-add-waypoint"
-                      style="font-size: 10px"
+                      style="font-size: 11px"
                     >Add Waypoint</button>
                   </div>
                 </fieldset>
@@ -3420,7 +3401,7 @@ radialAccelMps2</textarea
                     style="
                       max-height: 100px;
                       overflow-y: auto;
-                      font-size: 10px;
+                      font-size: 11px;
                       margin-top: 8px;
                     "
                   >
@@ -3463,7 +3444,7 @@ radialAccelMps2</textarea
                   <div
                     class="form-group"
                     id="net-metrics-analysis-note"
-                    style="font-size: 10px; color: #404040"
+                    style="font-size: 11px; color: #404040"
                   ></div>
                   <div class="form-group">
                     <label for="net-metrics-sf-source" id="net-metrics-endpoint-source-label"
@@ -3558,12 +3539,7 @@ radialAccelMps2</textarea
               <fieldset>
                 <legend>Active Links</legend>
                 <div
-                  style="
-                    margin-bottom: 4px;
-                    display: flex;
-                    gap: 8px;
-                    font-size: 10px;
-                  "
+                  class="check-row"
                 >
                   <label
                     ><input type="checkbox" id="links-show-isl" checked />
@@ -3598,12 +3574,7 @@ radialAccelMps2</textarea
                   "
                 >
                   <table
-                    style="
-                      width: 100%;
-                      border-collapse: collapse;
-                      font-size: 10px;
-                      font-family: &quot;Courier New&quot;, monospace;
-                    "
+                    class="link-table"
                     id="links-table"
                   >
                     <thead>
@@ -3658,27 +3629,27 @@ radialAccelMps2</textarea
                     <tbody id="links-table-body"></tbody>
                   </table>
                 </div>
-                <div style="margin-top: 4px; font-size: 10px" id="links-count">
+                <div style="margin-top: 4px; font-size: 11px" id="links-count">
                   0 active links
                 </div>
               </fieldset>
               <fieldset>
                 <legend>Manual Links</legend>
-                <div style="margin-bottom: 4px; font-size: 10px; color: #444">
+                <div style="margin-bottom: 4px; font-size: 11px; color: #444">
                   
                 </div>
                 <div class="form-group">
                   <label for="manual-link-from">From:</label
                   ><select
                     id="manual-link-from"
-                    style="width: 100%; font-size: 10px"
+                    style="width: 100%; font-size: 11px"
                   ></select>
                 </div>
                 <div class="form-group">
                   <label for="manual-link-to">To:</label
                   ><select
                     id="manual-link-to"
-                    style="width: 100%; font-size: 10px"
+                    style="width: 100%; font-size: 11px"
                   ></select>
                 </div>
                 <div class="form-group">
@@ -3690,14 +3661,14 @@ radialAccelMps2</textarea
                     style="width: 60px"
                   />
                 </div>
-                <div style="display: flex; gap: 4px">
+                <div class="btn-row">
                   <button class="btn" id="btn-add-manual-link" style="flex: 1">
                     Add Link
                   </button>
                   <button
                     class="btn"
                     id="btn-clear-manual-links"
-                    style="color: red"
+                    style="color: #a00000"
                   >
                     Clear All
                   </button>
@@ -3713,12 +3684,7 @@ radialAccelMps2</textarea
                   "
                 >
                   <table
-                    style="
-                      width: 100%;
-                      border-collapse: collapse;
-                      font-size: 10px;
-                      font-family: &quot;Courier New&quot;, monospace;
-                    "
+                    class="link-table"
                     id="manual-links-table"
                   >
                     <thead>
@@ -3767,11 +3733,10 @@ radialAccelMps2</textarea
                     id="analysis-output"
                     style="height: 80px; overflow: hidden; position: relative"
                   >No results yet.</div>
-                  <div style="text-align: center; margin-top: 2px">
+                  <div class="btn-row" id="results-actions">
                     <button
                       class="btn"
                       id="results-expand-btn"
-                      style="font-size: 9px; padding: 2px 8px"
                     >
                       Expand...
                     </button>
@@ -3816,7 +3781,7 @@ radialAccelMps2</textarea
                     data-role="target"
                   ></div>
                 </div>
-                <div style="display: flex; gap: 4px">
+                <div class="btn-row">
                   <button class="btn" id="btn-run-analysis" style="flex: 1">Find Contacts</button>
                   <button
                     class="btn"
@@ -3847,9 +3812,9 @@ radialAccelMps2</textarea
                     <option value="polygon">Polygon...</option>
                   </select>
                   </div>
-                  <div style="display: flex; gap: 4px; margin-top: 4px">
-                  <button type="button" data-action="coverage-draw-region" style="flex: 1">Draw Box</button>
-                  <button type="button" data-action="coverage-draw-polygon" style="flex: 1">Draw Polygon</button>
+                  <div class="btn-row">
+                  <button type="button" class="btn" data-action="coverage-draw-region">Draw Box</button>
+                  <button type="button" class="btn" data-action="coverage-draw-polygon">Draw Polygon</button>
                   </div>
                 </div>
                 <div style="display: flex; gap: 4px">
@@ -3990,18 +3955,16 @@ radialAccelMps2</textarea
                     <option value="ageOfData">Age of Data (Live)</option>
                   </select>
                 </div>
-                <div style="display: flex; gap: 4px; margin-top: 4px">
+                <div class="btn-row">
                   <button class="btn" id="btn-run-coverage" style="flex: 1">Run Coverage</button>
                   <button
                     class="btn"
                     id="btn-open-coverage-map"
-                    
-                    style="padding: 0 8px"
                   >
                     2D Map
                   </button>
                   <button
-                    class="btn"
+                    class="btn icon-btn"
                     id="btn-toggle-coverage"
                     title="Show or hide coverage"
                   >
@@ -4018,7 +3981,7 @@ radialAccelMps2</textarea
                     </svg>
                   </button>
                   <button
-                    class="btn"
+                    class="btn icon-btn"
                     id="btn-clear-coverage"
                     title="Clear coverage"
                   >
@@ -4075,7 +4038,7 @@ radialAccelMps2</textarea
               </fieldset>
               <fieldset>
                 <legend>Folds of Coverage</legend>
-                <div style="font-size: 11px; color: #999; margin-bottom: 4px">
+                <div style="font-size: 11px; color: #404040; margin-bottom: 4px">
                   Sensors covering each point now.
                 </div>
                 <button
@@ -4091,7 +4054,7 @@ radialAccelMps2</textarea
                     display: flex;
                     flex-wrap: wrap;
                     gap: 2px 8px;
-                    font-size: 10px;
+                    font-size: 11px;
                   "
                 >
                   <span
@@ -4417,7 +4380,7 @@ radialAccelMps2</textarea
                     style="width: 48px"
                     title="Length in orbits"
                     aria-label="ECI Trail (Inertial) length (orbits)"
-                  /><span style="font-size: 9px">orbits</span>
+                  /><span style="font-size: 11px">orbits</span>
                 </div>
                 <div class="form-group trail-kind-row" style="display: flex; align-items: center; gap: 4px">
                   <label style="flex: 1"
@@ -4433,7 +4396,7 @@ radialAccelMps2</textarea
                     style="width: 48px"
                     title="Length in orbits"
                     aria-label="ECEF Trail (Fixed) length (orbits)"
-                  /><span style="font-size: 9px">orbits</span>
+                  /><span style="font-size: 11px">orbits</span>
                 </div>
                 <div class="form-group trail-kind-row" style="display: flex; align-items: center; gap: 4px">
                   <label style="flex: 1"
@@ -4449,11 +4412,11 @@ radialAccelMps2</textarea
                     style="width: 48px"
                     title="Length in orbits"
                     aria-label="Ground Track length (orbits)"
-                  /><span style="font-size: 9px">orbits</span>
+                  /><span style="font-size: 11px">orbits</span>
                 </div>
                 <div class="form-group trail-kind-row" style="display: flex; align-items: center; gap: 4px" title="The path near the Moon as seen from the Moon: a captured spacecraft draws loops about it, not a wave along its orbit">
                   <label style="flex: 1"
-                    ><input type="checkbox" id="coord-show-moon-trail" /> Moon-centred Trail</label
+                    ><input type="checkbox" id="coord-show-moon-trail" /> Moon-centered Trail</label
                   >
                   <input
                     type="number"
@@ -4464,8 +4427,8 @@ radialAccelMps2</textarea
                     step="0.25"
                     style="width: 48px"
                     title="Length in orbits"
-                    aria-label="Moon-centred Trail length (orbits)"
-                  /><span style="font-size: 9px">orbits</span>
+                    aria-label="Moon-centered Trail length (orbits)"
+                  /><span style="font-size: 11px">orbits</span>
                 </div>
               </fieldset>
               <fieldset>
@@ -4474,7 +4437,7 @@ radialAccelMps2</textarea
                   <label for="pass-target">Ground Target:</label>
                   <select id="pass-target" style="width: 100%"></select>
                 </div>
-                <div style="font-size: 9px; color: #444; margin-bottom: 2px">
+                <div style="font-size: 11px; color: #444; margin-bottom: 2px">
                   Draws the trails checked above, or ground track.
                 </div>
                 <div style="display: flex; gap: 4px">
@@ -4496,12 +4459,12 @@ radialAccelMps2</textarea
                     <option value="all">All passes</option>
                   </select>
                 </div>
-                <div style="display: flex; gap: 4px; margin-top: 2px">
-                  <button class="btn" id="btn-pass-show" style="flex: 1; font-size: 9px; padding: 2px 4px">Find Passes</button>
-                  <button class="btn" id="btn-pass-clear" style="flex: 1; font-size: 9px; padding: 2px 4px">Clear</button>
-                  <button class="btn" id="btn-pass-csv" style="flex: 1; font-size: 9px; padding: 2px 4px">CSV...</button>
+                <div class="btn-row">
+                  <button class="btn" id="btn-pass-show">Find Passes</button>
+                  <button class="btn" id="btn-pass-clear">Clear</button>
+                  <button class="btn" id="btn-pass-csv">CSV...</button>
                 </div>
-                <div id="pass-status" role="status" style="margin-top: 2px; font-size: 9px; color: #444; white-space: pre-wrap"></div>
+                <div id="pass-status" role="status" style="margin-top: 2px; font-size: 11px; color: #444; white-space: pre-wrap"></div>
               </fieldset>
               <fieldset data-fold-default>
                 <legend>Relative Motion</legend>
@@ -4581,7 +4544,7 @@ radialAccelMps2</textarea
             </div>
             <div class="tab-page" id="tab-report">
               <div id="report-empty" class="report-empty">
-                No study in this scenario. See docs/studies.md to add one.
+                This scenario has no study. For one that does, open Canal watch 1 from the Scenarios menu.
               </div>
               <fieldset id="report-study-box" hidden>
                 <legend>Study</legend>
@@ -4622,7 +4585,7 @@ radialAccelMps2</textarea
               </fieldset>
               <fieldset>
                 <legend>View</legend>
-                <div class="report-actions">
+                <div class="btn-row">
                   <button class="btn" id="report-save-view" title="The file opens with this camera, speed, selection and layers">Save View</button>
                   <button class="btn" id="report-apply-view" >Restore View</button>
                 </div>
@@ -4639,7 +4602,7 @@ radialAccelMps2</textarea
               <button
                 class="btn"
                 id="camera-drawer-close"
-                style="padding: 1px 6px; font-size: 10px"
+                style="padding: 1px 6px; font-size: 11px"
               >
                 Hide
               </button>
@@ -4665,35 +4628,35 @@ radialAccelMps2</textarea
                 <button
                   class="btn"
                   id="btn-camera-capture"
-                  style="flex: 1; padding: 2px 4px; font-size: 9px"
+                  style="flex: 1; padding: 2px 4px; font-size: 11px"
                 >
                   Capture
                 </button>
                 <button
                   class="btn"
                   id="btn-camera-play"
-                  style="flex: 1; padding: 2px 4px; font-size: 9px"
+                  style="flex: 1; padding: 2px 4px; font-size: 11px"
                 >
                   Play
                 </button>
                 <button
                   class="btn"
                   id="btn-camera-stop"
-                  style="flex: 1; padding: 2px 4px; font-size: 9px"
+                  style="flex: 1; padding: 2px 4px; font-size: 11px"
                 >
                   Stop
                 </button>
                 <button
                   class="btn"
                   id="btn-camera-clear"
-                  style="flex: 1; padding: 2px 4px; font-size: 9px"
+                  style="flex: 1; padding: 2px 4px; font-size: 11px"
                 >
                   Clear
                 </button>
               </div>
               <div
                 id="camera-cinematic-status"
-                style="margin-top: 2px; font-size: 9px; color: #444"
+                style="margin-top: 2px; font-size: 11px; color: #444"
               >
                 
               </div>
@@ -4701,17 +4664,17 @@ radialAccelMps2</textarea
             <fieldset>
               <legend>Script</legend>
               <div style="display: flex; gap: 2px; flex-wrap: wrap">
-                <button class="btn" id="btn-cinematic-load" style="flex: 1; padding: 2px 4px; font-size: 9px">Load File...</button>
-                <button class="btn" id="btn-cinematic-paste" style="flex: 1; padding: 2px 4px; font-size: 9px">Paste...</button>
-                <button class="btn" id="btn-cinematic-stop" style="flex: 1; padding: 2px 4px; font-size: 9px" disabled>Stop</button>
-                <button class="btn" id="btn-cinematic-guide" style="flex: 1; padding: 2px 4px; font-size: 9px" title="Format guide, ready to give to an AI">Copy Guide</button>
+                <button class="btn" id="btn-cinematic-load" style="flex: 1; padding: 2px 4px; font-size: 11px">Load File...</button>
+                <button class="btn" id="btn-cinematic-paste" style="flex: 1; padding: 2px 4px; font-size: 11px">Paste...</button>
+                <button class="btn" id="btn-cinematic-stop" style="flex: 1; padding: 2px 4px; font-size: 11px" disabled>Stop</button>
+                <button class="btn" id="btn-cinematic-guide" style="flex: 1; padding: 2px 4px; font-size: 11px" title="Format guide, ready to give to an AI">Copy Guide</button>
               </div>
               <input type="file" id="cinematic-file" accept=".json,application/json" style="display: none" />
               <div id="cinematic-paste-area" style="display: none; margin-top: 4px">
                 <textarea id="cinematic-source" rows="6" spellcheck="false" style="width: 100%; box-sizing: border-box; font: 10px monospace" placeholder='{ "format": "sim95-cinematic", "version": 1, ... }'></textarea>
-                <button class="btn" id="btn-cinematic-run" style="width: 100%; margin-top: 2px; font-size: 9px">Play Script</button>
+                <button class="btn" id="btn-cinematic-run" style="width: 100%; margin-top: 2px; font-size: 11px">Play Script</button>
               </div>
-              <div id="cinematic-status" role="status" style="margin-top: 2px; font-size: 9px; color: #444; white-space: pre-wrap"></div>
+              <div id="cinematic-status" role="status" style="margin-top: 2px; font-size: 11px; color: #444; white-space: pre-wrap"></div>
             </fieldset>
             <div class="cinematic-options">
             <fieldset>
@@ -4729,11 +4692,11 @@ radialAccelMps2</textarea
               <div class="form-group">
                 <label title="Plays while ticked, and goes into recordings"><input type="checkbox" id="cinematic-music" /> Music</label>
               </div>
-              <div id="cinematic-look-status" role="status" style="font-size: 9px; color: #444"></div>
+              <div id="cinematic-look-status" role="status" style="font-size: 11px; color: #444"></div>
             </fieldset>
             <fieldset>
               <legend>Record Video</legend>
-              <div style="display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; align-items: center; font-size: 10px">
+              <div style="display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; align-items: center; font-size: 11px">
                 <label for="record-size">Size</label>
                 <select id="record-size">
                   <option value="1280x720">1280 × 720</option>
@@ -4749,8 +4712,8 @@ radialAccelMps2</textarea
                 <label for="record-length" title="A script that is playing is recorded whole, from its start">Length (s)</label>
                 <input type="number" id="record-length" value="10" min="0.5" max="600" step="0.5" style="width: 60px" />
               </div>
-              <button class="btn" id="btn-record-video" style="width: 100%; margin-top: 4px; padding: 2px 4px; font-size: 9px">Record...</button>
-              <div id="record-status" role="status" style="margin-top: 2px; font-size: 9px; color: #444"></div>
+              <button class="btn" id="btn-record-video" style="width: 100%; margin-top: 4px; padding: 2px 4px; font-size: 11px">Record...</button>
+              <div id="record-status" role="status" style="margin-top: 2px; font-size: 11px; color: #444"></div>
             </fieldset>
             </div>
             <fieldset>
@@ -4764,14 +4727,14 @@ radialAccelMps2</textarea
                   max-height: 80px;
                   overflow-y: auto;
                   padding: 2px;
-                  font-size: 9px;
+                  font-size: 11px;
                 "
               >
                 <div style="padding: 4px; color: #808080">
                   No keyframes.
                 </div>
               </div>
-              <div style="margin-top: 4px; font-size: 10px; color: #444">
+              <div style="margin-top: 4px; font-size: 11px; color: #444">
                 Name · time (s) · speed to next. Drag to reorder.
               </div>
             </fieldset>
@@ -5117,7 +5080,7 @@ radialAccelMps2</textarea
               <div style="margin-bottom: 8px; font-weight: bold">
                 Drop a .tle or .txt file, or click to browse
               </div>
-              <div style="font-size: 10px; color: #666">
+              <div style="font-size: 11px; color: #666">
                 
               </div>
               <input
@@ -5776,7 +5739,7 @@ radialAccelMps2</textarea
             justify-content: space-between;
           "
         >
-          <button id="slew-modal-clear" class="btn" style="color: red">
+          <button id="slew-modal-clear" class="btn" style="color: #a00000">
             Clear All
           </button>
           <div style="display: flex; gap: 4px">

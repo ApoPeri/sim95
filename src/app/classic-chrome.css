@@ -35,16 +35,13 @@ body.camera-fullscreen #main-window { border: 0; }
 .start-content .btn { padding: 4px; }
 .mnv-list button { padding: 1px 5px; }
 .btn:active:not(:disabled), .toolbar-btn:active, .toolbar-text-btn:active, .window-btn:active, .properties-panel button:not([class]):active:not(:disabled),
-.toolbar-btn.active, .toolbar-btn[aria-pressed="true"], .toolbar-text-btn[aria-expanded="true"], .tle-mode-tab.active {
+.toolbar-btn.active, .toolbar-btn[aria-pressed="true"], .toolbar-text-btn[aria-expanded="true"] {
   border-color: #000 #fff #fff #000; box-shadow: var(--edge-pressed);
 }
 /* Latched buttons show the dithered face; the panel toggles are latched while their panel is open. */
 .toolbar-btn.active, .toolbar-btn[aria-pressed="true"], .toolbar-btn[aria-expanded="true"] { background: var(--checkerboard); }
-/* Under a text label the dither would fight the letters, so those take its average. */
-.tle-mode-tab.active { background: #dfdfdf; }
 .toolbar-btn[aria-expanded="true"] { border-color: #000 #fff #fff #000; box-shadow: var(--edge-pressed); }
 .toolbar-btn[aria-expanded="false"] { background: var(--win95-bg); border-color: #fff #000 #000 #fff; box-shadow: var(--edge-raised); }
-#btn-pause.paused { background: #800000; color: #fff; border-color: #000 #fff #fff #000; box-shadow: var(--edge-pressed); }
 .btn:active:not(:disabled) { padding: 6px 12px 4px 14px; }
 .start-content .btn:active:not(:disabled) { padding: 5px 3px 3px 5px; }
 .mnv-list button:active:not(:disabled) { padding: 1px 5px; }
@@ -74,21 +71,27 @@ body.maximized #main-window { inset: 0; }
 .menu-dropdown-item .shortcut { color: inherit; }
 .menu-dropdown-separator, .context-menu-separator { margin: 3px 1px; }
 .menu-dropdown-item[aria-checked] { position: relative; }
-.menu-dropdown-item[aria-checked="true"]::before {
+:is(.menu-dropdown-item, .context-menu-item)[aria-checked="true"]::before {
   content: ""; position: absolute; left: 8px; top: 50%; width: 7px; height: 7px; margin-top: -4px; background: currentColor;
   clip-path: polygon(0 28%, 0 71%, 28% 100%, 100% 28%, 100% 0, 86% 0, 28% 57%);
 }
 
+/* The Layers panel keeps the menus' rhythm. */
+.toolbar-popover fieldset { gap: 0; }
+.toolbar-popover label { min-height: 20px; }
+
 /* Toolbar */
 .toolbar { padding: 3px 4px; }
 .toolbar-btn { width: 25px; height: 24px; }
-.toolbar-text-btn { height: 24px; }
+.toolbar-text-btn { justify-content: center; height: 24px; }
 .toolbar-btn svg, .toolbar-text-btn svg { shape-rendering: auto; }
 .toolbar-btn svg[viewBox="0 0 16 16"], .toolbar-text-btn svg[viewBox="0 0 16 16"] { shape-rendering: crispEdges; }
 #btn-add-constellation { color: #007070; }
+#btn-add-constellation svg { shape-rendering: auto; }
 #btn-add-ground-target { color: #b00000; }
 #btn-add-mover { color: #000080; }
-#speed-display { padding: 3px 2px; font-weight: bold; background: #fff; border: 1px solid; border-color: var(--win95-dark) #fff #fff var(--win95-dark); }
+/* A readout, not a field: only the speed box under the view can be typed in. */
+#speed-display { padding: 3px 2px; font-weight: bold; }
 
 /* Sunken wells */
 input[type="text"], input[type="number"], input[type="search"], input[type="date"], input[type="datetime-local"], input:not([type]), select, textarea, #object-search,
@@ -138,6 +141,12 @@ input[type="range"]:focus-visible { outline: 1px dotted #000; }
 .panel-tab { top: 0; margin: 2px 0 0; padding: 3px 7px 4px; font: inherit; border: 1px solid; border-color: #fff #000 transparent #fff; border-radius: 3px 3px 0 0; box-shadow: inset -1px 0 var(--win95-dark), inset 1px 1px var(--edge-light); }
 .panel-tab:hover:not(.active) { background: #cacaca; }
 .panel-tab.active { margin: 0 -2px -1px; padding: 4px 9px 7px; font-weight: normal; border-bottom: 0; }
+/* The importer's tabs are drawn as tabs too, standing on the line above their page. */
+.tle-mode-bar { align-items: flex-end; border-bottom: 1px solid #fff; }
+.tle-source-controls { padding-bottom: 5px; }
+.tle-mode-tab.btn, .tle-mode-tab.btn:active:not(:disabled) { margin: 2px 0 0; padding: 3px 9px 4px; border-color: #fff #000 transparent #fff; border-radius: 3px 3px 0 0; box-shadow: inset -1px 0 var(--win95-dark), inset 1px 1px var(--edge-light); }
+.tle-mode-tab.btn.active { position: relative; margin: 0 -2px -1px; padding: 4px 11px 6px; border-bottom-color: var(--win95-bg); }
+.tle-mode-tab.btn.active:first-child { margin-left: 0; }
 .panel-content { border: 1px solid; border-color: #fff #000 #000 #fff; box-shadow: var(--edge-raised); }
 
 /* Group boxes: an etched line, and the tree's plus and minus for folding */
@@ -158,7 +167,22 @@ fieldset { border: 1px solid var(--win95-dark); box-shadow: 1px 1px #fff, inset 
 /* Status bar */
 .statusbar { gap: 2px; padding: 3px 2px 1px; border: 0; }
 .statusbar-item { padding: 2px 6px; border-color: var(--win95-dark) #fff #fff var(--win95-dark); }
+.statusbar-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .time-controls { gap: 6px; padding: 4px 6px; }
+
+/* Side-panel rows and tables */
+/* Buttons are 23px high; a row of them shares its width equally, with square ones for pictures. */
+.tab-page .btn:not(.info-btn, table .btn, .mnv-list .btn), .camera-drawer .btn { min-height: 23px; padding-block: 0; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.btn-row .btn { flex: 1 1 0; margin: 0; padding-inline: 6px; white-space: nowrap; }
+.btn-row .icon-btn { display: flex; flex: none; align-items: center; justify-content: center; width: 25px; padding: 0; }
+.check-row { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 6px; }
+.check-row label { white-space: nowrap; }
+.link-table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.link-table th { font-weight: normal; }
+.link-table :is(th, td) { padding: 2px 4px; }
+#links-table td:is(:nth-child(3), :nth-child(4)) { text-align: right; }
+#links-table td:nth-child(5) { text-align: center; }
 
 /* Readable secondary text */
 .constraint-more .hint, .report-empty, .bus-status td, .analysis-picker-empty { color: var(--text-secondary); }
@@ -180,7 +204,12 @@ body.simple [data-advanced]:not(.panel-tab.active), .fewer-options [data-more] {
 .level-switch { display: flex; margin-right: 6px; }
 .level-switch [aria-pressed="true"] { font-weight: bold; border-color: #000 #fff #fff #000; box-shadow: inset 1px 1px var(--win95-dark); background: var(--checkerboard); }
 
+/* Words for the pointer in hand. */
+.hint-touch { display: none; }
+@media (hover: none) { .hint-mouse { display: none; } .hint-touch { display: inline; } }
 @media (max-width: 980px) {
+  /* The window already fills the screen here. */
+  #btn-window-maximize { display: none; }
   .toolbar-btn, .toolbar-text-btn { min-width: 30px; min-height: 30px; }
   .sidebar { width: 100%; }
   body.maximized #main-window { inset: auto; }
@@ -304,7 +333,7 @@ body.embed .live-view { display: none; }
 
 /* Properties: the selected object's name, and a mover's waypoints. */
 .prop-common-header { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; align-items: center; margin-bottom: 6px; }
-.prop-common-header > div { grid-column: 1 / -1; font-size: 10px; color: #606060; overflow-wrap: anywhere; user-select: text; }
+.prop-common-header > div { grid-column: 1 / -1; font-size: 10px; color: var(--text-secondary); overflow-wrap: anywhere; user-select: text; }
 .waypoint-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; margin-bottom: 4px; }
 .waypoint-table th { font-weight: normal; text-align: left; padding: 0 2px; }
 .waypoint-table th:last-child { width: 24px; }

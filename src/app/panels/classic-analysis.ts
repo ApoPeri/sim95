@@ -126,7 +126,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
     if (title) title.textContent = `${report.title} - CSV`;
     element("csv-modal-copy").focus();
   }
-  const csvButton = addButton(element("results-content"), "results-csv-btn", "Export CSV", showCsv);
+  const csvButton = addButton(element("results-actions"), "results-csv-btn", "Export CSV", showCsv);
   csvButton.disabled = true;
   const cancelButton = addButton(element("coverage-progress-container"), "cancel-analysis", "Cancel", () => cancelJob("Analysis cancelled"));
   cancelButton.disabled = true;
@@ -537,6 +537,8 @@ export function initClassicAnalysis(context: ClassicContext): void {
     const mover = snapshot.movers.find(asset => asset.id === id);
     return mover ? mover.ecefPositionM : null;
   };
+  /** Metres matter between neighbours, not across thousands of kilometres. */
+  const rangeText = (rangeM: number): string => format(rangeM / 1000, rangeM < 100_000 ? 3 : 1);
   const manualEdges = (): NetworkEdge[] => manualLinks.flatMap(link => {
     const from = ecefPosition(link.fromId);
     const to = ecefPosition(link.toId);
@@ -552,7 +554,7 @@ export function initClassicAnalysis(context: ClassicContext): void {
       const to = document.createElement("td"); to.textContent = link.toName;
       const remove = document.createElement("td");
       const button = document.createElement("button");
-      button.className = "btn"; button.textContent = "×"; button.style.cssText = "padding:0 4px;color:red;font-size:9px;";
+      button.className = "btn"; button.textContent = "×"; button.style.cssText = "padding:0 4px;color:#a00000;";
       button.addEventListener("click", () => { manualLinks.splice(index, 1); refreshManualLinksTable(); displayEdges(); }, { signal: context.signal });
       remove.append(button);
       row.append(from, to, remove);
@@ -647,11 +649,11 @@ export function initClassicAnalysis(context: ClassicContext): void {
       ...autoVisible.slice(0, 300).map(edge => {
         const station = stationById.get(edge.fromId) ?? stationById.get(edge.toId);
         const satellite = satelliteById.get(edge.fromId) ?? satelliteById.get(edge.toId);
-        const elevation = station && satellite ? format(observeGroundStation(station.position, satellite.ecef).elevationRad / DEG_TO_RAD) : "—";
+        const elevation = station && satellite ? format(observeGroundStation(station.position, satellite.ecef).elevationRad / DEG_TO_RAD, 1) : "—";
         const isMover = moverIds.has(edge.fromId) || moverIds.has(edge.toId);
-        return [names.get(edge.fromId) ?? edge.fromId, names.get(edge.toId) ?? edge.toId, format(edge.rangeM / 1000), elevation, edge.kind === "space" ? "ISL" : isMover ? "Mover" : "Downlink"];
+        return [names.get(edge.fromId) ?? edge.fromId, names.get(edge.toId) ?? edge.toId, rangeText(edge.rangeM), elevation, edge.kind === "space" ? "ISL" : isMover ? "Mover" : "Downlink"];
       }),
-      ...manual.slice(0, Math.max(0, 300 - autoVisible.length)).map(edge => [names.get(edge.fromId) ?? edge.fromId, names.get(edge.toId) ?? edge.toId, format(edge.rangeM / 1000), "—", "MAN"]),
+      ...manual.slice(0, Math.max(0, 300 - autoVisible.length)).map(edge => [names.get(edge.fromId) ?? edge.fromId, names.get(edge.toId) ?? edge.toId, rangeText(edge.rangeM), "—", "Manual"]),
     ]);
     text("links-count", `${visible.length} of ${edges.length + manual.length} links${manual.length ? `, ${manual.length} manual` : ""}${visible.length > 300 ? " (first 300 listed)" : ""}${networkTime === null ? "" : ` · ${utc(networkTime).slice(0, 19).replace("T", " ")}`}`);
   }

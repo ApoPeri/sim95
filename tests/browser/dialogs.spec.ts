@@ -81,6 +81,6 @@ test("every field has a name, and clicking its label goes to it", async ({ page 
   const missing = await page.evaluate(() => [...document.querySelectorAll<HTMLLabelElement>("label[for]")].filter(label => !document.getElementById(label.htmlFor)).map(label => label.htmlFor));
   expect(missing).toEqual([]);
   await page.evaluate(() => document.querySelector<HTMLElement>('[data-action="add-target"]')!.click());
-  await page.getByText("Lat (deg):", { exact: true }).first().click();
+  await page.getByText("Latitude (deg):", { exact: true }).first().click();
   await expect(page.locator("#prop-lat")).toBeFocused();
 });

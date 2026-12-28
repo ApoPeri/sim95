@@ -831,7 +831,7 @@ export function initClassicDesign(context: ClassicContext): void {
       remove.type = "button";
       remove.className = "btn";
       remove.textContent = "×";
-      remove.style.cssText = "padding:0 6px;color:red;font-weight:bold;";
+      remove.style.cssText = "padding:0 6px;color:#a00000;font-weight:bold;";
       remove.addEventListener("click", () => attempt(() => {
         const current = group();
         const network = current.network ?? createDefaultConstellationNetwork();
@@ -996,7 +996,7 @@ export function initClassicDesign(context: ClassicContext): void {
     const radiusKm = (lunar ? MOON_RADIUS_M : WGS84_SEMI_MAJOR_AXIS_M) / 1000;
     const minSma = radiusKm / (1 - e.valueAsNumber);
     if (a.valueAsNumber <= minSma) {
-      return issue(`Orbit periapsis intersects ${lunar ? "the Moon" : "Earth"}. Raise SMA to at least ${Math.floor(minSma) + 1} km or reduce eccentricity.`, a, e);
+      return issue(`Orbit periapsis intersects ${lunar ? "the Moon" : "Earth"}. Raise the semi-major axis to at least ${Math.floor(minSma) + 1} km or reduce eccentricity.`, a, e);
     }
     return null;
   }

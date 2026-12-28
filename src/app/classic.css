@@ -15,7 +15,6 @@
   border-color: var(--win95-darker) var(--win95-light) var(--win95-light) var(--win95-darker);
   background: #dfdfdf;
 }
-#btn-pause.paused { background: #800000; color: white; }
 #playback-state { color: var(--win95-blue); text-align: center; width: 46px; font-weight: bold; }
 .time-display { white-space: nowrap; font-size: 12px; font-weight: bold; letter-spacing: .3px; }
 .time-display[data-running="false"] { color: #fadd72; background: #161400; }
@@ -55,7 +54,6 @@ body.focus-mode .main-content { min-height: 0; }
 .start-content { padding: 6px; background: #ffffe1; line-height: 1.35; }
 .start-content img { float: left; margin-right: 7px; }
 .start-content .btn { display: block; width: 100%; padding: 3px; margin: 4px 0; clear: both; }
-.start-content .btn:last-child { margin: 7px 0 0; }
 /* The command window: a DOS prompt along the bottom. */
 .repl-drawer { position: fixed; inset: auto 0 0; z-index: 40; box-sizing: border-box; height: 0; overflow: hidden; display: flex; flex-direction: column; visibility: hidden; background: var(--win95-bg); transition: height .18s ease-out, visibility .18s; }
 .repl-drawer.open { transition: height .18s ease-out; height: min(46vh, calc(100vh - 120px)); min-height: 230px; visibility: visible; border: 2px outset var(--win95-bg); padding: 2px; }
@@ -353,8 +351,6 @@ select.embed-param-input { grid-column: span 2; }
 /* Satellite right-click menu (3D view and object tree) */
 .satellite-menu { position: fixed; min-width: 190px; padding: 2px; }
 .satellite-menu .context-menu-title { padding: 3px 8px 4px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; border-bottom: 1px solid var(--win95-dark, #808080); margin-bottom: 2px; }
-.satellite-menu .context-menu-item { padding-left: 22px; position: relative; white-space: nowrap; }
-.satellite-menu .context-menu-item[aria-checked="true"]::before { content: "✓"; position: absolute; left: 7px; }
 .satellite-menu .context-menu-item[aria-disabled="true"] { color: #808080; cursor: default; }
 .satellite-menu .context-menu-item[aria-disabled="true"]:hover { background: none; color: #808080; }
 
@@ -363,9 +359,7 @@ select.embed-param-input { grid-column: span 2; }
 .tle-modal-window { position: relative; width: min(940px, calc(100vw - 24px)); height: min(680px, calc(100vh - 24px)); display: flex; flex-direction: column; overflow: hidden; box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.35); }
 .tle-modal-body { flex: 1 1 auto; min-height: 0; padding: 8px; background: var(--win95-bg); color: #000; display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
 .tle-mode-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.tle-mode-tabs { display: flex; gap: 4px; }
-.tle-mode-tab { padding: 3px 10px; }
-.tle-mode-tab.active { border-color: var(--win95-darker) var(--win95-light) var(--win95-light) var(--win95-darker); background: #d8d4cc; font-weight: bold; }
+.tle-mode-tabs { display: flex; }
 .tle-source-controls { display: flex; align-items: center; gap: 6px; font-size: 11px; flex-wrap: wrap; }
 .tle-source-controls select { width: auto; min-width: 118px; font-size: 11px; }
 .tle-source-meta { font-size: 10px; color: #404040; }

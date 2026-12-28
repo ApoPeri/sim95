@@ -126,7 +126,7 @@ export function createDefaultMission(epochUnixS = Date.now() / 1000): Mission {
   });
   return {
     version: 1, name: "Demo", epochUnixS,
-    groups: [{ id: "group-1", name: "Demo-LEO", color: "#00ffff", network: createDefaultConstellationNetwork() }],
+    groups: [{ id: "group-1", name: "Demo Fleet", color: "#00ffff", network: createDefaultConstellationNetwork() }],
     satellites: [
       satellite(1, orbit(42164, 0.001, 0, 0, 0, 0), sensor("sensor-1", { shape: "rectangular", alongTrackHalfAngleRad: 1.5 * deg, crossTrackHalfAngleRad: 1.5 * deg })),
       satellite(2, orbit(26600, 0.74, 62.5, 0, 270, 90), cone("sensor-2", 5)),

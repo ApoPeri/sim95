@@ -98,7 +98,7 @@ test("a satellite edit is atomic and undo restores the previous orbit", async ({
   await openSatellite(page);
   const before = await page.locator("#canvas-container").getAttribute("data-eci");
   await page.locator("#prop-ecc").fill("0.5");
-  await expect(page.locator("#orbit-feedback")).toContainText("Raise SMA");
+  await expect(page.locator("#orbit-feedback")).toContainText("Raise the semi-major axis");
   await expect(page.locator("#prop-ecc")).toHaveAttribute("aria-invalid", "true");
   await page.keyboard.press("Tab");
   await expect(page.locator("#classic-status")).toContainText("periapsis");
