@@ -645,7 +645,8 @@ test("the infrared tab goes to the thermal satellite, keeps night passes, and re
   await expect(page.locator("#img-ir-readout")).toHaveText(/Here: -?\d+\.\d °C/);
   await page.locator("#img-ir-band").selectOption("mwir");
   await expect(page.locator("#img-status")).toContainText("MIDWAVE IR", { timeout: 20_000 });
-  await expect(page.locator("#img-ir-ifov")).toHaveValue("7");
+  await expect(page.locator("#img-ir-pitch")).toHaveValue("14");
+  await expect(page.locator("#img-ir-focal")).toHaveValue("2");
   await page.locator("#img-ir-hour").selectOption("5");
   await expect(page.locator("#img-status")).toContainText("05:00 solar time (set)", { timeout: 20_000 });
   await page.locator("#img-tab-optical").click();
@@ -660,6 +661,8 @@ test("a sensor's type is set in its properties", async ({ page }) => {
   await page.evaluate(() => { for (const toggle of document.querySelectorAll<HTMLElement>(".tree-item")) if (toggle.textContent?.includes("Longwave IR")) toggle.click(); });
   await expect(page.locator("#prop-sensor-type")).toHaveValue("lwir");
   await expect(page.locator("#prop-sensor-netd")).toHaveValue("50");
+  await expect(page.locator("#prop-sensor-focal")).toHaveValue("2");
+  await expect(page.locator("#sensor-camera-derived")).toContainText(/f\/2\.9 +IFOV 10 µrad +Q 1\.43[^]*520 km: GSD 5\.2 m/);
   await page.locator("#prop-sensor-type").selectOption("sar");
   await expect(page.locator("#sensor-camera-group")).toBeHidden();
   await page.locator("#prop-sensor-type").selectOption("mwir");
@@ -671,7 +674,7 @@ test("settings fold into sections that say what is set, show what was changed, a
   await openImaging(page);
   const camera = page.locator(".img-section", { has: page.locator("#img-opt-aperture") }), weather = page.locator(".img-section", { has: page.locator("#img-opt-cloud") });
   await expect(page.locator("#img-opt-aperture")).toBeHidden();
-  await expect(camera.locator(".img-section-brief")).toHaveText("0.7 µrad · 1.1 m");
+  await expect(camera.locator(".img-section-brief")).toHaveText("1.1 m aperture · 13.3 m focal length · 8 µm");
   await expect(camera.getByRole("button", { name: "Reset Camera" })).toBeHidden();
   await openSection(page, "Camera");
   await page.locator("#img-opt-aperture").fill("2");
@@ -690,7 +693,7 @@ test("settings fold into sections that say what is set, show what was changed, a
   await page.locator("#img-tab-ir").click();
   await page.locator("#img-ir-band").selectOption("mwir");
   const thermal = page.locator(".img-section", { has: page.locator("#img-ir-netd") });
-  await expect(thermal.locator(".img-section-brief")).toHaveText("7 µrad · 0.5 m · 30 mK");
+  await expect(thermal.locator(".img-section-brief")).toHaveText("0.5 m aperture · 2 m focal length · 14 µm");
   await expect(thermal).not.toHaveClass(/changed/);
   // An open section is open the next time.
   await openImaging(page);
@@ -756,4 +759,62 @@ test("heat events show in the infrared, with which of them the sensor finds", as
   await page.locator("#img-ir-event-size").fill("0.01");
   await page.locator("#img-ir-event-size").blur();
   await expect(status).toContainText(/Campfire +2\.5 W/, { timeout: 20_000 });
+});
+
+test("detail coarsens with altitude in the infrared, and an enlarged camera is always said to be one", async ({ page }) => {
+  const scenario = JSON.parse(readFileSync("examples/synthetic-imagery.json", "utf8")), text = JSON.stringify(scenario).replaceAll('"semiMajorAxisM":6898137', '"semiMajorAxisM":14378137');
+  expect(text).not.toBe(JSON.stringify(scenario));
+  await page.goto("/");
+  await expect(page.locator(".orbit-canvas")).toBeVisible();
+  await page.locator("#scenario-file").setInputFiles({ name: "high.json", mimeType: "application/json", buffer: Buffer.from(text) });
+  await expect(page.locator(".tree-item", { hasText: "IR-1" })).toBeVisible();
+  await page.evaluate(() => { document.querySelector<HTMLSelectElement>("#img-scene")!.value = "rural"; document.querySelector<HTMLElement>('[data-action="open-imaging"]')!.click(); });
+  await page.locator("#img-target").selectOption({ index: 0 });
+  await page.locator("#img-tab-ir").click();
+  await page.locator("#btn-img-pass").click();
+  const status = page.locator("#img-status"), gsd = async () => Number(/GSD ([\d.]+) m/.exec(await status.innerText())![1]);
+  // 10 µrad from 8000 km or more.
+  await expect(status).toContainText(/GSD \d/, { timeout: 30_000 });
+  await expect(page.locator("#img-ir-fit")).not.toBeChecked();
+  expect(await gsd()).toBeGreaterThan(75);
+  await expect(status).not.toContainText("enlarged");
+  await openSection(page, "Thermal camera");
+  await page.locator("#img-ir-fit").check();
+  await expect(status).toContainText(/Camera enlarged ×\d.*m mirror/, { timeout: 30_000 });
+  expect(await gsd()).toBeLessThan(20);
+  await page.locator("#img-tab-optical").click();
+  await page.locator("#btn-img-pass").click();
+  // The optical camera is as set too, until it is asked to grow.
+  await expect(status).toContainText(/GSD [\d.]+ m  diffraction limit [\d.]+ m[^]*MTF at Nyquist 0\.17  SNR \d+/, { timeout: 30_000 });
+  expect(await gsd()).toBeGreaterThan(4.5);
+  await expect(status).not.toContainText("enlarged");
+  await openSection(page, "Camera");
+  await page.locator("#img-opt-fit").check();
+  await expect(status).toContainText(/Camera enlarged ×\d.*m mirror/, { timeout: 30_000 });
+});
+
+test("a camera is sized by aperture, focal length and pitch, and the status says what quality that buys", async ({ page }) => {
+  await openImaging(page, "rural");
+  await page.locator("#img-target").selectOption({ index: 0 });
+  await page.locator("#btn-img-pass").click();
+  const status = page.locator("#img-status"), number = async (pattern: RegExp) => Number(pattern.exec(await status.innerText())?.[1]);
+  await expect(status).toContainText(/NIIRS \d/, { timeout: 30_000 });
+  const gsd = /GSD ([\d.]+) m/, snr = /SNR ([\d.]+) \(7/, niirs = /NIIRS ([\d.]+)/, before = { gsd: await number(gsd), niirs: await number(niirs) };
+  await openSection(page, "Camera");
+  await expect(page.locator("#img-opt-derived")).toContainText(/f\/12\.1 +IFOV 0\.602 µrad +Q 0\.85/);
+  await page.locator("#img-opt-focal").fill("6.65");
+  await expect(page.locator("#img-opt-derived")).toContainText("IFOV 1.2 µrad");
+  await page.locator("#img-opt-focal").blur();
+  await expect.poll(async () => await number(gsd) / before.gsd, { timeout: 30_000 }).toBeCloseTo(2, 1);
+  expect(await number(niirs)).toBeLessThan(before.niirs - 0.4);
+  // With the time set, twice the aperture gathers four times the light.
+  await openSection(page, "Sun and exposure");
+  await page.locator("#img-opt-exposure").selectOption("set");
+  await page.locator("#img-opt-integration").fill("0.1");
+  await page.locator("#img-opt-integration").blur();
+  await expect(status).toContainText("Exposure 0.1 ms", { timeout: 30_000 });
+  const dim = await number(snr);
+  await page.locator("#img-opt-aperture").fill("2.2");
+  await page.locator("#img-opt-aperture").blur();
+  await expect.poll(async () => await number(snr) / dim, { timeout: 30_000 }).toBeGreaterThan(1.8);
 });

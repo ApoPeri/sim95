@@ -40,19 +40,19 @@ test("the Simple view opens on a target, and picking another takes its picture, 
   await expect(page.locator(".tree-item", { hasText: "Optical-1" })).toBeVisible();
   await page.locator("#img-scene").evaluate((node: HTMLSelectElement) => { node.value = "canal"; });
   await page.getByRole("button", { name: "Imagery", exact: true }).click();
-  await expect(page.locator("#img-opt-ifov")).toBeHidden();
+  await expect(page.locator("#img-opt-focal")).toBeHidden();
   const status = page.locator("#img-status");
   await expect(page.locator("#img-target")).not.toHaveValue(/boresight/);
-  await expect(status).toContainText(/max elevation\.[^]*pixel [\d.]+ m/, { timeout: 20_000 });
+  await expect(status).toContainText(/max elevation\.[^]*GSD [\d.]+ m/, { timeout: 20_000 });
   await page.locator("#img-target").selectOption("imaging:any-place");
   await page.locator("#img-place").fill("-33.8568, 151.2153");
   await page.locator("#img-place").blur();
   // Not the first picture's words, which stay until the next is under way.
-  await expect(status).toContainText(/Clock moved to the next pass[^]*pixel [\d.]+ m/, { timeout: 20_000 });
+  await expect(status).toContainText(/Clock moved to the next pass[^]*GSD [\d.]+ m/, { timeout: 20_000 });
   await expect(status).not.toContainText("Irradiance");
   await page.locator("#btn-img-more").click();
   await page.locator("#img-setup").getByRole("button", { name: "Camera", exact: true }).click();
-  await expect(page.locator("#img-opt-ifov")).toBeVisible();
+  await expect(page.locator("#img-opt-focal")).toBeVisible();
   await expect(status).toContainText("Irradiance");
   await page.locator("#img-opt-north").check();
   await expect(status).toContainText("north up", { timeout: 20_000 });
@@ -68,7 +68,7 @@ test("a place picked while another's picture is being made still gets its pass",
   await page.locator("#img-scene").evaluate((node: HTMLSelectElement) => { node.value = "canal"; });
   await page.getByRole("button", { name: "Imagery", exact: true }).click();
   const status = page.locator("#img-status");
-  await expect(status).toContainText(/pixel [\d.]+ m/, { timeout: 20_000 });
+  await expect(status).toContainText(/GSD [\d.]+ m/, { timeout: 20_000 });
   await page.locator("#img-target").selectOption("imaging:any-place");
   // Each while the one before it renders.
   for (const place of ["-33.8568, 151.2153", "40.7, -74.0", "-22.95, -43.2"]) {
@@ -77,7 +77,7 @@ test("a place picked while another's picture is being made still gets its pass",
     await expect(page.locator("#btn-img-render")).toBeDisabled();
     await page.waitForTimeout(350);
   }
-  await expect(status).toContainText(/Clock moved to the next pass[^]*pixel [\d.]+ m/, { timeout: 25_000 });
+  await expect(status).toContainText(/Clock moved to the next pass[^]*GSD [\d.]+ m/, { timeout: 25_000 });
 });
 
 test("Getting Started opens each mission on what it is about: passes drawn over the target, and a picture", async ({ page }) => {
@@ -103,7 +103,7 @@ test("Getting Started opens each mission on what it is about: passes drawn over 
   await page.locator("#getting-started").getByRole("button", { name: "Satellite pictures" }).click();
   await expect(page.locator("#imaging-modal")).toBeVisible();
   await expect(page.locator("#img-target")).toHaveValue("suez-canal");
-  await expect(page.locator("#img-status")).toContainText(/Clock moved to the next pass[^]*pixel [\d.]+ m/, { timeout: 20_000 });
+  await expect(page.locator("#img-status")).toContainText(/Clock moved to the next pass[^]*GSD [\d.]+ m/, { timeout: 20_000 });
   // The card goes where it can be used, over the window.
   await step("Low Sun");
   await expect(page.locator("#img-light")).toHaveValue("low");

@@ -2492,8 +2492,16 @@
         "type": {
           "$ref": "#/$defs/SensorPayloadType"
         },
+        "focalLengthM": {
+          "description": "Cameras: focal length, m. With the pitch it gives the angle one detector sees: pitch / focal length.",
+          "type": "number"
+        },
+        "pixelPitchM": {
+          "description": "Cameras: centre to centre distance of the detectors, m.",
+          "type": "number"
+        },
         "ifovRad": {
-          "description": "Cameras: angle one detector sees, rad. Ground sample distance is about range × this.",
+          "description": "Cameras: angle one detector sees, rad, in place of a focal length and pitch. Ground sample distance is about range × this.",
           "type": "number"
         },
         "apertureDiameterM": {

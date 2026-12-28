@@ -165,7 +165,11 @@ export type SensorPayloadType = "visible" | "sar" | "lwir" | "mwir";
 /** The instrument behind a sensor's field of view. What is left out takes the type's usual value. */
 export interface SensorPayload {
   readonly type: SensorPayloadType;
-  /** Cameras: angle one detector sees, rad. Ground sample distance is about range × this. */
+  /** Cameras: focal length, m. With the pitch it gives the angle one detector sees: pitch / focal length. */
+  readonly focalLengthM?: number;
+  /** Cameras: centre to centre distance of the detectors, m. */
+  readonly pixelPitchM?: number;
+  /** Cameras: angle one detector sees, rad, in place of a focal length and pitch. Ground sample distance is about range × this. */
   readonly ifovRad?: number;
   /** Cameras: aperture diameter, m, which sets the diffraction blur. */
   readonly apertureDiameterM?: number;

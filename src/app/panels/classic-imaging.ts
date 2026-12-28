@@ -1,6 +1,8 @@
-import { DEG_TO_RAD } from "../../core/constants.ts";
+import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "../../core/constants.ts";
 import { predictContacts } from "../../core/access/contacts.ts";
-import { framedGround, meanStretch, type OpticalPicture, opticalStretch, type OpticalStretch, opticalToRgba, opticalViewFromMission } from "../../core/imaging/optical.ts";
+import { framedGround, meanStretch, type OpticalImage, type OpticalPicture, opticalStretch, type OpticalStretch, opticalToRgba, opticalViewFromMission } from "../../core/imaging/optical.ts";
+import { type CameraDesign, cameraOf, cameraQuality, ifovOf, USUAL_CAMERAS } from "../../core/imaging/payload.ts";
+import { BAND_CENTRE_UM, cameraLine, metres, pictureLimit } from "../imaging/camera-words.ts";
 import { HEAT_EVENT_KINDS, HEAT_EVENTS, heatEventPowerW } from "../../core/imaging/heat-events.ts";
 import { DEFAULT_THERMAL_SENSORS, type HeatDetection, type ThermalBand, thermalColour, type ThermalImage, type ThermalPalette, type ThermalRange, thermalRange, thermalToRgba } from "../../core/imaging/thermal.ts";
 import { sarToRgba, SAR_BANDS, type SarImage } from "../../core/imaging/sar.ts";
@@ -19,7 +21,7 @@ import { isCredit, PHOTO_NOTE, TERRAIN_CREDIT, tileCount } from "../imaging/map-
 import { GPU_LEAST_SUN_RAD, GPU_MOST_PX, type GpuViewState, newGpuViewState } from "../imaging/gpu-live.ts";
 import { outlined, type Sight, sightOf } from "../imaging/sight.ts";
 import { widerSight } from "../../core/imaging/sensor-view.ts";
-import { type Aim, ANY_PLACE, NIGHT_GAIN, BORESIGHT, cameraAt, framedCells, framedAcross, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, ownView, type Place, placeOf, type SarShot, sceneOf, radarView, type SceneRequest, sceneSizeM, type Shot, thermalAt, thermalCellM, type ThermalShot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "../imaging/shot.ts";
+import { type Aim, ANY_PLACE, NIGHT_GAIN, BORESIGHT, cameraAt, enlargedNote, framedCells, framedAcross, frameOf, type Ground, type Mode, type NeiShot, NotInView, type OpticalShot, ownView, type Place, placeOf, type SarShot, sceneOf, radarView, type SceneRequest, sceneSizeM, type Shot, thermalAt, thermalCellM, type ThermalShot, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "../imaging/shot.ts";
 import { fillUsual, initSections } from "./imaging-sections.ts";
 import { DETAIL_LEVEL_EVENT, isSimple } from "../detail-level.ts";
 import type { ClassicContext } from "../classic-context.ts";
@@ -131,22 +133,33 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   const kindsOf = (satelliteId: string): Mode[] => sensorsOf(satelliteId).flatMap(({ payload }) => payload ? [MODE_OF[payload.type]] : []);
   /** The sensor picked as the target, to look through. */
   const sensorChosen = () => { const id = select("img-target").value; return id.startsWith(BORESIGHT) ? sensorsOf(imagingSatelliteId()).find(sensor => `${BORESIGHT}${sensor.id}` === id) : undefined; };
-  const fillThermal = ({ ifovRad, apertureDiameterM, netdK, saturationK }: typeof DEFAULT_THERMAL_SENSORS[ThermalBand]): void => {
-    for (const [id, value] of [["img-ir-ifov", ifovRad * 1e6], ["img-ir-aperture", apertureDiameterM], ["img-ir-netd", netdK * 1000], ["img-ir-saturation", saturationK - KELVIN]] as const) fillUsual(input(id), value);
+  /** Fills the camera's fields of a tab, "opt" or "ir". */
+  const fillCamera = (tab: "opt" | "ir", { apertureDiameterM, focalLengthM, pixelPitchM }: CameraDesign): void => {
+    for (const [id, value] of [["aperture", apertureDiameterM], ["focal", focalLengthM], ["pitch", pixelPitchM * 1e6]] as const) fillUsual(input(`img-${tab}-${id}`), value);
+  };
+  const cameraSet = (tab: "opt" | "ir"): CameraDesign => ({ apertureDiameterM: readNumber(`img-${tab}-aperture`), focalLengthM: readNumber(`img-${tab}-focal`), pixelPitchM: readNumber(`img-${tab}-pitch`) * 1e-6 });
+  const fillThermal = (camera: CameraDesign, { netdK, saturationK }: Pick<typeof DEFAULT_THERMAL_SENSORS[ThermalBand], "netdK" | "saturationK">): void => {
+    fillCamera("ir", camera);
+    for (const [id, value] of [["img-ir-netd", netdK * 1000], ["img-ir-saturation", saturationK - KELVIN]] as const) fillUsual(input(id), value);
+  };
+  /** Under the camera's fields, what they come to. */
+  const showDerived = (): void => {
+    for (const [tab, um] of [["opt", BAND_CENTRE_UM.visible], ["ir", BAND_CENTRE_UM[select("img-ir-band").value as ThermalBand]]] as const) {
+      const camera = cameraSet(tab);
+      text(`img-${tab}-derived`, Object.values(camera).every(value => value > 0) ? cameraLine(camera, um) : "");
+    }
   };
   /** Sets the camera's fields to those of the sensor that is to take the picture, where it says what it is. */
   const fitPayload = (): void => {
     const payload = (sensorChosen() ?? sensorsOf(imagingSatelliteId()).find(sensor => sensor.payload && MODE_OF[sensor.payload.type] === mode))?.payload;
     if (!payload || MODE_OF[payload.type] !== mode) return;
-    const { type, ifovRad, apertureDiameterM, netdK } = payload;
+    const { type, netdK } = payload;
     if (type === "lwir" || type === "mwir") {
       const usual = DEFAULT_THERMAL_SENSORS[type];
       select("img-ir-band").value = type;
-      fillThermal({ ...usual, ifovRad: ifovRad ?? usual.ifovRad, apertureDiameterM: apertureDiameterM ?? usual.apertureDiameterM, netdK: netdK ?? usual.netdK });
-    } else if (type === "visible") {
-      if (ifovRad) fillUsual(input("img-opt-ifov"), ifovRad * 1e6);
-      if (apertureDiameterM) fillUsual(input("img-opt-aperture"), apertureDiameterM);
-    }
+      fillThermal(cameraOf({ ...payload, type }), { ...usual, netdK: netdK ?? usual.netdK });
+    } else if (type === "visible") fillCamera("opt", cameraOf({ ...payload, type }));
+    showDerived();
   };
   /** Looks through a sensor of this tab's kind, if the one looked through is of another. */
   const pickSensor = (): void => {
@@ -374,6 +387,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       if (!at.satelliteId) throw new Error("Add a satellite to carry the camera.");
       const sights = times.map(time => sightOf(flown, at, lens, under, time)), seen = sights.filter(item => item !== null);
       if (seen.length > 0 || spaceOf(flown, at, start)) {
+        if (seen[0]) head = enlargedNote(lens, cameraAt(lens, seen[0].looking));
         // One frame for the whole clip.
         const halfWide = Math.max(...seen.map(({ sight }) => sight.halfWide)), halfTall = Math.max(...seen.map(({ sight }) => sight.halfTall)), state = newGpuViewState();
         for (let index = 0; index < count; index += 1) {
@@ -395,7 +409,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       const fixed = places.every(place => place.position === places[0]!.position || (place.position.latitudeRad === places[0]!.position.latitudeRad && place.position.longitudeRad === places[0]!.position.longitudeRad));
       const tiles = under.kind === "map" ? tileCount(places.map(place => place.position), sizeM) : 0;
       if (tiles > MAX_CLIP_TILES) throw new Error(`This clip crosses ${tiles} map tiles: at most ${MAX_CLIP_TILES}. Shorten the span.`);
-      head = fixed ? "" : `Boresight moves ${format(Math.hypot(...ecefToLocal(origin, geodeticToEcef(places.at(-1)!.position))) / 1000, 1)} km`;
+      head = [fixed ? "" : `Boresight moves ${format(Math.hypot(...ecefToLocal(origin, geodeticToEcef(places.at(-1)!.position))) / 1000, 1)} km`, enlargedNote(lens, cameraAt(lens, views[0]!))].filter(Boolean).join("\n");
       const linear = !stretched, stretches: (OpticalStretch | undefined)[] = [], waiting = new Map<number, OpticalPicture>();
       const develop = (index: number, stretch: OpticalStretch | "linear"): void => {
         const picture = waiting.get(index)!;
@@ -450,7 +464,9 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     return {
       settings: {
         sensor: {
-          ifovRad: readNumber("img-opt-ifov") * 1e-6, apertureDiameterM: readNumber("img-opt-aperture"),
+          ifovRad: ifovOf(cameraSet("opt")), apertureDiameterM: readNumber("img-opt-aperture"),
+          efficiency: readNumber("img-opt-efficiency") / 100, bandwidthUm: readNumber("img-opt-bandwidth") / 1000, fullWellElectrons: readNumber("img-opt-well"), readNoiseElectrons: readNumber("img-opt-read"), bits: Math.round(readNumber("img-opt-bits")), blurPx: readNumber("img-opt-blur"),
+          ...(exposure === "set" ? { integrationS: readNumber("img-opt-integration") / 1000 } : {}),
           exposure: exposure === "auto" || exposure === "night" ? "auto" : "fixed", maxExposureGain: exposure === "night" ? NIGHT_GAIN : 64,
         },
         atmosphere: { visibilityKm: readNumber("img-opt-visibility"), cloudCover: readNumber("img-opt-cloud") / 100, windSpeedMS: readNumber("img-opt-wind") },
@@ -482,6 +498,12 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     return { rgba: outlined(picture, sight).data, width: picture.width, height: picture.height, photo: drawn?.photo ?? false, terrain: drawn?.terrain ?? false };
   };
 
+  /** How long the camera looked, and how many lines of a scanning detector that takes. */
+  const exposureLine = (at: Aim, place: Place, time: number, { integrationS, gsdM }: OpticalImage["quality"]): string => {
+    const [before, after] = [time - 0.5, time + 0.5].map(when => opticalViewFromMission(mission(), { center: place.position }, at.satelliteId, when).sensorLocalM), [e, n, u] = after!;
+    const speed = Math.hypot(...after!.map((value, axis) => value - before![axis]!)) * WGS84_SEMI_MAJOR_AXIS_M / Math.hypot(e, n, u + WGS84_SEMI_MAJOR_AXIS_M), lines = integrationS * speed / gsdM;
+    return `Exposure ${Number((integrationS * 1000).toPrecision(3))} ms: ${speed < 100 ? "the satellite hardly moves over the ground" : lines <= 1 ? "less than a line of motion" : `${format(lines, 0)} TDI lines at ${format(speed / 1000, 1)} km/s over the ground${lines > 256 ? ", more than detectors have: it must hold still on the target" : ""}`}`;
+  };
   const stretchOf = () => input("img-opt-stretch").checked ? "auto" : "linear";
   const renderOpticalImage = async (): Promise<void> => {
     const at = aim();
@@ -497,6 +519,8 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       status([
         `${utc(time).slice(0, 19)}Z  ${photo ? "Satellite photo" : "Globe map"}, as the sensor sees it${sight.aimed ? `: ${deg(Math.asin(u / Math.hypot(e, n, u)))}° elevation, range ${km(rangeM)} km` : ", past the horizon"}`,
         `Sensor sees ${half(sight.halfWide)}° × ${half(sight.halfTall)}°${sight.aimed ? `, ${format(2 * rangeM * sight.halfWide / 1000, 1)} km across at the boresight` : ""}`,
+        photo && sight.aimed ? cameraSees(lens, looking) : "",
+        photo ? enlargedNote(lens, cameraAt(lens, looking)) : "",
         photo ? PHOTO_NOTE : "",
         terrain ? TERRAIN_CREDIT : "",
       ].filter(Boolean).join("\n"));
@@ -519,19 +543,27 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     wideShown = false;
     opticalLook = framed ? view.sensorLocalM : null;
     drawOptical();
+    const q = image.quality, growth = settings.sensor!.ifovRad! / lens.settings.sensor!.ifovRad!, given = cameraSet("opt"), set = { ...given, apertureDiameterM: settings.sensor!.apertureDiameterM!, focalLengthM: given.focalLengthM / growth };
+    const niirs = (value: number) => value < 1 ? "below 1" : format(value, 1), limit = pictureLimit(image.pixelM, framed ? q.sampleM : q.gsdM, framed?.frame.widthM ?? sceneSizeM(at, place), image.geometry.sceneLimited);
     const g = image.geometry, r = image.radiometry, whole = own && (framed ? own.widthM : place.widthM!), shownM = framed?.frame.widthM ?? sceneSizeM(at, place);
-    const sees = whole ? `Sensor sees ${format(whole / 1000, 1)}${framed ? ` × ${format(own.heightM / 1000, 1)}` : ""} km${whole > shownM * 1.02 ? `: the middle ${format(shownM / 1000, 1)} km shown` : ""}` : "";
+    const sees = whole ? `Sensor sees ${format(whole / 1000, 1)}${framed ? ` × ${format(own.heightM / 1000, 1)}` : ""} km${whole > shownM * 1.02 ? `: the middle ${format(shownM / 1000, 1)} km shown` : ""}` : framed && shownM < sceneSizeM(at, place) * 0.995 ? `Shown ${format(shownM / 1000, 1)} km wide: the most slanted ground that can be built` : "";
     status([
       `${utc(time).slice(0, 19)}Z  ${image.lighting.toUpperCase()}${sun ? "  (Sun overridden)" : ""}`,
       `Sun   el ${deg(g.sunElevationRad)}°  az ${deg(g.sunAzimuthRad, 0)}°   shadow of 10 m: ${g.shadowLengthPer10mM < 1e4 ? `${format(g.shadowLengthPer10mM, 1)} m` : Number.isFinite(g.shadowLengthPer10mM) ? "over 10 km" : "none (Sun down)"}`,
       `View  zenith ${deg(g.viewZenithRad)}°  az ${deg(g.viewAzimuthRad, 0)}°  range ${km(g.rangeM)} km   ${framed ? `as the camera sees it, up is ${deg((g.viewAzimuthRad + Math.PI) % (2 * Math.PI), 0)}°` : `north up, lean of 10 m: ${format(g.reliefDisplacementPer10mM, 1)} m`}`,
-      `GSD ${format(g.gsdM, 2)} m  pixel ${format(image.pixelM, 2)} m${g.sceneLimited ? "  (finer than the scene's cells)" : ""}   phase ${deg(g.phaseAngleRad, 0)}°  glint ${deg(g.glintAngleRad, 0)}°`,
+      `GSD ${metres(q.gsdM)}  diffraction limit ${metres(q.diffractionM)}${q.niirs === null ? "" : `  NIIRS ${niirs(q.niirs)}`}`,
+      `MTF at Nyquist ${format(q.mtfNyquist, 2)}  SNR ${format(q.contrastSnr, 0)} (7 to 15% reflectance)`,
+      cameraLine(set, BAND_CENTRE_UM.visible),
+      exposureLine(at, place, time, q),
+      limit,
+      `${limit ? "" : `Pixel ${format(image.pixelM, 2)} m   `}Phase ${deg(g.phaseAngleRad, 0)}°  glint ${deg(g.glintAngleRad, 0)}°`,
       g.moonElevationRad !== null ? `Moon  el ${deg(g.moonElevationRad)}°  ${format((g.moonIlluminatedFraction ?? 0) * 100, 0)}% lit` : "",
       `Irradiance (green) beam ${format(r.beamIrradiance, 1)}  sky ${format(r.diffuseIrradiance, 2)} W/m²/µm   haze ${format(r.pathRadianceFraction * 100, 0)}% of signal`,
-      `Gain ×${format(r.exposureGain, 1)}  signal ${format(r.meanSignalElectrons, 0)} e⁻  SNR ${format(r.snr, 1)}  saturated ${format(r.saturatedFraction * 100, 1)}%`,
+      `Gain ×${format(r.exposureGain, 1)}  signal ${format(r.meanSignalElectrons, 0)} e⁻  SNR of the scene ${format(r.snr, 1)}  saturated ${format(r.saturatedFraction * 100, 1)}%`,
+      enlargedNote(lens, settings),
       sees,
       note,
-    ].filter(Boolean).join("\n"), [`${utc(time).slice(0, 16)}Z  ${image.lighting.toUpperCase()}  range ${km(g.rangeM)} km  pixel ${format(image.pixelM, 2)} m`, sees, note].filter(Boolean).join("\n"));
+    ].filter(Boolean).join("\n"), [`${utc(time).slice(0, 16)}Z  ${image.lighting.toUpperCase()}  range ${km(g.rangeM)} km  GSD ${metres(q.gsdM)}${q.niirs === null ? "" : `  NIIRS ${niirs(q.niirs)}`}  SNR ${format(q.contrastSnr, 0)}`, limit, enlargedNote(lens, settings), sees, note].filter(Boolean).join("\n"));
   };
 
   let wideShown = false;
@@ -551,11 +583,18 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     status([
       `${utc(time).slice(0, 19)}Z  Satellite photo, north up  pixel ${format(sizeM / picture.width, 0)} m`,
       `Sensor sees ${format(place.widthM! / 1000, 0)} km${place.widthM! > sizeM * 1.02 ? `: the middle ${format(sizeM / 1000, 0)} km shown` : ""}`,
+      cameraSees(lens, view),
+      enlargedNote(lens, cameraAt(lens, view)),
       PHOTO_NOTE,
-    ].join("\n"));
+    ].filter(Boolean).join("\n"));
     return true;
   };
 
+  /** The camera's own detail, beside a satellite photo that may be coarser. */
+  const cameraSees = (lens: OpticalShot, view: ReturnType<typeof viewOf>): string => {
+    const { ifovRad, apertureDiameterM, blurPx } = cameraAt(lens, view).sensor!, rangeM = Math.hypot(...view.sensorLocalM), q = cameraQuality({ ifovRad: ifovRad!, apertureDiameterM: apertureDiameterM!, ...(blurPx === undefined ? {} : { blurPx }) }, rangeM, BAND_CENTRE_UM.visible, Math.acos(view.sensorLocalM[2] / rangeM));
+    return `Camera GSD ${metres(q.gsdM)}  diffraction limit ${metres(q.diffractionM)}; the photo may be coarser`;
+  };
   const drawOptical = (): void => {
     if (!lastOptical) { if (wideShown) schedule(); return; }
     draw(stretchOf() === lastOptical.stretch ? lastOptical.rgba : opticalToRgba(lastOptical, stretchOf()), lastOptical.width, lastOptical.height);
@@ -575,7 +614,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     if (range && range.maxK <= range.minK) throw new Error("The scale's maximum must be above its minimum.");
     return {
       settings: {
-        sensor: { band, ifovRad: readNumber("img-ir-ifov") * 1e-6, apertureDiameterM: readNumber("img-ir-aperture"), netdK: readNumber("img-ir-netd") / 1000, saturationK: readNumber("img-ir-saturation") + KELVIN },
+        sensor: { band, ifovRad: ifovOf(cameraSet("ir")), apertureDiameterM: readNumber("img-ir-aperture"), netdK: readNumber("img-ir-netd") / 1000, saturationK: readNumber("img-ir-saturation") + KELVIN },
         weather: {
           visibilityKm: readNumber("img-opt-visibility"), cloudCover: readNumber("img-opt-cloud") / 100, windSpeedMS: readNumber("img-opt-wind"),
           airTemperatureK: given("img-ir-air"), waterTemperatureK: given("img-ir-water"), daySwingK: readNumber("img-ir-swing"), humidity: readNumber("img-ir-humidity") / 100,
@@ -628,18 +667,20 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     lastThermal = { image, look: framed ? view.sensorLocalM : null };
     drawThermal();
     const { conditions: c, geometry: g, radiometry: r } = image, whole = own && (framed ? own.widthM : place.widthM!), shownM = framed?.frame.widthM ?? widthM, minutes = Math.round(c.solarHour * 60) % 1440, clock = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-    const sees = whole ? `Sensor sees ${format(whole / 1000, 1)}${framed ? ` × ${format(own.heightM / 1000, 1)}` : ""} km${whole > shownM * 1.02 ? `: the middle ${format(shownM / 1000, 1)} km shown` : ""}` : "";
+    const sees = whole ? `Sensor sees ${format(whole / 1000, 1)}${framed ? ` × ${format(own.heightM / 1000, 1)}` : ""} km${whole > shownM * 1.02 ? `: the middle ${format(shownM / 1000, 1)} km shown` : ""}` : framed && shownM < sceneSizeM(at, place) * 0.995 ? `Shown ${format(shownM / 1000, 1)} km wide: the most slanted ground that can be built` : "";
     const seen = image.events.filter(({ detected }) => detected).length, found = image.events.length === 0 ? [] : image.events.map(({ name, powerW, contrastK, snr, detected, saturated, inPicture }) => !inPicture ? `${name}: outside the picture`
       : `${detected ? "SEEN    " : "NOT SEEN"}  ${name.padEnd(14)} ${power(powerW).padStart(7)}  +${format(contrastK, 1)} K  SNR ${format(snr, snr < 100 ? 1 : 0)}${saturated ? "  saturated" : ""}`);
+    const quality = cameraQuality({ ifovRad: settings.sensor!.ifovRad!, apertureDiameterM: settings.sensor!.apertureDiameterM! }, g.rangeM, BAND_CENTRE_UM[image.band], g.viewZenithRad), limit = pictureLimit(image.pixelM, framed ? quality.sampleM : quality.gsdM, shownM, false);
     const band = image.band === "lwir" ? "LONGWAVE IR" : "MIDWAVE IR", when = `${clock} solar time${shot.hour === undefined ? "" : " (set)"}`;
     status([
       `${utc(time).slice(0, 19)}Z  ${band}  ${when}  Sun el ${deg(c.sunElevationRad)}°`,
       `Reads ${celsius(r.minK)} to ${celsius(r.maxK)} °C, mean ${celsius(r.meanK)} °C${r.saturatedFraction > 0 ? `   saturated ${format(r.saturatedFraction * 100, 2)}%` : ""}${r.cloudFraction > 0.005 ? `   cloud hides ${format(r.cloudFraction * 100, 0)}%` : ""}`,
       `Air ${celsius(c.airK)} °C  water ${celsius(c.waterK)} °C   the air lets ${format(c.transmittance * 100, 0)}% through (${format(c.precipitableWaterCm, 1)} cm of water vapour)`,
       `View  zenith ${deg(g.viewZenithRad)}°  az ${deg(g.viewAzimuthRad, 0)}°  range ${km(g.rangeM)} km   ${framed ? "as the camera sees it" : "north up"}`,
-      `GSD ${format(g.gsdM, 1)} m  pixel ${format(image.pixelM, 1)} m  diffraction limit ${format(g.diffractionM, 1)} m`,
-      ...found, sees, note,
-    ].filter(Boolean).join("\n"), [image.events.length === 0 ? "" : image.events.length === 1 ? found[0]! : `${seen} of ${image.events.length} heat events seen`, `${utc(time).slice(0, 16)}Z  ${when}  ${celsius(r.minK, 0)} to ${celsius(r.maxK, 0)} °C  air ${celsius(c.airK, 0)} °C  detail ${format(Math.max(g.gsdM, g.diffractionM), 0)} m`, sees, note].filter(Boolean).join("\n"));
+      `GSD ${format(g.gsdM, 1)} m  pixel ${format(image.pixelM, 1)} m  diffraction limit ${format(g.diffractionM, 1)} m  MTF at Nyquist ${format(quality.mtfNyquist, 2)}  NETD ${format(settings.sensor!.netdK! * 1000, 0)} mK`,
+      cameraLine({ ...cameraSet("ir"), apertureDiameterM: settings.sensor!.apertureDiameterM!, focalLengthM: cameraSet("ir").pixelPitchM / settings.sensor!.ifovRad! }, BAND_CENTRE_UM[image.band]),
+      limit, enlargedNote(shot, settings), ...found, sees, note,
+    ].filter(Boolean).join("\n"), [image.events.length === 0 ? "" : image.events.length === 1 ? found[0]! : `${seen} of ${image.events.length} heat events seen`, `${utc(time).slice(0, 16)}Z  ${when}  ${celsius(r.minK, 0)} to ${celsius(r.maxK, 0)} °C  air ${celsius(c.airK, 0)} °C  detail ${format(Math.max(g.gsdM, g.diffractionM), 0)} m from ${km(g.rangeM)} km`, limit, enlargedNote(shot, settings), sees, note].filter(Boolean).join("\n"));
   };
   /** The seconds after the clock time in the infrared, all on the first frame's scale. Returns the map's credits. */
   const renderThermalClip = async (times: readonly number[], arrived: (index: number, picture: { rgba: Uint8ClampedArray; width: number; height: number }) => void, signal: AbortSignal): Promise<string> => {
@@ -649,12 +690,13 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     const widthM = Math.max(...places.map(place => sceneSizeM(at, place))), framed = frameOf(shot, views, widthM, ownView(at, places)), sizeM = framed?.sideM ?? widthM, origin = localFrame(places[0]!.position);
     const tiles = under.kind === "map" ? tileCount(places.map(place => place.position), sizeM) : 0;
     if (tiles > MAX_CLIP_TILES) throw new Error(`This clip crosses ${tiles} map tiles: at most ${MAX_CLIP_TILES}. Shorten the span.`);
-    let scale = shot.range, note = "";
+    let scale = shot.range, note = "", enlarged = "";
     const early = new Map<number, ThermalImage>(), develop = (index: number, image: ThermalImage): void => arrived(index, { rgba: thermalToRgba(image, shot.palette, scale!), width: image.width, height: image.height });
     status("Rendering…");
     await client.thermalClip(times.length, async index => {
       const place = places[index]!, [east, north] = ecefToLocal(origin, geodeticToEcef(place.position)), settings = thermalAt(shot, views[index]!, place, times[index]!, framed?.frame.widthM ?? widthM);
       const built = await sceneOf(under, place, { sizeM, cellM: thermalCellM(settings), mostCells: framed ? framedCells(512, sizeM, widthM) : 512, view: { ...views[index]!, frame: framed?.frame }, signal, motion: { timeS: times[index]!, anchorM: [east, north], from: places[0]!.position } });
+      if (index === 0) enlarged = enlargedNote(shot, settings);
       note = built.note;
       return { source: built.source, options: { ...settings, seed: built.source.seed, noiseSeed: built.source.seed + index, maxPixels: framed ? framedAcross(512, framed.frame) : 512, ...(framed ? { frame: framed.frame } : { marginCells: built.marginCells }) } };
     }, (index, image) => {
@@ -665,7 +707,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
       for (const [waiting, picture] of early) develop(waiting, picture);
       early.clear();
     }, signal);
-    return note;
+    return [enlarged, note].filter(Boolean).join("\n");
   };
 
   const neiSettings = (): NeiShot["settings"] => ({
@@ -1156,9 +1198,10 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   }));
 
   // Light and weather set the finer fields under More options; changing one of those makes them "Custom".
-  const SUN_FIELDS = ["img-opt-sun-override", "img-opt-sun-el", "img-opt-sun-az", "img-opt-exposure"], AIR_FIELDS = ["img-opt-visibility", "img-opt-cloud", "img-opt-wind"];
+  const SUN_FIELDS = ["img-opt-sun-override", "img-opt-sun-el", "img-opt-sun-az", "img-opt-exposure", "img-opt-integration"], AIR_FIELDS = ["img-opt-visibility", "img-opt-cloud", "img-opt-wind"];
   const showSun = (): void => {
     const own = input("img-opt-sun-override").checked;
+    input("img-opt-integration").disabled = select("img-opt-exposure").value !== "set";
     input("img-opt-sun-el").disabled = input("img-opt-sun-az").disabled = !own;
     text("img-opt-sun-el-value", `${input("img-opt-sun-el").value}°`);
     text("img-opt-sun-az-value", `${input("img-opt-sun-az").value}°`);
@@ -1231,6 +1274,9 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
     schedule();
   }, { signal: context.signal, passive: false });
 
+  // Before the pictures are asked for.
+  for (const kind of ["input", "change"]) element("img-setup").addEventListener(kind, showDerived, eventOptions);
+  showDerived();
   // Any change renders again, but for the video's settings and what is only display.
   element("imaging-modal").addEventListener("change", event => {
     const node = event.target;
@@ -1308,7 +1354,7 @@ export function initClassicImaging(context: ClassicContext, openModal: (id: stri
   on("btn-img-save", "click", save);
   on("img-sar-tx", "change", () => { populateTargets(); populateReceivers(); });
   on("img-opt-sat", "change", () => { populateTargets(); followPayload(); });
-  on("img-ir-band", "change", () => fillThermal(DEFAULT_THERMAL_SENSORS[select("img-ir-band").value as ThermalBand]));
+  on("img-ir-band", "change", () => { const band = select("img-ir-band").value as ThermalBand; fillThermal(USUAL_CAMERAS[band], DEFAULT_THERMAL_SENSORS[band]); showDerived(); });
   for (const id of ["img-ir-palette", "img-ir-auto", "img-ir-min", "img-ir-max", "img-ir-event-marks"]) on(id, "change", () => {
     if (id === "img-ir-min" || id === "img-ir-max") input("img-ir-auto").checked = false;
     if (mode === "ir" && !clip) drawThermal();

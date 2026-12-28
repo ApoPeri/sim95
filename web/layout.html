@@ -2089,9 +2089,11 @@
                     </select>
                   </div>
                   <div id="sensor-camera-group" style="display: none">
-                    <div class="form-group"><label for="prop-sensor-ifov">Pixel angle (µrad):</label><input type="number" id="prop-sensor-ifov" min="0.01" max="1000" step="any" placeholder="usual" /></div>
                     <div class="form-group"><label for="prop-sensor-aperture">Aperture (m):</label><input type="number" id="prop-sensor-aperture" min="0.01" max="50" step="any" placeholder="usual" /></div>
+                    <div class="form-group"><label for="prop-sensor-focal">Focal length (m):</label><input type="number" id="prop-sensor-focal" min="0.001" max="10000" step="any" placeholder="usual" /></div>
+                    <div class="form-group"><label for="prop-sensor-pitch">Detector pitch (µm):</label><input type="number" id="prop-sensor-pitch" min="0.1" max="1000" step="any" placeholder="usual" /></div>
                     <div class="form-group" id="sensor-netd-group"><label for="prop-sensor-netd">NETD (mK):</label><input type="number" id="prop-sensor-netd" min="0" max="10000" step="any" placeholder="usual" title="Noise, as a temperature difference" /></div>
+                    <p class="img-derived" id="sensor-camera-derived"></p>
                   </div>
                 </fieldset>
                 <fieldset>
@@ -5380,11 +5382,13 @@ radialAccelMps2</textarea
             <div id="img-ir-controls" style="display: none">
             <fieldset class="img-section" data-more>
               <legend>Thermal camera</legend>
-              <div class="form-group"><label for="img-ir-ifov">Pixel angle, IFOV (µrad):</label><input type="number" id="img-ir-ifov" data-brief="{} µrad" value="10" min="0.01" max="1000" step="any" /></div>
-              <div class="form-group"><label for="img-ir-aperture">Aperture (m):</label><input type="number" id="img-ir-aperture" data-brief="{} m" value="0.7" min="0.02" max="5" step="0.05" /></div>
-              <div class="form-group"><label for="img-ir-netd">Noise, NETD (mK):</label><input type="number" id="img-ir-netd" data-brief="{} mK" value="50" min="0" max="5000" step="5" title="Noise, as a temperature difference at 27 °C" /></div>
+              <div class="form-group"><label for="img-ir-aperture">Aperture (m):</label><input type="number" id="img-ir-aperture" data-brief="{} m aperture" value="0.7" min="0.01" max="50" step="any" /></div>
+              <div class="form-group"><label for="img-ir-focal">Focal length (m):</label><input type="number" id="img-ir-focal" data-brief="{} m focal length" value="2" min="0.001" max="10000" step="any" /></div>
+              <div class="form-group"><label for="img-ir-pitch">Detector pitch (µm):</label><input type="number" id="img-ir-pitch" data-brief="{} µm" value="20" min="0.1" max="1000" step="any" /></div>
+              <div class="form-group"><label for="img-ir-netd">Noise, NETD (mK):</label><input type="number" id="img-ir-netd" value="50" min="0" max="5000" step="5" title="Of the whole camera, with its f-number and integration time, against a 27 °C scene. It does not follow the aperture." /></div>
               <div class="form-group"><label for="img-ir-saturation">Saturates at (°C):</label><input type="number" id="img-ir-saturation" value="127" min="0" max="1200" step="10" title="The hottest scene the detector can measure" /></div>
-              <label class="img-check"><input type="checkbox" id="img-ir-fit" checked /> Scale with altitude</label>
+              <p class="img-derived" id="img-ir-derived"></p>
+              <label class="img-check" title="Beyond 1000 km, a longer lens and a wider mirror keep the detail of a low orbit. Off, the camera is as set, and detail coarsens with range."><input type="checkbox" id="img-ir-fit" /> Scale with altitude</label>
               <label class="img-check" title="Lay every picture out on the ground, even when the satellite is low"><input type="checkbox" id="img-ir-north" /> Always north up</label>
             </fieldset>
             <fieldset class="img-section" data-more>
@@ -5407,19 +5411,31 @@ radialAccelMps2</textarea
             <div id="img-optical-controls">
             <fieldset class="img-section" data-more>
               <legend>Camera</legend>
-              <div class="form-group"><label for="img-opt-ifov">Pixel angle, IFOV (µrad):</label><input type="number" id="img-opt-ifov" data-brief="{} µrad" value="0.7" min="0.01" max="1000" step="any" /></div>
-              <div class="form-group"><label for="img-opt-aperture">Aperture (m):</label><input type="number" id="img-opt-aperture" data-brief="{} m" value="1.1" min="0.02" max="5" step="0.05" /></div>
-              <label class="img-check"><input type="checkbox" id="img-opt-fit" checked /> Scale with altitude</label>
+              <div class="form-group"><label for="img-opt-aperture">Aperture (m):</label><input type="number" id="img-opt-aperture" data-brief="{} m aperture" value="1.1" min="0.01" max="50" step="any" /></div>
+              <div class="form-group"><label for="img-opt-focal">Focal length (m):</label><input type="number" id="img-opt-focal" data-brief="{} m focal length" value="13.3" min="0.001" max="10000" step="any" /></div>
+              <div class="form-group"><label for="img-opt-pitch">Detector pitch (µm):</label><input type="number" id="img-opt-pitch" data-brief="{} µm" value="8" min="0.1" max="1000" step="any" /></div>
+              <p class="img-derived" id="img-opt-derived"></p>
+              <label class="img-check" title="Beyond 1000 km, a longer lens and a wider mirror keep the detail of a low orbit; the status says what camera that makes. Off, the camera is as set."><input type="checkbox" id="img-opt-fit" /> Scale with altitude</label>
               <label class="img-check" title="Lay every picture out on the ground, even when the satellite is low"><input type="checkbox" id="img-opt-north" /> Always north up</label>
               <label class="img-check" title="Draw real hills on slanted satellite photos. Your browser downloads their heights, about 1 to 3 MB for each new view."><input type="checkbox" id="img-opt-terrain" /> Terrain on satellite photos</label>
               <label class="img-check"><input type="checkbox" id="img-opt-stretch" checked /> Stretch for display</label>
+            </fieldset>
+            <fieldset class="img-section" data-more>
+              <legend>Detector</legend>
+              <div class="form-group"><label for="img-opt-efficiency">Efficiency (%):</label><input type="number" id="img-opt-efficiency" data-brief="{}% efficient" value="50" min="0.01" max="100" step="any" title="Share of the light in the aperture that becomes electrons: optics × filter × quantum efficiency" /></div>
+              <div class="form-group"><label for="img-opt-bandwidth">Band width (nm):</label><input type="number" id="img-opt-bandwidth" data-brief="{} nm bands" value="100" min="0.1" max="1000" step="any" title="Of each colour" /></div>
+              <div class="form-group"><label for="img-opt-well">Full well (e⁻):</label><input type="number" id="img-opt-well" value="40000" min="100" max="100000000" step="any" /></div>
+              <div class="form-group"><label for="img-opt-read">Read noise (e⁻):</label><input type="number" id="img-opt-read" value="25" min="0" max="10000" step="any" /></div>
+              <div class="form-group"><label for="img-opt-bits">Bits:</label><input type="number" id="img-opt-bits" value="12" min="8" max="16" step="1" /></div>
+              <div class="form-group"><label for="img-opt-blur">Smear and jitter (px):</label><input type="number" id="img-opt-blur" value="0.35" min="0" max="20" step="any" title="Blur beside diffraction and the detector's own width, 1σ in pixels" /></div>
             </fieldset>
             <fieldset class="img-section" data-more data-preset="img-light">
               <legend>Sun and exposure</legend>
               <label class="img-check"><input type="checkbox" id="img-opt-sun-override" data-brief="Sun set by hand" data-brief-off="Sun at clock time" /> Override the Sun</label>
               <div class="form-group img-slider"><label for="img-opt-sun-el">Elevation:</label><input type="range" id="img-opt-sun-el" min="-30" max="90" step="1" value="35" disabled /><span id="img-opt-sun-el-value">35°</span></div>
               <div class="form-group img-slider"><label for="img-opt-sun-az">Azimuth:</label><input type="range" id="img-opt-sun-az" min="0" max="359" step="1" value="135" disabled /><span id="img-opt-sun-az-value">135°</span></div>
-              <div class="form-group"><label for="img-opt-exposure">Exposure:</label><select id="img-opt-exposure"><option value="light" selected>Automatic after dark</option><option value="fixed">Fixed (daytime gain)</option><option value="auto">Auto (gain up to 64×)</option><option value="night">Night mode (gain up to 5000×)</option></select></div>
+              <div class="form-group"><label for="img-opt-exposure">Exposure:</label><select id="img-opt-exposure"><option value="light" selected>Automatic after dark</option><option value="fixed">Fixed (daytime gain)</option><option value="auto">Auto (gain up to 64×)</option><option value="night">Night mode (gain up to 5000×)</option><option value="set">Set integration time</option></select></div>
+              <div class="form-group"><label for="img-opt-integration">Integration (ms):</label><input type="number" id="img-opt-integration" value="3" min="0.000001" max="100000000" step="any" disabled title="All TDI stages together" /></div>
               <label class="img-check"><input type="checkbox" id="img-opt-shadows" checked /> Cast shadows</label>
             </fieldset>
             </div>

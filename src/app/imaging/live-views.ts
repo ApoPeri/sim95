@@ -15,7 +15,7 @@ import { FEATURE_ZOOM, missingTiles, PHOTO_CREDIT, PHOTO_LEAST_ZOOM, PHOTO_MOST_
 import { type Patch, patchSideM, RadarStrip } from "./radar-strip.ts";
 import { Skim, type SkimTrack, type Stretch, WIDTHS_PER_S } from "./skim.ts";
 import { drawOutline, outlined, type Sight, sightOf } from "./sight.ts";
-import { BORESIGHT, cameraAt, framedAcross, framedCells, frameOf, NoPicture, ownView, type Place, placeOf, radarView, sceneOf, sceneSizeM, type Shot, thermalAt, thermalCellM, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "./shot.ts";
+import { BORESIGHT, cameraAt, enlargedNote, framedAcross, framedCells, frameOf, NoPicture, ownView, type Place, placeOf, radarView, sceneOf, sceneSizeM, type Shot, thermalAt, thermalCellM, viewOf, spaceOf, WIDEST_BUILT_M, WIDEST_PHOTO_M } from "./shot.ts";
 
 export const MAX_LIVE_VIEWS = 6;
 /** Picture sizes, px: they follow the window's, between these. */
@@ -584,7 +584,7 @@ export class LiveViews {
       if (gpu.chipMs !== null) canvas.dataset.chipMs = gpu.chipMs.toFixed(2);
       const [e, n, up] = looking.illumination.sunLocal;
       if (look?.skim) canvas.dataset.behindS = (timeUnixS - look.timeS).toFixed(3); else delete canvas.dataset.behindS;
-      const said = [look && shot.sensorFov ? partOf(look.place, frame?.widthM ?? look.sizeM, frame !== undefined) : "", lightOf(Math.asin(up / Math.hypot(e, n, up))), drawn.photo ? "Satellite photo" : "", look?.skim ? "Slowed" : ""].filter(Boolean).join("  ");
+      const said = [look && shot.sensorFov ? partOf(look.place, frame?.widthM ?? look.sizeM, frame !== undefined) : "", lightOf(Math.asin(up / Math.hypot(e, n, up))), enlargedNote(shot.optical!, cameraAt(shot.optical!, looking), true), drawn.photo ? "Satellite photo" : "", look?.skim ? "Slowed" : ""].filter(Boolean).join("  ");
       if (view.caption.textContent !== said) view.caption.textContent = said;
       this.creditPhotos(view, drawn.photo || shot.ground.kind === "map" && (shot.ground.tint ?? TINT) > 0);
       view.credit.hidden = false;
@@ -640,13 +640,13 @@ export class LiveViews {
       const image = await this.client.liveThermal(lane, source, { ...options, seed: source.seed, noiseSeed: source.seed + view.frames, maxPixels: framed ? framedAcross(cells, framed.frame) : cells, ...(framed ? { frame: framed.frame } : { marginCells }) });
       view.ranges = [...view.ranges.slice(1 - STRETCH_FRAMES), thermalRange(image)];
       const mean = (of: (range: ThermalRange) => number) => view.ranges.reduce((sum, range) => sum + of(range), 0) / view.ranges.length, range = fixed ?? { minK: mean(item => item.minK), maxK: mean(item => item.maxK) };
-      return { rgba: thermalToRgba(image, palette, range), width: image.width, height: image.height, caption: [shot.sensorFov ? partOf(place, framed?.frame.widthM ?? sizeM, framed !== undefined) : "", `${format(range.minK - 273.15, 0)} to ${format(range.maxK - 273.15, 0)} °C`].filter(Boolean).join("  "), mapped };
+      return { rgba: thermalToRgba(image, palette, range), width: image.width, height: image.height, caption: [shot.sensorFov ? partOf(place, framed?.frame.widthM ?? sizeM, framed !== undefined) : "", `${format(range.minK - 273.15, 0)} to ${format(range.maxK - 273.15, 0)} °C`, enlargedNote(shot.thermal, options, true)].filter(Boolean).join("  "), mapped };
     }
     const { stretch } = shot.optical!, settings = cameraAt(shot.optical!, looking);
     const anchorM = this.anchor(view, place);
     const { source, marginCells } = await sceneOf(shot.ground, place, { ...base, cellM: 0.8, view: { ...looking, frame: framed?.frame }, motion: { timeS: timeUnixS, anchorM, from: (shot.targetId.startsWith(BORESIGHT) && view.origin ? view.origin.place : place).position } });
     const image = await this.client.liveOptical(lane, source, { ...looking, ...settings, seed: source.seed, noiseSeed: source.seed + view.frames, maxPixels: framed ? framedAcross(cells, framed.frame) : cells, ...(framed ? { frame: framed.frame } : { marginCells }) });
     view.stretches = [...view.stretches.slice(1 - STRETCH_FRAMES), opticalStretch(image)];
-    return { rgba: opticalToRgba(image, stretch ? meanStretch(view.stretches) : "linear"), width: image.width, height: image.height, caption: [shot.sensorFov ? partOf(place, framed?.frame.widthM ?? sizeM, framed !== undefined) : "", lightOf(image.geometry.sunElevationRad)].filter(Boolean).join("  "), mapped };
+    return { rgba: opticalToRgba(image, stretch ? meanStretch(view.stretches) : "linear"), width: image.width, height: image.height, caption: [shot.sensorFov ? partOf(place, framed?.frame.widthM ?? sizeM, framed !== undefined) : "", lightOf(image.geometry.sunElevationRad), enlargedNote(shot.optical!, settings, true)].filter(Boolean).join("  "), mapped };
   }
 }

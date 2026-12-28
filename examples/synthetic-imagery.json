@@ -21,7 +21,7 @@
       "propagator": "j2",
       "sensors": [],
       "role": "Optical imager",
-      "notes": "520 km sun-synchronous, 10:30 descending node. RGB camera, 3 µrad IFOV (about 1.6 m GSD at nadir), 35 cm aperture."
+      "notes": "520 km sun-synchronous, 10:30 descending node. Its pictures use the imagery window's own camera: 1.1 m aperture, 13.3 m focal length, 8 µm detectors (0.31 m GSD at nadir)."
     },
     {
       "id": "sar-tx",
@@ -101,8 +101,9 @@
           "name": "Longwave IR",
           "payload": {
             "type": "lwir",
-            "ifovRad": 0.00001,
             "apertureDiameterM": 0.7,
+            "focalLengthM": 2,
+            "pixelPitchM": 0.00002,
             "netdK": 0.05
           },
           "geometry": {
@@ -118,8 +119,9 @@
           "name": "Midwave IR",
           "payload": {
             "type": "mwir",
-            "ifovRad": 0.000007,
             "apertureDiameterM": 0.5,
+            "focalLengthM": 2,
+            "pixelPitchM": 0.000014,
             "netdK": 0.03
           },
           "geometry": {

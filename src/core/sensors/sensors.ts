@@ -9,6 +9,7 @@ import { compileSensorExpression, evaluateSensorExpression } from "./sensor-expr
 import { sunPositionEciM } from "../environment/sun.ts";
 import { ecefToGeodetic } from "../frames/geodesy.ts";
 import { hasEarthLineOfSight } from "../environment/observation.ts";
+import { cameraOf, ifovOf } from "../imaging/payload.ts";
 import type { AttitudeOffset, AttitudeProfile, CartesianState, Sensor, SensorGeometry, SensorPayload, SensorPayloadType, Vector3 } from "../types.ts";
 import { finite, finiteVector, inRange, positive } from "../validation.ts";
 import { add, cross, dot, magnitude, scale, subtract } from "../vector.ts";
@@ -118,6 +119,13 @@ function validatePayload(payload: SensorPayload): void {
   if (!SENSOR_PAYLOAD_TYPES.includes(payload.type)) throw new RangeError(`payload.type must be one of ${SENSOR_PAYLOAD_TYPES.join(", ")}`);
   if (payload.ifovRad !== undefined) inRange(payload.ifovRad, 1e-8, 1e-3, "payload.ifovRad");
   if (payload.apertureDiameterM !== undefined) inRange(payload.apertureDiameterM, 0.01, 50, "payload.apertureDiameterM");
+  if (payload.focalLengthM !== undefined) inRange(payload.focalLengthM, 0.001, 10_000, "payload.focalLengthM");
+  if (payload.pixelPitchM !== undefined) inRange(payload.pixelPitchM, 1e-7, 1e-3, "payload.pixelPitchM");
+  if (payload.type !== "sar") {
+    const { focalLengthM, pixelPitchM } = cameraOf(payload as Parameters<typeof cameraOf>[0]), angle = ifovOf({ focalLengthM, pixelPitchM });
+    if (payload.ifovRad !== undefined && Math.abs(angle / payload.ifovRad - 1) > 0.01) throw new RangeError("payload.ifovRad must be pixelPitchM / focalLengthM: leave one out");
+    inRange(angle, 1e-9, 1e-3, "payload pixelPitchM / focalLengthM");
+  }
   if (payload.netdK !== undefined) inRange(payload.netdK, 0, 10, "payload.netdK");
 }
 

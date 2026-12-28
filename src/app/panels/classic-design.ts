@@ -1,6 +1,8 @@
 import { ephemerisSpan } from "../../core/propagation/ephemeris.ts";
 import { createDefaultBus } from "../../core/spacecraft/bus.ts";
 import { startOfDayUnixS } from "../../core/frames/clock.ts";
+import { cameraOf, cameraQuality, ifovOf, USUAL_CAMERAS } from "../../core/imaging/payload.ts";
+import { BAND_CENTRE_UM, cameraLine } from "../imaging/camera-words.ts";
 import { DEG_TO_RAD, WGS84_SEMI_MAJOR_AXIS_M } from "../../core/constants.ts";
 import { generateWalker } from "../../core/propagation/constellations.ts";
 import { walkerMembers } from "../../core/scenario/generators.ts";
@@ -35,8 +37,8 @@ function readPayload(): SensorPayload | undefined {
   const type = select("prop-sensor-type").value as SensorPayload["type"] | "", given = (id: string, by: number) => input(id).value.trim() === "" ? undefined : readNumber(id) / by;
   if (type === "") return undefined;
   if (type === "sar") return { type };
-  const ifovRad = given("prop-sensor-ifov", 1e6), apertureDiameterM = given("prop-sensor-aperture", 1), netdK = type === "visible" ? undefined : given("prop-sensor-netd", 1000);
-  return { type, ...(ifovRad === undefined ? {} : { ifovRad }), ...(apertureDiameterM === undefined ? {} : { apertureDiameterM }), ...(netdK === undefined ? {} : { netdK }) };
+  const focalLengthM = given("prop-sensor-focal", 1), pixelPitchM = given("prop-sensor-pitch", 1e6), apertureDiameterM = given("prop-sensor-aperture", 1), netdK = type === "visible" ? undefined : given("prop-sensor-netd", 1000);
+  return { type, ...(focalLengthM === undefined ? {} : { focalLengthM }), ...(pixelPitchM === undefined ? {} : { pixelPitchM }), ...(apertureDiameterM === undefined ? {} : { apertureDiameterM }), ...(netdK === undefined ? {} : { netdK }) };
 }
 function copySensor(value: Sensor): Sensor {
   return { ...value, id: id("sensor"), geometry: { ...value.geometry }, pointing: { ...value.pointing }, ...(value.payload ? { payload: { ...value.payload } } : {}), ...(value.advanced ? { advanced: { ...value.advanced, gsd: { ...value.advanced.gsd }, rf: { ...value.advanced.rf }, custom: { ...value.advanced.custom } } } : {}) };
@@ -662,12 +664,26 @@ export function initClassicDesign(context: ClassicContext): void {
     for (const asset of mission.movers ?? []) row(movers, asset.name, asset.id, { type: "mover", id: asset.id }, false, true, moverIcon(asset.type));
     showRows(tree, rows);
   }
+  /** What the camera's fields come to, from the satellite's own height. */
+  function sensorDerived(): void {
+    const payload = readPayload();
+    if (!payload || payload.type === "sar") return;
+    const type = payload.type, usual = USUAL_CAMERAS[type], note = element("sensor-camera-derived"), um = BAND_CENTRE_UM[type];
+    for (const [id, value] of [["aperture", usual.apertureDiameterM], ["focal", usual.focalLengthM], ["pitch", usual.pixelPitchM * 1e6]] as const) input(`prop-sensor-${id}`).placeholder = String(Number(value.toPrecision(6)));
+    if (type !== "visible") input("prop-sensor-netd").placeholder = String(DEFAULT_THERMAL_SENSORS[type].netdK * 1000);
+    try {
+      const camera = cameraOf({ ...payload, type }), { orbit, centralBody } = satellite(), heightM = orbit.semiMajorAxisM - WGS84_SEMI_MAJOR_AXIS_M;
+      const seen = centralBody !== "moon" && heightM > 0 ? cameraQuality({ ifovRad: ifovOf(camera), apertureDiameterM: camera.apertureDiameterM }, heightM, um) : null;
+      note.textContent = `${cameraLine(camera, um)}${seen ? `\nStraight down from ${Math.round(heightM / 1000)} km: GSD ${Number(seen.gsdM.toPrecision(3))} m, diffraction limit ${Number(seen.diffractionM.toPrecision(3))} m, MTF at Nyquist ${seen.mtfNyquist.toFixed(2)}` : ""}`;
+    } catch { note.textContent = ""; }
+  }
   function sensorFields(): void {
     visible("sensor-rect-group", select("prop-sensor-shape").value === "rect");
     visible("sensor-axe-group", select("prop-sensor-shape").value === "axeBlade");
     const type = select("prop-sensor-type").value;
     visible("sensor-camera-group", type !== "" && type !== "sar");
     visible("sensor-netd-group", type === "lwir" || type === "mwir");
+    sensorDerived();
     const anglesMode = select("prop-sensor-pointing").value;
     visible("sensor-custom-angles", anglesMode === "custom" || anglesMode === "limb");
     const elevationLabel = element("prop-sensor-el-label");
@@ -724,7 +740,10 @@ export function initClassicDesign(context: ClassicContext): void {
       const payload = satellite().sensors.find(asset => asset.id === selected?.id)!;
       const instrument = payload.payload, scaled = (value: number | undefined, by: number) => value === undefined ? "" : Number((value * by).toPrecision(9));
       select("prop-sensor-type").value = instrument?.type ?? "";
-      set("prop-sensor-ifov", scaled(instrument?.ifovRad, 1e6));
+      // A pixel angle is shown as the focal length that gives it.
+      const design = instrument && instrument.type !== "sar" && instrument.ifovRad !== undefined ? cameraOf({ ...instrument, type: instrument.type }) : instrument;
+      set("prop-sensor-focal", scaled(design?.focalLengthM, 1));
+      set("prop-sensor-pitch", scaled(design?.pixelPitchM, 1e6));
       set("prop-sensor-aperture", scaled(instrument?.apertureDiameterM, 1));
       set("prop-sensor-netd", scaled(instrument?.netdK, 1000));
       select("prop-sensor-shape").value = payload.geometry.shape === "rectangular" ? "rect" : payload.geometry.shape;
@@ -1082,14 +1101,14 @@ export function initClassicDesign(context: ClassicContext): void {
   // A sensor of another kind has other optics, and the footprint's GSD goes by its wavelength.
   select("prop-sensor-type").addEventListener("change", () => {
     const type = select("prop-sensor-type").value as SensorPayload["type"] | "";
-    for (const id of ["prop-sensor-ifov", "prop-sensor-aperture", "prop-sensor-netd"]) set(id, "");
+    for (const id of ["prop-sensor-focal", "prop-sensor-pitch", "prop-sensor-aperture", "prop-sensor-netd"]) set(id, "");
     if (type === "visible") set("prop-sensor-adv-gsd-wavelength", 550);
     if (type === "lwir" || type === "mwir") {
       set("prop-sensor-adv-gsd-wavelength", type === "lwir" ? 10_000 : 4250);
       set("prop-sensor-adv-gsd-mirror", DEFAULT_THERMAL_SENSORS[type].apertureDiameterM * 1000);
     }
   }, events);
-  live(applySensor, ["prop-sensor-type", "prop-sensor-ifov", "prop-sensor-aperture", "prop-sensor-netd", "prop-sensor-shape", "prop-sensor-pointing", "prop-sensor-halfangle", "prop-sensor-crossangle", "prop-sensor-blade", "prop-sensor-cutout", "prop-sensor-az", "prop-sensor-el", "prop-sensor-sweeprate", "prop-sensor-sweepradius", "prop-sensor-sweepdirection", "prop-sensor-sweepphase", "prop-sensor-raster-az-step", "prop-sensor-raster-el-step", "prop-sensor-raster-az-count", "prop-sensor-raster-el-count", "prop-sensor-raster-dwell", "prop-sensor-minrange", "prop-sensor-minelev", "prop-sensor-maxrange", "prop-sensor-inner-cutout", ...EXTENDED_CONSTRAINT_FIELDS,
+  live(applySensor, ["prop-sensor-type", "prop-sensor-focal", "prop-sensor-pitch", "prop-sensor-aperture", "prop-sensor-netd", "prop-sensor-shape", "prop-sensor-pointing", "prop-sensor-halfangle", "prop-sensor-crossangle", "prop-sensor-blade", "prop-sensor-cutout", "prop-sensor-az", "prop-sensor-el", "prop-sensor-sweeprate", "prop-sensor-sweepradius", "prop-sensor-sweepdirection", "prop-sensor-sweepphase", "prop-sensor-raster-az-step", "prop-sensor-raster-el-step", "prop-sensor-raster-az-count", "prop-sensor-raster-el-count", "prop-sensor-raster-dwell", "prop-sensor-minrange", "prop-sensor-minelev", "prop-sensor-maxrange", "prop-sensor-inner-cutout", ...EXTENDED_CONSTRAINT_FIELDS,
     "prop-sensor-adv-mask-pointing", "prop-sensor-adv-render",
     "prop-sensor-adv-gsd-enabled", "prop-sensor-adv-gsd-use-pixels", "prop-sensor-adv-gsd-wavelength", "prop-sensor-adv-gsd-focal", "prop-sensor-adv-gsd-mirror", "prop-sensor-adv-gsd-width", "prop-sensor-adv-gsd-pixels", "prop-sensor-adv-gsd-res", "prop-sensor-adv-gsd-scale", "prop-sensor-adv-gsd-min", "prop-sensor-adv-gsd-max", "prop-sensor-adv-gsd-steps",
     "prop-sensor-adv-rf-enabled", "prop-sensor-adv-rf-band", "prop-sensor-adv-rf-target-snr", "prop-sensor-adv-rf-rx-gain", "prop-sensor-adv-rf-nf", "prop-sensor-adv-rf-bw", "prop-sensor-adv-rf-rate", "prop-sensor-adv-rf-losses", "prop-sensor-adv-rf-atm", "prop-sensor-adv-rf-rain", "prop-sensor-adv-rf-iono", "prop-sensor-adv-rf-res", "prop-sensor-adv-rf-scale", "prop-sensor-adv-rf-min-dbm", "prop-sensor-adv-rf-max-dbm", "prop-sensor-adv-rf-steps",

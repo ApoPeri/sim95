@@ -64,6 +64,7 @@ export * from "./imaging/ocean.ts";
 export * from "./imaging/geometry.ts";
 export * from "./imaging/optical.ts";
 export * from "./imaging/heat-events.ts";
+export * from "./imaging/payload.ts";
 export * from "./imaging/thermal.ts";
 export * from "./imaging/sar.ts";
 export * from "./imaging/mesh.ts";

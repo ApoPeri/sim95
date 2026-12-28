@@ -125,6 +125,13 @@ export function cameraAt({ settings: given, fit, nightGain }: OpticalShot, { sen
   return growth === 1 || !sensor ? settings : { ...settings, sensor: { ...sensor, ...(sensor.ifovRad ? { ifovRad: sensor.ifovRad / growth } : {}), ...(sensor.apertureDiameterM ? { apertureDiameterM: sensor.apertureDiameterM * growth } : {}) } };
 }
 
+/** How the camera of a picture differs from the one set, for its caption: nobody should take it for theirs. Empty if it is theirs. */
+export function enlargedNote({ settings: { sensor: set } }: OpticalShot | ThermalShot, { sensor: used }: OpticalShot["settings"] | Pick<ThermalRenderOptions, "sensor">, brief = false): string {
+  const growth = set?.apertureDiameterM && used?.apertureDiameterM ? used.apertureDiameterM / set.apertureDiameterM : set?.ifovRad && used?.ifovRad ? set.ifovRad / used.ifovRad : 1;
+  if (growth < 1.005) return "";
+  return brief ? `Camera ×${format(growth, 1)}` : `Camera enlarged ×${format(growth, 1)} for the range (Scale with altitude): ${[used?.ifovRad ? `${format(used.ifovRad * 1e6, 2)} µrad` : "", used?.apertureDiameterM ? `${format(used.apertureDiameterM, 1)} m mirror` : ""].filter(Boolean).join(", ")}`;
+}
+
 /** What a thermal camera's render needs besides the scene: grown with the range like `cameraAt`, and the ground at the hour asked for. */
 export function thermalAt({ settings, fit, hour, event, eventSize }: ThermalShot, { sensorLocalM }: Pick<OpticalView, "sensorLocalM">, { position }: Place, timeUnixS: number, widthM: number): ThermalRenderOptions {
   const sensor = { ...DEFAULT_THERMAL_SENSORS[settings.sensor.band], ...settings.sensor }, growth = fit ? Math.max(1, Math.min(Math.hypot(...sensorLocalM) / CAMERA_RANGE_M, sensor.ifovRad / FINEST_IFOV_RAD, WIDEST_MIRROR_M / sensor.apertureDiameterM)) : 1;
@@ -156,8 +163,10 @@ export function frameOf({ northUp }: Pick<OpticalShot, "northUp">, looks: readon
     const share = Math.min(1, 0.999 * WIDEST_BUILT_M / side(1), MOST_DEPTH_M * lowest / own.heightM), frame = { widthM: own.widthM * share, heightM: own.heightM * share };
     return { frame, sideM: Math.max(100, side(share)) };
   }
-  const heightM = Math.min(widthM, Math.max(0.4 * widthM, DEPTH_WIDTHS * widthM * lowest), MOST_DEPTH_M * lowest), frame = { widthM, heightM };
-  return { frame, sideM: Math.max(...looks.map(({ sensorLocalM }) => sceneSideFor(sensorLocalM, frame))) };
+  const heightM = Math.min(widthM, Math.max(0.4 * widthM, DEPTH_WIDTHS * widthM * lowest), MOST_DEPTH_M * lowest);
+  // Smaller, if slanted ground this wide is more than can be built.
+  const asked = Math.max(...looks.map(({ sensorLocalM }) => sceneSideFor(sensorLocalM, { widthM, heightM }))), share = Math.min(1, 0.999 * WIDEST_BUILT_M / asked);
+  return { frame: { widthM: widthM * share, heightM: heightM * share }, sideM: asked * share };
 }
 
 /** Pixels across a framed picture: one much taller than it is wide keeps to twice `most` upright. */

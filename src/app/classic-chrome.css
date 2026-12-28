@@ -398,3 +398,6 @@ body.embed .live-view { display: none; }
 .waypoint-table input { appearance: textfield; }
 .waypoint-table input::-webkit-inner-spin-button { display: none; }
 #mnv-list td:only-child { text-align: left; }
+
+/* What the camera's fields come to: f-number, pixel angle, sampling. */
+.img-derived { margin: 2px 0 4px; white-space: pre-line; font-size: 11px; line-height: 1.35; }

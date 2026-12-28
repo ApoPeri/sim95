@@ -43,7 +43,7 @@ const mission: Mission = {
   movers: [],
   satellites: [
     satellite("optical-1", "Optical-1", "#ffd24e", raanForLtan(10.5), 0, "Optical imager",
-      "520 km sun-synchronous, 10:30 descending node. RGB camera, 3 µrad IFOV (about 1.6 m GSD at nadir), 35 cm aperture."),
+      "520 km sun-synchronous, 10:30 descending node. Its pictures use the imagery window's own camera: 1.1 m aperture, 13.3 m focal length, 8 µm detectors (0.31 m GSD at nadir)."),
     satellite("sar-tx", "SAR-Tx", "#ff6a4e", sarRaan, 0, "SAR transmitter",
       "520 km dawn–dusk sun-synchronous (always lit, as SAR prefers for power). X-band, 150 MHz, 500 W average, 3.2 m² antenna."),
     satellite("sar-rx-a", "SAR-Rx A", "#4ec9ff", sarRaan, -0.5 * deg, "Passive SAR receiver",
@@ -52,8 +52,8 @@ const mission: Mission = {
       "Orbit plane 1.6° east of SAR-Tx: a cross-track baseline of about 180 km, so a wider bistatic angle and different layover."),
     satellite("ir-1", "IR-1", "#ff9ad5", raanForLtan(13.5), 0, "Thermal infrared imager",
       "520 km sun-synchronous, passing about 13:30 and 01:30 local time. A longwave camera (8–12 µm, 5 m pixels) and a sharper midwave one (3.7–4.8 µm, 3.5 m).", [
-        { id: "ir-1-lwir", name: "Longwave IR", geometry: { shape: "cone", halfAngleRad: 0.5 * deg }, pointing: { mode: "nadir" }, payload: { type: "lwir", ifovRad: 10e-6, apertureDiameterM: 0.7, netdK: 0.05 } },
-        { id: "ir-1-mwir", name: "Midwave IR", geometry: { shape: "cone", halfAngleRad: 0.35 * deg }, pointing: { mode: "nadir" }, payload: { type: "mwir", ifovRad: 7e-6, apertureDiameterM: 0.5, netdK: 0.03 } },
+        { id: "ir-1-lwir", name: "Longwave IR", geometry: { shape: "cone", halfAngleRad: 0.5 * deg }, pointing: { mode: "nadir" }, payload: { type: "lwir", apertureDiameterM: 0.7, focalLengthM: 2, pixelPitchM: 20e-6, netdK: 0.05 } },
+        { id: "ir-1-mwir", name: "Midwave IR", geometry: { shape: "cone", halfAngleRad: 0.35 * deg }, pointing: { mode: "nadir" }, payload: { type: "mwir", apertureDiameterM: 0.5, focalLengthM: 2, pixelPitchM: 14e-6, netdK: 0.03 } },
       ]),
   ],
   stations: [

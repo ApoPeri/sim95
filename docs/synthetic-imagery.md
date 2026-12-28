@@ -10,6 +10,7 @@ src/core/imaging/hills.ts     which height tiles a slanted satellite photo takes
 src/core/imaging/geometry.ts  local ENU frame, platform tracks, Sun/Moon, heightfield rays, walls
 src/core/imaging/optical.ts   radiometric optical renderer and sensor model
 src/core/imaging/thermal.ts   surface temperatures, thermal infrared renderer and sensor model, palettes
+src/core/imaging/payload.ts   a camera's design, and the image quality to expect of it
 src/core/imaging/heat-events.ts  fires to find: how hot, how large, where
 src/core/imaging/sar.ts       pair geometry (k-space, resolution, layover, NESZ) and SAR image simulation
 src/core/imaging/mesh.ts      triangle meshes: procedural spaceplane, vehicle shapes, OBJ/MTL import, BVH ray queries
@@ -98,7 +99,22 @@ const scene = generateScene({ kind: "urban", center: station.position, sizeM, ce
 const image = renderOptical(scene, { ...view, frame });
 ```
 
-The sensor turns radiance into digital numbers. The ground sample distance is `range × IFOV / √cos(view zenith)`. A Gaussian PSF covers diffraction (0.45 λ/D at range) and detector blur. Shot noise, read noise, full-well saturation and quantisation follow. **Fixed** exposure keeps the daytime gain, so a low Sun gives a dark, noisy image. **Auto** raises the gain to fill the range, up to 64×, or 5000× in night mode. The window and live views start with **Automatic after dark**: the daytime gain with the Sun 10° up or more, and the night mode's below that, picture by picture. The status block reports the lighting regime, Sun and view angles, the shadow length and relief lean of a 10 m object, the share of the signal that is haze, the gain and the SNR.
+The sensor turns radiance into digital numbers. A Gaussian PSF covers diffraction (0.45 λ/D at range) and *Smear and jitter*. Shot noise, read noise, full-well saturation and quantisation follow. **Fixed** exposure keeps the daytime gain, so a low Sun gives a dark, noisy image. **Auto** raises the gain to fill the range, up to 64×, or 5000× in night mode. The window and live views start with **Automatic after dark**: the daytime gain with the Sun 10° up or more, and the night mode's below that, picture by picture. The status block reports the lighting regime, Sun and view angles, the shadow length and relief lean of a 10 m object, the share of the signal that is haze, the gain and the SNR.
+
+**Sizing a camera.** A camera is set by what an engineer chooses, and the status says what image quality that gives at this range, in this light.
+
+| You set | It gives |
+|---|---|
+| Aperture D, focal length f, detector pitch p | f-number `f / D`, pixel angle `p / f`, sampling `Q = λ · (f/D) / p`: under 1 the detectors limit the detail, over 2 the optics do |
+| … at the slant range R | ground sample distance `R · p/f / √cos(view zenith)`, diffraction limit `1.22 λ/D · R` |
+| Smear and jitter (1σ, pixels) | with the optics and detector, the MTF at Nyquist and the edge response |
+| Efficiency, band width, full well, read noise, bits | electrons a second for the scene's light, `π/4 · D² · (p/f)² · Δλ · η · λ/hc` |
+| Exposure: automatic, or *Set integration time* | the SNR between surfaces of 7 and 15 % reflectance, as GIQE has it |
+| All of these | NIIRS, by [GIQE 5](https://github.com/Kitware/pybsm/blob/main/docs/GIQE-5_for_Public_Release.pdf) |
+
+With an automatic exposure the status works the other way: it gives the integration time the picture needs, and how many TDI lines that is at the satellite's speed over the ground. More than some 256 calls for a camera that holds still on its target. The usual camera is WorldView-2's (1.1 m, 13.3 m, 8 µm). From 770 km the formulas give it a 0.46 m GSD, as published, and 46 TDI lines, where it has 8 to 64.
+
+The quality is the camera's. The picture can show less, where the scene is wider than 1024 of its pixels or has no finer detail, and the status then says so. Taken as perfect: the telescope's optics, with no central obstruction. Its losses belong in *Smear and jitter*. The three colours are full resolution, as if pan-sharpened, and NIIRS is for the picture before sharpening. In code, `cameraQuality` and `niirsOf` (`src/core/imaging/payload.ts`) do this without a picture, and `renderOptical` returns `quality`.
 
 **Simulating lighting conditions.** Tick *Override the Sun* and drag elevation and azimuth. The image re-renders as you drag, with the view geometry fixed, so only the light changes. Visibility, cloud and wind change the atmosphere. To see what a real collection would look like, leave the override off and step the clock, or use Next Pass. Without the window:
 
@@ -134,7 +150,7 @@ The window opens on what the selected satellite's sensor sees, at its field of v
 
 When the boresight misses the Earth, a camera shows the sky along it, as wide as the field of view (`space-view.ts`): the Sun, the Moon in its phase, the Earth's limb if it reaches in, and stars. The stars are invented, though fixed in inertial space.
 
-Scale with altitude (on by default) lengthens the lens and widens the mirror in proportion beyond a range of 1000 km, so a geostationary camera sees as finely as a low one. Turn it off to use the camera exactly as set.
+Scale with altitude (off by default) lengthens the lens and widens the mirror in proportion beyond a range of 1000 km, so a geostationary camera sees as finely as a low one. The status, video notes and live views then say how much larger the camera is than the one set. Off, the camera is exactly as set and detail coarsens with range.
 
 ### Live views
 
@@ -170,10 +186,10 @@ A sensor can say what it is: **Sensor Type** in its properties, or `payload` in 
 
 ```json
 { "id": "ir", "name": "Longwave IR", "geometry": { "shape": "cone", "halfAngleRad": 0.0087 }, "pointing": { "mode": "nadir" },
-  "payload": { "type": "lwir", "ifovRad": 1e-5, "apertureDiameterM": 0.7, "netdK": 0.05 } }
+  "payload": { "type": "lwir", "apertureDiameterM": 0.7, "focalLengthM": 2, "pixelPitchM": 2e-5, "netdK": 0.05 } }
 ```
 
-`type` is `visible`, `lwir`, `mwir` or `sar`; the rest is optional. The window opens on the tab of the sensor you look through, with its optics filled in. The Infrared tab picks a satellite that has such a sensor, if the current one has none.
+`type` is `visible`, `lwir`, `mwir` or `sar`; the rest is optional. `ifovRad` can stand in for the focal length and pitch. The sensor's properties show the GSD and diffraction limit these give from the satellite's height. `netdK` is that of the whole camera, so it does not follow the aperture. The window opens on the tab of the sensor you look through, with its optics filled in. The Infrared tab picks a satellite that has such a sensor, if the current one has none.
 
 ### Temperatures
 
@@ -192,6 +208,10 @@ Each surface follows its sol-air temperature: the air's, plus what absorbed sunl
 | NETD | The camera's noise, as a temperature difference |
 
 Cloud, wind and visibility are shared with the optical tab. Cloud hides the ground and reads as cold as the air at its height.
+
+### Detail and altitude
+
+The camera is used as set, so detail follows the slant range: the ground sample distance is `range × IFOV / √cos(view zenith)` and the diffraction limit `1.22 λ/D × range`. Straight down, the default longwave camera samples 5 m from 500 km, 20 m from 2000 km and 360 m from geostationary height, where a scene 3 km wide is only a few samples across: widen it. *Scale with altitude* under **Thermal camera** (off by default) instead lengthens the lens and widens the mirror in proportion beyond 1000 km, and the status then says what camera that makes.
 
 ### Heat events
 

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MATERIAL, MATERIAL_PROPERTIES, generateScene, type MaterialName, type SyntheticScene } from "../../src/core/imaging/scene.ts";
-import { atSolarHour, bandRadiance, brightnessTemperature, exposeThermal, renderThermal, renderThermalRows, solarHour, stepResponse, thermalColour, thermalHeight, thermalPart, thermalRange, type ThermalRenderOptions, thermalToRgba } from "../../src/core/imaging/thermal.ts";
+import { DEFAULT_THERMAL_SENSORS, atSolarHour, bandRadiance, brightnessTemperature, exposeThermal, renderThermal, renderThermalRows, solarHour, stepResponse, thermalColour, thermalHeight, thermalPart, thermalRange, type ThermalRenderOptions, thermalToRgba } from "../../src/core/imaging/thermal.ts";
 import { HEAT_EVENT_KINDS, heatEventPowerW, placeHeatEvents } from "../../src/core/imaging/heat-events.ts";
+import { enlargedNote, thermalAt, type ThermalShot } from "../../src/app/imaging/shot.ts";
 import { parseMission, serializeMission } from "../../src/core/scenario/mission.ts";
 import { readFileSync } from "node:fs";
 
@@ -177,4 +178,22 @@ test("none of an event's power is lost, however coarse or slanted the look", () 
     for (let k = 0; k < 12; k += 1) { const lit = renderThermalRows(scene, { ...base, events: [{ kind: "car", eastM: k * 7.3 - 40, northM: k * 11.9 - 60 }] }).data; let sum = 0; for (let i = 0; i < bare.length; i += 3) sum += lit[i]! - bare[i]!; added.push(sum); }
     assert.ok(Math.max(...added) / Math.min(...added) < 1.05, `${ifovRad}: ${added.map(value => value.toFixed(1)).join(" ")}`);
   }
+});
+
+test("detail coarsens in step with slant range for the camera as set, and holds beyond 1000 km only for an enlarged one", () => {
+  const scene = { ...flat("grass"), sizeM: 3200, cellM: 50 }, sensor = DEFAULT_THERMAL_SENSORS.lwir;
+  const seen = (rangeM: number, fit: boolean) => {
+    const shot: ThermalShot = { settings: { sensor }, hour: undefined, palette: "white", range: null, fit, northUp: false, event: null, eventSize: 1 };
+    return renderThermal(scene, thermalAt(shot, { sensorLocalM: [0, 0, rangeM] }, { position: center } as Parameters<typeof thermalAt>[2], july, 3000)).geometry;
+  };
+  const low = seen(5e5, false);
+  for (const times of [2, 4, 16, 71.572]) {
+    const high = seen(5e5 * times, false);
+    assert.ok(Math.abs(high.gsdM / low.gsdM / times - 1) < 1e-6 && Math.abs(high.diffractionM / low.diffractionM / times - 1) < 1e-6);
+  }
+  // An enlarged camera is always said to be one.
+  const shot = { settings: { sensor } } as unknown as ThermalShot;
+  assert.equal(enlargedNote(shot, { sensor }), "");
+  assert.match(enlargedNote(shot, { sensor: { ...sensor, ifovRad: sensor.ifovRad / 8, apertureDiameterM: sensor.apertureDiameterM * 8 } }), /×8.*1\.25 µrad, 5\.6 m mirror/);
+  assert.ok(Math.abs(seen(8e6, true).gsdM / seen(1e6, true).gsdM - 1) < 1e-6);
 });

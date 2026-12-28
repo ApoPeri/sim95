@@ -1,4 +1,5 @@
 import { convolveBand } from "./blur.ts";
+import { type CameraQuality, cameraQuality, DEFAULT_BLUR_PX, electronRate, niirsOf } from "./payload.ts";
 import { ASTRONOMICAL_UNIT_M } from "../environment/sun.ts";
 import type { Mission, Vector3 } from "../types.ts";
 import { finite, inRange, positive } from "../validation.ts";
@@ -61,6 +62,14 @@ export interface OpticalSensor {
   readonly exposure: "fixed" | "auto";
   /** Most extra gain (longer integration / more TDI stages) auto exposure may use. */
   readonly maxExposureGain: number;
+  /** Integration time, s, all TDI stages together: sets the signal in place of `exposure`. */
+  readonly integrationS?: number;
+  /** Share of the light in the aperture that becomes electrons: optics × filter × quantum efficiency. */
+  readonly efficiency: number;
+  /** Width of each colour's band, µm. */
+  readonly bandwidthUm: number;
+  /** Blur beside diffraction and the detector's own width, 1σ in pixels: smear, jitter, focus. */
+  readonly blurPx: number;
 }
 
 export interface OpticalAtmosphere {
@@ -78,7 +87,7 @@ export interface OpticalAtmosphere {
 }
 
 export const DEFAULT_OPTICAL_SENSOR: OpticalSensor = {
-  ifovRad: 3e-6, apertureDiameterM: 0.35, bits: 12, fullWellElectrons: 40000, readNoiseElectrons: 25, exposure: "fixed", maxExposureGain: 64,
+  ifovRad: 3e-6, apertureDiameterM: 0.35, bits: 12, fullWellElectrons: 40000, readNoiseElectrons: 25, exposure: "fixed", maxExposureGain: 64, efficiency: 0.5, bandwidthUm: 0.1, blurPx: DEFAULT_BLUR_PX,
 };
 
 export const DEFAULT_ATMOSPHERE: OpticalAtmosphere = { visibilityKm: 23, cloudCover: 0, cloudHeightM: 1500, windSpeedMS: 5 };
@@ -152,6 +161,15 @@ export interface OpticalImage {
     readonly shadowLengthPer10mM: number;
     /** Apparent lean of the top of a 10 m object away from the sensor, m. */
     readonly reliefDisplacementPer10mM: number;
+  };
+  /** What the camera can do from there in this light, whatever the size of the picture's pixels and the scene's cells. */
+  readonly quality: CameraQuality & {
+    /** Signal-to-noise ratio between surfaces of 7 % and 15 % reflectance, green. */
+    readonly contrastSnr: number;
+    /** Integration time the picture took, s, all TDI stages together. */
+    readonly integrationS: number;
+    /** National Image Interpretability Rating Scale, by GIQE 5; null where there is too little light to say. */
+    readonly niirs: number | null;
   };
   readonly radiometry: {
     /** Gain applied relative to the fixed daytime setting. */
@@ -423,6 +441,8 @@ function validateSensor(sensor: OpticalSensor): void {
   inRange(sensor.readNoiseElectrons, 0, 1e4, "readNoiseElectrons");
   if (sensor.exposure !== "fixed" && sensor.exposure !== "auto") throw new RangeError("exposure must be fixed or auto");
   inRange(sensor.maxExposureGain, 1, 1e6, "maxExposureGain");
+  if (sensor.integrationS !== undefined) inRange(sensor.integrationS, 1e-9, 1e5, "integrationS");
+  inRange(sensor.efficiency, 1e-4, 1, "efficiency"); inRange(sensor.bandwidthUm, 1e-4, 1, "bandwidthUm"); inRange(sensor.blurPx, 0, 20, "blurPx");
 }
 
 /** What the sensor half of a render needs to know about a scene. */
@@ -791,6 +811,7 @@ export function whiteRadiance({ air, sun, view }: Pick<ReturnType<typeof prepare
 export function detectorGain(greens: Float32Array, sensor: OpticalSensor, dark: boolean): { gain: number; fixedGain: number } {
   const referenceRadiance = 0.3 / Math.PI * SOLAR_E0[1] * 0.75;
   const fixedGain = 0.5 * sensor.fullWellElectrons / referenceRadiance;
+  if (sensor.integrationS !== undefined) return { gain: electronRate(sensor, BAND_UM[1]) * sensor.integrationS, fixedGain };
   if (sensor.exposure !== "auto") return { gain: fixedGain, fixedGain };
   greens.sort();
   // Lamps are few and far brighter than the rest: leave room for them.
@@ -804,14 +825,14 @@ export function renderOptical(scene: SyntheticScene, options: OpticalRenderOptio
 }
 
 /** The sensor's own pixels over the samples of a scene: how many, and which samples each lies between. */
-export function pixelsOver(scene: OpticalPatch, options: OpticalRenderOptions, { sensor, view, rangeM }: { readonly sensor: Pick<OpticalSensor, "ifovRad" | "apertureDiameterM">; readonly view: Vector3; readonly rangeM: number }, bandsUm: readonly number[] = BAND_UM) {
+export function pixelsOver(scene: OpticalPatch, options: OpticalRenderOptions, { sensor, view, rangeM }: { readonly sensor: Pick<OpticalSensor, "ifovRad" | "apertureDiameterM"> & { readonly blurPx?: number }; readonly view: Vector3; readonly rangeM: number }, bandsUm: readonly number[] = BAND_UM) {
   const framed = options.frame !== undefined, { columns, rows, stepM: cell } = opticalRaster(scene, options), widthM = columns * cell, heightM = rows * cell;
   // Its ground sample distance (row 0 = north, or the far edge).
   const gsdM = rangeM * sensor.ifovRad / Math.sqrt(view[2]);
   const side = Math.max(16, Math.min(options.maxPixels ?? 1024, Math.round(widthM / (framed ? rangeM * sensor.ifovRad : gsdM))));
   const pixelM = widthM / side, high = framed ? Math.max(1, Math.round(heightM / pixelM)) : side, sub = Math.max(1, Math.ceil(pixelM / cell));
   const metres = (at: number) => (Math.floor(at / sub) + (at % sub + 0.5) / sub) * pixelM;
-  const blurs = bandsUm.map(um => gaussianKernel(Math.hypot(0.45 * um * 1e-6 / sensor.apertureDiameterM * rangeM / pixelM, 0.35)));
+  const blurs = bandsUm.map(um => gaussianKernel(Math.hypot(0.45 * um * 1e-6 / sensor.apertureDiameterM * rangeM / pixelM, sensor.blurPx ?? DEFAULT_BLUR_PX)));
   return {
     columns, rows, gsdM, side, high, pixelM, sub, blurs, across: between(side * sub, columns, at => metres(at) / cell - 0.5), down: between(high * sub, rows, at => (heightM - metres(at)) / cell - 0.5),
     /** Rows beside a row that blur into it. */
@@ -897,7 +918,9 @@ export function exposeOptical(scene: OpticalPatch, options: OpticalRenderOptions
   const mirror: Vector3 = [-sun[0], -sun[1], sun[2]];
   const cosPhase = sun[0] * view[0] + sun[1] * view[1] + sun[2] * view[2];
   const moonAngles = moon ? elevationAzimuth(moon) : null;
-  const white = whiteRadiance({ air, sun, view }, framed);
+  const white = whiteRadiance({ air, sun, view }, framed), quality = cameraQuality(sensor, rangeM, BAND_UM[1], Math.PI / 2 - viewAngles.elevationRad);
+  // GIQE's: between surfaces of 7 % and 15 % reflectance, level and in the Sun.
+  const contrastSnr = 0.08 * white[1]! * gain / Math.sqrt((0.15 * white[1]! + air.path[1]!) * gain + readVariance);
   // With the Sun well down, lamps light the picture and there is nothing to balance.
   const whiteBalance: [number, number, number] = dark ? [1, 1, 1] : [white[0]! / white[1]!, 1, white[2]! / white[1]!];
   return {
@@ -914,6 +937,10 @@ export function exposeOptical(scene: OpticalPatch, options: OpticalRenderOptions
       gsdM, sceneLimited: (framed ? pixelM : gsdM) < scene.cellM,
       shadowLengthPer10mM: sun[2] > 0 ? 10 / Math.tan(sunAngles.elevationRad) : Infinity,
       reliefDisplacementPer10mM: 10 * horizontalPerMetre,
+    },
+    quality: {
+      ...quality, contrastSnr, integrationS: gain / electronRate(sensor, BAND_UM[1]),
+      niirs: dark || contrastSnr < 1 ? null : niirsOf({ gsdM: quality.sampleM, rer: quality.rer, snr: contrastSnr, elevationRad: viewAngles.elevationRad }),
     },
     radiometry: {
       exposureGain: gain / fixedGain,
